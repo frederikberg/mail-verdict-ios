@@ -8,6 +8,9 @@ public struct MVAccountFormInput: Equatable, Sendable {
     public var imapHost: String = ""
     public var imapPort: String = "993"
     public var imapUser: String = ""
+    /// The login the account had when the edit opened; `buildUpdateRequest` sends `imapUser`
+    /// only when it differs.
+    public var originalImapUser: String = ""
     public var imapPassword: String = ""
     public var smtpHost: String = ""
     public var smtpPort: String = ""
@@ -29,13 +32,14 @@ public struct MVAccountFormInput: Equatable, Sendable {
 
     public init() {}
 
-    /// Pre-fills an edit — `imapHost`/`imapPort`/`imapUser` are shown but never sent back, since
-    /// PostIMAP's own contract makes them insert-only on an existing account.
+    /// Pre-fills an edit — `imapHost`/`imapPort` are shown but never sent back, since PostIMAP's
+    /// own contract makes them insert-only on an existing account.
     public init(account: AccountResponse) {
         name = account.name
         imapHost = account.imapHost
         imapPort = String(account.imapPort)
         imapUser = account.imapUser
+        originalImapUser = account.imapUser
         smtpHost = account.smtpHost ?? ""
         smtpPort = account.smtpPort.map(String.init) ?? ""
         smtpUser = account.smtpUser ?? ""
@@ -81,18 +85,27 @@ public enum MVAccountFormModel {
         )
     }
 
-    /// `imapHost`/`imapPort`/`imapUser` are never part of this request at all — they are
-    /// insert-only regardless of what the disabled fields show. Retention is always sent
+    /// `imapHost`/`imapPort` are never part of this request at all — they are insert-only
+    /// regardless of what the disabled fields show. `imapUser` is sent only when it differs from
+    /// the login the edit opened with. Retention is always sent
     /// explicitly, never omitted — `.some(nil)` when the field is blank is what actually clears
     /// it back to "Off" (`AccountUpdateRequest.trashRetentionDays`'s own doc comment).
     public static func buildUpdateRequest(_ input: MVAccountFormInput) throws -> AccountUpdateRequest {
         let name = try trimmedOrThrow(input.name, .missingName)
+        let typedImapUser = input.imapUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        let imapUser: String?
+        if typedImapUser == input.originalImapUser {
+            imapUser = nil
+        } else {
+            imapUser = try trimmedOrThrow(typedImapUser, .missingImapUser)
+        }
         let smtpPort = try optionalPort(input.smtpPort)
         let trashRetentionDays = try optionalRetention(input.trashRetentionDays, error: .invalidTrashRetention)
         let junkRetentionDays = try optionalRetention(input.junkRetentionDays, error: .invalidJunkRetention)
         let glacierAutoDays = try optionalRetention(input.glacierAutoDays, error: .invalidGlacierAutoDays)
         return AccountUpdateRequest(
-            name: name, imapPassword: emptyToNil(input.imapPassword), smtpHost: emptyToNil(input.smtpHost),
+            name: name, imapUser: imapUser,
+            imapPassword: emptyToNil(input.imapPassword), smtpHost: emptyToNil(input.smtpHost),
             smtpPort: smtpPort, smtpUser: emptyToNil(input.smtpUser),
             smtpPassword: emptyToNil(input.smtpPassword), spamEnabled: input.spamEnabled,
             ordersEnabled: input.ordersEnabled, trashRetentionDays: .some(trashRetentionDays),

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The account form lets you change an existing account's IMAP user; it is sent only when edited, and a PostIMAP older than 1.12.0 refuses it.
 - Signing out removes this phone's push registration on the server and ends its sign-in there
   (both best effort, a few seconds at most, so an offline phone still signs out), then deletes the
   push content key and the registration record on the phone, so a late alert stays unreadable.
