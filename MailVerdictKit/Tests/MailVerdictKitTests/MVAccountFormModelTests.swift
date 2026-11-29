@@ -95,16 +95,36 @@ final class MVAccountFormModelTests: XCTestCase {
         XCTAssertFalse(object.keys.contains("imap_password"))
     }
 
-    func testUpdateRequestNeverIncludesTheLockedImapFields() async throws {
+    func testUpdateRequestNeverIncludesTheLockedImapFieldsOrAnUnchangedUser() async throws {
         var input = MVAccountFormInput()
         input.name = "Work"
         input.imapHost = "imap.example.com"
         input.imapPort = "993"
         input.imapUser = "user@example.com"
+        input.originalImapUser = "user@example.com"
         let object = try encoded(MVAccountFormModel.buildUpdateRequest(input))
         XCTAssertFalse(object.keys.contains("imap_host"))
         XCTAssertFalse(object.keys.contains("imap_port"))
         XCTAssertFalse(object.keys.contains("imap_user"))
+    }
+
+    func testUpdateRequestCarriesAChangedImapUserTrimmed() async throws {
+        var input = MVAccountFormInput()
+        input.name = "Work"
+        input.originalImapUser = "old@example.com"
+        input.imapUser = " new@example.com "
+        let object = try encoded(MVAccountFormModel.buildUpdateRequest(input))
+        XCTAssertEqual(object["imap_user"] as? String, "new@example.com")
+    }
+
+    func testUpdateRequestRejectsAnEmptiedImapUser() async throws {
+        var input = MVAccountFormInput()
+        input.name = "Work"
+        input.originalImapUser = "old@example.com"
+        input.imapUser = "  "
+        XCTAssertThrowsError(try MVAccountFormModel.buildUpdateRequest(input)) { error in
+            XCTAssertEqual(error as? MVAccountFormError, .missingImapUser)
+        }
     }
 
     func testCreateRequestCarriesOrdersEnabled() async throws {

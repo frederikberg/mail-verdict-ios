@@ -137,7 +137,7 @@ public struct AccountCreateRequest: ContractModel, Codable, Sendable, Equatable 
 public struct AccountUpdateRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "AccountUpdateRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {
-        case name, imapPassword = "imap_password", smtpHost = "smtp_host",
+        case name, imapUser = "imap_user", imapPassword = "imap_password", smtpHost = "smtp_host",
             smtpPort = "smtp_port", smtpUser = "smtp_user", smtpPassword = "smtp_password",
             isActive = "is_active", emoji, spamEnabled = "spam_enabled",
             ordersEnabled = "orders_enabled", trashRetentionDays = "trash_retention_days",
@@ -147,6 +147,8 @@ public struct AccountUpdateRequest: ContractModel, Codable, Sendable, Equatable 
     public typealias CodingKeys = ContractKeys
 
     public let name: String?
+    /// The IMAP login; sent only when it changed. A PostIMAP older than 1.12.0 answers `501`.
+    public let imapUser: String?
     public let imapPassword: String?
     public let smtpHost: String?
     public let smtpPort: Int?
@@ -168,13 +170,14 @@ public struct AccountUpdateRequest: ContractModel, Codable, Sendable, Equatable 
     public let glacierAutoDays: Int??
 
     public init(
-        name: String? = nil, imapPassword: String? = nil, smtpHost: String? = nil,
+        name: String? = nil, imapUser: String? = nil, imapPassword: String? = nil, smtpHost: String? = nil,
         smtpPort: Int? = nil, smtpUser: String? = nil, smtpPassword: String? = nil,
         isActive: Bool? = nil, emoji: String? = nil, spamEnabled: Bool? = nil,
         ordersEnabled: Bool? = nil, trashRetentionDays: Int?? = nil, junkRetentionDays: Int?? = nil,
         glacierEnabled: Bool? = nil, glacierAutoDays: Int?? = nil
     ) {
         self.name = name
+        self.imapUser = imapUser
         self.imapPassword = imapPassword
         self.smtpHost = smtpHost
         self.smtpPort = smtpPort
@@ -193,6 +196,7 @@ public struct AccountUpdateRequest: ContractModel, Codable, Sendable, Equatable 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(imapUser, forKey: .imapUser)
         try container.encodeIfPresent(imapPassword, forKey: .imapPassword)
         try container.encodeIfPresent(smtpHost, forKey: .smtpHost)
         try container.encodeIfPresent(smtpPort, forKey: .smtpPort)

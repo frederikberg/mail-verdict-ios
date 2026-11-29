@@ -72,15 +72,16 @@ struct AccountFormView: View {
             Section {
                 TextField("imap.example.com", text: $input.imapHost).disabled(isEditing)
                 TextField("Port", text: $input.imapPort).keyboardType(.numberPad).disabled(isEditing)
-                TextField("user@example.com", text: $input.imapUser).disabled(isEditing)
+                TextField("user@example.com", text: $input.imapUser)
                 SecureField(isEditing ? "(unchanged)" : "Password", text: $input.imapPassword)
             } header: {
                 Text("IMAP")
             } footer: {
                 if isEditing {
                     Text(
-                        "IMAP host, port and user can't be changed on an existing account — "
-                            + "delete and re-add it to connect to a different server.")
+                        "IMAP host and port can't be changed on an existing account — "
+                            + "delete and re-add it to connect to a different server. "
+                            + "Changing the user needs PostIMAP 1.12.0 or newer.")
                 }
             }
 
