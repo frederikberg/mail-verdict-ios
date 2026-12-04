@@ -1597,6 +1597,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -2817,13 +2818,32 @@
       "ContactSearchHitOut": {
         "properties": {
           "contact_id": {
-            "format": "uuid",
-            "title": "Contact Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Id"
           },
           "email": {
             "title": "Email",
             "type": "string"
+          },
+          "last_exchanged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Exchanged At"
           },
           "name": {
             "title": "Name",
@@ -7753,7 +7773,7 @@
         "type": "object"
       },
       "PipelineWriteRequest": {
-        "description": "Replace the whole pipeline document.\n\nbase_revision makes the write optimistic: omit it to overwrite\nunconditionally, or supply the revision this edit was based on to get\na 409 instead of silently clobbering a concurrent writer.",
+        "description": "Replace the whole pipeline document.\n\nbase_revision makes the write optimistic: omit it to overwrite\nunconditionally, or supply the revision this edit was based on to get\na 409 instead of silently clobbering a concurrent writer.\n\nOmitting `stages` keeps the current rules, so a request carrying only\n`enabled` pauses or resumes them; `\"stages\": []` is the way to empty\nthe list.",
         "properties": {
           "base_revision": {
             "anyOf": [
@@ -7772,12 +7792,19 @@
             "type": "boolean"
           },
           "stages": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Stages",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stages"
           }
         },
         "title": "PipelineWriteRequest",
@@ -8180,6 +8207,11 @@
               }
             ],
             "title": "Recurrence Id"
+          },
+          "send_reply": {
+            "default": true,
+            "title": "Send Reply",
+            "type": "boolean"
           }
         },
         "required": [
@@ -13466,7 +13498,7 @@
     },
     "/calendar/events/{object_id}/respond": {
       "post": {
-        "description": "Accept, decline or tentatively accept an invitation: updates PARTSTAT\non the stored object immediately, and sends the REPLY over the\nidentity's own outbox. A failing send does not roll the PARTSTAT\nback -- calling respond again inserts a fresh outbox row, matching\nhow a failed send already behaves everywhere else in this\napplication.",
+        "description": "Accept, decline or tentatively accept an invitation: updates PARTSTAT\non the stored object immediately, and sends the REPLY over the\nidentity's own outbox unless `send_reply` is false. The note travels\nboth as the REPLY's COMMENT and in the mail's text, which is what a\nperson reading the reply sees. A failing send does not roll the\nPARTSTAT back -- calling respond again inserts a fresh outbox row,\nmatching how a failed send already behaves everywhere else in this\napplication.",
         "operationId": "respond_to_event_calendar_events__object_id__respond_post",
         "parameters": [
           {
@@ -14158,7 +14190,7 @@
     },
     "/contacts/search": {
       "get": {
-        "description": "One row per email address -- a contact with three addresses is\nthree choices in the compose autocomplete.",
+        "description": "One row per email address -- a contact with three addresses is\nthree choices in the compose autocomplete. With `recent`, the\naddress-book hits are followed by people the caller's mail accounts\nhave exchanged mail with who are not among them (source \"recent\",\nno contact_id); a client asks for those explicitly, since an older\none requires every hit to name a contact.",
         "operationId": "search_contacts_contacts_search_get",
         "parameters": [
           {
@@ -14169,6 +14201,16 @@
               "minLength": 1,
               "title": "Q",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recent",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Recent",
+              "type": "boolean"
             }
           }
         ],
@@ -16840,7 +16882,7 @@
         ]
       },
       "put": {
-        "description": "Replace the whole document. A syntax or vocabulary problem is 400;\na stale base_revision is 409.",
+        "description": "Replace the whole document, or only its `enabled` flag when `stages`\nis omitted. A syntax or vocabulary problem is 400; a stale base_revision\nis 409.",
         "operationId": "replace_pipeline_pipeline_put",
         "requestBody": {
           "content": {

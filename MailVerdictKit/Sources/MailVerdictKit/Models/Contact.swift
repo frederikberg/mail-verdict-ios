@@ -8,21 +8,33 @@ import Foundation
 public struct ContactSearchHitOut: ContractModel, Codable, Sendable, Equatable, Identifiable {
     public static let schemaName = "ContactSearchHitOut"
     public enum ContractKeys: String, CodingKey, CaseIterable {
-        case contactId = "contact_id", name, email, source
+        case contactId = "contact_id", name, email, source, lastExchangedAt = "last_exchanged_at"
     }
     public typealias CodingKeys = ContractKeys
 
-    public var id: String { "\(contactId)-\(email)" }
-    public let contactId: UUID
+    public var id: String { "\(contactId?.uuidString ?? "recent")-\(email)" }
+    /// `nil` for a `recent` hit: someone mailed with who is not in the address book.
+    public let contactId: UUID?
     public let name: String
     public let email: String
     public let source: String
+    /// Only a `recent` hit carries it.
+    public let lastExchangedAt: Date?
 
-    public init(contactId: UUID, name: String, email: String, source: String) {
+    public init(contactId: UUID?, name: String, email: String, source: String, lastExchangedAt: Date? = nil) {
         self.contactId = contactId
         self.name = name
         self.email = email
         self.source = source
+        self.lastExchangedAt = lastExchangedAt
+    }
+
+    /// The line under a suggestion that is not an address-book contact, as the web shows it;
+    /// `nil` for a contact.
+    public func recentCaption(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        guard source == "recent" else { return nil }
+        guard let lastExchangedAt else { return "Not in contacts" }
+        return "Not in contacts · last mail \(MVDateFormat.relativeDate(lastExchangedAt, now: now, calendar: calendar))"
     }
 }
 

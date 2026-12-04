@@ -3,9 +3,12 @@ import Foundation
 extension MVApiClient {
 
     /// Composer autocomplete — one row per email address, never the full contact management
-    /// shape (out of scope; see Models/Contact.swift's header).
-    public func searchContacts(query: String) async throws -> [ContactSearchHitOut] {
-        try await send(path: "/api/contacts/search", query: [URLQueryItem(name: "q", value: query)])
+    /// shape (out of scope; see Models/Contact.swift's header). `includeRecent` appends people
+    /// mailed with who are not contacts; the server leaves them out unless asked.
+    public func searchContacts(query: String, includeRecent: Bool = false) async throws -> [ContactSearchHitOut] {
+        var items = [URLQueryItem(name: "q", value: query)]
+        if includeRecent { items.append(URLQueryItem(name: "recent", value: "true")) }
+        return try await send(path: "/api/contacts/search", query: items)
     }
 
     public func getContactPhotoIndex(accountId: UUID? = nil) async throws -> ContactPhotoIndexResponse {

@@ -37,7 +37,9 @@ struct ComposerScreen: View {
                 undoRestoration: restoration))
         let client = connection.apiClient
         _suggestions = State(
-            initialValue: RecipientSuggestionStore { query in try await client.searchContacts(query: query) })
+            initialValue: RecipientSuggestionStore { query in
+                try await client.searchContacts(query: query, includeRecent: true)
+            })
     }
 
     var body: some View {
@@ -332,6 +334,11 @@ struct ComposerScreen: View {
                         if !hit.name.isEmpty {
                             Text(hit.email)
                                 .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let caption = hit.recentCaption() {
+                            Text(caption)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
