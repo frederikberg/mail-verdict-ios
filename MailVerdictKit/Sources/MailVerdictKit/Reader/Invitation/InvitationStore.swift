@@ -62,14 +62,21 @@ public final class InvitationStore {
         return await importInvitation(ImportInvitationRequest(calendarId: calendarId), busy: .retrying)
     }
 
-    public func respond(_ reply: RespondRequest.Reply) async -> String? {
-        await send(reply, busy: .responding(reply))
+    /// Answers an invitation; `sendReply: false` records the answer without mailing the organizer.
+    public func respond(_ reply: RespondRequest.Reply, sendReply: Bool = true) async -> String? {
+        await send(reply, sendReply: sendReply, busy: .responding(reply))
+    }
+
+    /// The confirmation to show before `reply` is mailed, or nil when there is nobody to tell —
+    /// the caller then answers with `respond(_:sendReply: false)` at once.
+    public func confirmation(for reply: RespondRequest.Reply, comment: String? = nil) -> ReplyConfirmation? {
+        model?.confirmation(for: reply, comment: comment)
     }
 
     /// Resends the current answer after a reply could not be delivered.
     public func sendAgain() async -> String? {
         let current = model?.displayedPartstat.flatMap { RespondRequest.Reply(rawValue: $0.rawValue) } ?? .accepted
-        return await send(current, busy: .sendingAgain)
+        return await send(current, sendReply: true, busy: .sendingAgain)
     }
 
     public func toggleAlwaysUse() {
@@ -102,7 +109,9 @@ public final class InvitationStore {
         return failure
     }
 
-    private func send(_ reply: RespondRequest.Reply, busy: InvitationCardModel.BusyControl) async -> String? {
+    private func send(_ reply: RespondRequest.Reply, sendReply: Bool, busy: InvitationCardModel.BusyControl) async
+        -> String?
+    {
         guard let current = model, let event = current.event, let identity = current.replyIdentity,
             begin(busy)
         else { return nil }
@@ -112,7 +121,7 @@ public final class InvitationStore {
         let comment = current.comment.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = RespondRequest(
             identityId: identity.id, partstat: reply, comment: comment.isEmpty ? nil : comment,
-            recurrenceId: event.recurrenceId)
+            recurrenceId: event.recurrenceId, sendReply: sendReply)
         var failure: String?
         do {
             model?.event = try await api.respondToEvent(objectId: event.objectId, request)

@@ -74,6 +74,76 @@ public struct InvitationCardModel: Sendable, Equatable {
     public var showsRSVP: Bool {
         isInCalendar && event?.partstat != nil
     }
+
+    /// The last reply mailed from here speaks for the answer shown only while it carries that
+    /// answer: one recorded later without a reply has not been sent, whatever happened to the
+    /// earlier one.
+    public var ownReply: OwnReply? {
+        guard let reply = event?.ownReply, reply.partstat == event?.partstat else { return nil }
+        return reply
+    }
+
+    /// An answer recorded after the last mailed reply, with no mail of its own.
+    public var answeredSilently: Bool {
+        guard let event, event.ownReply != nil, ownReply == nil, event.partstat != nil else { return false }
+        if case .responding = busy { return false }
+        return true
+    }
+
+    /// What answering `reply` would mail, or nil when nothing would be: an event without an
+    /// organizer, or a calendar without an identity to reply from, is answered directly.
+    public func confirmation(for reply: RespondRequest.Reply, comment: String? = nil) -> ReplyConfirmation? {
+        guard let event, let organizer = event.organizer, let identity = replyIdentity else { return nil }
+        return ReplyConfirmation(
+            reply: reply, summary: event.summary, organizer: organizer, fromAddress: identity.address,
+            answersSeries: event.isRecurring, comment: comment ?? self.comment)
+    }
+}
+
+/// The confirmation shown before an answer is mailed: whom it goes to, from which address, the
+/// subject and the exact text — the web's RSVP dialog.
+public struct ReplyConfirmation: Sendable, Equatable {
+    public let reply: RespondRequest.Reply
+    public let summary: String
+    public let organizer: EventOrganizer
+    public let fromAddress: String
+    public let answersSeries: Bool
+    public let comment: String
+
+    public var title: String {
+        let lead: String
+        switch reply {
+        case .accepted: lead = "Accept"
+        case .tentative: lead = "Answer tentatively to"
+        case .declined: lead = "Decline"
+        }
+        return "\(lead) “\(summary.isEmpty ? "(no title)" : summary)”?"
+    }
+
+    public var recipient: String {
+        organizer.cn.map { "\($0) <\(organizer.email)>" } ?? organizer.email
+    }
+
+    public var subject: String {
+        "\(reply.rawValue.prefix(1).uppercased())\(reply.rawValue.dropFirst()): \(summary)"
+    }
+
+    private var trimmedComment: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The mail's text part, the note included.
+    public var text: String {
+        let line = "\(fromAddress) has \(reply.rawValue) the invitation."
+        return trimmedComment.isEmpty ? line : "\(line)\n\n\(trimmedComment)"
+    }
+
+    public var attachmentNote: String {
+        "With a calendar reply attached, which updates your answer in the organizer's calendar."
+    }
+
+    public var routing: String {
+        "Your answer is mailed to \(recipient) from \(fromAddress)"
+            + (answersSeries ? ", and answers every occurrence of the series." : ".")
+    }
 }
 
 /// The invitation card — port of the web's `invitation-card.tsx` and `rsvp-control.tsx`, rendered
@@ -256,7 +326,11 @@ public enum InvitationCardBuilder {
         if identity == nil {
             parts.append(line("This calendar has no identity to reply from."))
         }
-        switch model.event?.ownReply?.outboxStatus {
+        if model.answeredSilently {
+            parts.append(line("Not sent to the organizer"))
+        }
+        let ownReply = model.ownReply
+        switch ownReply?.outboxStatus {
         case "pending", "processing":
             if let identity {
                 parts.append(
@@ -270,7 +344,7 @@ public enum InvitationCardBuilder {
             parts.append(line("Retrying…"))
         case "dead":
             let verb = model.displayedPartstat == .accepted ? "accepted" : "responded"
-            let reason = model.event?.ownReply?.error.map { ": \($0)" } ?? "."
+            let reason = ownReply?.error.map { ": \($0)" } ?? "."
             let again = button(
                 "Send Again", icon: .retry, link: .invitation(messageId: id, action: .sendAgain), model: model,
                 busyAs: .sendingAgain)

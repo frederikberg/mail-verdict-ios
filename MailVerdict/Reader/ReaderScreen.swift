@@ -68,6 +68,13 @@ private struct ReaderContent: View {
             .sheet(item: $model.eventDetails) { request in
                 EventDetailsSheet(objectId: request.id, calendars: request.calendars, api: api)
             }
+            .sheet(item: $model.replyRequest) { request in
+                if let store = model.session.invitationStore(for: request.messageId) {
+                    ReplyConfirmationSheet(store: store, reply: request.reply) { note, sendReply in
+                        model.answer(request, note: note, sendReply: sendReply)
+                    }
+                }
+            }
             .sheet(isPresented: $model.optionsPreview) {
                 NavigationStack {
                     List { ReaderOptionsMenuContent(model: model) }
