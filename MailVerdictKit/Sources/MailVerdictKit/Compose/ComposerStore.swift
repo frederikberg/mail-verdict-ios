@@ -400,6 +400,28 @@ public final class ComposerStore {
         recipients[field] = recipients(field).filter { $0 != address }
     }
 
+    /// Moves a chip to another field, revealing Cc/Bcc when it lands there; an address already in
+    /// the target field is just removed from the source.
+    public func moveRecipient(_ address: String, from source: ComposeRecipientField, to target: ComposeRecipientField) {
+        guard source != target, recipients(source).contains(address) else { return }
+        removeRecipient(address, from: source)
+        let existing = recipients(target)
+        if !existing.contains(where: { $0.caseInsensitiveCompare(address) == .orderedSame }) {
+            recipients[target] = existing + [address]
+        }
+        if target == .to { sendHint = nil } else { showsCcBcc = true }
+    }
+
+    /// Turns a chip back into text in its own field so it can be corrected; whatever was being
+    /// typed there is committed first so it is not lost.
+    public func editRecipient(_ address: String, in field: ComposeRecipientField) {
+        guard recipients(field).contains(address) else { return }
+        commitRecipientText(field)
+        removeRecipient(address, from: field)
+        recipientText[field] = address
+        recipientNotes[field] = nil
+    }
+
     public func addAttachments(_ new: [ComposeAttachment]) {
         attachments.append(contentsOf: new)
     }

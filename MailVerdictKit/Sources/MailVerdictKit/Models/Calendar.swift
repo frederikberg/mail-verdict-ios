@@ -226,6 +226,7 @@ public struct RespondRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "RespondRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case identityId = "identity_id", partstat, comment, recurrenceId = "recurrence_id"
+        case sendReply = "send_reply"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -240,12 +241,17 @@ public struct RespondRequest: ContractModel, Codable, Sendable, Equatable {
     public let partstat: Reply
     public let comment: String?
     public let recurrenceId: String?
+    /// `false` records the answer without mailing the organizer.
+    @MVDefaulted<MVDefaultTrue> public var sendReply: Bool
 
-    public init(identityId: UUID, partstat: Reply, comment: String? = nil, recurrenceId: String? = nil) {
+    public init(
+        identityId: UUID, partstat: Reply, comment: String? = nil, recurrenceId: String? = nil, sendReply: Bool = true
+    ) {
         self.identityId = identityId
         self.partstat = partstat
         self.comment = comment
         self.recurrenceId = recurrenceId
+        self.sendReply = sendReply
     }
 }
 

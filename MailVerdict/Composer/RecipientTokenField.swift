@@ -73,6 +73,19 @@ struct RecipientTokenField: View {
             .onTapGesture { selected = isSelected ? nil : address }
             .contextMenu {
                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = address }
+                Button("Cut", systemImage: "scissors") {
+                    UIPasteboard.general.string = address
+                    store.removeRecipient(address, from: field)
+                }
+                Button("Edit", systemImage: "pencil") {
+                    store.editRecipient(address, in: field)
+                    onQueryChange(store.recipientText[field] ?? "")
+                }
+                ForEach(ComposeRecipientField.allCases.filter { $0 != field }, id: \.self) { target in
+                    Button("Move to \(target.label)", systemImage: "arrow.right.circle") {
+                        store.moveRecipient(address, from: field, to: target)
+                    }
+                }
                 Button("Remove", systemImage: "minus.circle", role: .destructive) {
                     store.removeRecipient(address, from: field)
                 }
