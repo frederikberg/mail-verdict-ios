@@ -45,6 +45,13 @@ final class ReaderScreenModel {
         let calendars: [MVCalendar]
     }
 
+    /// An RSVP waiting on its confirmation sheet.
+    struct ReplyRequest: Identifiable {
+        let id = UUID()
+        let messageId: UUID
+        let reply: RespondRequest.Reply
+    }
+
     struct CalendarChoice: Identifiable {
         let id = UUID()
         let messageId: UUID
@@ -65,6 +72,7 @@ final class ReaderScreenModel {
     var pendingGlacierMove: PendingGlacierMove?
     var pendingGlacierRestore: PendingGlacierRestore?
     var eventDetails: EventDetailsRequest?
+    var replyRequest: ReplyRequest?
     var calendarChoice: CalendarChoice?
     var ruleRequest: RuleRequest?
     var noteMessageId: UUID?
@@ -365,7 +373,11 @@ final class ReaderScreenModel {
         case .toggleAlwaysUse:
             store.toggleAlwaysUse()
         case .respond(let reply):
-            run { await store.respond(reply) }
+            if store.confirmation(for: reply) != nil {
+                replyRequest = ReplyRequest(messageId: messageId, reply: reply)
+            } else {
+                run { await store.respond(reply, sendReply: false) }
+            }
         case .sendAgain:
             run { await store.sendAgain() }
         case .confirmChange:
@@ -385,6 +397,13 @@ final class ReaderScreenModel {
     func addInvitation(_ choice: CalendarChoice, to calendarId: UUID) {
         guard let store = session.invitationStore(for: choice.messageId) else { return }
         run { await store.add(to: calendarId) }
+    }
+
+    /// The confirmation sheet's answer: the note typed there travels with the reply.
+    func answer(_ request: ReplyRequest, note: String, sendReply: Bool) {
+        guard let store = session.invitationStore(for: request.messageId) else { return }
+        store.setComment(note)
+        run { await store.respond(request.reply, sendReply: sendReply) }
     }
 
     func saveNote() {

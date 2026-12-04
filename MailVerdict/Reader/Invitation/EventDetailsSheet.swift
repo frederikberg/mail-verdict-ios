@@ -57,14 +57,24 @@ struct EventDetailsSheet: View {
                 if let tz = event.tz, !event.allDay {
                     LabeledContent("Time Zone", value: tz)
                 }
+                if let meeting = EventLinks.meetingLink(in: [event.location, event.description]),
+                    let url = URL(string: meeting.url)
+                {
+                    Link(destination: url) {
+                        Label(meeting.label, systemImage: "video")
+                    }
+                }
                 if let location = event.location, !location.isEmpty {
-                    LabeledContent("Location", value: location)
+                    LabeledContent("Location") { linked(location) }
                 }
                 if let organizer = event.organizer {
-                    LabeledContent("Organizer", value: organizer.cn ?? organizer.email)
+                    LabeledContent(
+                        "Organizer", value: organizer.cn.map { "\($0) <\(organizer.email)>" } ?? organizer.email)
                 }
-                if event.rrule != nil {
-                    Label("Repeats", systemImage: "repeat")
+                if let sentence = RecurrenceSentence.describe(
+                    rrule: event.rrule, start: event.dtstart, timeZone: timeZone)
+                {
+                    Label(sentence, systemImage: "repeat")
                 }
             }
             if !event.attendees.isEmpty {
@@ -90,10 +100,26 @@ struct EventDetailsSheet: View {
             }
             if let description = event.description, !description.isEmpty {
                 Section("Notes") {
-                    Text(description)
+                    linked(description)
                 }
             }
         }
+    }
+
+    /// Plain text with its web links tappable; the text is never parsed as markup.
+    private func linked(_ text: String) -> Text {
+        var result = AttributedString()
+        for part in EventLinks.split(text) {
+            switch part {
+            case .text(let run):
+                result.append(AttributedString(run))
+            case .url(let address):
+                var link = AttributedString(address)
+                link.link = URL(string: address)
+                result.append(link)
+            }
+        }
+        return Text(result)
     }
 
     private func symbol(for partstat: MVPartstat) -> String {
