@@ -94,7 +94,7 @@ struct AccountDetailScreen: View {
         case .loaded(let account):
             Form {
                 StatusSection(store: store, account: account)
-                if !(account.stateError ?? "").isEmpty, connection.assistant.state?.available == true {
+                if !(account.stateError ?? "").isEmpty, connection.assistant.canSetUpAccounts {
                     Section {
                         Button {
                             Task {

@@ -89,14 +89,16 @@ struct AssistantSetupScreen: View {
                         Spacer()
                     }
                 }
-                .disabled(form.problem != nil || connecting || !connection.assistant.isAvailable)
+                .disabled(
+                    form.problem != nil || connecting || !connection.assistant.isAvailable
+                        || connection.assistant.setupUnavailableText != nil)
                 if let problem = form.problem {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let failure {
                     Text(failure).font(.footnote).foregroundStyle(.red)
                 }
-                if let unavailable = connection.assistant.unavailableText {
+                if let unavailable = connection.assistant.unavailableText ?? connection.assistant.setupUnavailableText {
                     Text(unavailable).font(.footnote).foregroundStyle(.orange)
                 }
                 if form.kind == .mail {

@@ -498,10 +498,18 @@ struct ReceiptView: View {
                         AssistantChipFlow(chips: row.chips, actions: actions)
                     }
                     Spacer(minLength: 0)
-                    if row.canUndo {
-                        Button("Undo") { Task { await store.undo(item, rowIds: [row.id]) } }
-                            .font(.footnote)
-                            .disabled(store.busyItems.contains(item.id))
+                    if row.canUndo, row.undoUntil != nil {
+                        // A send's undo window closes by the clock, with no event from the server.
+                        // The closed button keeps its space, so the row's measured height holds.
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            let open = row.offersUndo(at: context.date)
+                            undoButton(row)
+                                .opacity(open ? 1 : 0)
+                                .disabled(!open)
+                                .accessibilityHidden(!open)
+                        }
+                    } else if row.canUndo {
+                        undoButton(row)
                     }
                 }
                 .font(.subheadline)
@@ -512,6 +520,12 @@ struct ReceiptView: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.25)))
+    }
+
+    private func undoButton(_ row: ReceiptRow) -> some View {
+        Button("Undo") { Task { await store.undo(item, rowIds: [row.id]) } }
+            .font(.footnote)
+            .disabled(store.busyItems.contains(item.id))
     }
 }
 
