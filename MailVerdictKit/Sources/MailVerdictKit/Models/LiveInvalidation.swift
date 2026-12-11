@@ -36,11 +36,13 @@ public enum MVLiveInvalidation: Sendable, Equatable {
     case assistantItem(chatId: UUID, item: AssistantItem)
     /// `assistant.secrets`: the names and states of a chat's secrets.
     case assistantSecrets(chatId: UUID, secrets: [ChatSecret])
+    /// `assistant.notes`: the notes the assistant keeps about the person changed.
+    case assistantNotes
     /// An assistant event whose payload did not decode: whoever shows that chat (or, without a
     /// chat id, every chat) reads again rather than missing the change.
     case assistantStale(chatId: UUID?)
     /// Every event name this app has no effect for — `pipeline.*`, and every `calendar.*` /
-    /// `contact.*` besides `calendar.object`, and `assistant.notes` (no screen shows the notes). Carrying the name rather than discarding it keeps
+    /// `contact.*` besides `calendar.object`. Carrying the name rather than discarding it keeps
     /// this a decision a test can see, not a silent drop.
     case ignored(SSEEventName)
     /// An event name the vendored snapshot does not know about yet — never thrown away, the same

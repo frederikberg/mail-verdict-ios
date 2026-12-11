@@ -20,6 +20,18 @@ extension MVMessageUIAction {
         self == .loadImagesOnce || self == .alwaysLoadFromSender || self == .alwaysLoadFromDomain
     }
 
+    /// What an assistant entry asks for, as the chat's starter intent; nil for every other action.
+    /// The four are shown together as one Assistant submenu.
+    public var assistantIntent: AssistantMailIntent? {
+        switch self {
+        case .askAboutMail: return .ask
+        case .summariseMail: return .summarise
+        case .draftReplyWithAssistant: return .draftReply
+        case .addToCalendarWithAssistant: return .addToCalendar
+        default: return nil
+        }
+    }
+
     /// The verdict group's heading — "Classified as spam by {model}" or "Classified as not spam".
     public static func verdictGroupTitle(_ verdict: MVMessageVerdictContext) -> String {
         guard verdict.isSpam else { return "Classified as not spam" }

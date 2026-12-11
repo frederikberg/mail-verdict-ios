@@ -345,7 +345,7 @@ public final class LiveEventHub {
         case .assistantChat, .assistantChatDeleted, .assistantItem, .assistantSecrets:
             return mapAssistant(name, data: record.data)
         case .assistantNotes:
-            return .ignored(name)
+            return .assistantNotes
         case .calendarAccount, .calendarCollection, .calendarLinksChanged, .contactCollection,
             .contactObject, .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
             return .ignored(name)

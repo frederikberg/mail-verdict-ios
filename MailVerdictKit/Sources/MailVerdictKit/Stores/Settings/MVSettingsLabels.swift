@@ -127,7 +127,7 @@ extension MVSettingsCategory {
     public var displayTitle: String {
         switch self {
         case .ai: return "Spam Verdicts"
-        case .assistant: return "Rule Assistant"
+        case .assistant: return "Assistant Model"
         case .semantic: return "Semantic Search"
         case .retry: return "Retry"
         case .pipeline: return "Pipeline"
@@ -146,7 +146,7 @@ extension MVSettingsCategory {
         case .ai: return "Reads every incoming mail to judge spam."
         case .semantic: return "Embeds every mail for search by meaning."
         case .assistant:
-            return "Reads the open mail and the subjects and senders of the account's newest mails."
+            return "Reads whatever mail, events, contacts and orders its user asks it about, in that user's chats."
         case .orders:
             return
                 "Matching reads each mail that passes the first filter; writing reads only mail already in an order, its attachments and files added on purpose."

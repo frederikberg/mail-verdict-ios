@@ -125,4 +125,96 @@ final class AssistantPresentationTests: XCTestCase {
         XCTAssertNotNil(form.problem, "a name the server refuses")
         XCTAssertNil(form.request(timezone: nil, clientId: "c"))
     }
+
+    // MARK: - Starters
+
+    /// The entries that ask for something specific start the assistant with that request as the
+    /// person's message; asking, a rule and a blank chat wait for the person's own words.
+    func testOnlyTheSpecificMailEntriesOpenWithAMessage() {
+        let mail = UUID()
+        XCTAssertEqual(
+            AssistantPresentation.openingText(for: .mail(messageId: mail, intent: .summarise)), "Summarise this mail.")
+        XCTAssertNotNil(AssistantPresentation.openingText(for: .mail(messageId: mail, intent: .draftReply)))
+        XCTAssertNotNil(AssistantPresentation.openingText(for: .mail(messageId: mail, intent: .addToCalendar)))
+        XCTAssertNil(AssistantPresentation.openingText(for: .mail(messageId: mail, intent: .ask)))
+        XCTAssertNil(AssistantPresentation.openingText(for: .rule(messageId: mail)))
+        XCTAssertNil(AssistantPresentation.openingText(for: .blank))
+    }
+
+    func testAMailStarterCarriesItsIntentOnTheWire() throws {
+        let mail = UUID()
+        let body = try JSONEncoder.mvDefault.encode(ChatStarter.mail(messageId: mail, intent: .draftReply))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["kind"] as? String, "mail")
+        XCTAssertEqual(json["intent"] as? String, "draft_reply")
+        XCTAssertEqual((json["message_id"] as? String)?.lowercased(), mail.uuidString.lowercased())
+    }
+
+    // MARK: - Allowance
+
+    private func allowance(_ fraction: Double, exhausted: Bool = false) -> AssistantAllowance {
+        AssistantAllowance(
+            limited: true, usedFraction: fraction, exhausted: exhausted,
+            resetsAt: ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z")!)
+    }
+
+    func testTheAllowanceBarTurnsAmberAt80PercentAndRedWhenUsedUp() {
+        XCTAssertEqual(AssistantPresentation.allowanceTone(allowance(0.79)), .normal)
+        XCTAssertEqual(AssistantPresentation.allowanceTone(allowance(0.8)), .low)
+        XCTAssertEqual(AssistantPresentation.allowanceTone(allowance(1.2)), .exhausted)
+        XCTAssertEqual(AssistantPresentation.allowanceTone(allowance(0.5, exhausted: true)), .exhausted)
+    }
+
+    func testTheAllowanceReadsAsARoughShareNeverANumber() {
+        XCTAssertEqual(AssistantPresentation.allowanceUsedWords(allowance(0.34)), "About a third of this month used.")
+        XCTAssertEqual(AssistantPresentation.allowanceUsedWords(allowance(0.01)), "Hardly any of this month used yet.")
+        XCTAssertEqual(AssistantPresentation.allowanceUsedWords(allowance(0.97)), "Nearly all of this month used.")
+        XCTAssertEqual(AssistantPresentation.allowanceUsedWords(allowance(1)), "This month's allowance is used up.")
+        XCTAssertEqual(
+            AssistantPresentation.allowanceUsedWords(allowance(0.2, exhausted: true)),
+            "This month's allowance is used up.")
+        XCTAssertNil(AssistantPresentation.allowanceUsedWords(allowance(0.6)).rangeOfCharacter(from: .decimalDigits))
+        XCTAssertEqual(
+            AssistantPresentation.allowanceResetLine(
+                allowance(0.5), timeZone: TimeZone(identifier: "Europe/Berlin")!, locale: Locale(identifier: "en_GB")),
+            "It starts again on 1 January.")
+    }
+
+    // MARK: - Technical details
+
+    func testTheDetailsNameTheModelTokensAndEachCallsArguments() throws {
+        let json = #"""
+            {"item_id":"\#(AssistantFixtures.uuid(5))","model":"model-a","input_tokens":1200,"output_tokens":300,
+            "calls":[{"tool":"search_mail","arguments":{"query":"heater","limit":5},"result":"3 mails",
+            "started_at":"2026-12-11T10:00:00Z","duration_ms":120},
+            {"tool":"read_mail","arguments":{},"result":"boom","is_error":true,"started_at":"2026-12-11T10:00:01Z"}]}
+            """#
+        let details = try JSONDecoder.mvDefault.decode(ItemDetails.self, from: Data(json.utf8))
+        XCTAssertEqual(AssistantPresentation.detailsHeadline(details), "model-a · 1200 in · 300 out")
+        XCTAssertEqual(AssistantPresentation.callHeadline(details.calls[0]), "search_mail · 120 ms")
+        XCTAssertEqual(AssistantPresentation.callHeadline(details.calls[1]), "read_mail")
+        XCTAssertTrue(details.calls[1].isError)
+        let arguments = AssistantPresentation.callArguments(details.calls[0])
+        XCTAssertTrue(arguments.contains(#""query" : "heater""#), arguments)
+        XCTAssertLessThan(
+            try XCTUnwrap(arguments.range(of: "limit")).lowerBound,
+            try XCTUnwrap(arguments.range(of: "query")).lowerBound)
+
+        let bare = try JSONDecoder.mvDefault.decode(
+            ItemDetails.self, from: Data(#"{"item_id":"\#(AssistantFixtures.uuid(5))"}"#.utf8))
+        XCTAssertEqual(AssistantPresentation.detailsHeadline(bare), "No model call")
+        XCTAssertTrue(bare.calls.isEmpty)
+    }
+
+    func testOnlyAModelStepsItemsOfferTechnicalDetails() throws {
+        XCTAssertTrue(
+            AssistantPresentation.offersTechnicalDetails(
+                try AssistantFixtures.decodeItem(AssistantFixtures.text(id: 1, seq: 1, version: 1))))
+        XCTAssertTrue(
+            AssistantPresentation.offersTechnicalDetails(
+                try AssistantFixtures.decodeItem(AssistantFixtures.sendPreview(id: 2, seq: 2, version: 1))))
+        XCTAssertFalse(
+            AssistantPresentation.offersTechnicalDetails(
+                try AssistantFixtures.decodeItem(AssistantFixtures.userMessage(id: 3, seq: 3, version: 1))))
+    }
 }

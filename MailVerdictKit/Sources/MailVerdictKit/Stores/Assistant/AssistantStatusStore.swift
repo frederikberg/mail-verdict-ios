@@ -93,6 +93,12 @@ public final class AssistantStatusStore {
         await write(\.askBeforeChanges, key: AssistantUserSettings.CodingKeys.askBeforeChanges.rawValue, value: value)
     }
 
+    /// Shows the calls, the model and the tokens behind items, on every device.
+    public func setShowTechnicalDetails(_ value: Bool) async {
+        await write(
+            \.showTechnicalDetails, key: AssistantUserSettings.CodingKeys.showTechnicalDetails.rawValue, value: value)
+    }
+
     public func acknowledgeProviderNotice() async {
         await write(
             \.providerNoticeAcknowledged, key: AssistantUserSettings.CodingKeys.providerNoticeAcknowledged.rawValue,
