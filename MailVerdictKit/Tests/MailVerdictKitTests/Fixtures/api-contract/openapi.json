@@ -1800,8 +1800,28 @@
         "title": "AssistantNotesUpdate",
         "type": "object"
       },
+      "AssistantSetupUnavailable": {
+        "description": "Why accounts cannot be added through the assistant on this server\nalthough it answers otherwise. `text` is the notice to show, written\nfor the caller: an admin is told which setting is missing.",
+        "properties": {
+          "reason": {
+            "const": "no_encryption_key",
+            "title": "Reason",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text"
+        ],
+        "title": "AssistantSetupUnavailable",
+        "type": "object"
+      },
       "AssistantState": {
-        "description": "What a client needs before it shows the assistant at all.\n\n`available` false means it cannot answer; `unavailable_reason` says\nwhy, and adding an account falls back to the form. `provider` is the\nname of the company the person's words and mail are sent to, for the\nnotice shown before the first chat. `waiting_chats` counts chats with\nan item waiting for the person.",
+        "description": "What a client needs before it shows the assistant at all.\n\n`available` false means it cannot answer; `unavailable_reason` says\nwhy, and adding an account falls back to the form. `setup_unavailable`\nset means it answers but cannot add or fix accounts, so adding an\naccount falls back to the form as well. `provider` is the\nname of the company the person's words and mail are sent to, for the\nnotice shown before the first chat. `waiting_chats` counts chats with\nan item waiting for the person.",
         "properties": {
           "allowance": {
             "$ref": "#/components/schemas/AssistantAllowance"
@@ -1831,6 +1851,16 @@
               }
             ],
             "title": "Provider"
+          },
+          "setup_unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistantSetupUnavailable"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "unavailable_reason": {
             "anyOf": [
@@ -10328,7 +10358,7 @@
         "type": "object"
       },
       "ReceiptRow": {
-        "description": "One change that was made, or could not be. `sentence` says what\nhappened (\"Moved Invoice 4411 to Receipts\"); for `failed` it says what\ndid not, and `error` why. `can_undo` is whether `POST\n.../items/{item_id}/undo` would take this row back right now.",
+        "description": "One change that was made, or could not be. `sentence` says what\nhappened (\"Moved Invoice 4411 to Receipts\"); for `failed` it says what\ndid not, and `error` why. `can_undo` is whether `POST\n.../items/{item_id}/undo` would take this row back right now; where\nthat ends at a known time (a send's undo window), `undo_until` is when,\nand Undo is no longer offered past it.",
         "properties": {
           "at": {
             "format": "date-time",
@@ -10400,6 +10430,18 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Until"
           }
         },
         "required": [
@@ -10460,229 +10502,6 @@
           "partstat"
         ],
         "title": "RespondRequest",
-        "type": "object"
-      },
-      "RuleAssistantChange": {
-        "description": "The change the assistant proposes: the complete pipeline document\nas it should be after Accept, and the rules in it that differ from the\ncurrent one. Accept is an ordinary `PUT /pipeline` with `enabled`,\n`stages` and `base_revision`.",
-        "properties": {
-          "base_revision": {
-            "title": "Base Revision",
-            "type": "integer"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "rules": {
-            "items": {
-              "$ref": "#/components/schemas/RuleAssistantRuleChange"
-            },
-            "title": "Rules",
-            "type": "array"
-          },
-          "stages": {
-            "items": {
-              "$ref": "#/components/schemas/StageOut"
-            },
-            "title": "Stages",
-            "type": "array"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "base_revision",
-          "enabled",
-          "stages",
-          "title",
-          "rules"
-        ],
-        "title": "RuleAssistantChange",
-        "type": "object"
-      },
-      "RuleAssistantPreview": {
-        "description": "What the rules the change touches catch among the account's newest\nmails, taken together, before and after it.",
-        "properties": {
-          "examples": {
-            "items": {
-              "$ref": "#/components/schemas/RuleAssistantPreviewExample"
-            },
-            "title": "Examples",
-            "type": "array"
-          },
-          "matched_after": {
-            "title": "Matched After",
-            "type": "integer"
-          },
-          "matched_before": {
-            "title": "Matched Before",
-            "type": "integer"
-          },
-          "sample_size": {
-            "title": "Sample Size",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "sample_size",
-          "matched_before",
-          "matched_after",
-          "examples"
-        ],
-        "title": "RuleAssistantPreview",
-        "type": "object"
-      },
-      "RuleAssistantPreviewExample": {
-        "description": "One recent mail the changed rules newly catch.",
-        "properties": {
-          "from_addr": {
-            "title": "From Addr",
-            "type": "string"
-          },
-          "subject": {
-            "title": "Subject",
-            "type": "string"
-          }
-        },
-        "required": [
-          "from_addr",
-          "subject"
-        ],
-        "title": "RuleAssistantPreviewExample",
-        "type": "object"
-      },
-      "RuleAssistantRequest": {
-        "description": "One sentence from the owner about the open mail -- 'these should go\nto Newsletter too' -- for the rule assistant to turn into one proposed\nchange to the rules.",
-        "properties": {
-          "message_id": {
-            "format": "uuid",
-            "title": "Message Id",
-            "type": "string"
-          },
-          "prompt": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Prompt",
-            "type": "string"
-          }
-        },
-        "required": [
-          "message_id",
-          "prompt"
-        ],
-        "title": "RuleAssistantRequest",
-        "type": "object"
-      },
-      "RuleAssistantResponse": {
-        "description": "The assistant's answer. `change` is null when there is nothing to\naccept; `message` then says why.",
-        "properties": {
-          "change": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RuleAssistantChange"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "model": {
-            "title": "Model",
-            "type": "string"
-          },
-          "model_calls": {
-            "title": "Model Calls",
-            "type": "integer"
-          },
-          "preview": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RuleAssistantPreview"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "warnings": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Warnings",
-            "type": "array"
-          }
-        },
-        "required": [
-          "message",
-          "model",
-          "model_calls"
-        ],
-        "title": "RuleAssistantResponse",
-        "type": "object"
-      },
-      "RuleAssistantRuleChange": {
-        "description": "One rule the proposal adds, changes, moves or removes. The texts are\nthe whole stage as JSON: `before_text` is null for an added or moved\nrule, `after_text` null for a removed one. `diff` is the line diff from\none to the other with unchanged runs collapsed (core/line_diff.py),\nempty for a moved rule, whose content does not change.",
-        "properties": {
-          "after_text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "After Text"
-          },
-          "before_text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Before Text"
-          },
-          "diff": {
-            "items": {
-              "$ref": "#/components/schemas/DiffRow"
-            },
-            "title": "Diff",
-            "type": "array"
-          },
-          "kind": {
-            "enum": [
-              "added",
-              "changed",
-              "moved",
-              "removed"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "stage_id": {
-            "title": "Stage Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "stage_id",
-          "name"
-        ],
-        "title": "RuleAssistantRuleChange",
         "type": "object"
       },
       "RuleProposalItem": {
@@ -16574,7 +16393,7 @@
         ]
       },
       "post": {
-        "description": "Open a chat from a starter. With `text`, the message is stored and\nthe assistant starts on it; the refusals above apply only then.",
+        "description": "Open a chat from a starter. With `text`, the message is stored and\nthe assistant starts on it; the refusals above apply only then, except\na setup chat's `no_encryption_key`.",
         "operationId": "create_chat_assistant_chats_post",
         "requestBody": {
           "content": {
@@ -16611,10 +16430,10 @@
             "description": "Validation Error"
           },
           "429": {
-            "description": "`allowance_exhausted`: this month's allowance is used up (never for a setup chat)"
+            "description": "`allowance_exhausted`: this month's allowance is used up (for a setup chat only once the caller's free setup runs of the day are used)"
           },
           "503": {
-            "description": "`assistant_unavailable`: no usable model provider"
+            "description": "`assistant_unavailable`: no usable model provider; `no_encryption_key`: a setup chat on a server without an encryption key (`setup_unavailable` in the state)"
           }
         },
         "summary": "Create Chat",
@@ -16791,8 +16610,11 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "description": "`assistant_disabled`: switched off for this user"
+          },
           "413": {
-            "description": "larger than `max_attachment_bytes`"
+            "description": "larger than `max_attachment_bytes`, or the chat already holds `assistant.max_attachments_per_chat` files"
           },
           "415": {
             "description": "not one of `attachment_content_types`"
@@ -16888,6 +16710,9 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "description": "`assistant_disabled`: switched off for this user"
+          },
           "409": {
             "description": "`run_active`: the assistant is still working"
           },
@@ -16900,6 +16725,12 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "`allowance_exhausted`: this month's allowance is used up"
+          },
+          "503": {
+            "description": "`assistant_unavailable`: no usable model provider"
           }
         },
         "summary": "Compact Chat",
@@ -21332,49 +21163,6 @@
           }
         },
         "summary": "Replace Pipeline",
-        "tags": [
-          "pipeline"
-        ]
-      }
-    },
-    "/pipeline/assistant": {
-      "post": {
-        "deprecated": true,
-        "description": "Turn one sentence about an open mail into one proposed change to\nthe caller's rules -- any number of rules added, changed, moved or\nremoved. The mail must be on one of the caller's accounts.\n\nNothing is stored. Accepting the proposal is the client's own `PUT\n/pipeline` with `change.enabled` and `change.stages`, carrying\n`change.base_revision` so rules edited in the meantime get the usual\n409. The exchange stops before\nits next model call once the client has disconnected, and answers with\nan empty 204 nobody reads.",
-        "operationId": "rule_assistant_pipeline_assistant_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RuleAssistantRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuleAssistantResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Rule Assistant",
         "tags": [
           "pipeline"
         ]

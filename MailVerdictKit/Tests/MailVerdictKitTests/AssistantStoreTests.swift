@@ -219,7 +219,7 @@ final class AssistantChatStoreTests: XCTestCase {
         AssistantState(
             available: true, unavailableReason: nil, provider: "Provider", webLookup: false,
             allowance: AssistantAllowance(limited: false, usedFraction: 0, exhausted: false, resetsAt: Date()),
-            waitingChats: 0, maxAttachmentBytes: maxBytes, attachmentContentTypes: types)
+            waitingChats: 0, maxAttachmentBytes: maxBytes, attachmentContentTypes: types, setupUnavailable: nil)
     }
 
     /// A picked file is uploaded to the chat at once and goes with the next message by its id;
@@ -301,6 +301,92 @@ final class AssistantChatStoreTests: XCTestCase {
         store.apply([.assistantChatDeleted(AssistantFixtures.chatId)])
         XCTAssertTrue(store.isDeleted)
     }
+
+    /// The server names a chat after its first exchange; the open chat takes the new title from
+    /// the chat event.
+    func testATitleTheServerSetsLaterReachesTheOpenChat() async throws {
+        let store = await loadedStore()
+        XCTAssertEqual(store.title, "Heater invoice")
+        store.apply([
+            .assistantChat(
+                try JSONDecoder.mvDefault.decode(
+                    ChatSummary.self,
+                    from: Data(
+                        AssistantFixtures.chatSummary(updatedAt: "2026-12-11T10:01:00Z", title: "Heater repair quote")
+                            .utf8)))
+        ])
+        XCTAssertEqual(store.title, "Heater repair quote")
+    }
+
+    /// The window closed between drawing the button and pressing it: the server leaves the row
+    /// as it was, and the person reads that the mail has gone.
+    func testALateUndoOfASendSaysItWasAlreadySent() async throws {
+        let store = await loadedStore(items: [AssistantFixtures.sendReceipt(id: 8, seq: 1, version: 1)])
+        let item = try XCTUnwrap(store.items.first)
+        MVStubURLProtocol.stubsByPath[chatPath + "/items/\(item.id.uuidString)/undo"] = AssistantFixtures.ok(
+            AssistantFixtures.sendReceipt(id: 8, seq: 1, version: 2, canUndo: false))
+        await store.undo(item, rowIds: [UUID(uuidString: AssistantFixtures.uuid(401))!])
+        XCTAssertEqual(store.itemErrors[item.id], "Already sent. It can no longer be taken back.")
+    }
+
+    func testAnUndoneSendSaysNothingMore() async throws {
+        let store = await loadedStore(items: [AssistantFixtures.sendReceipt(id: 8, seq: 1, version: 1)])
+        let item = try XCTUnwrap(store.items.first)
+        MVStubURLProtocol.stubsByPath[chatPath + "/items/\(item.id.uuidString)/undo"] = AssistantFixtures.ok(
+            AssistantFixtures.sendReceipt(id: 8, seq: 1, version: 2, status: "undone", canUndo: false))
+        await store.undo(item, rowIds: nil)
+        XCTAssertNil(store.itemErrors[item.id])
+    }
+
+    func testASendsUndoIsOfferedOnlyInsideItsWindow() throws {
+        let item = try AssistantFixtures.decodeItem(AssistantFixtures.sendReceipt(id: 8, seq: 1, version: 1))
+        guard case .receipt(let receipt) = item.content else { return XCTFail() }
+        let row = receipt.rows[0]
+        let formatter = ISO8601DateFormatter()
+        XCTAssertTrue(row.offersUndo(at: formatter.date(from: "2026-12-11T10:00:09Z")!))
+        XCTAssertFalse(row.offersUndo(at: formatter.date(from: "2026-12-11T10:00:10Z")!))
+    }
+
+    func testASetupChatOnAServerWithoutAnEncryptionKeyPointsToTheForm() {
+        XCTAssertEqual(
+            AssistantErrorText.message(for: MVError.detail("no_encryption_key", statusCode: 503)),
+            "This server cannot add accounts through the assistant. Set the account up by hand.")
+    }
+}
+
+@MainActor
+final class AssistantStatusStoreTests: XCTestCase {
+    override func tearDown() async throws {
+        MVStubURLProtocol.reset()
+    }
+
+    private func loadedStore(setupUnavailable: String) async -> AssistantStatusStore {
+        let factory = try! MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        MVStubURLProtocol.stub = AssistantFixtures.ok(
+            #"{"available":true,"provider":"Example AI","web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z"},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[],"setup_unavailable":\#(setupUnavailable)}"#
+        )
+        let store = AssistantStatusStore(
+            apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()))
+        await store.loadState()
+        return store
+    }
+
+    /// The assistant answers but cannot add accounts: adding one opens the form with the
+    /// server's words.
+    func testSetupUnavailableSendsAddingAnAccountToTheFormWithTheServersWords() async {
+        let store = await loadedStore(
+            setupUnavailable: #"{"reason":"no_encryption_key","text":"Accounts are added by hand here."}"#)
+        XCTAssertTrue(store.isAvailable)
+        XCTAssertFalse(store.canSetUpAccounts)
+        XCTAssertEqual(store.setupUnavailableText, "Accounts are added by hand here.")
+    }
+
+    func testWithoutSetupUnavailableAccountsAreAddedThroughTheAssistant() async {
+        let store = await loadedStore(setupUnavailable: "null")
+        XCTAssertTrue(store.canSetUpAccounts)
+        XCTAssertNil(store.setupUnavailableText)
+    }
 }
 
 @MainActor
@@ -336,6 +422,17 @@ final class AssistantChatListStoreTests: XCTestCase {
         XCTAssertEqual(list.sections(calendar: Calendar(identifier: .gregorian)).map(\.title), ["Today"])
         list.apply([.assistantChatDeleted(a)])
         XCTAssertEqual(list.visibleChats.map(\.id), [b])
+    }
+
+    /// The title the server gives a chat after its first exchange replaces the row's.
+    func testATitleTheServerSetsLaterReachesTheRow() async throws {
+        let list = store()
+        let a = UUID()
+        MVStubURLProtocol.stub = AssistantFixtures.ok(
+            #"{"chats":[\#(AssistantFixtures.chatSummary(id: a, title: "New chat"))],"next_cursor":null}"#)
+        await list.load()
+        list.apply([.assistantChat(try summary(a, updatedAt: "2026-12-11T10:01:00Z", title: "Dinner on Friday"))])
+        XCTAssertEqual(list.visibleChats.map(\.title), ["Dinner on Friday"])
     }
 
     /// Undo within the window sends nothing at all.

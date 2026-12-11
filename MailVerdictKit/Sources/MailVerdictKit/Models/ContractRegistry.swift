@@ -148,6 +148,7 @@ public enum ContractRegistry {
         AssistantNotes.self,
         AssistantNotesUpdate.self,
         AssistantAllowance.self,
+        AssistantSetupUnavailable.self,
         AssistantState.self,
         ContactEmailIO.self,
         ContactPhoneIO.self,
