@@ -113,7 +113,16 @@ assistant keeps working while the app is closed.
 - **Chips:** an event or a contact opens a read-only sheet (the app has no calendar or contacts
   screens); a mail, an order, an account or a folder opens its screen, and Back returns to the
   chat.
-- **From a mail:** Options → Ask About This Mail and Add Rule… open a chat about it.
+- **From a mail:** Options → Assistant asks about the mail, summarises it, drafts a reply or adds
+  what it describes to the calendar; Add Rule… opens a chat about a rule for mail like it. The
+  last three start the assistant at once with that request as your first message.
+- **Files:** the paperclip beside the message field attaches photos or files (images and PDFs) for
+  the assistant to read; a file in a message of the chat opens in Quick Look.
+- **Technical details:** with Show Technical Details on (the chat's "…" menu, or Settings →
+  Assistant), each answer, step and card offers the calls behind it, the model and the tokens.
+- **Settings → Assistant:** how much of this month's allowance is used, Ask Before Changes and
+  Show Technical Details, and the notes the assistant keeps about you, which you can correct. Text
+  typed there stays on the phone until it is saved or discarded.
 - **Adding an account:** Accounts → Add Account asks for the address, the password and any
   further secrets, then opens a chat that finds the servers and tests the sign-in. A password is
   typed only into a key field, sent only to the server's secret routes and kept nowhere on the

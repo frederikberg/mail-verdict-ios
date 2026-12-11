@@ -128,6 +128,7 @@ final class AssistantTranscriptController: UIViewController, UITableViewDelegate
             _ = store.itemErrors
             _ = store.unfolded
             _ = store.chosenSender
+            _ = store.showsTechnicalDetails
             _ = store.isLoadingOlder
             _ = store.jumpToEndRequests
             _ = followState.jumpRequests

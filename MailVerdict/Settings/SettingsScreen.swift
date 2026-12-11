@@ -36,6 +36,10 @@ struct SettingsScreen: View {
                 NavigationLink("Outbox", value: Route.settingsCategory(MVSettingsCategory.outbox.rawValue))
             }
 
+            Section("Assistant") {
+                NavigationLink("Assistant", value: Route.assistantSettings)
+            }
+
             if !adminCategories.isEmpty {
                 Section("Advanced") {
                     ForEach(adminCategories, id: \.rawValue) { category in

@@ -163,6 +163,8 @@ private struct ConnectedShell: View {
             AssistantChatScreen(chatId: chatId, environment: environment, connection: connection)
         case .assistantSetup:
             AssistantSetupScreen(environment: environment, connection: connection)
+        case .assistantSettings:
+            AssistantSettingsScreen(environment: environment, connection: connection)
         }
     }
 }
