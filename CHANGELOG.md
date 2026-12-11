@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- "New Assistant Chat" as a Shortcut and a Control Center control: it opens a new chat with the
+  keyboard up.
+- Adding an account asks for the address alone and continues in a setup chat; calendars and
+  contacts start from a sentence. Only secrets get a key field.
+- The assistant's own notes show apart from yours in Settings; a key a server refused at sign-in
+  reads as refused.
+- A failed step says why; receipt lines from one call fold into one; a link shows its address.
 - A reopened draft keeps its inline images: each one is fetched again and goes out with the draft.
 - Select All in a list grouped by conversation can leave a whole conversation out: unticking its
   row excludes every message of it, not only the one the row shows.
@@ -17,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The composer empties as soon as a message is sent; a message the server refuses goes back into
+  the field.
 - Removing an order's last mail reads the server's new answer, a body naming the order or `null`
   when it is gone; the earlier answers, a bare order and an empty one, still work.
 
