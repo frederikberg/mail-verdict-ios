@@ -157,6 +157,12 @@ private struct ConnectedShell: View {
             IdentitiesScreen(accountId: accountId, environment: environment, connection: connection)
         case .accessKeys:
             AccessKeysScreen(environment: environment, connection: connection)
+        case .assistant:
+            AssistantChatListScreen(environment: environment, connection: connection)
+        case .assistantChat(let chatId):
+            AssistantChatScreen(chatId: chatId, environment: environment, connection: connection)
+        case .assistantSetup:
+            AssistantSetupScreen(environment: environment, connection: connection)
         }
     }
 }

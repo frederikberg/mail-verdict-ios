@@ -96,6 +96,29 @@ mail and files.
   list loads. They are used under the same rule as saved mail (only when the server cannot be
   reached) and the capsule says so.
 
+## Assistant
+
+The Assistant (at the top of Mailboxes) is the server's assistant for mail, calendar, contacts,
+orders and rules. Chats live on the server, so a chat started on the web continues here and the
+assistant keeps working while the app is closed.
+
+- **Chats:** grouped Today, This week, Earlier; "Waiting for you" marks a chat with a question
+  open. New Chat sits at the bottom edge. A chat left without a word is removed again.
+- **What the chat shows is the server's:** every card, receipt, warning, button and chip is drawn
+  from what the server sent; the app writes none of those sentences. Only the assistant's own
+  words come from the model, and they render as plain Markdown without images, with links that
+  show their address before opening. An item of a kind this app does not know yet shows its
+  fallback text.
+- **Ask before changes:** the line under the title switches it for you on every device.
+- **Chips:** an event or a contact opens a read-only sheet (the app has no calendar or contacts
+  screens); a mail, an order, an account or a folder opens its screen, and Back returns to the
+  chat.
+- **From a mail:** Options → Ask About This Mail and Add Rule… open a chat about it.
+- **Adding an account:** Accounts → Add Account asks for the address, the password and any
+  further secrets, then opens a chat that finds the servers and tests the sign-in. A password is
+  typed only into a key field, sent only to the server's secret routes and kept nowhere on the
+  phone.
+
 ## Sharing into MailVerdict
 
 MailVerdict appears in the iOS share sheet for files, images, text and links (it may need switching

@@ -1,0 +1,120 @@
+import MailVerdictKit
+import SwiftUI
+
+/// A chat's secrets by name and what became of them, never a value; Replace and Remove for each,
+/// and Add Secret. A value typed here lives in its secure field until Save sends it on the secret
+/// route, and the field is emptied then.
+struct AssistantKeysSheet: View {
+    let store: AssistantChatStore
+
+    @State private var newName = ""
+    @State private var newValue = ""
+    @State private var replacing: String?
+    @State private var replaceValue = ""
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !store.secrets.isEmpty {
+                    Section {
+                        ForEach(store.secrets) { secret in
+                            row(secret)
+                        }
+                    } footer: {
+                        Text("The assistant can sign in with these but never sees them.")
+                    }
+                }
+                Section("Add Secret") {
+                    TextField("Name", text: $newName)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Value", text: $newValue)
+                        .textContentType(.password)
+                    Button("Save") { save(name: newName, value: newValue, replacing: false) }
+                        .disabled(!AssistantSetupForm.isValidSecretName(newName) || newValue.isEmpty || saving)
+                    if !newName.isEmpty && !AssistantSetupForm.isValidSecretName(newName) {
+                        Text("Lowercase letters, digits, - and _, starting with a letter or digit.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if let error = store.composerError {
+                    Text(error).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle("Keys")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .onDisappear {
+            newValue = ""
+            replaceValue = ""
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ secret: ChatSecret) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(secret.name, systemImage: AssistantSymbols.keys)
+                Spacer()
+                Text(stateText(secret)).font(.footnote).foregroundStyle(.secondary)
+            }
+            Text("Entered \(secret.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                .font(.caption).foregroundStyle(.secondary)
+            if replacing == secret.name {
+                SecureField("New value", text: $replaceValue).textContentType(.password)
+                HStack {
+                    Button("Save") { save(name: secret.name, value: replaceValue, replacing: true) }
+                        .disabled(replaceValue.isEmpty || saving)
+                    Button("Cancel") {
+                        replacing = nil
+                        replaceValue = ""
+                    }
+                }
+                .buttonStyle(.borderless)
+            } else if secret.state == .set {
+                HStack {
+                    Button("Replace") {
+                        replaceValue = ""
+                        replacing = secret.name
+                    }
+                    Button("Remove", role: .destructive) { Task { await store.removeSecret(name: secret.name) } }
+                }
+                .buttonStyle(.borderless)
+                .font(.footnote)
+            }
+        }
+    }
+
+    private func stateText(_ secret: ChatSecret) -> String {
+        switch secret.state {
+        case .set: return "Set"
+        case .used: return secret.usedFor.map { "Used for \($0)" } ?? "Used"
+        case .expired: return "Forgotten"
+        case .removed: return "Removed"
+        default: return ""
+        }
+    }
+
+    private func save(name: String, value: String, replacing isReplace: Bool) {
+        saving = true
+        Task {
+            let saved = await store.saveSecret(name: name, value: value)
+            saving = false
+            guard saved else { return }
+            if isReplace {
+                replacing = nil
+                replaceValue = ""
+            } else {
+                newName = ""
+                newValue = ""
+            }
+        }
+    }
+}

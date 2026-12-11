@@ -112,6 +112,10 @@ final class AppEnvironment {
         /// screens are offered.
         let me: MeStore
 
+        /// Whether the assistant can answer, how many chats wait, and "Ask before changes": one
+        /// value for Mailboxes, the reader and every chat.
+        let assistant: AssistantStatusStore
+
         /// Whether the server can be reached, as every screen shows it.
         @MainActor var reachability: MVReachability {
             #if DEBUG
@@ -364,13 +368,16 @@ final class AppEnvironment {
         let me = MeStore(apiClient: client)
         me.subscribeToLive(liveEventHub)
         Task { await me.load() }
+        let assistant = AssistantStatusStore(apiClient: client)
+        assistant.subscribeToLive(liveEventHub)
+        Task { await assistant.load() }
         connection = Connection(
             requestFactory: factory, apiClient: client, liveEventHub: liveEventHub,
             imageLoader: MVAuthenticatedImageLoader(apiClient: client), membership: membership,
             placeResolver: MVMessagePlaceResolver(apiClient: client, membershipLookup: membership),
             referenceCache: referenceCache, threadCache: threadCache, intentLedger: intentLedger,
             networkStatus: MVNetworkStatus(connectivity: connectivity),
-            offlineCache: offlineCache, me: me)
+            offlineCache: offlineCache, me: me, assistant: assistant)
         lastAuthFailure = nil
         // Every launch with a stored credential comes through here, so an install that predates
         // the share extension publishes its address on first launch after the update.

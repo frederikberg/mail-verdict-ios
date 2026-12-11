@@ -1,11 +1,13 @@
 import MailVerdictKit
 import SwiftUI
 
-/// A calendar event, read-only — where the invitation card's "Event Details" links lead. Calendar
-/// screens are out of this app's scope, so this sheet is the whole of it: no editing, nowhere to
-/// navigate on to.
+/// A calendar event, read-only — where the invitation card's "Event Details" links and an event
+/// chip in an assistant chat lead. Calendar screens are out of this app's scope, so this sheet is
+/// the whole of it: no editing, nowhere to navigate on to.
 struct EventDetailsSheet: View {
     let objectId: UUID
+    /// One occurrence of a repeating event; `nil` for the event itself.
+    var recurrenceId: String? = nil
     let calendars: [MVCalendar]
     let api: MVApiClient
 
@@ -38,7 +40,7 @@ struct EventDetailsSheet: View {
     private func load() async {
         failure = nil
         do {
-            event = try await api.getEvent(objectId: objectId)
+            event = try await api.getEvent(objectId: objectId, recurrenceId: recurrenceId)
         } catch {
             failure = error.mvUserMessage
         }
