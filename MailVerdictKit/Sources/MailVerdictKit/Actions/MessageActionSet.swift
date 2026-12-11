@@ -89,6 +89,9 @@ public enum MVMessageUIAction: Sendable, Equatable {
     case darkBackground
     case lightBackground
     case shareMessageFile
+    /// Opens an assistant chat about the open mail.
+    case askAboutMail
+    /// Opens an assistant chat about a rule for mail like the open one.
     case addRule
     case showInFolder
     case delete
@@ -151,8 +154,9 @@ public enum MessageActionSet {
             tools.append(context.canvasIsDark ? .lightBackground : .darkBackground)
             tools.append(.shareMessageFile)
             // The assistant reads the message from the mailbox, which a glaciered one is not in.
-            if !context.isInGlacier && context.verdict == nil {
-                tools.append(.addRule)
+            if !context.isInGlacier {
+                tools.append(.askAboutMail)
+                if context.verdict == nil { tools.append(.addRule) }
             }
             if context.source == .search || context.source == .spamReview || context.source == .order {
                 tools.append(.showInFolder)

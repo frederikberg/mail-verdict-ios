@@ -162,6 +162,8 @@ final class LiveEventHubMappingTests: XCTestCase {
             "calendar.account", "calendar.collection", "calendar.links_changed", "calendar.object",
             "contact.collection", "contact.object", "pipeline.document_changed", "pipeline.notify",
             "pipeline.run_finished", "order.updated", "access_key.changed",
+            // The assistant's events: AssistantLiveMappingTests.
+            "assistant.chat", "assistant.chat_deleted", "assistant.item", "assistant.secrets", "assistant.notes",
         ]
         XCTAssertEqual(covered, Set(SSEEventName.allCases.map(\.rawValue)))
     }

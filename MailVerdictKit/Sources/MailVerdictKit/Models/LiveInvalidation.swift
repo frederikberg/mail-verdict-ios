@@ -29,8 +29,18 @@ public enum MVLiveInvalidation: Sendable, Equatable {
     /// `access_key.changed` -- one of the user's access keys was attached, changed, signed out or
     /// removed.
     case accessKeysChanged
+    /// `assistant.chat`: a chat was opened or its row changed (title, status, preview).
+    case assistantChat(ChatSummary)
+    case assistantChatDeleted(UUID)
+    /// `assistant.item`: an item of a chat was added or changed, whole.
+    case assistantItem(chatId: UUID, item: AssistantItem)
+    /// `assistant.secrets`: the names and states of a chat's secrets.
+    case assistantSecrets(chatId: UUID, secrets: [ChatSecret])
+    /// An assistant event whose payload did not decode: whoever shows that chat (or, without a
+    /// chat id, every chat) reads again rather than missing the change.
+    case assistantStale(chatId: UUID?)
     /// Every event name this app has no effect for — `pipeline.*`, and every `calendar.*` /
-    /// `contact.*` besides `calendar.object`. Carrying the name rather than discarding it keeps
+    /// `contact.*` besides `calendar.object`, and `assistant.notes` (no screen shows the notes). Carrying the name rather than discarding it keeps
     /// this a decision a test can see, not a silent drop.
     case ignored(SSEEventName)
     /// An event name the vendored snapshot does not know about yet — never thrown away, the same

@@ -37,6 +37,8 @@ extension MVDefaulted: Encodable where Source.Value: Encodable {
 
 extension MVDefaulted: Equatable where Source.Value: Equatable {}
 
+extension MVDefaulted: Hashable where Source.Value: Hashable {}
+
 extension KeyedDecodingContainer {
     /// The piece that actually makes a missing key fall back rather than throw — synthesized
     /// `Decodable` calls this overload for any property whose declared type is `MVDefaulted<_>`,
