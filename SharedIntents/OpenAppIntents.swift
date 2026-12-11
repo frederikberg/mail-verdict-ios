@@ -37,3 +37,16 @@ struct OpenOpenTicketsIntent: AppIntent {
         land(on: .orders(OrderViewState(kind: .tickets, open: true)))
     }
 }
+
+struct NewAssistantChatIntent: AppIntent {
+    static var title: LocalizedStringResource { "New Assistant Chat" }
+    static var description: IntentDescription {
+        IntentDescription("Start a new chat with the MailVerdict assistant, ready to type.")
+    }
+    static var openAppWhenRun: Bool { true }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        land(on: .newAssistantChat)
+    }
+}

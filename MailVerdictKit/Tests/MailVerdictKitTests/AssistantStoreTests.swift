@@ -56,6 +56,30 @@ final class AssistantChatStoreTests: XCTestCase {
         XCTAssertEqual(reopened.draft, "Archive everything from LinkedIn")
     }
 
+    /// The field empties the moment Send is pressed, however long the server takes, while the
+    /// text stays saved on the device until the server has it; refused, it comes back ahead of
+    /// anything typed since.
+    func testTheComposerEmptiesAtOnceAndARefusalPutsTheTextBack() async throws {
+        let store = await loadedStore()
+        store.draft = "Archive everything from LinkedIn"
+        var refusal = AssistantFixtures.status(503, detail: "assistant_unavailable")
+        refusal.delay = 0.3
+        MVStubURLProtocol.stubsByPath[chatPath + "/messages"] = refusal
+        let sending = Task { await store.send() }
+        while !store.isSending { await Task.yield() }
+        XCTAssertEqual(store.draft, "", "the field is empty while the message is on its way")
+        XCTAssertEqual(
+            AssistantDraftStore(defaults: defaults).draft(for: AssistantFixtures.chatId),
+            "Archive everything from LinkedIn", "and the text is still saved on the device")
+        store.draft = "and Xing"
+        await sending.value
+        XCTAssertEqual(store.draft, "Archive everything from LinkedIn\nand Xing")
+        XCTAssertNotNil(store.composerError)
+        XCTAssertEqual(
+            AssistantDraftStore(defaults: defaults).draft(for: AssistantFixtures.chatId),
+            "Archive everything from LinkedIn\nand Xing")
+    }
+
     func testATakenMessageLeavesTheComposerAndAppearsAsTheServersItem() async throws {
         let store = await loadedStore()
         store.draft = "  What needs my answer?  "
@@ -64,6 +88,7 @@ final class AssistantChatStoreTests: XCTestCase {
         )
         await store.send()
         XCTAssertEqual(store.draft, "")
+        XCTAssertEqual(AssistantDraftStore(defaults: defaults).draft(for: AssistantFixtures.chatId), "")
         XCTAssertEqual(store.items.map(\.id.uuidString), [AssistantFixtures.uuid(1)])
         XCTAssertTrue(store.isRunning)
         let body = try XCTUnwrap(MVStubURLProtocol.capturedRequests.last?.assistantJSON())
@@ -382,6 +407,26 @@ final class AssistantStatusStoreTests: XCTestCase {
         XCTAssertEqual(store.setupUnavailableText, "Accounts are added by hand here.")
     }
 
+    /// A shortcut opens a chat straight away only once the person has acknowledged where their
+    /// words go; on a cold launch the settings are read first.
+    func testAChatOpensDirectlyOnlyAfterTheProviderNotice() async {
+        let factory = try! MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        let client = MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession())
+        MVStubURLProtocol.stubsByPath["/api/settings/assistant"] = AssistantFixtures.ok(
+            #"{"provider_notice_acknowledged":false}"#)
+        let unacknowledged = await AssistantStatusStore(apiClient: client).opensChatsDirectly()
+        XCTAssertFalse(unacknowledged)
+        MVStubURLProtocol.stubsByPath["/api/settings/assistant"] = AssistantFixtures.ok(
+            #"{"provider_notice_acknowledged":true}"#)
+        let acknowledged = await AssistantStatusStore(apiClient: client).opensChatsDirectly()
+        XCTAssertTrue(acknowledged)
+        MVStubURLProtocol.stubsByPath["/api/settings/assistant"] = AssistantFixtures.status(503, detail: "down")
+        let unknown = await AssistantStatusStore(apiClient: client).opensChatsDirectly()
+        XCTAssertFalse(unknown, "unknown settings land on the chat list")
+        XCTAssertEqual(MVShortcutTarget.newAssistantChat.path, [.assistant], "the chat opens over the chat list")
+    }
+
     func testWithoutSetupUnavailableAccountsAreAddedThroughTheAssistant() async {
         let store = await loadedStore(setupUnavailable: "null")
         XCTAssertTrue(store.canSetUpAccounts)
@@ -471,9 +516,11 @@ final class AssistantNotesStoreTests: XCTestCase {
             owner: "user-a", defaults: defaults)
     }
 
-    private func serve(_ body: String, at time: String) {
+    private func serve(_ body: String, assistant: String? = nil, at time: String) {
+        func json(_ text: String) -> String { text.replacingOccurrences(of: "\n", with: #"\n"#) }
+        let own = assistant.map { #","assistant_body":"\#(json($0))""# } ?? ""
         MVStubURLProtocol.stubsByPath["/api/assistant/notes"] = AssistantFixtures.ok(
-            #"{"body":"\#(body.replacingOccurrences(of: "\n", with: #"\n"#))","updated_at":"\#(time)"}"#)
+            #"{"body":"\#(json(body))"\#(own),"updated_at":"\#(time)"}"#)
     }
 
     /// Typing is kept on the device until it is saved, then the stored notes are what shows.
@@ -481,12 +528,12 @@ final class AssistantNotesStoreTests: XCTestCase {
         serve("The work calendar is read-only.", at: "2026-12-11T10:00:00Z")
         let notes = store()
         await notes.load()
-        notes.setText("The work calendar is read-only.\nMy landlord is Mr Weber.")
+        notes.setText("The work calendar is read-only.\nMy landlord is Mr Weber.", for: .person)
         XCTAssertTrue(notes.canSave)
 
         let relaunched = store()
         await relaunched.load()
-        XCTAssertEqual(relaunched.text, "The work calendar is read-only.\nMy landlord is Mr Weber.")
+        XCTAssertEqual(relaunched.text(.person), "The work calendar is read-only.\nMy landlord is Mr Weber.")
 
         serve("The work calendar is read-only.\nMy landlord is Mr Weber.", at: "2026-12-11T11:00:00Z")
         await relaunched.save()
@@ -494,28 +541,48 @@ final class AssistantNotesStoreTests: XCTestCase {
         XCTAssertEqual(put.httpMethod, "PUT")
         XCTAssertEqual(
             put.assistantJSON()["body"] as? String, "The work calendar is read-only.\nMy landlord is Mr Weber.")
-        XCTAssertNil(relaunched.draft)
+        XCTAssertFalse(put.assistantJSON().keys.contains("assistant_body"), "the assistant's part is left alone")
+        XCTAssertTrue(relaunched.drafts.isEmpty)
         XCTAssertFalse(relaunched.isDirty)
-        XCTAssertNil(store().draft, "a saved draft is gone from the device")
+        XCTAssertTrue(store().drafts.isEmpty, "a saved draft is gone from the device")
     }
 
     /// The assistant writing to the notes while the person types keeps the typing and says so;
     /// discarding shows the assistant's version.
     func testTheAssistantWritingMeanwhileIsSaidAndTheTypingKept() async {
-        serve("Old", at: "2026-12-11T10:00:00Z")
+        serve("Old", assistant: "Likes short answers", at: "2026-12-11T10:00:00Z")
         let notes = store()
         await notes.load()
-        notes.setText("Old, edited")
-        XCTAssertFalse(notes.changedMeanwhile)
+        notes.setText("Likes short answers in English", for: .assistant)
+        XCTAssertFalse(notes.changedMeanwhile(.assistant))
 
-        serve("Old\nRemembered: dentist on Thursdays", at: "2026-12-11T10:05:00Z")
+        serve("Old", assistant: "Likes short answers\nDentist on Thursdays", at: "2026-12-11T10:05:00Z")
         await notes.load()
-        XCTAssertTrue(notes.changedMeanwhile)
-        XCTAssertEqual(notes.text, "Old, edited")
+        XCTAssertTrue(notes.changedMeanwhile(.assistant))
+        XCTAssertFalse(notes.changedMeanwhile(.person), "the person's own part did not change")
+        XCTAssertEqual(notes.text(.assistant), "Likes short answers in English")
 
         notes.discard()
-        XCTAssertEqual(notes.text, "Old\nRemembered: dentist on Thursdays")
-        XCTAssertFalse(notes.changedMeanwhile)
+        XCTAssertEqual(notes.text(.assistant), "Likes short answers\nDentist on Thursdays")
+        XCTAssertFalse(notes.changedMeanwhile(.assistant))
+        XCTAssertFalse(notes.isDirty)
+    }
+
+    /// The two parts are two texts: the person's own and what the assistant wrote down; editing
+    /// the assistant's sends it, and the person's part goes as it stands.
+    func testTheAssistantsOwnNotesAreTheirOwnPartAndSaveWithTheirOwnKey() async throws {
+        serve("Write to me in English.", assistant: "Prefers the work calendar", at: "2026-12-11T10:00:00Z")
+        let notes = store()
+        await notes.load()
+        XCTAssertEqual(notes.text(.person), "Write to me in English.")
+        XCTAssertEqual(notes.text(.assistant), "Prefers the work calendar")
+        notes.setText("", for: .assistant)
+        XCTAssertTrue(notes.canSave)
+        serve("Write to me in English.", assistant: "", at: "2026-12-11T10:01:00Z")
+        await notes.save()
+        let body = try XCTUnwrap(MVStubURLProtocol.capturedRequests.last).assistantJSON()
+        XCTAssertEqual(body["body"] as? String, "Write to me in English.")
+        XCTAssertEqual(body["assistant_body"] as? String, "")
         XCTAssertFalse(notes.isDirty)
     }
 
@@ -523,8 +590,9 @@ final class AssistantNotesStoreTests: XCTestCase {
         serve("", at: "2026-12-11T10:00:00Z")
         let notes = store()
         await notes.load()
-        notes.setText(String(repeating: "a", count: AssistantNotesUpdate.maxLength + 1))
-        XCTAssertTrue(notes.isTooLong)
+        XCTAssertEqual(notes.text(.assistant), "", "a server without the assistant's part reads as empty")
+        notes.setText(String(repeating: "a", count: AssistantNotesUpdate.maxLength + 1), for: .person)
+        XCTAssertTrue(notes.isTooLong(.person))
         XCTAssertFalse(notes.canSave)
     }
 }

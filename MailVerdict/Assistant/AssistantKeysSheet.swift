@@ -63,7 +63,9 @@ struct AssistantKeysSheet: View {
             HStack {
                 Label(secret.name, systemImage: AssistantSymbols.keys)
                 Spacer()
-                Text(stateText(secret)).font(.footnote).foregroundStyle(.secondary)
+                Text(AssistantPresentation.secretStateWords(secret))
+                    .font(.footnote)
+                    .foregroundStyle(secret.state == .refused ? Color.red : Color.secondary)
             }
             Text("Entered \(secret.createdAt.formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption).foregroundStyle(.secondary)
@@ -78,6 +80,13 @@ struct AssistantKeysSheet: View {
                     }
                 }
                 .buttonStyle(.borderless)
+            } else if secret.state == .refused {
+                Button("Enter Again") {
+                    replaceValue = ""
+                    replacing = secret.name
+                }
+                .buttonStyle(.borderless)
+                .font(.footnote)
             } else if secret.state == .set {
                 HStack {
                     Button("Replace") {
@@ -89,16 +98,6 @@ struct AssistantKeysSheet: View {
                 .buttonStyle(.borderless)
                 .font(.footnote)
             }
-        }
-    }
-
-    private func stateText(_ secret: ChatSecret) -> String {
-        switch secret.state {
-        case .set: return "Set"
-        case .used: return secret.usedFor.map { "Used for \($0)" } ?? "Used"
-        case .expired: return "Forgotten"
-        case .removed: return "Removed"
-        default: return ""
         }
     }
 

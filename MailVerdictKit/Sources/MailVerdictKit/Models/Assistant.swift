@@ -202,7 +202,7 @@ public struct AssistantTextItem: ContractModel, Decodable, Sendable, Hashable {
 
 public struct ActivityStep: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "ActivityStep"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case id, sentence, state, chips, external }
+    public enum ContractKeys: String, CodingKey, CaseIterable { case id, sentence, state, chips, external, error }
     public typealias CodingKeys = ContractKeys
 
     public let id: String
@@ -211,6 +211,8 @@ public struct ActivityStep: ContractModel, Codable, Sendable, Hashable {
     @MVDefaulted<MVDefaultEmptyArray<AssistantChip>> public var chips: [AssistantChip]
     /// The step sent something outside the server (a web search, its query in the sentence).
     @MVDefaulted<MVDefaultFalse> public var external: Bool
+    /// Why a `failed` step failed, in plain words.
+    public let error: String?
 }
 
 /// What the assistant is looking at, or looked at: one line, unfolding into its steps.
@@ -228,6 +230,7 @@ public struct ReceiptRow: ContractModel, Codable, Sendable, Hashable, Identifiab
     public static let schemaName = "ReceiptRow"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case id, icon, sentence, chips, status, at, error, canUndo = "can_undo", undoUntil = "undo_until"
+        case callId = "call_id"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -241,6 +244,8 @@ public struct ReceiptRow: ContractModel, Codable, Sendable, Hashable, Identifiab
     @MVDefaulted<MVDefaultFalse> public var canUndo: Bool
     /// Where taking it back ends at a known time (a send's undo window): when.
     public let undoUntil: Date?
+    /// The assistant's call that made the change; rows sharing it came from one call.
+    public let callId: String?
 
     /// Whether Undo is offered at `now`: the server says it can be taken back and its window, if it
     /// has one, has not closed.
@@ -916,29 +921,40 @@ public struct ItemDetails: ContractModel, Decodable, Sendable, Equatable {
 /// What the assistant keeps in mind about the person, as plain text they can read and change.
 public struct AssistantNotes: ContractModel, Decodable, Sendable, Hashable {
     public static let schemaName = "AssistantNotes"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case body, updatedAt = "updated_at" }
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case body, assistantBody = "assistant_body", updatedAt = "updated_at"
+    }
     public typealias CodingKeys = ContractKeys
 
+    /// What the person wrote themselves.
     public let body: String
+    /// What the assistant wrote down on its own, one line each.
+    @MVDefaulted<MVDefaultEmptyString> public var assistantBody: String
     /// Nil until anything was ever written.
     public let updatedAt: Date?
 
-    public init(body: String, updatedAt: Date?) {
+    public init(body: String, assistantBody: String = "", updatedAt: Date?) {
         self.body = body
+        self.assistantBody = assistantBody
         self.updatedAt = updatedAt
     }
 }
 
 public struct AssistantNotesUpdate: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "AssistantNotesUpdate"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case body }
+    public enum ContractKeys: String, CodingKey, CaseIterable { case body, assistantBody = "assistant_body" }
     public typealias CodingKeys = ContractKeys
 
     public static let maxLength = 20000
 
     public let body: String
+    /// The assistant's part; nil leaves it as it is.
+    public let assistantBody: String?
 
-    public init(body: String) { self.body = body }
+    public init(body: String, assistantBody: String? = nil) {
+        self.body = body
+        self.assistantBody = assistantBody
+    }
 }
 
 // MARK: - The assistant as a whole

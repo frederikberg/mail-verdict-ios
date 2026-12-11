@@ -65,6 +65,10 @@ public enum MVDefaultZero: MVDefaultValueSource {
     public static let defaultValue = 0
 }
 
+public enum MVDefaultEmptyString: MVDefaultValueSource {
+    public static let defaultValue = ""
+}
+
 /// One generic source covers every empty-array default (`keywords`, `tags`, `attachments`, …) —
 /// there is exactly one sensible default for "a list the server didn't send", so this needs no
 /// per-field marker the way the two account-specific sources below do.

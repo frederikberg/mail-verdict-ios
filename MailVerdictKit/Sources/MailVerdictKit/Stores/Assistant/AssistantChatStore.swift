@@ -74,7 +74,8 @@ public final class AssistantChatStore {
     /// Bumped whenever the person's own action should bring the newest item into view.
     public private(set) var jumpToEndRequests = 0
 
-    /// Items the person unfolded: an activity line's steps, a summary, a rule's details.
+    /// Items the person unfolded: an activity line's steps, a summary, a rule's details; and
+    /// folded receipt lines, by their first row's id.
     public private(set) var unfolded: Set<UUID> = []
     /// Files picked for the next message, in the order picked. Sent with it, kept if it is refused.
     public private(set) var attachments: [AssistantComposerAttachment] = []
@@ -90,7 +91,7 @@ public final class AssistantChatStore {
     public var draft: String {
         didSet {
             guard draft != oldValue else { return }
-            drafts.setDraft(draft, for: chatId)
+            drafts.setDraft(draft.isEmpty ? (sendingText ?? "") : draft, for: chatId)
             if composerError != nil { composerError = nil }
         }
     }
@@ -101,6 +102,8 @@ public final class AssistantChatStore {
     /// The id of the message being sent, reused for a retry of the same text so the server
     /// answers a repeat with the message it already took.
     @ObservationIgnored private var pendingClientId: (text: String, attachments: [UUID], id: String)?
+    /// The composer's text while it is on its way: out of the field, still saved on the device.
+    @ObservationIgnored private var sendingText: String?
     @ObservationIgnored private var catchUpTask: Task<Void, Never>?
     @ObservationIgnored private var liveSubscriptionToken: MVSubscriptionToken?
 
@@ -219,7 +222,8 @@ public final class AssistantChatStore {
 
     // MARK: - Talking
 
-    /// Sends the composer's text. Kept in the composer until the server has taken it.
+    /// Sends the composer's text. The field empties at once, while the text stays saved on the
+    /// device until the server has taken it; a refused message goes back into the field.
     public func send() async {
         await send(text: draft, fromComposer: true)
     }
@@ -241,6 +245,10 @@ public final class AssistantChatStore {
             pendingClientId.flatMap { $0.text == trimmed && $0.attachments == attachmentIds ? $0.id : nil }
             ?? UUID().uuidString
         pendingClientId = (trimmed, attachmentIds, clientId)
+        if fromComposer {
+            sendingText = text
+            draft = ""
+        }
         do {
             let accepted = try await apiClient.postChatMessage(
                 chatId: chatId,
@@ -250,13 +258,23 @@ public final class AssistantChatStore {
             transcript.apply(accepted.item)
             apply(summary: accepted.chat)
             attachments.removeAll { $0.attachmentId.map(attachmentIds.contains) ?? false }
-            if fromComposer, draft.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed { draft = "" }
+            if fromComposer {
+                sendingText = nil
+                drafts.setDraft(draft, for: chatId)
+            }
             jumpToEndRequests += 1
         } catch {
+            if fromComposer { putBack(text) }
             if error.mvIsCancellation { return }
             composerError = AssistantErrorText.message(for: error)
             if (error as? MVError)?.statusCode == 409 { catchUp() }
         }
+    }
+
+    /// A message that did not go returns to the field, ahead of anything typed since.
+    private func putBack(_ text: String) {
+        sendingText = nil
+        draft = draft.isEmpty ? text : text + "\n" + draft
     }
 
     // MARK: - Attachments
@@ -363,6 +381,9 @@ public final class AssistantChatStore {
         hasher.combine(untickedRows[item.id])
         hasher.combine(chosenSender[item.id])
         hasher.combine(showsTechnicalDetails && AssistantPresentation.offersTechnicalDetails(item))
+        if case .receipt(let receipt) = item.content {
+            hasher.combine(receipt.rows.filter { unfolded.contains($0.id) }.map(\.id))
+        }
         return hasher.finalize()
     }
 

@@ -128,39 +128,62 @@ struct AssistantSettingsScreen: View {
     }
 }
 
-/// The notes as plain text. Typing stays until it is saved or discarded; if the assistant adds to
-/// the notes meanwhile, that is said rather than written over the typing.
+/// The notes in two plain texts: what the person wrote for the assistant, and what the assistant
+/// wrote down on its own. One Save covers both. Typing stays until it is saved or discarded; if a
+/// part changes on the server meanwhile, that is said rather than written over the typing.
 private struct AssistantNotesSection: View {
     let store: AssistantNotesStore
     var focused: FocusState<Bool>.Binding
 
     var body: some View {
-        Section {
-            switch store.loadState {
-            case .loading:
-                ProgressView()
-            case .failed(let message):
+        switch store.loadState {
+        case .loading:
+            Section("Notes") { ProgressView() }
+        case .failed(let message):
+            Section("Notes") {
                 Text("Could not load the notes: \(message)").foregroundStyle(.red)
                 Button("Try Again") { Task { await store.load() } }
-            case .loaded:
-                editor
             }
-        } header: {
-            Text("Notes the Assistant Keeps About You")
-        } footer: {
-            Text("It reads these at the start of every chat. Anything here it believes, so correct what is wrong.")
+        case .loaded:
+            Section {
+                editor(
+                    .person,
+                    placeholder: "Anything the assistant should always know about you, in your own words.",
+                    label: "Your notes for the assistant", identifier: "assistant-notes")
+            } header: {
+                Text("Your Notes for the Assistant")
+            } footer: {
+                Text("It reads these at the start of every chat and follows them.")
+            }
+            Section {
+                editor(
+                    .assistant,
+                    placeholder:
+                        "Nothing yet. When you tell the assistant to remember something, or it notices something "
+                        + "worth keeping, it is written here, one line each.",
+                    label: "What the assistant noted", identifier: "assistant-own-notes")
+                saveRow
+            } header: {
+                Text("What the Assistant Noted")
+            } footer: {
+                Text(
+                    "Written by the assistant itself, each with a line in the chat it came from. It reads these too, "
+                        + "so correct or delete what is wrong.")
+            }
         }
     }
 
     @ViewBuilder
-    private var editor: some View {
-        TextEditor(text: Binding(get: { store.text }, set: { store.setText($0) }))
+    private func editor(
+        _ part: AssistantNotesStore.Part, placeholder: String, label: String, identifier: String
+    ) -> some View {
+        TextEditor(text: Binding(get: { store.text(part) }, set: { store.setText($0, for: part) }))
             .font(.callout.monospaced())
-            .frame(minHeight: 200)
+            .frame(minHeight: 140)
             .focused(focused)
             .overlay(alignment: .topLeading) {
-                if store.text.isEmpty {
-                    Text("Nothing yet. When you tell the assistant to remember something, it is written here.")
+                if store.text(part).isEmpty {
+                    Text(placeholder)
                         .font(.callout)
                         .foregroundStyle(.tertiary)
                         .padding(.top, 8)
@@ -168,41 +191,50 @@ private struct AssistantNotesSection: View {
                         .allowsHitTesting(false)
                 }
             }
-            .accessibilityLabel("Notes the assistant keeps about you")
-            .accessibilityIdentifier("assistant-notes")
-        if store.changedMeanwhile {
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier)
+        if store.changedMeanwhile(part) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("The assistant changed these notes while you were editing. Saving keeps your version.")
-                    .foregroundStyle(.orange)
+                Text(
+                    part == .person
+                        ? "These notes changed on another device while you were editing. Saving keeps your version."
+                        : "The assistant noted something new while you were editing. Saving keeps your version."
+                )
+                .foregroundStyle(.orange)
                 Button("Show the New Version") { store.discard() }
             }
             .font(.footnote)
         }
-        if store.isTooLong {
+        if store.isTooLong(part) {
             Text("At most \(AssistantNotesUpdate.maxLength) characters.").font(.footnote).foregroundStyle(.red)
         }
-        if let error = store.saveError {
-            Text("Not saved: \(error)").font(.footnote).foregroundStyle(.red)
-        }
-        HStack {
-            Button {
-                focused.wrappedValue = false
-                Task { await store.save() }
-            } label: {
-                if store.isSaving { ProgressView() } else { Text("Save") }
+    }
+
+    private var saveRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let error = store.saveError {
+                Text("Not saved: \(error)").font(.footnote).foregroundStyle(.red)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!store.canSave)
-            if store.isDirty {
-                Button("Discard") { store.discard() }
-                    .buttonStyle(.bordered)
-                    .disabled(store.isSaving)
-            }
-            Spacer()
-            if !store.isDirty, let updated = store.notes?.updatedAt {
-                Text("Changed \(updated, format: .relative(presentation: .named))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            HStack {
+                Button {
+                    focused.wrappedValue = false
+                    Task { await store.save() }
+                } label: {
+                    if store.isSaving { ProgressView() } else { Text("Save Notes") }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!store.canSave)
+                if store.isDirty {
+                    Button("Discard") { store.discard() }
+                        .buttonStyle(.bordered)
+                        .disabled(store.isSaving)
+                }
+                Spacer()
+                if !store.isDirty, let updated = store.notes?.updatedAt {
+                    Text("Changed \(updated, format: .relative(presentation: .named))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

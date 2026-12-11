@@ -93,6 +93,12 @@ struct AssistantChipView: View {
                     Image(systemName: AssistantSymbols.chip(chip.kind)).imageScale(.small)
                 }
                 Text(chip.label).lineLimit(1)
+                if case .link(let url) = target {
+                    let address = AssistantPresentation.linkAddress(url)
+                    if !chip.label.contains(address) {
+                        Text(address).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                }
                 if chip.missing {
                     Text("no longer exists").foregroundStyle(.tertiary)
                 }
@@ -377,7 +383,7 @@ struct AssistantTextView: View {
     /// link with that scheme never gets here (`AssistantMarkdown.allowedURL`).
     private func attributed(_ runs: [AssistantMarkdown.Run]) -> AttributedString {
         var result = AttributedString()
-        for run in runs {
+        for (index, run) in runs.enumerated() {
             var part = AttributedString(run.text)
             var font = Font.body
             if run.code { font = .body.monospaced() }
@@ -396,8 +402,23 @@ struct AssistantTextView: View {
                 part.link = link
             }
             result += part
+            if let link = run.link, run.chip == nil, index + 1 == runs.count || runs[index + 1].link != link {
+                result += linkAddress(link, words: runs[..<(index + 1)])
+            }
         }
         return result
+    }
+
+    /// Where a link leads, after its last run, unless its words already say so: two links with the
+    /// same words, or to one site, are told apart before either is opened.
+    private func linkAddress(_ link: URL, words: ArraySlice<AssistantMarkdown.Run>) -> AttributedString {
+        let text = words.reversed().prefix(while: { $0.link == link }).reversed().map(\.text).joined()
+        let address = AssistantPresentation.linkAddress(link)
+        guard !text.contains(address) else { return AttributedString() }
+        var suffix = AttributedString(" (\(address))")
+        suffix.font = .footnote
+        suffix.foregroundColor = .secondary
+        return suffix
     }
 
     private func route(_ url: URL) -> OpenURLAction.Result {
@@ -453,15 +474,24 @@ struct ActivityView: View {
             if open {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(activity.steps, id: \.id) { step in
+                        let failed = step.state == .failed
                         VStack(alignment: .leading, spacing: 4) {
                             Label {
                                 Text(step.sentence)
                             } icon: {
-                                Image(systemName: step.external ? AssistantSymbols.external : "circle.fill")
-                                    .imageScale(.small)
+                                Image(
+                                    systemName: failed
+                                        ? "xmark.circle.fill"
+                                        : step.external ? AssistantSymbols.external : "circle.fill"
+                                )
+                                .imageScale(.small)
+                                .foregroundStyle(failed ? Color.red : Color.secondary)
                             }
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                            if failed, let error = step.error {
+                                Text(error).font(.footnote).foregroundStyle(.red).padding(.leading, 24)
+                            }
                             AssistantChipFlow(chips: step.chips, actions: actions)
                         }
                     }
@@ -472,7 +502,9 @@ struct ActivityView: View {
     }
 }
 
-/// Changes made, one row each, never folded. A failed row says what did not happen and why.
+/// Changes made, one line each. The changes one call made to many things of a kind are one line
+/// with one Undo, unfolding to the things it names (`AssistantPresentation.receiptLines`). A failed
+/// line says what did not happen and why.
 struct ReceiptView: View {
     let item: AssistantItem
     let receipt: ReceiptItem
@@ -481,38 +513,8 @@ struct ReceiptView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(receipt.rows) { row in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: row.status == .failed ? "xmark.circle.fill" : AssistantSymbols.receipt(row.icon))
-                        .foregroundStyle(row.status == .failed ? Color.red : Color.green)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(row.sentence)
-                            .strikethrough(row.status == .undone)
-                            .foregroundStyle(row.status == .undone ? .secondary : .primary)
-                        if let error = row.error, row.status == .failed {
-                            Text(error).font(.footnote).foregroundStyle(.red)
-                        }
-                        if row.status == .undone {
-                            Text("Undone").font(.footnote).foregroundStyle(.secondary)
-                        }
-                        AssistantChipFlow(chips: row.chips, actions: actions)
-                    }
-                    Spacer(minLength: 0)
-                    if row.canUndo, row.undoUntil != nil {
-                        // A send's undo window closes by the clock, with no event from the server.
-                        // The closed button keeps its space, so the row's measured height holds.
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            let open = row.offersUndo(at: context.date)
-                            undoButton(row)
-                                .opacity(open ? 1 : 0)
-                                .disabled(!open)
-                                .accessibilityHidden(!open)
-                        }
-                    } else if row.canUndo {
-                        undoButton(row)
-                    }
-                }
-                .font(.subheadline)
+            ForEach(AssistantPresentation.receiptLines(receipt.rows)) { line in
+                lineView(line)
             }
             if let error = store.itemErrors[item.id] {
                 Text(error).font(.footnote).foregroundStyle(.red)
@@ -522,10 +524,68 @@ struct ReceiptView: View {
         .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.25)))
     }
 
-    private func undoButton(_ row: ReceiptRow) -> some View {
-        Button("Undo") { Task { await store.undo(item, rowIds: [row.id]) } }
-            .font(.footnote)
-            .disabled(store.busyItems.contains(item.id))
+    private func lineView(_ line: AssistantReceiptLine) -> some View {
+        let row = line.first
+        let unfolded = store.unfolded.contains(line.id)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: row.status == .failed ? "xmark.circle.fill" : AssistantSymbols.receipt(row.icon))
+                .foregroundStyle(row.status == .failed ? Color.red : Color.green)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(line.sentence)
+                    .strikethrough(line.isUndone)
+                    .foregroundStyle(line.isUndone ? .secondary : .primary)
+                if let error = row.error, row.status == .failed {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
+                if line.isUndone {
+                    Text("Undone").font(.footnote).foregroundStyle(.secondary)
+                }
+                if line.isFolded {
+                    Button {
+                        store.toggleUnfolded(line.id)
+                    } label: {
+                        Label(
+                            unfolded ? "Hide Them" : "Show All \(line.rows.count)",
+                            systemImage: unfolded ? "chevron.up" : "chevron.down")
+                    }
+                    .buttonStyle(.plain)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    if unfolded { AssistantChipFlow(chips: line.chips, actions: actions) }
+                } else {
+                    AssistantChipFlow(chips: row.chips, actions: actions)
+                }
+            }
+            Spacer(minLength: 0)
+            if !line.isFolded, row.canUndo, row.undoUntil != nil {
+                // A send's undo window closes by the clock, with no event from the server.
+                // The closed button keeps its space, so the row's measured height holds.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let open = row.offersUndo(at: context.date)
+                    undoButton(line, title: "Undo")
+                        .opacity(open ? 1 : 0)
+                        .disabled(!open)
+                        .accessibilityHidden(!open)
+                }
+            } else {
+                let undoable = line.undoable(at: .now)
+                if !undoable.isEmpty {
+                    undoButton(
+                        line,
+                        title: line.isFolded && undoable.count < line.rows.count ? "Undo \(undoable.count)" : "Undo")
+                }
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private func undoButton(_ line: AssistantReceiptLine, title: String) -> some View {
+        Button(title) {
+            let ids = line.undoable(at: .now).map(\.id)
+            Task { await store.undo(item, rowIds: ids) }
+        }
+        .font(.footnote)
+        .disabled(store.busyItems.contains(item.id))
     }
 }
 
