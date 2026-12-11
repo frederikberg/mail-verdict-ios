@@ -1803,7 +1803,7 @@
         "type": "object"
       },
       "AssistantNotesUpdate": {
-        "description": "Replace the notes. `assistant_body` left out (null) keeps what the\nassistant wrote.",
+        "description": "Replace the notes, each part on its own: a part left out (null) is\nkept as it is, so saving one never overwrites the other with an older\ncopy.",
         "properties": {
           "assistant_body": {
             "anyOf": [
@@ -1818,14 +1818,18 @@
             "title": "Assistant Body"
           },
           "body": {
-            "maxLength": 20000,
-            "title": "Body",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
           }
         },
-        "required": [
-          "body"
-        ],
         "title": "AssistantNotesUpdate",
         "type": "object"
       },
@@ -7875,7 +7879,7 @@
         "type": "object"
       },
       "NoticeItem": {
-        "description": "A line from the app itself: the run was stopped, the month's\nallowance is used up, the assistant cannot answer right now. `actions`\nis set where the notice asks something (`step_limit`: `continue`,\n`stop`) and emptied once answered. `secret_in_message`: a message sent\nwhile a key field was open looked like the value asked for, so it was\nkept as that secret and never reached the assistant.",
+        "description": "A line from the app itself: the run was stopped, the month's\nallowance is used up, the assistant cannot answer right now. `actions`\nis set where the notice asks something (`step_limit`: `continue`,\n`stop`) and emptied once answered. `secret_in_message`: a message sent\nwhile a key field was open looked like the value asked for, so it was\nkept as that secret and never reached the assistant; its action\n`not_password` drops the value and opens the key field again.",
         "properties": {
           "actions": {
             "default": [],
@@ -17484,7 +17488,7 @@
         ]
       },
       "put": {
-        "description": "Replace the caller's notes; the assistant's part only when given.",
+        "description": "Replace the caller's notes, each part only when given.",
         "operationId": "put_notes_assistant_notes_put",
         "requestBody": {
           "content": {
@@ -20057,7 +20061,7 @@
     },
     "/messages/{message_id}/quote": {
       "get": {
-        "description": "A message's body as HTML, shaped for local display, for embedding as a\nreply or forward quote in the compose editor.\n\nReads the raw body_html column rather than the display-shaped one\nget_message returns: that copy has cid: images rewritten to local,\nunauthenticated attachment URLs, which means nothing to a message\nactually being sent. Starting from the raw column and running it\nthrough the same outbound sanitiser every other producer of\noutbox.body_html goes through keeps that mapping in one place -- a\nremote image quotes as the sender's own absolute URL, a cid: or\nlocally-rewritten one simply disappears, since there is nothing to\nattach it to.\n\nThat real-URL form is then rewritten to the same data-x-src/data-x-bg\nplaceholder the reading pane uses, and restored only if this message's\nown sender is already allowlisted -- the read path's own rule, applied\nhere too because the editor's quote node renders this HTML locally\n(assigns it to innerHTML), where an unrewritten remote image would\nfetch on every reply, reply-all, forward and reopened draft regardless\nof whether the sender has ever been allowed to. Whatever placeholder\nsurvives that is restored again, unconditionally, by create_outbox()\nbefore a message actually leaves -- an allowlist decision about what\nloads automatically in this reader is not a decision about what the\nperson being forwarded to gets to see.\n\nkeep_inline_images is for reopening a draft, which carries its own\ninline images along: a cid: image naming one of this message's own\nattachments stays as its cid: reference (the attachment's content_id\nin MessageDetail), for the client to attach again inline under the\nsame content id. Any other cid: image is still dropped.",
+        "description": "A message's body as HTML, shaped for local display, for embedding as a\nreply or forward quote in the compose editor.\n\nReads the raw body_html column rather than the display-shaped one\nget_message returns: that copy has cid: images rewritten to local,\nunauthenticated attachment URLs, which means nothing to a message\nactually being sent. Starting from the raw column and running it\nthrough the same outbound sanitiser every other producer of\noutbox.body_html goes through keeps that mapping in one place -- a\nremote image quotes as the sender's own absolute URL, a cid: or\nlocally-rewritten one simply disappears, since there is nothing to\nattach it to.\n\nThat real-URL form is then rewritten to the same data-x-src/data-x-bg\nplaceholder the reading pane uses, and restored only if this message's\nown sender is already allowlisted -- the read path's own rule, applied\nhere too because the editor's quote node renders this HTML locally\n(assigns it to innerHTML), where an unrewritten remote image would\nfetch on every reply, reply-all, forward and reopened draft regardless\nof whether the sender has ever been allowed to. Whatever placeholder\nsurvives that is restored again, unconditionally, by create_outbox()\nbefore a message actually leaves -- an allowlist decision about what\nloads automatically in this reader is not a decision about what the\nperson being forwarded to gets to see.\n\nkeep_inline_images is for reopening a draft, which carries its own\ninline images along: a cid: image naming one of this message's own\nattachments stays as its cid: reference (the attachment's content_id\nin MessageDetail), for the client to attach again inline under the\nsame content id, and so does a data: image whose bytes are one of\nthose attachments'. Any other cid: or data: image is handled as\nbefore.",
         "operationId": "get_message_quote_messages__message_id__quote_get",
         "parameters": [
           {
