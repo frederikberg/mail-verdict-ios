@@ -587,7 +587,7 @@ struct SendPreviewCard: View {
                     Text("From").foregroundStyle(.secondary)
                     if open && preview.fromOptions.count > 1 {
                         Menu {
-                            ForEach(preview.fromOptions, id: \.identityId) { option in
+                            ForEach(preview.fromOptions, id: \.self) { option in
                                 Button(identityLine(option)) { store.chooseSender(option, for: item.id) }
                             }
                         } label: {

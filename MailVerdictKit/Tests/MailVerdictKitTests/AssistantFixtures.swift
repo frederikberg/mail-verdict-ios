@@ -51,6 +51,25 @@ enum AssistantFixtures {
         )
     }
 
+    /// A send preview proposing the account's own address, which has no identity row (`null`
+    /// identity), with a second address of its own (`uuid(301)`) to choose instead.
+    static func sendPreview(id: Int, seq: Int, version: Int, state: String = "open") -> String {
+        let own = #"{"identity_id":null,"account_id":"\#(uuid(300))","address":"anna@example.org","name":"Anna"}"#
+        let alias = #"{"identity_id":"\#(uuid(301))","account_id":"\#(uuid(300))","address":"info@example.org"}"#
+        let actions =
+            state == "open"
+            ? #"[{"id":"send","label":"Send","style":"primary"},{"id":"edit","label":"Edit"},{"id":"keep","label":"Keep as draft"}]"#
+            : "[]"
+        return item(
+            "send_preview", id: id, seq: seq, version: version,
+            body: #"""
+                "state":"\#(state)","account_id":"\#(uuid(300))","draft_message_id":"\#(uuid(302))",
+                "from_identity":\#(own),"from_options":[\#(own),\#(alias)],
+                "to":[{"address":"bob@example.org","known":false}],"subject":"Dinner","body_text":"See you at 8.",
+                "actions":\#(actions)
+                """#)
+    }
+
     static func page(_ items: [String], version: Int, hasMore: Bool = false) -> String {
         #"{"items":[\#(items.joined(separator: ","))],"version":\#(version),"has_more":\#(hasMore)}"#
     }
