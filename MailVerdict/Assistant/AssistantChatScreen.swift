@@ -293,8 +293,8 @@ struct AssistantComposer: View {
     @Bindable var store: AssistantChatStore
     let status: AssistantStatusStore
     var focused: FocusState<Bool>.Binding
-    let openKeys: () -> Void
-    let openOrigin: (AssistantChip) -> Void
+    let openKeys: @MainActor () -> Void
+    let openOrigin: @MainActor (AssistantChip) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -317,7 +317,9 @@ struct AssistantComposer: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 if store.isSetupChat {
-                    Button(action: openKeys) {
+                    Button {
+                        openKeys()
+                    } label: {
                         Image(systemName: AssistantSymbols.keys).font(.title3)
                     }
                     .accessibilityLabel("Keys")
