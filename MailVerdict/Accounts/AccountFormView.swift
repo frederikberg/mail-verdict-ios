@@ -11,6 +11,8 @@ struct AccountFormView: View {
     }
 
     let mode: Mode
+    /// Shown above the fields: why the form opened instead of the assistant.
+    let notice: String?
     let onSave: (MVAccountFormInput) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -18,8 +20,9 @@ struct AccountFormView: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
 
-    init(mode: Mode, onSave: @escaping (MVAccountFormInput) async throws -> Void) {
+    init(mode: Mode, notice: String? = nil, onSave: @escaping (MVAccountFormInput) async throws -> Void) {
         self.mode = mode
+        self.notice = notice
         self.onSave = onSave
         switch mode {
         case .create:
@@ -65,6 +68,13 @@ struct AccountFormView: View {
 
     private var form: some View {
         Form {
+            if let notice {
+                Section {
+                    Text(notice).font(.footnote)
+                }
+                .listRowBackground(Color.orange.opacity(0.12))
+            }
+
             Section("Account Name") {
                 TextField("My Email", text: $input.name)
             }

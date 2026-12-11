@@ -33,17 +33,18 @@ struct AccountsScreen: View {
                 }
             }
             .sheet(isPresented: $showingAddSheet) {
-                AccountFormView(mode: .create) { input in
+                AccountFormView(mode: .create, notice: connection.assistant.setupUnavailableText) { input in
                     try await store.createAccount(input)
                 }
             }
             .task { await store.load() }
     }
 
-    /// Through the assistant, which finds the servers and tests the sign-in, wherever it can
-    /// answer; the form otherwise. The assistant's screen offers the form too.
+    /// Through the assistant, which finds the servers and tests the sign-in, wherever it can set
+    /// accounts up; the form otherwise, with the server's reason where it gave one. The
+    /// assistant's screen offers the form too.
     private func addAccount() {
-        if connection.assistant.state?.available == true {
+        if connection.assistant.canSetUpAccounts {
             environment.navigationPath.append(.assistantSetup)
         } else {
             showingAddSheet = true

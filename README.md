@@ -126,7 +126,8 @@ assistant keeps working while the app is closed.
 - **Adding an account:** Accounts → Add Account asks for the address, the password and any
   further secrets, then opens a chat that finds the servers and tests the sign-in. A password is
   typed only into a key field, sent only to the server's secret routes and kept nowhere on the
-  phone.
+  phone. Where the server's assistant cannot set accounts up, Add Account opens the form with the
+  server's reason above it.
 
 ## Sharing into MailVerdict
 
