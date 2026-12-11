@@ -1,9 +1,9 @@
 import MailVerdictKit
 import SwiftUI
 
-/// The app's root screen, one tap away from everything else. Unified views plus one collapsible
-/// section per account, the dead-outbox banner, and entry rows to Spam Review, Accounts and
-/// Settings.
+/// The app's root screen, one tap away from everything else. The Assistant, unified views plus
+/// one collapsible section per account, the dead-outbox banner, and entry rows to Spam Review,
+/// Accounts and Settings.
 struct MailboxesScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -29,6 +29,7 @@ struct MailboxesScreen: View {
                 DeadOutboxBannerRow(text: bannerText) { environment.navigationPath.append(.accounts) }
             }
 
+            assistantSection
             unifiedSection
             ForEach(store.accountSections) { section in
                 accountSection(section)
@@ -131,6 +132,31 @@ struct MailboxesScreen: View {
         #if DEBUG
             .screenshotReadyRoot(environment: environment, connection: connection)
         #endif
+    }
+
+    // MARK: - Assistant
+
+    /// The assistant's chats, at the top of the app's root. A count marks chats waiting for an
+    /// answer from the person.
+    @ViewBuilder
+    private var assistantSection: some View {
+        let assistant = connection.assistant
+        if assistant.state?.unavailableReason != .disabledForUser {
+            Section {
+                NavigationLink(value: Route.assistant) {
+                    HStack {
+                        Label("Assistant", systemImage: AssistantSymbols.assistant)
+                        Spacer()
+                        if assistant.waitingChats > 0 {
+                            Text("\(assistant.waitingChats) waiting")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("mailboxes-assistant")
+            }
+        }
     }
 
     // MARK: - Unified section

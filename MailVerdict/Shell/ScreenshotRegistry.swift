@@ -58,6 +58,7 @@ import SwiftUI
             + SettingsScreenshots.entries
             + AccountsScreenshots.entries
             + PushScreenshots.entries
+            + AssistantScreenshots.entries
 
         static func entry(id: String) -> MVScreenshotEntry? {
             all.first { $0.id == id }

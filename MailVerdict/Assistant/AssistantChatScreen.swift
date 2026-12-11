@@ -1,0 +1,376 @@
+import MailVerdictKit
+import SwiftUI
+
+/// One chat: the "Ask before changes" line under the navigation bar, the transcript, and the
+/// composer. Chips open a sheet over the chat (event, contact, rule, link, key) or the app's own
+/// screen for a mail, an order, an account or a folder, with Back returning here.
+struct AssistantChatScreen: View {
+    let chatId: UUID
+    let environment: AppEnvironment
+    let connection: AppEnvironment.Connection
+
+    @State private var store: AssistantChatStore
+    @State private var follow = AssistantFollowState()
+    @State private var sheet: AssistantChatSheet?
+    @State private var pendingLink: URL?
+    @State private var renaming = false
+    @State private var renameText = ""
+    @State private var confirmingDelete = false
+    @FocusState private var composerFocused: Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    init(chatId: UUID, environment: AppEnvironment, connection: AppEnvironment.Connection) {
+        self.chatId = chatId
+        self.environment = environment
+        self.connection = connection
+        _store = State(
+            initialValue: AssistantChatStore(
+                chatId: chatId, apiClient: connection.apiClient, drafts: AssistantDraftStore()))
+    }
+
+    private var status: AssistantStatusStore { connection.assistant }
+
+    var body: some View {
+        content
+            .navigationTitle(store.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { menu }
+            .safeAreaInset(edge: .top, spacing: 0) { askLine }
+            .sheet(item: $sheet) { sheet in sheetView(sheet) }
+            .confirmationDialog(
+                pendingLink?.absoluteString ?? "", isPresented: isPresented($pendingLink), titleVisibility: .visible
+            ) {
+                Button("Open Link") {
+                    if let url = pendingLink { openURL(url) }
+                    pendingLink = nil
+                }
+                Button("Copy Address") {
+                    UIPasteboard.general.string = pendingLink?.absoluteString
+                    pendingLink = nil
+                }
+            }
+            .alert("Rename Chat", isPresented: $renaming) {
+                TextField("Title", text: $renameText)
+                Button("Rename") { Task { await store.rename(to: renameText) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Delete this chat?", isPresented: $confirmingDelete) {
+                Button("Delete", role: .destructive) {
+                    Task { if await store.delete() { dismiss() } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("What the assistant changed stays changed.")
+            }
+            .onChange(of: store.isDeleted) { _, deleted in
+                if deleted { dismiss() }
+            }
+            .task {
+                store.subscribeToLive(connection.liveEventHub)
+                if store.loadState == .loaded { store.catchUp() } else { await store.load() }
+            }
+            .onDisappear {
+                store.unsubscribeFromLive(connection.liveEventHub)
+                discardIfLeftEmpty()
+            }
+            #if DEBUG
+                .screenshotReady(route: .assistantChat(chatId), environment: environment, connection: connection)
+            #endif
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch store.loadState {
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            ErrorStateView(message: message) { Task { await store.load() } }
+        case .loaded:
+            VStack(spacing: 0) {
+                ZStack(alignment: .bottomTrailing) {
+                    AssistantTranscriptView(store: store, actions: itemActions, follow: follow)
+                    if store.showsStarterLines {
+                        starterLines
+                    }
+                    if !follow.isFollowing {
+                        Button {
+                            follow.jumpToEnd()
+                        } label: {
+                            Image(systemName: "arrow.down.circle.fill").font(.title)
+                        }
+                        .padding(12)
+                        .accessibilityLabel("Jump to the newest")
+                    }
+                }
+                AssistantComposer(
+                    store: store, status: status, focused: $composerFocused,
+                    openKeys: { sheet = .keys },
+                    openOrigin: { chip in itemActions.openChip(chip) })
+            }
+        }
+    }
+
+    /// Five lines to tap in a new, empty chat; one tap sends it.
+    private var starterLines: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(AssistantChatStore.starterLines, id: \.self) { line in
+                Button(line) { Task { await store.send(starterLine: line) } }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+    }
+
+    /// One slim line under the navigation bar: the phone's top bar has no room for a switch. One
+    /// value per person, the same in every chat and on every device.
+    @ViewBuilder
+    private var askLine: some View {
+        if status.hasSettings {
+            Button {
+                Task { await status.setAskBeforeChanges(!status.settings.askBeforeChanges) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: status.settings.askBeforeChanges ? "hand.raised.fill" : "hand.raised")
+                    Text("Ask before changes: \(status.settings.askBeforeChanges ? "On" : "Off")")
+                    Spacer()
+                    if let error = status.settingsError {
+                        Text(error).foregroundStyle(.red).lineLimit(1)
+                    }
+                }
+                .font(.footnote)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .background(.bar)
+            .accessibilityHint("Turns asking before every change on or off, on all your devices")
+            .accessibilityIdentifier("assistant-ask-line")
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var menu: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Button {
+                    renameText = store.title
+                    renaming = true
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                Button {
+                    Task { await store.compact() }
+                } label: {
+                    Label("Summarise Earlier Messages", systemImage: "text.append")
+                }
+                .disabled(store.isRunning || store.items.isEmpty)
+                if store.isSetupChat || !store.secrets.isEmpty {
+                    Button {
+                        sheet = .keys
+                    } label: {
+                        Label("Keys", systemImage: AssistantSymbols.keys)
+                    }
+                }
+                if status.settings.showTechnicalDetails, let line = store.contextLine {
+                    Text(line)
+                }
+                Button(role: .destructive) {
+                    confirmingDelete = true
+                } label: {
+                    Label("Delete Chat", systemImage: MVSymbols.delete)
+                }
+            } label: {
+                Label("More", systemImage: MVSymbols.options)
+            }
+        }
+    }
+
+    // MARK: - Chips
+
+    private var itemActions: AssistantItemActions {
+        AssistantItemActions(
+            openChip: { chip in open(chip) },
+            openLink: { url in pendingLink = url },
+            editDraft: { draftId in environment.presentedCompose = ComposeIntent(kind: .draft(messageId: draftId)) })
+    }
+
+    private func open(_ chip: AssistantChip) {
+        switch AssistantChipTarget(chip) {
+        case .message(let messageId):
+            Task {
+                switch await connection.placeResolver.resolve(messageId: messageId) {
+                case .route(let path):
+                    if let reader = path.last { environment.navigationPath.append(reader) }
+                case .notFound(let message):
+                    environment.toasts.show(.init(variant: .warning, message: message))
+                }
+            }
+        case .order(let orderId):
+            environment.navigationPath.append(.order(orderId))
+        case .account(let accountId):
+            environment.navigationPath.append(.account(accountId))
+        case .folder(let accountId, let folderId):
+            environment.navigationPath.append(
+                .list(.folder(accountId: accountId, folderId: folderId), aroundMessageId: nil))
+        case .event(let objectId, let recurrenceId):
+            sheet = .event(objectId: objectId, recurrenceId: recurrenceId)
+        case .contact(let contactId):
+            sheet = .contact(contactId)
+        case .rule(let name, let sentence):
+            sheet = .rule(name: name, sentence: sentence)
+        case .link(let url):
+            pendingLink = url
+        case .secret:
+            sheet = .keys
+        case .inert:
+            break
+        }
+    }
+
+    @ViewBuilder
+    private func sheetView(_ sheet: AssistantChatSheet) -> some View {
+        switch sheet {
+        case .event(let objectId, let recurrenceId):
+            EventDetailsSheet(objectId: objectId, recurrenceId: recurrenceId, calendars: [], api: connection.apiClient)
+        case .contact(let contactId):
+            ContactSheet(contactId: contactId, api: connection.apiClient) { address in
+                self.sheet = nil
+                environment.presentedCompose = ComposeIntent(kind: .mailto(MailtoLink(to: [address])))
+            }
+        case .rule(let name, let sentence):
+            NavigationStack {
+                Text(sentence)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding()
+                    .navigationTitle(name)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .presentationDetents([.medium])
+        case .keys:
+            AssistantKeysSheet(store: store)
+        }
+    }
+
+    /// A chat opened and left without a word is removed, so trying the assistant leaves no empty
+    /// rows behind. Pushing a mail over the chat is not leaving it.
+    private func discardIfLeftEmpty() {
+        guard !environment.navigationPath.contains(.assistantChat(chatId)), store.loadState == .loaded,
+            store.items.isEmpty, !store.transcript.hasOlder, store.secrets.isEmpty,
+            store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !store.isDeleted
+        else { return }
+        let store = store
+        Task { _ = await store.delete() }
+    }
+
+    private func isPresented<T>(_ binding: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
+    }
+}
+
+enum AssistantChatSheet: Identifiable {
+    case event(objectId: UUID, recurrenceId: String?)
+    case contact(UUID)
+    case rule(name: String, sentence: String)
+    case keys
+
+    var id: String {
+        switch self {
+        case .event(let objectId, let recurrenceId): return "event-\(objectId)-\(recurrenceId ?? "")"
+        case .contact(let id): return "contact-\(id)"
+        case .rule(let name, _): return "rule-\(name)"
+        case .keys: return "keys"
+        }
+    }
+}
+
+/// The message field, Send or Stop, the key button in a setup chat, and hide-keyboard. A line
+/// above it says when sending declines a waiting change or why the last message was refused.
+struct AssistantComposer: View {
+    @Bindable var store: AssistantChatStore
+    let status: AssistantStatusStore
+    var focused: FocusState<Bool>.Binding
+    let openKeys: () -> Void
+    let openOrigin: (AssistantChip) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let unavailable = status.unavailableText {
+                Text(unavailable).font(.footnote).foregroundStyle(.orange)
+            }
+            if let origin = store.originChip {
+                HStack(spacing: 6) {
+                    Text("About").font(.footnote).foregroundStyle(.secondary)
+                    AssistantChipView(
+                        chip: origin,
+                        actions: AssistantItemActions(openChip: openOrigin, openLink: { _ in }, editDraft: { _ in }))
+                }
+            }
+            if let notice = store.composerNotice {
+                Text(notice).font(.footnote).foregroundStyle(.orange)
+            }
+            if let error = store.composerError {
+                Text(error).font(.footnote).foregroundStyle(.red)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                if store.isSetupChat {
+                    Button(action: openKeys) {
+                        Image(systemName: AssistantSymbols.keys).font(.title3)
+                    }
+                    .accessibilityLabel("Keys")
+                }
+                TextField(placeholder, text: $store.draft, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused(focused)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("assistant-composer")
+                if focused.wrappedValue {
+                    Button {
+                        focused.wrappedValue = false
+                    } label: {
+                        Image(systemName: AssistantSymbols.hideKeyboard).font(.title3)
+                    }
+                    .accessibilityLabel("Hide Keyboard")
+                }
+                if store.isRunning {
+                    Button {
+                        Task { await store.stop() }
+                    } label: {
+                        Image(systemName: AssistantSymbols.stop).font(.title2)
+                    }
+                    .tint(.red)
+                    .accessibilityLabel("Stop")
+                } else {
+                    Button {
+                        Task { await store.send() }
+                    } label: {
+                        if store.isSending {
+                            ProgressView()
+                        } else {
+                            Image(systemName: AssistantSymbols.send).font(.title2)
+                        }
+                    }
+                    .disabled(!store.canSend || !status.isAvailable)
+                    .accessibilityLabel("Send")
+                }
+            }
+            if store.isSetupChat {
+                Text("Passwords go in the key field, never in the message.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private var placeholder: String {
+        switch store.detail?.starterKind {
+        case .rule?: return "These should go to Newsletter too"
+        default: return "Message"
+        }
+    }
+}

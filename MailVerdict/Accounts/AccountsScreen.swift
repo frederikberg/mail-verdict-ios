@@ -27,9 +27,7 @@ struct AccountsScreen: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showingAddSheet = true
-                    } label: {
+                    Button(action: addAccount) {
                         Label("Add Account", systemImage: "plus")
                     }
                 }
@@ -40,6 +38,16 @@ struct AccountsScreen: View {
                 }
             }
             .task { await store.load() }
+    }
+
+    /// Through the assistant, which finds the servers and tests the sign-in, wherever it can
+    /// answer; the form otherwise. The assistant's screen offers the form too.
+    private func addAccount() {
+        if connection.assistant.state?.available == true {
+            environment.navigationPath.append(.assistantSetup)
+        } else {
+            showingAddSheet = true
+        }
     }
 
     @ViewBuilder
@@ -54,8 +62,9 @@ struct AccountsScreen: View {
                 EmptyStateView(
                     systemImage: "server.rack",
                     message: "No accounts configured",
-                    actionTitle: "Add an email account to get started"
-                ) { showingAddSheet = true }
+                    actionTitle: "Add an email account to get started",
+                    action: addAccount
+                )
             } else {
                 List {
                     ForEach(store.accounts) { account in

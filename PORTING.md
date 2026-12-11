@@ -477,18 +477,6 @@ Needs a device because: merge still has no target picker on the phone, so the sh
 omits the web's "Merge into another order…" entry. Confirm: once the picker exists, add the entry
 to `OrderActionSet` and check both menus and the merge confirmation.
 
-### "Add Rule…" in the reader's Options menu — web anchor: ui/src/components/mail/add-rule-dialog.tsx
-Needs a device because: it runs a real, billed model call against the server's configured
-provider, and the sheet's behaviour (keyboard, cancel on dismiss, swipe-down while a request runs)
-is UIKit presentation. Confirm: open a live mail, Options → Add Rule…, type a sentence and propose;
-check one section per affected rule (New / Changed / Moved / Removed, each with its "Now" and
-"Proposed" text) — ask for something touching two rules at once, such as splitting one rule by
-sender — the "Would have caught N of your last M mails" line and its examples, then Accept and look
-at the rules in the web Pipeline page. Also confirm that dismissing the sheet while "Working out a
-change…" shows stops the request (the server log shows no further
-model call), that Accept cannot be dismissed mid-write, that a rule edited elsewhere in between
-gives "Rules changed meanwhile — ask again.", and that the item is absent for a glaciered mail.
-
 ### Copy link to this message in the reader's Options menu — web anchor: ui/src/components/mail/reading-pane.tsx (`messageLink`)
 Needs a device because: it writes `<server origin>/?message=<id>` to the pasteboard, and whether
 the copied link opens that message in the web UI is a check across the phone and a browser.
@@ -522,14 +510,6 @@ reads "Searching by meaning…" instead of "No results found"; against a server 
 provider is unreachable, the full-text rows stay at normal strength under "Semantic search is
 unavailable right now"; moving the time window with the same text updates the list without the
 muted interlude; scroll position and the open reader still behave after the swap.
-
-### Run Again in Add Rule — web anchor: ui/src/components/mail/add-rule-dialog.tsx
-Needs a device because: the editable instruction sits in the proposal list and the notice form,
-and only a real run shows the keyboard and scrolling there. Confirm: after a proposal, after
-"nothing to change", after an error and after "Rules changed meanwhile — ask again.", the
-instruction is shown with what was sent, can be edited, and Run Again shows "Working out a
-change…" and then the new answer; Run Again is disabled while Accept is writing and for an empty
-instruction.
 
 ### Mailboxes and list counts follow a sync burst quietly — web anchor: ui/src/hooks/use-sse.ts
 Needs a device because: the logic is unit-tested at the package level, but how often the overview
@@ -620,3 +600,21 @@ Needs a device because: the suggestion list and the chip menu are in the app tar
 
 ### Confirming an invitation reply and the read-only event details — web anchor: `components/calendar/rsvp-control.tsx`, `components/calendar/event-popover.tsx`, `lib/links.ts`, `lib/recurrence.ts`
 Needs a device because: `ReplyConfirmationSheet` and `EventDetailsSheet` are in the app target. The package side (`ReplyConfirmation` text, `InvitationStore.respond(_:sendReply:)`, the "Not sent to the organizer" line, `EventLinks`, `RecurrenceSentence`) is covered by `ReplyConfirmationTests` and `EventLinksTests`. Confirm: Accept, Tentative and Decline on an invitation card open a sheet naming the organizer, the sending address, the subject and the text with the note (editing the note field updates the text); Send reply mails it, Don't send records the answer with no mail and the card then reads "Not sent to the organizer" when a reply had been mailed before; an event without an organizer is answered at once; Event Details shows a Join button for a Meet/Zoom/Teams/Webex/Jitsi/Whereby link, location and notes with tappable links, the repeat as a sentence and the organizer with address.
+
+### The Assistant entry, the chat list and New Chat — web anchor: `components/assistant/`, `components/layout/app-sidebar.tsx`
+Needs a device because: `AssistantChatListScreen` and the Mailboxes row are in the app target; the list's merge, grouping and delete-with-Undo are covered by `AssistantChatListStoreTests`. Confirm: Mailboxes shows "Assistant" at the top with "N waiting" while a chat waits; the list groups Today, This week, Earlier with the starter icon, "Waiting for you" and the working spinner; New Chat at the bottom edge opens an empty chat with the five starter lines; a chat left without a word disappears from the list; swipe and the context menu delete with an Undo toast that brings the row back; Rename changes the title on another device without a reload; the provider notice appears once before the first chat and never again after OK.
+
+### The chat transcript scrolls and follows like a chat — web anchor: `components/assistant/` (transcript)
+Needs a device because: `AssistantTranscriptController` measures every row from the real SwiftUI view and anchors by delta; only a finger shows it. The follow rule (`AssistantEdgeFollow`) and the anchor arithmetic (`AssistantScrollAnchor`) are covered by `AssistantPresentationTests`, the version merge by `AssistantTranscriptTests`. Confirm: a growing answer keeps the end in view while you sit at the end; a short flick up stops following and the next update does not pull you back; the arrow button returns to the end; scrolling to the top of a long chat loads older items without the row you read moving; rotating, changing Dynamic Type and showing the keyboard keep your row; no row clips or overlaps its neighbour (cells clip, so a mismeasured row shows as a cut edge on that row).
+
+### Every card and chip in a chat — web anchor: `components/assistant/items/`
+Needs a device because: the item views are in the app target; decoding, the unknown-kind fallback and the Markdown restrictions are covered by `AssistantContractTests` and `AssistantMarkdownTests`, and the `assistant-chat` fixture screen holds one item of every kind plus an unknown one. Confirm against a running server: a confirmation with tick boxes ("Do the ticked ones" disabled with nothing ticked, unticked rows reported back), a send preview (From picker when there are several identities, "Not in contacts" on an unknown recipient, Edit opening the draft in the composer, Send turning the card into "Sent"), a rule proposal whose danger warning (permanent delete) is a red filled box above Accept and whose Show Details reveals the diff, a receipt's Undo, an activity line unfolding into steps, the summary divider's Show Summary, a step-limit notice's Continue; the same item answered on the web turns into "Approved on <device>, <time>" here without a reload; links in the assistant's text ask before opening and show the address; an image in its text shows only its words.
+
+### Chips open their sheets: event, contact, rule, mail, order — web anchor: `components/assistant/` (preview column)
+Needs a device because: the sheets and pushes are app-target presentation. Confirm: an event chip opens the read-only event sheet for that occurrence of a repeating event; a contact chip opens the read-only contact sheet, whose address starts a new mail; a rule chip shows its sentence; a mail chip pushes the reader with Back returning to the chat; an order chip pushes the order; a chip marked "no longer exists" is grey and does nothing.
+
+### Ask before changes, Ask About This Mail and Add Rule — web anchor: `components/assistant/`, `components/mail/reading-pane.tsx`
+Needs a device because: the line under the navigation bar and the reader's Options entries are app-target UI. Confirm: the line reads "Ask before changes: Off", one tap turns it on, and a chat open on another device shows the new value without a reload; Options on a live mail offers Ask About This Mail and Add Rule…, each opening a new chat with the mail as a chip above the composer (absent for a glaciered mail); Add Rule's composer shows "These should go to Newsletter too".
+
+### Adding an account through the assistant, and Fix with the Assistant — web anchor: `components/accounts/` (add account), `components/assistant/` (setup chat)
+Needs a device because: the form, its secure fields and the key sheet are app-target UI, and the real test is a real provider. The request (the address in the starter, the password as the secret `password`, extra secrets by name, the note in the first message) and the secret staying out of every description and store are covered by `AssistantPresentationTests`, `AssistantContractTests` and `AssistantChatStoreTests`. Confirm: Accounts → Add Account opens the form when the assistant can answer, the form otherwise; a Gmail or iCloud address shows the app-password note and relabels the field; Connect opens the setup chat with the connection test card; a secret request card's Save turns into the key chip and the assistant carries on; the key button lists the chat's secrets with Replace and Remove and never shows a value; "Set Up by Hand Instead" opens the manual form; an account in error offers Fix with the Assistant. Do it once with a real Gmail and a real GMX or WEB.DE account.

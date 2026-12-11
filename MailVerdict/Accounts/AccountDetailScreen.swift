@@ -94,6 +94,18 @@ struct AccountDetailScreen: View {
         case .loaded(let account):
             Form {
                 StatusSection(store: store, account: account)
+                if !(account.stateError ?? "").isEmpty, connection.assistant.state?.available == true {
+                    Section {
+                        Button {
+                            Task {
+                                await environment.openAssistantChat(
+                                    ChatStarter(kind: .fixAccount, accountId: account.id), connection: connection)
+                            }
+                        } label: {
+                            Label("Fix with the Assistant", systemImage: AssistantSymbols.assistant)
+                        }
+                    }
+                }
                 SyncToggleSection(store: store, environment: environment)
                 DetailsSection(account: account)
                 IconSection(store: store, environment: environment)

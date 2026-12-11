@@ -159,6 +159,9 @@ import MailVerdictKit
                 Data(#"{"show_folder_totals":true,"mark_read_on_file_to_archive_or_junk":true}"#.utf8)
             }
 
+            // Mailboxes' Assistant entry and every assistant screen read from these.
+            AssistantFixtureCorpus.register()
+
             // An ordinary fixture response finishes loading the instant it is delivered, which
             // `MVSseClient` reads as the connection dropping the moment it came up — sending it
             // into its own reconnect-with-backoff loop for the rest of the run. `keepOpen` leaves
