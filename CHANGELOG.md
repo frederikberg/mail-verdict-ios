@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-11
+
 ### Added
 
 - "New Assistant Chat" as a Shortcut and a Control Center control: it opens a new chat with the
