@@ -9,10 +9,109 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- The account form lets you change an existing account's IMAP user; it is sent only when edited, and a PostIMAP older than 1.12.0 refuses it.
+- A reopened draft keeps its inline images: each one is fetched again and goes out with the draft.
+- Select All in a list grouped by conversation can leave a whole conversation out: unticking its
+  row excludes every message of it, not only the one the row shows.
+- The From menu of a message offers the account's own address when the account has identities; the
+  first send from it adds it as an identity.
+
+### Changed
+
+- Removing an order's last mail reads the server's new answer, a body naming the order or `null`
+  when it is gone; the earlier answers, a bare order and an empty one, still work.
+
+## [0.23.0] - 2026-12-11
+
+### Added
+
+- The Assistant, at the top of Mailboxes: a chat list, and a chat with cards for confirmations,
+  send previews, rule proposals, secret requests, connection tests and receipts with Undo, activity
+  lines, summaries and notices. Event and contact chips open their sheet.
+- Setting up an account through the assistant: Add Account opens a chat when the server can answer,
+  and an account in error offers Fix with the Assistant. When the assistant cannot set accounts up,
+  the form opens with the server's reason.
+- Ask About This Mail, Summarise, Draft a Reply and Add to Calendar in the reader's Options, and
+  Add Rule, open a chat with the mail.
+- Files can be attached to a chat message from the photo library or Files; a message's files open in
+  Quick Look.
+- Show Technical Details adds a button to answers, activity lines, receipts and cards with the model,
+  tokens and every call.
+- Settings > Assistant: the allowance, Ask Before Changes, Show Technical Details, the kinds of
+  change that always wait, and the notes the assistant keeps, editable.
+- A send receipt's Undo disappears when its window closes.
+
+### Changed
+
+- The rule-assistant sheet is gone; a chat replaces it.
+- An invitation reply, a send preview and the chat's sender picker cope with an account that has
+  no sender identity.
+
+### Fixed
+
+- A conversation fetched ahead of a tap is cached before the reader asks for it, so opening it no
+  longer races the copy.
+
+## [0.22.0] - 2026-12-04
+
+### Added
+
+- Answering an invitation opens a sheet with the recipient, sender, subject and exact text first;
+  Don't Send records the answer without mail.
+- Event details show links, a join button, the repeat sentence and the organizer.
+- The recipient field of the composer suggests recent contacts, and a recipient chip's menu gains
+  Cut, Edit and Move to To, Cc or Bcc.
+- The account form lets you change an existing account's IMAP user; it is sent only when edited,
+  and a PostIMAP older than 1.12.0 refuses it.
+
+## [0.21.0] - 2026-11-27
+
+### Changed
+
+- A message with a verdict offers Not Spam or Spam in place of the Junk toggle, drawn as a halo and
+  horned faces; spam review's bulk actions read All Good and All Spam.
+
+## [0.20.0] - 2026-11-26
+
+### Added
+
+- Settings lists the access keys of the signed-in user and signs one out.
+
+## [0.19.3] - 2026-11-24
+
+### Fixed
+
+- A mail list that is fully loaded no longer cuts back when a row comes back below its end.
+
+## [0.19.2] - 2026-11-22
+
+### Fixed
+
+- Replying to a mail you sent yourself goes to its recipients, not back to you.
+
+## [0.19.1] - 2026-11-20
+
+### Changed
+
+- Releases build with Xcode 27.
+
+## [0.19.0] - 2026-11-16
+
+### Added
+
+- Mailboxes show the folder and unified-view totals when the server's `show_folder_totals` is on.
+
+## [0.18.0] - 2026-11-14
+
+### Added
+
 - Signing out removes this phone's push registration on the server and ends its sign-in there
   (both best effort, a few seconds at most, so an offline phone still signs out), then deletes the
   push content key and the registration record on the phone, so a late alert stays unreadable.
+
+## [0.17.0] - 2026-11-14
+
+### Added
+
 - Every request carries the phone's name in `X-Device-Name`, for the server's list of signed-in
   devices.
 - Signing out revokes the refresh token at the identity provider, not only on the phone.
@@ -31,6 +130,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   instead of using it. An existing Zitadel sign-in is kept.
 - The README's connecting section says the server accepts only an OpenID Connect bearer token,
   instead of listing basic auth and no credential as modes.
+
+## [0.16.0] - 2026-11-14
+
+### Added
+
+- Signing in with Zitadel, with a session that renews itself, and settings the signed-in role may
+  open: admin-only categories are hidden from a user.
+- Folders carry `pipeline_enabled` from the server.
+
+### Changed
+
 - Push registration goes to the shared push relay at `push.frederikberg.net` and names the app in
   the request. The server's `push.apns_relay_urls` must list that URL.
 
@@ -101,6 +211,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The push relay rejects a ticket whose last base64 character has unused bits set. Before, one
   ticket opened under several strings, each with its own ticket id and rate-limit bucket.
+
+## [0.12.0] - 2026-10-23
+
+### Added
+
+- Recently read mail stays readable without a connection: every conversation the reader opens and
+  the newest page of each visited list are kept per server, bounded, and used only when the server
+  cannot be reached. The folder roles, inline images and sender photos are kept too.
+- Reads that fail on a dropped connection, an unresolvable host or a 502/504 are asked again;
+  writes are never repeated. A short Wi-Fi/cellular handover no longer flashes "Offline", and a
+  returning network cuts a waiting reconnect of the live stream short.
+
+### Changed
+
+- A list drawn from a saved page is replaced by the first fresh read instead of merged with it, so
+  stale rows no longer stay below it; a saved conversation the server no longer has is dropped.
+- Saved copies are read again when the network returns.
+- The offline cache files are written with complete file protection unless open, and the Mailboxes
+  overview is kept per server and removed at sign-out.
+
+### Fixed
+
+- A failed reload of the list on screen keeps its rows instead of the older saved page.
 
 ## [0.11.0] - 2026-10-13
 
@@ -230,6 +363,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   connection that is accepted and dropped straight away is treated as the failure it is rather than
   as a healthy one, retries are spaced out and jittered, every attempt goes through one gate that
   keeps them apart, and asking for a stream that is already open leaves it alone.
+
+## [0.2.0] - 2026-09-16
+
+### Added
+
+- Mail actions survive a bad connection. Marking read, starring, moving, archiving, deleting and
+  junking show at once and are delivered in the background: retried when the server or the network
+  has a hiccup, held while offline and sent when the connection returns, and kept across a relaunch.
+  A row still waiting shows a spinner, and the list's subtitle counts what is waiting; a change the
+  server refuses, or one still failing after several attempts, puts the message back, marks its row,
+  and offers Retry. Actions keep going for a while after the app goes to the background.
+- An action still unsent after an hour is no longer sent on its own: the list shows it, with Send
+  Now, Retry and Discard, since the mailbox may have changed in the meantime.
+- Undo on an action that has not reached the server yet simply cancels it; one whose answer was lost,
+  or that is still on its way, is reversed. Bulk actions offer Undo straight away.
+- Every action carries an idempotency key, so a retry after a lost response is never applied twice.
+  An answer that never came back is also checked against the message before the action goes again,
+  which keeps a server without idempotency keys safe too.
+- An expired sign-in holds outstanding actions until the app is signed in again, instead of losing
+  them.
+- An action sent late, or an Undo, only moves a message still where it was seen: one filed somewhere
+  else in the meantime, on this device or another, stays there. Undo says so when there is nothing
+  left to undo. A late bulk action on conversations no longer sweeps in replies that arrived after.
+
+### Fixed
+
+- Archiving, deleting or moving a message from the reader takes it out of the list at once: closing
+  onto the list after acting on its last message no longer shows the message for another second.
+  Marking read or unread and starring from the reader update the list row the same way.
+- Moving a message from the reader slides on to the next message, the same as Archive.
+- A list refreshing while an action was on its way no longer shows the message back for a moment.
 
 ## [0.2.1] - 2026-09-16
 
