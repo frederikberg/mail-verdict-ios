@@ -300,6 +300,12 @@ struct ReaderOptionsMenuContent: View {
                         } label: {
                             Label("Remote Images", systemImage: MVSymbols.remoteImages)
                         }
+                    } else if action == .askAboutMail {
+                        Menu {
+                            buttons(group.actions.filter { $0.assistantIntent != nil })
+                        } label: {
+                            Label("Assistant", systemImage: AssistantSymbols.assistant)
+                        }
                     } else {
                         button(action)
                     }
@@ -315,6 +321,7 @@ struct ReaderOptionsMenuContent: View {
     private func tools(_ actions: [MVMessageUIAction]) -> [MVMessageUIAction] {
         actions.filter { action in
             if action == .alwaysLoadFromSender || action == .alwaysLoadFromDomain { return false }
+            if action.assistantIntent != nil && action != .askAboutMail { return false }
             if action == .darkBackground || action == .lightBackground { return model.session.currentHasHTMLBody }
             return true
         }

@@ -210,8 +210,12 @@ final class ReaderScreenModel {
                     showError("Could not download the message file", error)
                 }
             }
-        case .askAboutMail:
-            Task { await environment.openAssistantChat(.askAbout(messageId: message.id), connection: connection) }
+        case .askAboutMail, .summariseMail, .draftReplyWithAssistant, .addToCalendarWithAssistant:
+            guard let intent = action.assistantIntent else { return }
+            Task {
+                await environment.openAssistantChat(
+                    .mail(messageId: message.id, intent: intent), connection: connection)
+            }
         case .addRule:
             Task { await environment.openAssistantChat(.rule(messageId: message.id), connection: connection) }
         case .showInFolder:

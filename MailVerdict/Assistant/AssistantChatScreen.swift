@@ -16,6 +16,7 @@ struct AssistantChatScreen: View {
     @State private var renaming = false
     @State private var renameText = ""
     @State private var confirmingDelete = false
+    @State private var quickLookURL: URL?
     @FocusState private var composerFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -32,12 +33,36 @@ struct AssistantChatScreen: View {
     private var status: AssistantStatusStore { connection.assistant }
 
     var body: some View {
+        presentations
+            .onChange(of: store.isDeleted) { _, deleted in
+                if deleted { dismiss() }
+            }
+            .onChange(of: status.settings.showTechnicalDetails, initial: true) { _, shows in
+                store.showsTechnicalDetails = shows
+            }
+            .task {
+                store.subscribeToLive(connection.liveEventHub)
+                if store.loadState == .loaded { store.catchUp() } else { await store.load() }
+            }
+            .onDisappear {
+                store.unsubscribeFromLive(connection.liveEventHub)
+                discardIfLeftEmpty()
+            }
+            #if DEBUG
+                .screenshotReady(route: .assistantChat(chatId), environment: environment, connection: connection)
+            #endif
+    }
+
+    /// The sheets, dialogs and alerts, apart from `body` so the type checker takes each chain in
+    /// reasonable time.
+    private var presentations: some View {
         content
             .navigationTitle(store.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { menu }
             .safeAreaInset(edge: .top, spacing: 0) { askLine }
             .sheet(item: $sheet) { sheet in sheetView(sheet) }
+            .quickLookPreview($quickLookURL)
             .confirmationDialog(
                 pendingLink?.absoluteString ?? "", isPresented: isPresented($pendingLink), titleVisibility: .visible
             ) {
@@ -63,20 +88,6 @@ struct AssistantChatScreen: View {
             } message: {
                 Text("What the assistant changed stays changed.")
             }
-            .onChange(of: store.isDeleted) { _, deleted in
-                if deleted { dismiss() }
-            }
-            .task {
-                store.subscribeToLive(connection.liveEventHub)
-                if store.loadState == .loaded { store.catchUp() } else { await store.load() }
-            }
-            .onDisappear {
-                store.unsubscribeFromLive(connection.liveEventHub)
-                discardIfLeftEmpty()
-            }
-            #if DEBUG
-                .screenshotReady(route: .assistantChat(chatId), environment: environment, connection: connection)
-            #endif
     }
 
     @ViewBuilder
@@ -175,6 +186,15 @@ struct AssistantChatScreen: View {
                         Label("Keys", systemImage: AssistantSymbols.keys)
                     }
                 }
+                if status.hasSettings {
+                    Toggle(
+                        isOn: Binding(
+                            get: { status.settings.showTechnicalDetails },
+                            set: { value in Task { await status.setShowTechnicalDetails(value) } })
+                    ) {
+                        Label("Show Technical Details", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                }
                 if status.settings.showTechnicalDetails, let line = store.contextLine {
                     Text(line)
                 }
@@ -195,7 +215,33 @@ struct AssistantChatScreen: View {
         AssistantItemActions(
             openChip: { chip in open(chip) },
             openLink: { url in pendingLink = url },
-            editDraft: { draftId in environment.presentedCompose = ComposeIntent(kind: .draft(messageId: draftId)) })
+            editDraft: { draftId in environment.presentedCompose = ComposeIntent(kind: .draft(messageId: draftId)) },
+            openAttachment: { attachment in open(attachment) },
+            openDetails: { item in sheet = .details(item) })
+    }
+
+    /// A file of a message, downloaded and shown in Quick Look.
+    private func open(_ attachment: AssistantAttachmentInfo) {
+        Task {
+            do {
+                let data = try await store.attachmentData(attachment)
+                quickLookURL = try Self.writeTemp(data, filename: attachment.filename)
+            } catch {
+                environment.toasts.show(
+                    .init(variant: .error, message: "Could not open \(attachment.filename): \(error.mvUserMessage)"))
+            }
+        }
+    }
+
+    private static func writeTemp(_ data: Data, filename: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "assistant-attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // The server's file name, never a path: only its last component is used.
+        let name = URL(fileURLWithPath: filename).lastPathComponent
+        let url = directory.appendingPathComponent(name.isEmpty || name == "/" ? "file" : name)
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private func open(_ chip: AssistantChip) {
@@ -252,6 +298,8 @@ struct AssistantChatScreen: View {
             .presentationDetents([.medium])
         case .keys:
             AssistantKeysSheet(store: store)
+        case .details(let item):
+            AssistantItemDetailsSheet(item: item, store: store)
         }
     }
 
@@ -259,7 +307,7 @@ struct AssistantChatScreen: View {
     /// rows behind. Pushing a mail over the chat is not leaving it.
     private func discardIfLeftEmpty() {
         guard !environment.navigationPath.contains(.assistantChat(chatId)), store.loadState == .loaded,
-            store.items.isEmpty, !store.transcript.hasOlder, store.secrets.isEmpty,
+            store.items.isEmpty, !store.transcript.hasOlder, store.secrets.isEmpty, store.attachments.isEmpty,
             store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !store.isDeleted
         else { return }
         let store = store
@@ -276,6 +324,7 @@ enum AssistantChatSheet: Identifiable {
     case contact(UUID)
     case rule(name: String, sentence: String)
     case keys
+    case details(AssistantItem)
 
     var id: String {
         switch self {
@@ -283,18 +332,23 @@ enum AssistantChatSheet: Identifiable {
         case .contact(let id): return "contact-\(id)"
         case .rule(let name, _): return "rule-\(name)"
         case .keys: return "keys"
+        case .details(let item): return "details-\(item.id)"
         }
     }
 }
 
-/// The message field, Send or Stop, the key button in a setup chat, and hide-keyboard. A line
-/// above it says when sending declines a waiting change or why the last message was refused.
+/// The message field, the attach button, Send or Stop, the key button in a setup chat, and
+/// hide-keyboard. Picked files sit above the field until the message goes. A line above it says
+/// when sending declines a waiting change or why the last message or file was refused.
 struct AssistantComposer: View {
     @Bindable var store: AssistantChatStore
     let status: AssistantStatusStore
     var focused: FocusState<Bool>.Binding
     let openKeys: @MainActor () -> Void
     let openOrigin: @MainActor (AssistantChip) -> Void
+
+    @State private var isImporting = false
+    @State private var isPickingPhoto = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -315,7 +369,11 @@ struct AssistantComposer: View {
             if let error = store.composerError {
                 Text(error).font(.footnote).foregroundStyle(.red)
             }
+            if !store.attachments.isEmpty {
+                pickedFiles
+            }
             HStack(alignment: .bottom, spacing: 8) {
+                attachButton
                 if store.isSetupChat {
                     Button {
                         openKeys()
@@ -367,6 +425,68 @@ struct AssistantComposer: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.bar)
+        .orderFileImport(
+            isImporting: $isImporting, isPickingPhoto: $isPickingPhoto,
+            onPicked: { file in
+                Task {
+                    await store.attach(
+                        filename: file.filename, contentType: file.contentType, data: file.data, limits: status.state)
+                }
+            },
+            onFailure: { error in store.pickFailed(error) })
+    }
+
+    /// An image or a PDF for the assistant to read, from Photos or Files.
+    private var attachButton: some View {
+        Menu {
+            Button {
+                isPickingPhoto = true
+            } label: {
+                Label("Photo Library", systemImage: "photo.on.rectangle")
+            }
+            Button {
+                isImporting = true
+            } label: {
+                Label("Files", systemImage: "folder")
+            }
+        } label: {
+            Image(systemName: "paperclip").font(.title3)
+        }
+        .disabled(
+            !status.isAvailable || store.isDeleted || store.attachments.count >= AssistantChatStore.maxAttachments
+        )
+        .accessibilityLabel("Attach")
+        .accessibilityIdentifier("assistant-attach")
+    }
+
+    /// The files going with the next message; one still uploading shows a spinner, and each can be
+    /// taken off again.
+    private var pickedFiles: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(store.attachments) { attachment in
+                    HStack(spacing: 4) {
+                        if attachment.attachmentId == nil {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "doc").imageScale(.small)
+                        }
+                        Text(attachment.filename).lineLimit(1)
+                        Button {
+                            store.removeAttachment(attachment.id)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(attachment.filename)")
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.secondary.opacity(0.12)))
+                }
+            }
+        }
     }
 
     private var placeholder: String {

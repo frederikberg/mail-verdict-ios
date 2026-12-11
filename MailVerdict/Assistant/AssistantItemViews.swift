@@ -1,12 +1,15 @@
 import MailVerdictKit
 import SwiftUI
 
-/// What a row asks of its screen: opening what a chip points at, opening a draft in the composer.
-/// Answers, undo, ticks and secrets go to the store directly.
+/// What a row asks of its screen: opening what a chip points at, opening a draft in the composer,
+/// a message's file, an item's technical details. Answers, undo, ticks and secrets go to the store
+/// directly.
 struct AssistantItemActions {
     var openChip: @MainActor (AssistantChip) -> Void
     var openLink: @MainActor (URL) -> Void
     var editDraft: @MainActor (UUID) -> Void
+    var openAttachment: @MainActor (AssistantAttachmentInfo) -> Void = { _ in }
+    var openDetails: @MainActor (AssistantItem) -> Void = { _ in }
 }
 
 /// One transcript row, drawn entirely from the item: every sentence, label, warning and button is
@@ -17,10 +20,23 @@ struct AssistantItemRow: View {
     let actions: AssistantItemActions
 
     var body: some View {
-        content
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 4) {
+            content
+            // Part of the row's height: `AssistantChatStore.renderKey` carries whether it shows.
+            if store.showsTechnicalDetails && AssistantPresentation.offersTechnicalDetails(item) {
+                Button {
+                    actions.openDetails(item)
+                } label: {
+                    Label("Technical Details", systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -279,7 +295,14 @@ struct UserMessageView: View {
                 .background(RoundedRectangle(cornerRadius: 16).fill(Color.accentColor))
                 .textSelection(.enabled)
             ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, attachment in
-                Label(attachment.filename, systemImage: "paperclip").font(.footnote).foregroundStyle(.secondary)
+                Button {
+                    actions.openAttachment(attachment)
+                } label: {
+                    Label(attachment.filename, systemImage: "paperclip").font(.footnote)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(attachment.id == nil ? Color.secondary : Color.accentColor)
+                .disabled(attachment.id == nil)
             }
             AssistantChipFlow(chips: message.chips, actions: actions)
         }
