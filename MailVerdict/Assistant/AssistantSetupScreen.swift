@@ -1,21 +1,20 @@
 import MailVerdictKit
 import SwiftUI
 
-/// Adding an account through the assistant, step one: the address, the password in a key field
-/// (named `password`), further secrets by name, and a note. Connect opens the setup chat, where
-/// the assistant finds the servers and tests the sign-in; "Set up by hand instead" is the form.
-///
-/// The values typed into key fields live in this screen's form until Connect sends them in the
-/// one request that opens the chat, and are forgotten then.
+/// Adding an account through the assistant, step one: just the mail address, or for calendars and
+/// contacts a line about what to add. Continue opens the setup chat, where the assistant says what the
+/// provider needs, asks for the password in a key field and tests the sign-in; "Set Up by Hand
+/// Instead" is the form.
 struct AssistantSetupScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
 
     @State private var form = AssistantSetupForm()
-    @State private var connecting = false
+    @State private var starting = false
     @State private var failure: String?
     @State private var showingManualForm = false
     @State private var clientId = UUID().uuidString
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         Form {
@@ -27,72 +26,47 @@ struct AssistantSetupScreen: View {
             }
             switch form.kind {
             case .mail:
-                Section("Email Address") {
+                Section {
                     TextField("name@example.com", text: $form.email)
                         .keyboardType(.emailAddress)
                         .textContentType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                }
-                if let hint = form.providerHint {
-                    Section {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(hint.note).font(.subheadline.weight(.semibold))
-                            Text(hint.prerequisite).font(.footnote)
-                            Link(hint.linkLabel, destination: hint.link).font(.footnote)
-                        }
-                    }
-                    .listRowBackground(Color.orange.opacity(0.12))
+                        .submitLabel(.go)
+                        .focused($fieldFocused)
+                        .onSubmit(start)
+                        .accessibilityIdentifier("assistant-setup-email")
+                } header: {
+                    Text("Email Address")
+                } footer: {
+                    Text(
+                        "The assistant finds the servers and tells you what your provider needs, then asks for the password."
+                    )
                 }
             case .calendarAndContacts:
-                Section("Server") {
-                    TextField("https://cloud.example.com/remote.php/dav", text: $form.serverURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("User name", text: $form.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                Section {
+                    TextField("My Nextcloud calendar and contacts", text: $form.davText, axis: .vertical)
+                        .lineLimit(2...6)
+                        .focused($fieldFocused)
+                        .accessibilityIdentifier("assistant-setup-dav-text")
+                } header: {
+                    Text("What Should Be Added?")
+                } footer: {
+                    Text("In your own words. The assistant asks for the server and the sign-in.")
                 }
             }
             Section {
-                SecureField(form.passwordLabel, text: $form.password)
-                    .textContentType(.password)
-                ForEach($form.extraSecrets) { $secret in
-                    VStack(alignment: .leading) {
-                        TextField("Name", text: $secret.name)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Value", text: $secret.value).textContentType(.password)
-                    }
-                }
-                .onDelete { form.extraSecrets.remove(atOffsets: $0) }
-                Button("Add Another Secret") { form.extraSecrets.append(AssistantSetupForm.ExtraSecret()) }
-            } header: {
-                Text(form.passwordLabel)
-            } footer: {
-                Text(
-                    "Stored encrypted. The assistant can sign in with it but never sees it. Add another secret "
-                        + "only if your provider needs more than one, for example a separate password for sending.")
-            }
-            Section {
-                TextField("My provider is mailbox.org", text: $form.note, axis: .vertical)
-                    .lineLimit(2...6)
-            } header: {
-                Text("Anything the assistant should know? (optional)")
-            }
-            Section {
-                Button(action: connect) {
+                Button(action: start) {
                     HStack {
                         Spacer()
-                        if connecting { ProgressView() } else { Text("Connect").bold() }
+                        if starting { ProgressView() } else { Text("Continue").bold() }
                         Spacer()
                     }
                 }
                 .disabled(
-                    form.problem != nil || connecting || !connection.assistant.isAvailable
+                    form.problem != nil || starting || !connection.assistant.isAvailable
                         || connection.assistant.setupUnavailableText != nil)
-                if let problem = form.problem {
+                if let problem = form.problem, form.kind == .calendarAndContacts || !form.email.isEmpty {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let failure {
@@ -113,29 +87,30 @@ struct AssistantSetupScreen: View {
                 try await MVAccountsListStore(apiClient: connection.apiClient).createAccount(input)
             }
         }
-        .onDisappear { form.clearSecrets() }
+        .onAppear { fieldFocused = true }
         #if DEBUG
             .screenshotReady(route: .assistantSetup, environment: environment, connection: connection)
         #endif
     }
 
-    private func connect() {
-        guard let request = form.request(timezone: TimeZone.current.identifier, clientId: clientId) else { return }
-        connecting = true
+    private func start() {
+        guard !starting, connection.assistant.isAvailable, connection.assistant.setupUnavailableText == nil,
+            let request = form.request(timezone: TimeZone.current.identifier, clientId: clientId)
+        else { return }
+        starting = true
         failure = nil
         Task {
             do {
                 let chat = try await connection.apiClient.createChat(request)
-                form.clearSecrets()
                 clientId = UUID().uuidString
-                connecting = false
+                starting = false
                 if let index = environment.navigationPath.lastIndex(of: .assistantSetup) {
                     environment.navigationPath[index] = .assistantChat(chat.id)
                 } else {
                     environment.navigationPath.append(.assistantChat(chat.id))
                 }
             } catch {
-                connecting = false
+                starting = false
                 failure = AssistantErrorText.message(for: error)
             }
         }

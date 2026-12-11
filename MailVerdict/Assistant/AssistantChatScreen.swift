@@ -40,6 +40,16 @@ struct AssistantChatScreen: View {
             .onChange(of: status.settings.showTechnicalDetails, initial: true) { _, shows in
                 store.showsTechnicalDetails = shows
             }
+            .onChange(of: store.loadState, initial: true) { _, state in
+                guard state == .loaded, environment.focusesComposerOf == chatId else { return }
+                environment.focusesComposerOf = nil
+                // Focus asked for while the push still animates is dropped; it is asked once the
+                // screen has settled.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    composerFocused = true
+                }
+            }
             .task {
                 store.subscribeToLive(connection.liveEventHub)
                 if store.loadState == .loaded { store.catchUp() } else { await store.load() }
@@ -304,9 +314,11 @@ struct AssistantChatScreen: View {
     }
 
     /// A chat opened and left without a word is removed, so trying the assistant leaves no empty
-    /// rows behind. Pushing a mail over the chat is not leaving it.
+    /// rows behind. Pushing a mail over the chat is not leaving it, and a setup chat is never
+    /// empty for long: the assistant speaks first there.
     private func discardIfLeftEmpty() {
         guard !environment.navigationPath.contains(.assistantChat(chatId)), store.loadState == .loaded,
+            !store.isSetupChat,
             store.items.isEmpty, !store.transcript.hasOlder, store.secrets.isEmpty, store.attachments.isEmpty,
             store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !store.isDeleted
         else { return }

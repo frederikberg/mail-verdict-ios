@@ -79,51 +79,132 @@ final class AssistantPresentationTests: XCTestCase {
 
     // MARK: - Setup form
 
-    func testTheFormNamesTheAppPasswordTrapForKnownProviders() {
-        var form = AssistantSetupForm()
-        form.email = "Anna@GMAIL.com"
-        XCTAssertEqual(form.providerHint?.provider, "Gmail")
-        XCTAssertEqual(form.passwordLabel, "App password")
-        form.email = "anna@mailbox.org"
-        XCTAssertNil(form.providerHint)
-    }
-
-    func testTheSetupRequestCarriesThePasswordAsTheFirstSecretAndOpensWithTheAddress() throws {
+    /// A mail account starts from its address alone: no secret and no message, the assistant
+    /// speaks first.
+    func testAMailAccountStartsFromItsAddressAlone() throws {
         var form = AssistantSetupForm()
         form.email = " anna@gmail.com "
-        form.password = "abcd efgh"
-        form.note = "IMAP is on port 1993"
-        var extra = AssistantSetupForm.ExtraSecret()
-        extra.name = "smtp"
-        extra.value = "other"
-        form.extraSecrets = [extra]
         let request = try XCTUnwrap(form.request(timezone: "Europe/Berlin", clientId: "c1"))
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: JSONEncoder.mvDefault.encode(request)) as? [String: Any])
-        let secrets = try XCTUnwrap(json["secrets"] as? [[String: String]])
-        XCTAssertEqual(secrets.map { $0["name"] }, ["password", "smtp"])
-        XCTAssertEqual(secrets.first?["value"], "abcd efgh")
-        XCTAssertEqual((json["starter"] as? [String: Any])?["email"] as? String, "anna@gmail.com")
-        XCTAssertEqual(json["text"] as? String, "Set up anna@gmail.com\n\nIMAP is on port 1993")
-
-        form.clearSecrets()
-        XCTAssertTrue(form.password.isEmpty && form.extraSecrets.allSatisfy { $0.value.isEmpty })
+        let starter = try XCTUnwrap(json["starter"] as? [String: Any])
+        XCTAssertEqual(starter["kind"] as? String, "setup_mail")
+        XCTAssertEqual(starter["email"] as? String, "anna@gmail.com")
+        XCTAssertNil(json["text"])
+        XCTAssertEqual((json["secrets"] as? [Any])?.count ?? 0, 0)
     }
 
-    func testTheFormRefusesWhatTheServerWould() {
+    /// Calendars and contacts start from the person's words, which are their first message; no
+    /// server address or user name is asked for.
+    func testCalendarsAndContactsStartFromFreeText() throws {
         var form = AssistantSetupForm()
-        form.email = "anna@gmail.com"
-        XCTAssertNotNil(form.problem, "no password")
-        form.password = "x"
-        XCTAssertNil(form.problem)
-        var extra = AssistantSetupForm.ExtraSecret()
-        extra.name = "password"
-        extra.value = "y"
-        form.extraSecrets = [extra]
-        XCTAssertNotNil(form.problem, "a second secret named password")
-        form.extraSecrets[0].name = "Smtp Pass"
-        XCTAssertNotNil(form.problem, "a name the server refuses")
+        form.kind = .calendarAndContacts
+        XCTAssertNil(form.problem, "the words may stay empty")
+        form.davText = "  My Nextcloud calendar  "
+        let request = try XCTUnwrap(form.request(timezone: nil, clientId: "c2"))
+        let json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder.mvDefault.encode(request)) as? [String: Any])
+        let starter = try XCTUnwrap(json["starter"] as? [String: Any])
+        XCTAssertEqual(starter["kind"] as? String, "setup_dav")
+        XCTAssertNil(starter["url"])
+        XCTAssertNil(starter["username"])
+        XCTAssertEqual(json["text"] as? String, "My Nextcloud calendar")
+    }
+
+    func testTheFormRefusesAnAddressTheServerWould() {
+        var form = AssistantSetupForm()
+        XCTAssertNotNil(form.problem)
+        form.email = "anna@"
+        XCTAssertNotNil(form.problem)
         XCTAssertNil(form.request(timezone: nil, clientId: "c"))
+        form.email = "anna@example.org"
+        XCTAssertNil(form.problem)
+    }
+
+    // MARK: - Receipts, secrets, links
+
+    private func row(
+        _ n: Int, _ sentence: String, call: String?, status: String = "ok", chip: String = "mail",
+        canUndo: Bool = true
+    ) -> String {
+        #"""
+        {"id":"\#(AssistantFixtures.uuid(n))","icon":"move","sentence":"\#(sentence)","status":"\#(status)",
+        "at":"2026-12-11T10:00:00Z","can_undo":\#(canUndo),"call_id":\#(call.map { "\"\($0)\"" } ?? "null"),
+        "chips":[{"kind":"\#(chip)","id":"\#(AssistantFixtures.uuid(n + 100))","label":"m\#(n)"}]}
+        """#
+    }
+
+    private func rows(_ rows: [String]) throws -> [ReceiptRow] {
+        try JSONDecoder.mvDefault.decode([ReceiptRow].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+    }
+
+    /// The rows one call made fold into one line in transcript order; a failed row, a row of
+    /// another call and a row with no call each stay a line of their own.
+    func testRowsOfOneCallFoldIntoOneLineAndAFailedRowNever() throws {
+        let lines = AssistantPresentation.receiptLines(
+            try rows([
+                row(1, "Moved \u{201C}Deals\u{201D} to Newsletters", call: "c1"),
+                row(2, "Moved \u{201C}Week 49\u{201D} to Newsletters", call: "c1"),
+                row(3, "Moved \u{201C}Sale\u{201D} to Newsletters", call: "c1"),
+                row(4, "Could not move \u{201C}Broken\u{201D} to Newsletters", call: "c1", status: "failed"),
+                row(5, "Moved \u{201C}Invoice\u{201D} to Receipts", call: "c2"),
+                row(6, "Moved \u{201C}Late\u{201D} to Receipts", call: nil),
+                row(7, "Moved \u{201C}Later\u{201D} to Receipts", call: nil),
+            ]))
+        XCTAssertEqual(
+            lines.map(\.sentence),
+            [
+                "Moved 3 mails to Newsletters", "Could not move \u{201C}Broken\u{201D} to Newsletters",
+                "Moved \u{201C}Invoice\u{201D} to Receipts", "Moved \u{201C}Late\u{201D} to Receipts",
+                "Moved \u{201C}Later\u{201D} to Receipts",
+            ])
+        XCTAssertEqual(lines.flatMap(\.rows).count, 7, "every row is on exactly one line")
+        XCTAssertEqual(lines[0].chips.map(\.label), ["m1", "m2", "m3"])
+        XCTAssertEqual(lines[0].undoable(at: Date()).count, 3, "one Undo takes back the whole call")
+    }
+
+    /// Rows of one call that share no sentence still fold, saying how many more there are.
+    func testRowsOfOneCallSayingDifferentThingsFoldAsTheFirstAndACount() throws {
+        let lines = AssistantPresentation.receiptLines(
+            try rows([row(1, "Tagged Deals", call: "c1"), row(2, "Tagged Week 49 as Shopping", call: "c1")]))
+        XCTAssertEqual(lines.map(\.sentence), ["Tagged Deals, and 1 more"])
+    }
+
+    func testARefusedSecretSaysSo() throws {
+        let secret = try JSONDecoder.mvDefault.decode(
+            ChatSecret.self,
+            from: Data(
+                #"{"name":"password","state":"refused","created_at":"2026-12-11T10:00:00Z","expires_at":"2026-12-12T10:00:00Z"}"#
+                    .utf8))
+        XCTAssertEqual(secret.state, .refused)
+        XCTAssertEqual(AssistantPresentation.secretStateWords(secret), "Refused at sign-in")
+    }
+
+    func testAFailedStepCarriesItsReason() throws {
+        let step = try JSONDecoder.mvDefault.decode(
+            ActivityStep.self,
+            from: Data(
+                #"{"id":"s1","sentence":"Searched by meaning","state":"failed","error":"Searching by meaning isn't available"}"#
+                    .utf8))
+        XCTAssertEqual(step.error, "Searching by meaning isn't available")
+    }
+
+    /// Two links to one site read differently: path and query are shown, the middle of a long path
+    /// giving way to its end.
+    func testALinkShowsEnoughOfItsAddressToTellTwoApart() {
+        func address(_ text: String) -> String { AssistantPresentation.linkAddress(URL(string: text)!) }
+        XCTAssertEqual(address("https://www.example.com/"), "example.com")
+        XCTAssertEqual(
+            address("https://shop.example.com/orders/4411?tab=items"), "shop.example.com/orders/4411?tab=items")
+        XCTAssertNotEqual(
+            address("https://shop.example.com/orders/4411?tab=items"),
+            address("https://shop.example.com/orders/4412?tab=items"))
+        let long = address(
+            "https://docs.example.com/guides/accounts/setting-up/imap-and-smtp/app-passwords/google?lang=en")
+        XCTAssertLessThanOrEqual(long.count, 48)
+        XCTAssertTrue(long.hasPrefix("docs.example.com/\u{2026}/"), long)
+        XCTAssertTrue(long.hasSuffix("/google?lang=en"), long)
+        XCTAssertEqual(address("mailto:anna@example.org"), "anna@example.org")
     }
 
     // MARK: - Starters

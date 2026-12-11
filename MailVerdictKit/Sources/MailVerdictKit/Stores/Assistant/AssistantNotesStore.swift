@@ -1,11 +1,14 @@
 import Foundation
 import Observation
 
-/// The notes the assistant keeps about the person, as one plain text they read and change.
+/// The notes the assistant keeps about the person, in two plain texts they read and change: what
+/// they wrote themselves (`body`) and what the assistant wrote down on its own (`assistantBody`).
 ///
-/// What is typed stays on this device until it is saved or discarded, across leaving the screen
-/// and relaunching. If the assistant writes to the notes meanwhile, the typing is kept and
-/// `changedMeanwhile` says so; saving then keeps the person's version.
+/// What is typed in either stays on this device until it is saved or discarded, across leaving the
+/// screen and relaunching. If that part changes on the server meanwhile, the typing is kept and
+/// `changedMeanwhile` says so; saving then keeps the person's version. Saving sends the
+/// assistant's part only when it was edited, so a line it adds meanwhile survives an edit of the
+/// person's own part.
 @Observable
 @MainActor
 public final class AssistantNotesStore {
@@ -15,49 +18,77 @@ public final class AssistantNotesStore {
         case failed(String)
     }
 
+    /// One of the two texts.
+    public enum Part: CaseIterable, Sendable {
+        case person
+        case assistant
+    }
+
     public private(set) var notes: AssistantNotes?
     public private(set) var loadState: LoadState = .loading
     public private(set) var isSaving = false
     public private(set) var saveError: String?
-    /// Unsaved typing; nil when the field shows the notes as stored.
-    public private(set) var draft: String?
+    /// Unsaved typing per part; absent where the field shows the part as stored.
+    public private(set) var drafts: [Part: String] = [:]
 
     private let apiClient: MVApiClient
     private let defaults: UserDefaults
-    private let draftKey: String
-    /// The notes' `updatedAt` the typing started from: `nil` while not known, `.some(nil)` for
-    /// notes never written.
-    private var base: Date??
+    private let owner: String
+    /// Each part as stored when its typing started; absent while not known.
+    private var bases: [Part: String] = [:]
     @ObservationIgnored private var liveSubscriptionToken: MVSubscriptionToken?
 
     /// `owner` keeps one person's unsaved typing apart from another's on a shared device.
     public init(apiClient: MVApiClient, owner: String, defaults: UserDefaults = .standard) {
         self.apiClient = apiClient
         self.defaults = defaults
-        self.draftKey = "assistant.notesDraft." + owner
-        self.draft = defaults.string(forKey: draftKey)
+        self.owner = owner
+        for part in Part.allCases {
+            if let saved = defaults.string(forKey: Self.draftKey(part, owner: owner)) { drafts[part] = saved }
+        }
     }
 
-    /// What the field shows.
-    public var text: String { draft ?? notes?.body ?? "" }
+    private static func draftKey(_ part: Part, owner: String) -> String {
+        switch part {
+        case .person: return "assistant.notesDraft." + owner
+        case .assistant: return "assistant.notesAssistantDraft." + owner
+        }
+    }
 
-    public var isDirty: Bool { draft != nil && draft != (notes?.body ?? "") }
+    private func stored(_ part: Part) -> String? {
+        guard let notes else { return nil }
+        return part == .person ? notes.body : notes.assistantBody
+    }
 
-    public var isTooLong: Bool { text.count > AssistantNotesUpdate.maxLength }
+    /// What a part's field shows.
+    public func text(_ part: Part) -> String { drafts[part] ?? stored(part) ?? "" }
 
-    public var canSave: Bool { isDirty && !isTooLong && !isSaving && notes != nil }
+    public func isDirty(_ part: Part) -> Bool {
+        guard let draft = drafts[part] else { return false }
+        return draft != (stored(part) ?? "")
+    }
 
-    /// The assistant wrote to the notes after the typing started.
-    public var changedMeanwhile: Bool {
-        guard draft != nil, let notes, let base else { return false }
-        return notes.updatedAt != base
+    public var isDirty: Bool { Part.allCases.contains(where: isDirty) }
+
+    public func isTooLong(_ part: Part) -> Bool { text(part).count > AssistantNotesUpdate.maxLength }
+
+    public var canSave: Bool {
+        isDirty && !Part.allCases.contains(where: isTooLong) && !isSaving && notes != nil
+    }
+
+    /// The part changed on the server after its typing started.
+    public func changedMeanwhile(_ part: Part) -> Bool {
+        guard drafts[part] != nil, let current = stored(part), let base = bases[part] else { return false }
+        return current != base
     }
 
     public func load() async {
         do {
             let value = try await apiClient.getAssistantNotes()
             notes = value
-            if draft == nil || base == nil { base = .some(value.updatedAt) }
+            for part in Part.allCases where drafts[part] == nil || bases[part] == nil {
+                bases[part] = stored(part)
+            }
             loadState = .loaded
         } catch {
             if error.mvIsCancellation { return }
@@ -65,36 +96,38 @@ public final class AssistantNotesStore {
         }
     }
 
-    /// The field changed.
-    public func setText(_ value: String) {
-        guard value != text else { return }
-        if draft == nil { base = .some(notes?.updatedAt) }
-        draft = value
+    /// A part's field changed.
+    public func setText(_ value: String, for part: Part) {
+        guard value != text(part) else { return }
+        if drafts[part] == nil { bases[part] = stored(part) }
+        drafts[part] = value
         saveError = nil
-        defaults.set(value, forKey: draftKey)
+        defaults.set(value, forKey: Self.draftKey(part, owner: owner))
     }
 
-    /// Goes back to the notes as stored, the assistant's newest version included.
+    /// Both parts go back to the notes as stored, the assistant's newest version included.
     public func discard() {
-        draft = nil
-        base = .some(notes?.updatedAt)
+        for part in Part.allCases { forget(part) }
         saveError = nil
-        defaults.removeObject(forKey: draftKey)
+    }
+
+    private func forget(_ part: Part) {
+        drafts[part] = nil
+        bases[part] = stored(part)
+        defaults.removeObject(forKey: Self.draftKey(part, owner: owner))
     }
 
     public func save() async {
-        guard canSave, let value = draft else { return }
+        guard canSave, let notes else { return }
+        let sent = drafts
         isSaving = true
         saveError = nil
         defer { isSaving = false }
         do {
-            notes = try await apiClient.putAssistantNotes(value)
+            self.notes = try await apiClient.putAssistantNotes(
+                AssistantNotesUpdate(body: sent[.person] ?? notes.body, assistantBody: sent[.assistant]))
             // Typing that went on while the request was out stays a draft.
-            if draft == value {
-                draft = nil
-                defaults.removeObject(forKey: draftKey)
-            }
-            base = .some(notes?.updatedAt)
+            for part in Part.allCases where sent[part] != nil && drafts[part] == sent[part] { forget(part) }
         } catch {
             if !error.mvIsCancellation { saveError = error.mvUserMessage }
         }

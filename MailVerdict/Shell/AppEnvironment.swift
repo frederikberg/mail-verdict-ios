@@ -52,6 +52,9 @@ final class AppEnvironment {
     var presentedCompose: ComposeIntent?
     /// The view a shortcut asked the orders screen to show; the screen takes it and clears it.
     var requestedOrderView: OrderViewState?
+    /// The chat whose message field should take the keyboard once it shows; the chat screen
+    /// takes it and clears it.
+    var focusesComposerOf: UUID?
 
     let toasts = MVToastStore()
 
@@ -258,6 +261,14 @@ final class AppEnvironment {
             navigationPath = path
         } else if presentedCompose == nil {
             presentedCompose = ComposeIntent(kind: .new(accountId: nil))
+        }
+        // The chat list underneath first: Back leads there, and it is where a failed start or the
+        // provider notice not yet acknowledged is shown.
+        if target == .newAssistantChat, let connection {
+            Task {
+                guard await connection.assistant.opensChatsDirectly(), navigationPath == [.assistant] else { return }
+                await openAssistantChat(.blank, connection: connection, focusingComposer: true)
+            }
         }
     }
 

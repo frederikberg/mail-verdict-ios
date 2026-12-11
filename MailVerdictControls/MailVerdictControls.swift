@@ -8,6 +8,7 @@ import WidgetKit
 struct MailVerdictControls: WidgetBundle {
     var body: some Widget {
         NewMessageControl()
+        NewAssistantChatControl()
         OpenTicketsControl()
     }
 }
@@ -33,5 +34,17 @@ struct OpenTicketsControl: ControlWidget {
         }
         .displayName("Open Tickets")
         .description("Show the tickets still open, on the timeline at today.")
+    }
+}
+
+struct NewAssistantChatControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.frederikberg.mailverdict.controls.new-assistant-chat") {
+            ControlWidgetButton(action: NewAssistantChatIntent()) {
+                Label("New Assistant Chat", systemImage: "sparkles")
+            }
+        }
+        .displayName("New Assistant Chat")
+        .description("Start a new chat with the assistant, ready to type.")
     }
 }

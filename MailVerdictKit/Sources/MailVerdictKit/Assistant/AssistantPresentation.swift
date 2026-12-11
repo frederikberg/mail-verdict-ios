@@ -203,6 +203,110 @@ public enum AssistantPresentation {
         item.state != .running && !item.steps.isEmpty
     }
 
+    // MARK: Receipts
+
+    private static let plurals: [AssistantChipKind: String] = [
+        .mail: "mails", .thread: "conversations", .event: "events", .contact: "contacts", .order: "orders",
+    ]
+
+    /// A receipt's rows as lines. Consecutive rows made by one call of the assistant's (the same
+    /// `callId`) with the same icon and outcome fold into one line with one Undo ("Moved 25 mails
+    /// to Newsletters"), which unfolds to the things it names. A failed row never folds: each says
+    /// what went wrong with its own thing; nor does one whose Undo closes by the clock.
+    public static func receiptLines(_ rows: [ReceiptRow]) -> [AssistantReceiptLine] {
+        var lines: [AssistantReceiptLine] = []
+        var run: [ReceiptRow] = []
+        func end() {
+            guard !run.isEmpty else { return }
+            lines.append(AssistantReceiptLine(rows: run, sentence: foldedSentence(run)))
+            run = []
+        }
+        for row in rows {
+            let folds = row.callId != nil && row.status != .failed && row.undoUntil == nil
+            if folds, let last = run.last, last.callId == row.callId, last.icon == row.icon,
+                last.status == row.status
+            {
+                run.append(row)
+                continue
+            }
+            end()
+            if folds {
+                run = [row]
+            } else {
+                lines.append(AssistantReceiptLine(rows: [row], sentence: row.sentence))
+            }
+        }
+        end()
+        return lines
+    }
+
+    /// One row's own sentence; for several, the sentence they share with the one quoted name in
+    /// each replaced by a count ("Moved 3 mails to Newsletters"), or the first row's sentence and
+    /// how many more where they share none.
+    private static func foldedSentence(_ rows: [ReceiptRow]) -> String {
+        guard let first = rows.first else { return "" }
+        guard rows.count > 1 else { return first.sentence }
+        let templates = rows.map(quotedTemplate)
+        if let template = templates[0], templates.allSatisfy({ $0 == template }),
+            let kind = rows[0].chips.first?.kind, let plural = plurals[kind],
+            rows.allSatisfy({ $0.chips.count == 1 && $0.chips[0].kind == kind })
+        {
+            return template.replacingOccurrences(of: "\u{0}", with: "\(rows.count) \(plural)")
+        }
+        return "\(first.sentence), and \(rows.count - 1) more"
+    }
+
+    /// The sentence with its one name in curly quotes taken out; nil without exactly one.
+    private static func quotedTemplate(_ row: ReceiptRow) -> String? {
+        let text = row.sentence
+        guard let open = text.firstIndex(of: "\u{201C}"),
+            let close = text[open...].firstIndex(of: "\u{201D}"),
+            !text[text.index(after: close)...].contains("\u{201C}")
+        else { return nil }
+        return text.replacingCharacters(in: open...close, with: "\u{0}")
+    }
+
+    // MARK: Secrets
+
+    /// What became of a secret, in the Keys sheet.
+    public static func secretStateWords(_ secret: ChatSecret) -> String {
+        switch secret.state {
+        case .set: return "Set"
+        case .used: return secret.usedFor.map { "Used for \($0)" } ?? "Used"
+        case .expired: return "Forgotten"
+        case .removed: return "Removed"
+        case .refused: return "Refused at sign-in"
+        default: return ""
+        }
+    }
+
+    // MARK: Links
+
+    /// Where a link leads, short enough for a line yet enough to tell two links apart: the host
+    /// without `www.`, then path and query. Past `limit` characters the middle of the path gives
+    /// way, since a path's end and its query are what differ between two links to one site. A
+    /// mail address is shown as itself.
+    public static func linkAddress(_ url: URL, limit: Int = 48) -> String {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        if components.scheme?.lowercased() == "mailto" { return components.path }
+        var host = components.host ?? ""
+        if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
+        var rest = components.percentEncodedPath
+        if rest == "/" { rest = "" }
+        rest = rest.removingPercentEncoding ?? rest
+        if let query = components.percentEncodedQuery, !query.isEmpty {
+            rest += "?" + (query.removingPercentEncoding ?? query)
+        }
+        let whole = host + rest
+        guard whole.count > limit, !rest.isEmpty else { return whole }
+        var tail = Substring(rest.suffix(max(limit - host.count - 2, 8)))
+        // Cut at a segment boundary where the tail holds one, so no segment shows half.
+        if let slash = tail.dropFirst().firstIndex(of: "/") { tail = tail[slash...] }
+        return host + "/\u{2026}" + tail
+    }
+
     // MARK: Starters
 
     /// The first message a chat opened from a mail starts with, shown as the person's own: the
@@ -301,6 +405,25 @@ public enum AssistantPresentation {
         formatter.dateStyle = Calendar.current.isDate(date, inSameDayAs: Date()) ? .none : .short
         formatter.timeStyle = .short
         return formatter.string(from: date)
+    }
+}
+
+/// Receipt rows shown as one line: one row, or several made by one call and folded.
+public struct AssistantReceiptLine: Sendable, Equatable, Identifiable {
+    public let rows: [ReceiptRow]
+    public let sentence: String
+
+    /// The first row's id, which stays the same as rows change state.
+    public var id: UUID { rows[0].id }
+    public var isFolded: Bool { rows.count > 1 }
+    /// Every thing the line names, its rows' chips in order.
+    public var chips: [AssistantChip] { rows.flatMap(\.chips) }
+    public var first: ReceiptRow { rows[0] }
+    public var isUndone: Bool { rows.allSatisfy { $0.status == .undone } }
+
+    /// The rows Undo would take back at `now`.
+    public func undoable(at now: Date) -> [ReceiptRow] {
+        rows.filter { $0.status != .undone && $0.offersUndo(at: now) }
     }
 }
 

@@ -113,10 +113,9 @@ extension MVApiClient {
         try await send(path: "/api/assistant/notes")
     }
 
-    /// Replaces the notes whole.
-    public func putAssistantNotes(_ body: String) async throws -> AssistantNotes {
-        try await send(
-            path: "/api/assistant/notes", method: "PUT", body: try Self.encodeBody(AssistantNotesUpdate(body: body)))
+    /// Replaces the person's part of the notes, and the assistant's part when `update` carries it.
+    public func putAssistantNotes(_ update: AssistantNotesUpdate) async throws -> AssistantNotes {
+        try await send(path: "/api/assistant/notes", method: "PUT", body: try Self.encodeBody(update))
     }
 
     /// One contact, for a contact chip's sheet.

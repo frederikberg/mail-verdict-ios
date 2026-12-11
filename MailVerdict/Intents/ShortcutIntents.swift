@@ -3,7 +3,7 @@ import Foundation
 import MailVerdictKit
 import UIKit
 
-// New Message and Open Tickets, and `land(on:)` every action here uses, are in `SharedIntents/`.
+// New Message, New Assistant Chat and Open Tickets, and `land(on:)` every action here uses, are in `SharedIntents/`.
 
 struct OpenSearchIntent: AppIntent {
     static var title: LocalizedStringResource { "Search Mail" }
@@ -111,6 +111,10 @@ struct MailVerdictShortcuts: AppShortcutsProvider {
             intent: NewMessageIntent(),
             phrases: ["New message in \(.applicationName)", "New \(.applicationName) message"],
             shortTitle: "New Message", systemImageName: "square.and.pencil")
+        AppShortcut(
+            intent: NewAssistantChatIntent(),
+            phrases: ["New assistant chat in \(.applicationName)", "New \(.applicationName) assistant chat"],
+            shortTitle: "New Assistant Chat", systemImageName: "sparkles")
         AppShortcut(
             intent: OpenOpenTicketsIntent(),
             phrases: ["Open tickets in \(.applicationName)", "\(.applicationName) open tickets"],

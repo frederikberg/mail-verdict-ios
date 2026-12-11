@@ -103,13 +103,18 @@ orders and rules. Chats live on the server, so a chat started on the web continu
 assistant keeps working while the app is closed.
 
 - **Chats:** grouped Today, This week, Earlier; "Waiting for you" marks a chat with a question
-  open. New Chat sits at the bottom edge. A chat left without a word is removed again.
+  open. New Chat sits at the bottom edge. A chat left without a word is removed again. The message
+  field empties the moment you send; a message the server refuses goes back into it.
 - **What the chat shows is the server's:** every card, receipt, warning, button and chip is drawn
   from what the server sent; the app writes none of those sentences. Only the assistant's own
   words come from the model, and they render as plain Markdown without images, with links that
-  show their address before opening. An item of a kind this app does not know yet shows its
+  show where they lead beside their words (site, path and query, shortened in the middle) and
+  their full address before opening. An item of a kind this app does not know yet shows its
   fallback text.
 - **Ask before changes:** the line under the title switches it for you on every device.
+- **Receipts:** the changes one step made to many things of a kind fold into one line ("Moved 25
+  mails to Newsletters") with one Undo, unfolding to the things it names. A step that failed says
+  why.
 - **Chips:** an event or a contact opens a read-only sheet (the app has no calendar or contacts
   screens); a mail, an order, an account or a folder opens its screen, and Back returns to the
   chat.
@@ -121,13 +126,16 @@ assistant keeps working while the app is closed.
 - **Technical details:** with Show Technical Details on (the chat's "…" menu, or Settings →
   Assistant), each answer, step and card offers the calls behind it, the model and the tokens.
 - **Settings → Assistant:** how much of this month's allowance is used, Ask Before Changes and
-  Show Technical Details, and the notes the assistant keeps about you, which you can correct. Text
-  typed there stays on the phone until it is saved or discarded.
-- **Adding an account:** Accounts → Add Account asks for the address, the password and any
-  further secrets, then opens a chat that finds the servers and tests the sign-in. A password is
-  typed only into a key field, sent only to the server's secret routes and kept nowhere on the
-  phone. Where the server's assistant cannot set accounts up, Add Account opens the form with the
-  server's reason above it.
+  Show Technical Details, and the notes in two parts: yours for the assistant, and what it noted
+  on its own; both can be corrected. Text typed there stays on the phone until it is saved or
+  discarded.
+- **Adding an account:** Accounts → Add Account asks only for the address (for calendars and
+  contacts, a line about what to add), then opens a chat in which the assistant says what the
+  provider needs, asks for the password in a key field, finds the servers and tests the sign-in;
+  Set Up by Hand Instead is the form. A password is typed only into a key field, sent only to the
+  server's secret routes and kept nowhere on the phone; one a server refuses at sign-in shows as
+  refused in Keys and is entered again there. Where the server's assistant cannot set accounts up,
+  Add Account opens the form with the server's reason above it.
 
 ## Sharing into MailVerdict
 
@@ -149,12 +157,13 @@ MailVerdict. A share is sent from inside the sheet, which has to stay open until
 
 ## Shortcuts
 
-The Shortcuts app lists MailVerdict's actions: New Message, Open Tickets, Tickets, Open Orders,
+The Shortcuts app lists MailVerdict's actions: New Message, New Assistant Chat (a new chat with
+the keyboard up), Open Tickets, Tickets, Open Orders,
 Orders & Tickets, Open Unified View (asks which one) and Search Mail. Each brings the app to the
 front on that screen, so Add to Home Screen on a shortcut built from one makes a one-tap icon. The
 same actions answer Siri and Spotlight.
 
-New Message and Open Tickets are also controls, for Control Center, the Lock Screen and the
+New Message, New Assistant Chat and Open Tickets are also controls, for Control Center, the Lock Screen and the
 Action button: add them from Control Center's edit mode, under MailVerdict.
 
 ## How it is arranged

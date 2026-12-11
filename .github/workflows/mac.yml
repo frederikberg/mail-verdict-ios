@@ -267,7 +267,7 @@ jobs:
             || { echo "::error::version mismatch: app ${app_short}/${app_build} vs appex ${appex_short}/${appex_build} — App Store Connect rejects this"; fail=1; }
 
           for bundle in "$app" "$appex"; do
-            for intent in NewMessageIntent OpenOpenTicketsIntent; do
+            for intent in NewMessageIntent NewAssistantChatIntent OpenOpenTicketsIntent; do
               grep -rqs "$intent" "$bundle/Metadata.appintents" \
                 || { echo "::error::$intent is missing from $(basename "$bundle")/Metadata.appintents — SharedIntents/ is not compiled into it"; \
                      ls -la "$bundle/Metadata.appintents" 2>&1 || true; fail=1; }

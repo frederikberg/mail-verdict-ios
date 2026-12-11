@@ -239,6 +239,9 @@ public struct AssistantSecretState: MVOpenString {
     public static let used = Self(rawValue: "used")
     public static let expired = Self(rawValue: "expired")
     public static let removed = Self(rawValue: "removed")
+    /// A server turned the value down at sign-in; it is gone, and saving under the same name
+    /// replaces it.
+    public static let refused = Self(rawValue: "refused")
 }
 
 public struct AssistantUnavailableReason: MVOpenString {

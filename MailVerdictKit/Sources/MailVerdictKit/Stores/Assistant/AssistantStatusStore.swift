@@ -83,6 +83,14 @@ public final class AssistantStatusStore {
         _ = await (state, settings)
     }
 
+    /// Whether a new chat may open straight away, skipping the chat list: only once the person
+    /// has acknowledged where their words go, which the list asks first. Reads the settings when
+    /// they have not arrived yet (a shortcut on a cold launch).
+    public func opensChatsDirectly() async -> Bool {
+        if !hasSettings { await loadSettings() }
+        return hasSettings && settings.providerNoticeAcknowledged
+    }
+
     public func loadState() async {
         if let value = try? await apiClient.getAssistantState() { state = value }
     }
