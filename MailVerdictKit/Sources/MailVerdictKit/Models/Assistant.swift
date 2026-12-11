@@ -947,11 +947,12 @@ public struct AssistantNotesUpdate: ContractModel, Codable, Sendable, Hashable {
 
     public static let maxLength = 20000
 
-    public let body: String
+    /// The person's part; nil leaves it as it is.
+    public let body: String?
     /// The assistant's part; nil leaves it as it is.
     public let assistantBody: String?
 
-    public init(body: String, assistantBody: String? = nil) {
+    public init(body: String? = nil, assistantBody: String? = nil) {
         self.body = body
         self.assistantBody = assistantBody
     }

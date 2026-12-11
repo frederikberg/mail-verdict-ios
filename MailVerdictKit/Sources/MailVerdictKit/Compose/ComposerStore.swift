@@ -504,7 +504,7 @@ public final class ComposerStore {
         if kind == .send { phase = .sending }
         let identityId: UUID?
         do {
-            identityId = try await resolvedIdentityId(for: from)
+            identityId = try await resolvedIdentityId(for: from, kind: kind)
         } catch {
             submitting = false
             phase = .editing
@@ -536,8 +536,12 @@ public final class ComposerStore {
         }
     }
 
-    private func resolvedIdentityId(for from: ComposeFromAddress) async throws -> UUID? {
+    /// Only a send adds the account's own address as an identity; a draft goes without one and the
+    /// server files it under the account's default.
+    private func resolvedIdentityId(for from: ComposeFromAddress, kind: OutboxCreateRequest.Kind) async throws -> UUID?
+    {
         guard from.createsIdentity else { return from.identityId }
+        if kind != .send { return createdIdentityIds[from.key] }
         if let known = createdIdentityIds[from.key] { return known }
         let created = try await dependencies.createIdentity(
             IdentityCreate(accountId: from.accountId, address: from.address))

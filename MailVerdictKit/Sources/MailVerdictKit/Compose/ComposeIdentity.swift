@@ -5,7 +5,7 @@ import Foundation
 /// The stand-in has no `identityId` and must never be sent as `identity_id`, since it names no
 /// row that exists. For an account that has identities, the server sends a message naming none
 /// as its default identity, so the account's own address is offered as an address that
-/// `createsIdentity`: sending from it first adds it as an identity.
+/// `createsIdentity`: sending from it first adds it as an identity (Save Draft adds nothing).
 public struct ComposeFromAddress: Identifiable, Hashable, Sendable {
     public var id: String { key }
     public let key: String
@@ -35,6 +35,10 @@ public struct ComposeFromAddress: Identifiable, Hashable, Sendable {
         guard let displayName, !displayName.isEmpty else { return address }
         return "\(displayName) <\(address)>"
     }
+
+    /// What the From menu lists: an entry that adds an identity says so, since picking it is not
+    /// only a choice of sender.
+    public var menuLabel: String { createsIdentity ? "\(label) (adds it to your addresses)" : label }
 }
 
 /// Port of the web's `matchIdentity` (`lib/identities.ts`) and `compose-dialog.tsx`'s

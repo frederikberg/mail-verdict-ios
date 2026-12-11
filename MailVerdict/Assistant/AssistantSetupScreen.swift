@@ -52,7 +52,9 @@ struct AssistantSetupScreen: View {
                 } header: {
                     Text("What Should Be Added?")
                 } footer: {
-                    Text("In your own words. The assistant asks for the server and the sign-in.")
+                    Text(
+                        "In your own words. The assistant asks for the server and the sign-in; do not write the password here."
+                    )
                 }
             }
             Section {

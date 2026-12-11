@@ -19,11 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A reopened draft keeps its inline images: each one is fetched again and goes out with the draft.
 - Select All in a list grouped by conversation can leave a whole conversation out: unticking its
   row excludes every message of it, not only the one the row shows.
-- The From menu of a message offers the account's own address when the account has identities; the
-  first send from it adds it as an identity.
+- The From menu of a message offers the account's own address when the account has identities,
+  marked as adding it to your addresses; the first send from it adds it as an identity, saving a
+  draft does not.
 
 ### Changed
 
+- Saving the notes in Settings sends only the part you edited, so an edit made on another device
+  to the other part is not overwritten.
+- The calendar and contacts field says not to type the password there; the settings footer no
+  longer says remembering a note always waits.
 - The composer empties as soon as a message is sent; a message the server refuses goes back into
   the field.
 - Removing an order's last mail reads the server's new answer, a body naming the order or `null`
