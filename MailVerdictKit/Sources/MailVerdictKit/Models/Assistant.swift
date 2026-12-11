@@ -227,7 +227,7 @@ public struct ActivityItem: ContractModel, Decodable, Sendable, Hashable {
 public struct ReceiptRow: ContractModel, Codable, Sendable, Hashable, Identifiable {
     public static let schemaName = "ReceiptRow"
     public enum ContractKeys: String, CodingKey, CaseIterable {
-        case id, icon, sentence, chips, status, at, error, canUndo = "can_undo"
+        case id, icon, sentence, chips, status, at, error, canUndo = "can_undo", undoUntil = "undo_until"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -239,6 +239,15 @@ public struct ReceiptRow: ContractModel, Codable, Sendable, Hashable, Identifiab
     public let at: Date
     public let error: String?
     @MVDefaulted<MVDefaultFalse> public var canUndo: Bool
+    /// Where taking it back ends at a known time (a send's undo window): when.
+    public let undoUntil: Date?
+
+    /// Whether Undo is offered at `now`: the server says it can be taken back and its window, if it
+    /// has one, has not closed.
+    public func offersUndo(at now: Date) -> Bool {
+        guard canUndo else { return false }
+        return undoUntil.map { now < $0 } ?? true
+    }
 }
 
 /// Changes that were made, one row each. Never folded.
@@ -947,13 +956,29 @@ public struct AssistantAllowance: ContractModel, Codable, Sendable, Hashable {
     public let resetsAt: Date
 }
 
+/// Why accounts cannot be added or fixed through the assistant although it answers. `text` is the
+/// notice to show, written by the server for the person reading it.
+public struct AssistantSetupUnavailable: ContractModel, Codable, Sendable, Hashable {
+    public static let schemaName = "AssistantSetupUnavailable"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case reason, text }
+    public typealias CodingKeys = ContractKeys
+
+    public let reason: String
+    public let text: String
+
+    public init(reason: String, text: String) {
+        self.reason = reason
+        self.text = text
+    }
+}
+
 /// What the app needs before it shows the assistant at all.
 public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "AssistantState"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case available, unavailableReason = "unavailable_reason", provider, webLookup = "web_lookup", allowance,
             waitingChats = "waiting_chats", maxAttachmentBytes = "max_attachment_bytes",
-            attachmentContentTypes = "attachment_content_types"
+            attachmentContentTypes = "attachment_content_types", setupUnavailable = "setup_unavailable"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -966,6 +991,8 @@ public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public let waitingChats: Int
     public let maxAttachmentBytes: Int
     public let attachmentContentTypes: [String]
+    /// Set when it answers but cannot add or fix accounts: adding one opens the form instead.
+    public let setupUnavailable: AssistantSetupUnavailable?
 }
 
 // MARK: - Contacts, for a contact chip's sheet

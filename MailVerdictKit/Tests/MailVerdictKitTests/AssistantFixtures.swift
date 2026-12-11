@@ -70,6 +70,20 @@ enum AssistantFixtures {
                 """#)
     }
 
+    /// A receipt of one sent mail whose undo window ends at `undoUntil`.
+    static func sendReceipt(
+        id: Int, seq: Int, version: Int, status: String = "ok", canUndo: Bool = true,
+        undoUntil: String = "2026-12-11T10:00:10Z"
+    ) -> String {
+        item(
+            "receipt", id: id, seq: seq, version: version,
+            body: #"""
+                "rows":[{"id":"\#(uuid(401))","icon":"send","sentence":"Sent Dinner to bob@example.org",
+                "status":"\#(status)","at":"2026-12-11T10:00:00Z","can_undo":\#(canUndo),
+                "undo_until":"\#(undoUntil)"}]
+                """#)
+    }
+
     static func page(_ items: [String], version: Int, hasMore: Bool = false) -> String {
         #"{"items":[\#(items.joined(separator: ","))],"version":\#(version),"has_more":\#(hasMore)}"#
     }

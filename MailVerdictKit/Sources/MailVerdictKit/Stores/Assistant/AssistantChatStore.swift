@@ -431,7 +431,6 @@ public final class AssistantChatStore {
         }
     }
 
-    /// Takes back receipt rows; every row that can be when `rowIds` is nil.
     /// The calls, model and tokens behind an item, for its technical details.
     public func details(of item: AssistantItem) async throws -> ItemDetails {
         try await apiClient.getChatItemDetails(chatId: chatId, itemId: item.id)
@@ -443,13 +442,23 @@ public final class AssistantChatStore {
         return try await apiClient.getChatAttachment(chatId: chatId, attachmentId: id).data
     }
 
+    /// Takes back receipt rows; every row that can be when `rowIds` is nil. The server answers a
+    /// row it could not take back by leaving it as it was; for a send whose window closed
+    /// meanwhile, that means the mail has gone, and the item says so.
     public func undo(_ item: AssistantItem, rowIds: [UUID]?) async {
         guard !busyItems.contains(item.id) else { return }
         busyItems.insert(item.id)
         itemErrors[item.id] = nil
         defer { busyItems.remove(item.id) }
         do {
-            transcript.apply(try await apiClient.undoChatReceipt(chatId: chatId, itemId: item.id, rowIds: rowIds))
+            let updated = try await apiClient.undoChatReceipt(chatId: chatId, itemId: item.id, rowIds: rowIds)
+            transcript.apply(updated)
+            guard case .receipt(let before) = item.content, case .receipt(let after) = updated.content else { return }
+            let windowed = Set(
+                before.rows.filter { $0.undoUntil != nil && (rowIds?.contains($0.id) ?? $0.canUndo) }.map(\.id))
+            if after.rows.contains(where: { windowed.contains($0.id) && $0.status != .undone }) {
+                itemErrors[item.id] = "Already sent. It can no longer be taken back."
+            }
         } catch {
             if !error.mvIsCancellation { itemErrors[item.id] = error.mvUserMessage }
         }
@@ -542,6 +551,8 @@ public enum AssistantErrorText {
             switch (status, detail) {
             case (409, "run_active"): return "The assistant is still working. Stop it first, or wait."
             case (429, _): return "This month's allowance is used up. Your message is kept."
+            case (503, "no_encryption_key"):
+                return "This server cannot add accounts through the assistant. Set the account up by hand."
             case (503, _): return "The assistant cannot answer right now. Your message is kept."
             case (403, "assistant_disabled"): return "The assistant is switched off for your account."
             default: break

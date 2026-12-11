@@ -58,6 +58,14 @@ public final class AssistantStatusStore {
 
     public var waitingChats: Int { state?.waitingChats ?? 0 }
 
+    /// Whether adding or fixing an account goes through the assistant: known to answer, and able
+    /// to set accounts up. The form otherwise.
+    public var canSetUpAccounts: Bool { state?.available == true && state?.setupUnavailable == nil }
+
+    /// The server's own words for why accounts are added with the form although the assistant
+    /// answers, or `nil`.
+    public var setupUnavailableText: String? { state?.setupUnavailable?.text }
+
     /// Why the assistant cannot answer, in words, or `nil` when it can.
     public var unavailableText: String? {
         guard let state, !state.available else { return nil }
