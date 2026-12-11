@@ -30,7 +30,10 @@ public final class MVThreadCache: LiveEventSubscriber {
     private let fetch: Fetch
     private let now: @Sendable () -> Date
     private var entries: [UUID: Entry] = [:]
-    private var inFlight: [UUID: Task<ThreadResponse, Error>] = [:]
+    /// Each fetch carries a token, so a fetch that settles after a newer one for the same row took
+    /// its place does not remove the newer one.
+    private var inFlight: [UUID: (token: UInt64, task: Task<ThreadResponse, Error>)] = [:]
+    private var flightCounter: UInt64 = 0
     private var queue: [UUID] = []
     private var runningBackground = 0
     private var useCounter: UInt64 = 0
@@ -57,7 +60,7 @@ public final class MVThreadCache: LiveEventSubscriber {
 
     /// A fresh read, joining the one already in flight for this row if there is one.
     public func thread(for rowId: UUID) async throws -> ThreadResponse {
-        if let running = inFlight[rowId] { return try await running.value }
+        if let running = inFlight[rowId] { return try await running.task.value }
         return try await start(rowId).value
     }
 
@@ -114,22 +117,34 @@ public final class MVThreadCache: LiveEventSubscriber {
         inFlight[rowId] == nil && cached(rowId) == nil
     }
 
+    /// The result is kept before the task hands it to anyone awaiting it, so a caller that joined
+    /// the fetch finds the copy cached the moment its `thread(for:)` returns.
     @discardableResult
     private func start(_ rowId: UUID) -> Task<ThreadResponse, Error> {
         let started = generation
         let startedAt = changeCounter
-        let task = Task { [fetch] in try await fetch(rowId) }
-        inFlight[rowId] = task
-        Task { [weak self] in
-            let result = try? await task.value
-            guard let self else { return }
-            if self.inFlight[rowId] == task { self.inFlight[rowId] = nil }
-            if let result, started == self.generation, !self.changed(result, rowId: rowId, since: startedAt) {
-                self.store(result, for: rowId)
+        flightCounter += 1
+        let token = flightCounter
+        let task = Task { @MainActor [weak self, fetch] () throws -> ThreadResponse in
+            let result: Result<ThreadResponse, Error>
+            do {
+                result = .success(try await fetch(rowId))
+            } catch {
+                result = .failure(error)
             }
-            if self.inFlight.isEmpty { self.changedAt = [:] }
+            self?.settle(rowId, token: token, result: try? result.get(), started: started, startedAt: startedAt)
+            return try result.get()
         }
+        inFlight[rowId] = (token, task)
         return task
+    }
+
+    private func settle(_ rowId: UUID, token: UInt64, result: ThreadResponse?, started: Int, startedAt: UInt64) {
+        if inFlight[rowId]?.token == token { inFlight[rowId] = nil }
+        if let result, started == generation, !changed(result, rowId: rowId, since: startedAt) {
+            store(result, for: rowId)
+        }
+        if inFlight.isEmpty { changedAt = [:] }
     }
 
     private func changed(_ thread: ThreadResponse, rowId: UUID, since startedAt: UInt64) -> Bool {
