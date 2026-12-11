@@ -60,7 +60,7 @@ import Foundation
                 ),
                 item(
                     "connection_test", 9,
-                    #""state":"passed","title":"Testing anna@gmail.com","rows":[{"id":"incoming","label":"Incoming mail","host":"imap.gmail.com","status":"ok","text":"Signed in"},{"id":"outgoing","label":"Outgoing mail","host":"smtp.gmail.com","status":"unchecked","text":"Checked when you send your first mail"},{"id":"folders","label":"Folders","status":"ok","text":"12 folders found, 3 of 12 loaded"}],"account":{"kind":"account","id":"\#(accountId)","label":"Gmail","address":"anna@gmail.com"},"folders_synced":3,"folders_total":12"#
+                    #""state":"passed","title":"Testing anna@gmail.com","rows":[{"id":"incoming","label":"Incoming mail","host":"imap.gmail.com","status":"ok","text":"Signed in"},{"id":"outgoing","label":"Outgoing mail","host":"smtp.gmail.com","status":"ok","text":"Signed in"},{"id":"folders","label":"Folders","status":"ok","text":"12 folders found, 3 of 12 loaded"}],"account":{"kind":"account","id":"\#(accountId)","label":"Gmail","address":"anna@gmail.com"},"folders_synced":3,"folders_total":12"#
                 ),
                 item(
                     "summary_divider", 10,

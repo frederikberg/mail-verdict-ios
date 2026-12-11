@@ -795,12 +795,15 @@ struct SummaryDividerView: View {
 
     var body: some View {
         let open = store.unfolded.contains(item.id)
+        // The rule sits above the text so the sentence gets the full width rather than a narrow
+        // column between two rules.
         VStack(spacing: 6) {
-            HStack {
-                VStack { Divider() }
-                Text(divider.text).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                VStack { Divider() }
-            }
+            Divider()
+            Text(divider.text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             if let note = divider.note {
                 Text(note).font(.caption2).foregroundStyle(.tertiary).multilineTextAlignment(.center)
             }
