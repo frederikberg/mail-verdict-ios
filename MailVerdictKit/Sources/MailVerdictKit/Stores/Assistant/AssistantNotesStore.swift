@@ -6,9 +6,9 @@ import Observation
 ///
 /// What is typed in either stays on this device until it is saved or discarded, across leaving the
 /// screen and relaunching. If that part changes on the server meanwhile, the typing is kept and
-/// `changedMeanwhile` says so; saving then keeps the person's version. Saving sends the
-/// assistant's part only when it was edited, so a line it adds meanwhile survives an edit of the
-/// person's own part.
+/// `changedMeanwhile` says so; saving then keeps the person's version. Saving sends each part
+/// only when it was edited, so a line the assistant adds meanwhile survives an edit of the
+/// person's own part, and an edit made on another device survives an edit of the assistant's.
 @Observable
 @MainActor
 public final class AssistantNotesStore {
@@ -118,14 +118,14 @@ public final class AssistantNotesStore {
     }
 
     public func save() async {
-        guard canSave, let notes else { return }
+        guard canSave else { return }
         let sent = drafts
         isSaving = true
         saveError = nil
         defer { isSaving = false }
         do {
             self.notes = try await apiClient.putAssistantNotes(
-                AssistantNotesUpdate(body: sent[.person] ?? notes.body, assistantBody: sent[.assistant]))
+                AssistantNotesUpdate(body: sent[.person], assistantBody: sent[.assistant]))
             // Typing that went on while the request was out stays a draft.
             for part in Part.allCases where sent[part] != nil && drafts[part] == sent[part] { forget(part) }
         } catch {

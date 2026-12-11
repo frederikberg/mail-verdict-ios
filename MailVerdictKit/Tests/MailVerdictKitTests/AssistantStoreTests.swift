@@ -569,7 +569,7 @@ final class AssistantNotesStoreTests: XCTestCase {
     }
 
     /// The two parts are two texts: the person's own and what the assistant wrote down; editing
-    /// the assistant's sends it, and the person's part goes as it stands.
+    /// the assistant's sends only it.
     func testTheAssistantsOwnNotesAreTheirOwnPartAndSaveWithTheirOwnKey() async throws {
         serve("Write to me in English.", assistant: "Prefers the work calendar", at: "2026-12-11T10:00:00Z")
         let notes = store()
@@ -581,7 +581,7 @@ final class AssistantNotesStoreTests: XCTestCase {
         serve("Write to me in English.", assistant: "", at: "2026-12-11T10:01:00Z")
         await notes.save()
         let body = try XCTUnwrap(MVStubURLProtocol.capturedRequests.last).assistantJSON()
-        XCTAssertEqual(body["body"] as? String, "Write to me in English.")
+        XCTAssertFalse(body.keys.contains("body"), "the person's part was not edited, so it is not sent")
         XCTAssertEqual(body["assistant_body"] as? String, "")
         XCTAssertFalse(notes.isDirty)
     }

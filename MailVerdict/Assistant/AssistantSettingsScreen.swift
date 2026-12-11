@@ -53,7 +53,7 @@ struct AssistantSettingsScreen: View {
                 Text("How It Acts")
             } footer: {
                 Text(
-                    "Ask Before Changes on: every change waits for your yes. Off: changes that can be taken back happen at once and are listed in the chat. Sending, invitations, deleting, rule changes, remembering a note, changing a contact's email addresses, signing in to a server the address does not point to or on an unusual port, and steps that change many things always wait. Show Technical Details adds the calls behind each step, the model and the tokens used, and how full a chat is."
+                    "Ask Before Changes on: every change waits for your yes. Off: changes that can be taken back happen at once and are listed in the chat. Sending, invitations, deleting, rule changes, changing a contact's email addresses, signing in to a server the address does not point to or on an unusual port, and steps that change many things always wait. Show Technical Details adds the calls behind each step, the model and the tokens used, and how full a chat is."
                 )
             }
             if let notes {

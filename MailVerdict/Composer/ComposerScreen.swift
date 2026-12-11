@@ -180,9 +180,9 @@ struct ComposerScreen: View {
                                 store.selectedFromKey = option.key
                             } label: {
                                 if option.key == store.selectedFrom?.key {
-                                    Label(option.label, systemImage: "checkmark")
+                                    Label(option.menuLabel, systemImage: "checkmark")
                                 } else {
-                                    Text(option.label)
+                                    Text(option.menuLabel)
                                 }
                             }
                         }
