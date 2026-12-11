@@ -285,7 +285,7 @@ public final class AssistantChatStore {
         hasher.combine(busyItems.contains(item.id))
         hasher.combine(itemErrors[item.id])
         hasher.combine(untickedRows[item.id])
-        hasher.combine(chosenSender[item.id]?.identityId)
+        hasher.combine(chosenSender[item.id])
         return hasher.finalize()
     }
 

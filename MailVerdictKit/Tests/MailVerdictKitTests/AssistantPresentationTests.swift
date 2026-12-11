@@ -66,6 +66,17 @@ final class AssistantPresentationTests: XCTestCase {
             AssistantPresentation.stateLine(state: AssistantWaitingState(rawValue: "brand_new"), answer: nil))
     }
 
+    /// A send taken back with undo-send turns the preview `cancelled`; it says so rather than
+    /// reading as a generic closed card.
+    func testASendTakenBackSaysCancelled() throws {
+        let item = try AssistantFixtures.decodeItem(
+            AssistantFixtures.sendPreview(id: 8, seq: 1, version: 3, state: "cancelled"))
+        guard case .sendPreview(let preview) = item.content else { return XCTFail("drawn as \(item.content)") }
+        XCTAssertEqual(preview.state, .cancelled)
+        XCTAssertTrue(item.actions.isEmpty)
+        XCTAssertEqual(AssistantPresentation.stateLine(state: preview.state, answer: nil), "Cancelled")
+    }
+
     // MARK: - Setup form
 
     func testTheFormNamesTheAppPasswordTrapForKnownProviders() {

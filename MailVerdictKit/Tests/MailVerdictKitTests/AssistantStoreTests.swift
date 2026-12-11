@@ -167,6 +167,50 @@ final class AssistantChatStoreTests: XCTestCase {
         XCTAssertFalse(defaults.dictionaryRepresentation().description.contains(sentinel))
     }
 
+    /// An account without sender identities proposes its own address with a null identity; the
+    /// preview must stay a card with its buttons, not fall back to its text.
+    func testASendPreviewFromAnAddressWithoutAnIdentityKeepsItsButtons() async throws {
+        let store = await loadedStore(items: [AssistantFixtures.sendPreview(id: 8, seq: 1, version: 1)])
+        let item = try XCTUnwrap(store.waitingItem)
+        guard case .sendPreview(let preview) = item.content else { return XCTFail("drawn as \(item.content)") }
+        XCTAssertNil(preview.fromIdentity.identityId)
+        XCTAssertEqual(item.actions.map(\.id), ["send", "edit", "keep"])
+        XCTAssertNil(store.sender(of: item)?.identityId)
+
+        MVStubURLProtocol.stubsByPath[chatPath + "/items/\(item.id.uuidString)/answer"] = AssistantFixtures.ok(
+            AssistantFixtures.sendPreview(id: 8, seq: 1, version: 2, state: "sent"))
+        await store.answer(item, with: item.actions[0])
+        let body = try XCTUnwrap(MVStubURLProtocol.capturedRequests.last?.assistantJSON())
+        XCTAssertEqual(body["decision"] as? String, "send")
+        XCTAssertNil(body["from_identity_id"], "the proposed sender has no identity to name")
+    }
+
+    /// Choosing the other address names its identity; choosing back the one without an identity
+    /// names none, and each choice is drawn anew.
+    func testChoosingASenderNamesItsIdentityOnlyWhenItHasOne() async throws {
+        let store = await loadedStore(items: [AssistantFixtures.sendPreview(id: 8, seq: 1, version: 1)])
+        let item = try XCTUnwrap(store.waitingItem)
+        guard case .sendPreview(let preview) = item.content else { return XCTFail() }
+        let alias = try XCTUnwrap(preview.fromOptions.first { $0.identityId != nil })
+        let own = try XCTUnwrap(preview.fromOptions.first { $0.identityId == nil })
+        let proposedKey = store.renderKey(of: item)
+        store.chooseSender(alias, for: item.id)
+        XCTAssertNotEqual(store.renderKey(of: item), proposedKey)
+        let aliasKey = store.renderKey(of: item)
+        store.chooseSender(own, for: item.id)
+        XCTAssertNotEqual(store.renderKey(of: item), aliasKey)
+
+        let answerPath = chatPath + "/items/\(item.id.uuidString)/answer"
+        MVStubURLProtocol.stubsByPath[answerPath] = AssistantFixtures.status(500, detail: "boom")
+        await store.answer(item, with: item.actions[0])
+        XCTAssertNil(MVStubURLProtocol.capturedRequests.last?.assistantJSON()["from_identity_id"])
+        store.chooseSender(alias, for: item.id)
+        await store.answer(item, with: item.actions[0])
+        XCTAssertEqual(
+            MVStubURLProtocol.capturedRequests.last?.assistantJSON()["from_identity_id"] as? String,
+            AssistantFixtures.uuid(301))
+    }
+
     func testADeletedChatSaysSo() async {
         let store = await loadedStore()
         store.apply([.assistantChatDeleted(AssistantFixtures.chatId)])

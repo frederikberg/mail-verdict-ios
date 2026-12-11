@@ -297,6 +297,8 @@ public struct ConfirmationItem: ContractModel, Decodable, Sendable, Hashable {
     public let expiresAt: Date?
 }
 
+/// An address mail can be sent from. `identityId` is nil for an account's own address where the
+/// account has no sender identity of its own; choosing that one sends without `from_identity_id`.
 public struct SendIdentity: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "SendIdentity"
     public enum ContractKeys: String, CodingKey, CaseIterable {
@@ -304,7 +306,7 @@ public struct SendIdentity: ContractModel, Codable, Sendable, Hashable {
     }
     public typealias CodingKeys = ContractKeys
 
-    public let identityId: UUID
+    public let identityId: UUID?
     public let accountId: UUID
     public let address: String
     public let name: String?
