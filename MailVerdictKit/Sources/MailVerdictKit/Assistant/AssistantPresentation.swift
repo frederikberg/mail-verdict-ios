@@ -1,0 +1,264 @@
+import Foundation
+
+/// Where tapping a chip leads. Decided from the chip alone: a chip that is missing, of a kind this
+/// app does not know, or whose id does not parse opens nothing.
+public enum AssistantChipTarget: Sendable, Equatable {
+    /// A mail or a conversation, opened in the reader once its folder is resolved.
+    case message(UUID)
+    case order(UUID)
+    /// The read-only event sheet; `recurrenceId` names one occurrence of a series.
+    case event(objectId: UUID, recurrenceId: String?)
+    /// The read-only contact sheet.
+    case contact(UUID)
+    /// The rule's sentence in a sheet: there is no Rules screen on the phone.
+    case rule(name: String, sentence: String)
+    /// Opened only after the address has been shown.
+    case link(URL)
+    case account(UUID)
+    case folder(accountId: UUID, folderId: UUID)
+    /// The secret's name and state, never a value.
+    case secret(name: String)
+    /// Opens nothing.
+    case inert
+
+    public init(_ chip: AssistantChip) {
+        guard !chip.missing else {
+            self = .inert
+            return
+        }
+        let uuid = UUID(uuidString: chip.id)
+        switch chip.kind {
+        case .mail, .thread:
+            self = uuid.map(Self.message) ?? .inert
+        case .order:
+            self = uuid.map(Self.order) ?? .inert
+        case .event:
+            self = uuid.map { .event(objectId: $0, recurrenceId: chip.recurrenceId) } ?? .inert
+        case .contact:
+            self = uuid.map(Self.contact) ?? .inert
+        case .rule:
+            self = .rule(name: chip.label, sentence: chip.detail ?? chip.label)
+        case .link:
+            self = chip.url.flatMap(AssistantMarkdown.allowedURL).map(Self.link) ?? .inert
+        case .account:
+            // A calendar and contacts account has no screen on the phone.
+            self = chip.dav ? .inert : (uuid.map(Self.account) ?? .inert)
+        case .folder:
+            if let folderId = uuid, let accountId = chip.accountId {
+                self = .folder(accountId: accountId, folderId: folderId)
+            } else {
+                self = .inert
+            }
+        case .secret:
+            self = .secret(name: chip.id)
+        default:
+            self = .inert
+        }
+    }
+
+    public var opens: Bool { self != .inert }
+}
+
+/// The SF Symbol of each chip kind and receipt icon; an unknown value gets the neutral symbol.
+public enum AssistantSymbols {
+    public static let assistant = "sparkles"
+    public static let newChat = "square.and.pencil"
+    public static let keys = "key"
+    public static let send = "arrow.up.circle.fill"
+    public static let stop = "stop.circle.fill"
+    public static let hideKeyboard = "keyboard.chevron.compact.down"
+    public static let warning = "exclamationmark.triangle.fill"
+    public static let danger = "exclamationmark.octagon.fill"
+    public static let external = "globe"
+
+    public static func chip(_ kind: AssistantChipKind) -> String {
+        switch kind {
+        case .mail: return "envelope"
+        case .thread: return "bubble.left.and.bubble.right"
+        case .event: return "calendar"
+        case .contact: return "person.crop.circle"
+        case .order: return "ticket"
+        case .rule: return "line.3.horizontal.decrease.circle"
+        case .folder: return "folder"
+        case .account: return "at"
+        case .calendar: return "calendar"
+        case .addressbook: return "book.closed"
+        case .secret: return keys
+        case .link: return "link"
+        default: return "circle.dashed"
+        }
+    }
+
+    public static func receipt(_ icon: AssistantReceiptIcon) -> String {
+        switch icon {
+        case .move: return MVSymbols.moveTo
+        case .flag: return MVSymbols.star
+        case .tag: return "tag"
+        case .read: return MVSymbols.markRead
+        case .draft: return "doc.text"
+        case .send: return "paperplane"
+        case .folder: return "folder.badge.plus"
+        case .event: return "calendar"
+        case .contact: return "person.crop.circle"
+        case .order: return "ticket"
+        case .rule: return "line.3.horizontal.decrease.circle"
+        case .note: return "note.text"
+        case .account: return "at"
+        case .setting: return "gearshape"
+        case .spam: return MVSymbols.spam
+        case .delete: return MVSymbols.delete
+        default: return "checkmark.circle"
+        }
+    }
+
+    /// The chat list's icon for how a chat started.
+    public static func starter(_ kind: AssistantStarterKind) -> String {
+        switch kind {
+        case .setupMail, .setupDav, .fixAccount: return "powerplug"
+        case .rule: return "line.3.horizontal.decrease"
+        case .mail: return "envelope"
+        default: return assistant
+        }
+    }
+
+    public static func connectionStatus(_ status: AssistantConnectionRowStatus) -> String {
+        switch status {
+        case .ok: return "checkmark.circle.fill"
+        case .failed: return "xmark.circle.fill"
+        case .pending: return "circle.dotted"
+        default: return "minus.circle"
+        }
+    }
+}
+
+/// How the parts of an item are ordered and labelled. Every sentence shown comes from the item;
+/// what is decided here is order, whether a button may be pressed, and the few words that name a
+/// state the server reports as a value rather than a sentence.
+public enum AssistantPresentation {
+
+    /// Danger first, then caution; within a level, the server's order.
+    public static func orderedWarnings(_ warnings: [AssistantItemWarning]) -> [AssistantItemWarning] {
+        warnings.enumerated().sorted { lhs, rhs in
+            let left = lhs.element.level == .danger ? 0 : 1
+            let right = rhs.element.level == .danger ? 0 : 1
+            return left == right ? lhs.offset < rhs.offset : left < right
+        }.map(\.element)
+    }
+
+    /// Whether the item carries a warning that must be impossible to miss.
+    public static func hasDanger(_ warnings: [AssistantItemWarning]) -> Bool {
+        warnings.contains { $0.level == .danger }
+    }
+
+    /// `approve_selected` needs at least one ticked row; every other button is always pressable
+    /// while the item waits.
+    public static func isEnabled(_ action: AssistantItemAction, ticked: Set<UUID>) -> Bool {
+        action.id == "approve_selected" ? !ticked.isEmpty : true
+    }
+
+    /// The words for a state an answered or closed item is in, with who answered it and when where
+    /// the server says so. `nil` while it is open.
+    public static func stateLine(
+        state: AssistantWaitingState, answer: AssistantItemAnswer?, timeZone: TimeZone = .current,
+        locale: Locale = .current
+    ) -> String? {
+        let words: String
+        switch state {
+        case .open: return nil
+        case .approved: words = "Approved"
+        case .partlyApproved: words = "Partly approved"
+        case .declined: words = "Declined"
+        case .expired: words = "Not answered in time. Nothing was changed."
+        case .sent: words = "Sent"
+        case .keptAsDraft: words = "Kept as a draft"
+        case .editing: words = "Opened in the composer"
+        case .accepted: words = "Accepted"
+        case .replaced: words = "Replaced by a newer proposal"
+        case .stale: words = "The rules changed meanwhile"
+        case .filled: words = "Saved"
+        case .cancelled: words = "Cancelled"
+        default: words = "Closed"
+        }
+        guard let answer else { return words }
+        let time = Self.time(answer.at, timeZone: timeZone, locale: locale)
+        if let device = answer.device, !device.isEmpty {
+            return "\(words) on \(device), \(time)"
+        }
+        return "\(words), \(time)"
+    }
+
+    /// "and 12 more" under the chips of a confirmation row that names more things than it shows.
+    public static func moreLine(shown: Int, total: Int) -> String? {
+        total > shown ? "and \(total - shown) more" : nil
+    }
+
+    /// "62k of 100k": how full the assistant's view of the chat is.
+    public static func contextLine(tokens: Int?, compactAt: Int) -> String? {
+        guard let tokens else { return nil }
+        return "\(Self.thousands(tokens)) of \(Self.thousands(compactAt))"
+    }
+
+    /// The folded "Looked at …" line unfolds into its steps; a running one never folds.
+    public static func activityUnfolds(_ item: ActivityItem) -> Bool {
+        item.state != .running && !item.steps.isEmpty
+    }
+
+    private static func thousands(_ value: Int) -> String {
+        value >= 1000 ? "\(Int((Double(value) / 1000).rounded()))k" : "\(value)"
+    }
+
+    private static func time(_ date: Date, timeZone: TimeZone, locale: Locale) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = Calendar.current.isDate(date, inSameDayAs: Date()) ? .none : .short
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+}
+
+/// Follows the newest item while the reader is at the end, and stops the moment they move away.
+///
+/// Only a position the reader's own gesture produced is fed in: the app's own scrolls (following
+/// the end, restoring after a page of older items) would otherwise read as the reader arriving
+/// there. Once they have moved off, only reaching the very end again hands following back.
+public struct AssistantEdgeFollow: Sendable, Equatable {
+    /// How close to the end counts as at it, in points.
+    public static let endTolerance: Double = 2
+
+    public private(set) var isFollowing = true
+
+    public init() {}
+
+    public mutating func readerMoved(distanceFromEnd: Double) {
+        isFollowing = distanceFromEnd <= Self.endTolerance
+    }
+
+    /// The reader asked for the end (the jump button, sending a message).
+    public mutating func jumpedToEnd() {
+        isFollowing = true
+    }
+}
+
+/// A row's place before a change above it, to correct the offset by exactly what that row moved.
+public struct AssistantScrollAnchor: Sendable, Equatable {
+    public let itemId: UUID
+    public let minY: Double
+
+    public init(itemId: UUID, minY: Double) {
+        self.itemId = itemId
+        self.minY = minY
+    }
+
+    /// The first row reaching below the top of the viewport. `rows` are in transcript order.
+    public static func choose(rows: [(id: UUID, minY: Double, maxY: Double)], viewportTop: Double)
+        -> AssistantScrollAnchor?
+    {
+        rows.first { $0.maxY > viewportTop }.map { AssistantScrollAnchor(itemId: $0.id, minY: $0.minY) }
+    }
+
+    /// The offset that keeps the anchored row where the reader saw it.
+    public func correctedOffset(_ offset: Double, minYAfter: Double) -> Double {
+        offset + (minYAfter - minY)
+    }
+}

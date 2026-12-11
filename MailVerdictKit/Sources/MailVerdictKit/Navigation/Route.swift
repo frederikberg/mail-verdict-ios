@@ -87,4 +87,9 @@ public enum Route: Hashable, Codable, Sendable {
     case imageExceptions(UUID)
     case identities(UUID)
     case accessKeys
+    /// The assistant's chat list.
+    case assistant
+    case assistantChat(UUID)
+    /// Adding an account through the assistant: the short form that opens a setup chat.
+    case assistantSetup
 }

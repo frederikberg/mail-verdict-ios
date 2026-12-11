@@ -342,10 +342,42 @@ public final class LiveEventHub {
             return .invitationOrEventChanged
         case .accessKeyChanged:
             return .accessKeysChanged
+        case .assistantChat, .assistantChatDeleted, .assistantItem, .assistantSecrets:
+            return mapAssistant(name, data: record.data)
+        case .assistantNotes:
+            return .ignored(name)
         case .calendarAccount, .calendarCollection, .calendarLinksChanged, .contactCollection,
             .contactObject, .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
             return .ignored(name)
         }
+    }
+
+    /// The assistant's events carry whole shapes, decoded as the API's own responses are. One
+    /// that does not decode still says which chat changed where it can, so the chat reads again.
+    nonisolated private static func mapAssistant(_ name: SSEEventName, data: String) -> MVLiveInvalidation {
+        let body = Data(data.utf8)
+        let decoder = JSONDecoder.mvDefault
+        switch name {
+        case .assistantChat:
+            if let event = try? decoder.decode(AssistantEventPayload.Chat.self, from: body) {
+                return .assistantChat(event.chat)
+            }
+        case .assistantChatDeleted:
+            if let event = try? decoder.decode(AssistantEventPayload.ChatDeleted.self, from: body) {
+                return .assistantChatDeleted(event.chatId)
+            }
+        case .assistantItem:
+            if let event = try? decoder.decode(AssistantEventPayload.Item.self, from: body) {
+                return .assistantItem(chatId: event.chatId, item: event.item)
+            }
+        case .assistantSecrets:
+            if let event = try? decoder.decode(AssistantEventPayload.Secrets.self, from: body) {
+                return .assistantSecrets(chatId: event.chatId, secrets: event.secrets)
+            }
+        default:
+            break
+        }
+        return .assistantStale(chatId: MVSseJSON(data).uuid("chat_id"))
     }
 }
 

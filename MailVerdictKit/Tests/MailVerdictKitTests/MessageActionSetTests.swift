@@ -96,6 +96,15 @@ final class MessageActionSetTests: XCTestCase {
         XCTAssertFalse(actions(groups, in: .state)?.contains(.archive) ?? true)
     }
 
+    func testAskAboutThisMailIsAReaderToolForLiveMailOnly() {
+        let live = actions(MessageActionSet.actions(for: context(surface: .readerOptionsMenu)), in: .tools) ?? []
+        XCTAssertTrue(live.contains(.askAboutMail))
+        let glacier =
+            actions(MessageActionSet.actions(for: context(surface: .readerOptionsMenu, isInGlacier: true)), in: .tools)
+            ?? []
+        XCTAssertFalse(glacier.contains(.askAboutMail))
+    }
+
     func testAddRuleIsAReaderToolForLiveMailOnly() {
         let live = actions(MessageActionSet.actions(for: context(surface: .readerOptionsMenu)), in: .tools) ?? []
         XCTAssertTrue(live.contains(.addRule))

@@ -25,6 +25,7 @@ extension MVMessageUIAction {
         case .darkBackground: return "Dark Background"
         case .lightBackground: return "Light Background"
         case .shareMessageFile: return "Share Message File…"
+        case .askAboutMail: return "Ask About This Mail"
         case .addRule: return "Add Rule…"
         case .showInFolder: return "Show in Folder"
         case .delete: return "Delete"
@@ -53,6 +54,7 @@ extension MVMessageUIAction {
         case .darkBackground: return MVSymbols.darkBackground
         case .lightBackground: return MVSymbols.lightBackground
         case .shareMessageFile: return MVSymbols.shareMessageFile
+        case .askAboutMail: return AssistantSymbols.assistant
         case .addRule: return MVSymbols.addRule
         case .showInFolder: return MVSymbols.showInFolder
         case .delete: return MVSymbols.delete

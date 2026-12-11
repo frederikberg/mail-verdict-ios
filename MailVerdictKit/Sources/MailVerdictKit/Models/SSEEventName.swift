@@ -29,4 +29,9 @@ public enum SSEEventName: String, Sendable, Equatable, CaseIterable, Codable {
     case pipelineRunFinished = "pipeline.run_finished"
     case orderUpdated = "order.updated"
     case accessKeyChanged = "access_key.changed"
+    case assistantChat = "assistant.chat"
+    case assistantChatDeleted = "assistant.chat_deleted"
+    case assistantItem = "assistant.item"
+    case assistantSecrets = "assistant.secrets"
+    case assistantNotes = "assistant.notes"
 }
