@@ -44,13 +44,15 @@ public struct MVSelectableRow: Equatable, Sendable {
     public let id: UUID
     public let accountId: UUID
     public let folderId: UUID
+    public let threadId: UUID
     public let isSeen: Bool
     public let mirroredAt: Date?
 
-    public init(id: UUID, accountId: UUID, folderId: UUID, isSeen: Bool, mirroredAt: Date?) {
+    public init(id: UUID, accountId: UUID, folderId: UUID, threadId: UUID, isSeen: Bool, mirroredAt: Date?) {
         self.id = id
         self.accountId = accountId
         self.folderId = folderId
+        self.threadId = threadId
         self.isSeen = isSeen
         self.mirroredAt = mirroredAt
     }
@@ -58,7 +60,7 @@ public struct MVSelectableRow: Equatable, Sendable {
     public init(_ summary: MessageSummary) {
         self.init(
             id: summary.id, accountId: summary.accountId, folderId: summary.folderId,
-            isSeen: summary.isSeen, mirroredAt: summary.mirroredAt
+            threadId: summary.threadId, isSeen: summary.isSeen, mirroredAt: summary.mirroredAt
         )
     }
 }
@@ -75,24 +77,30 @@ public struct MVSelection: Equatable, Sendable {
     public private(set) var predicate: MVSelectionPredicate?
     public private(set) var included: [UUID: UUID]
     public private(set) var excluded: [UUID: UUID]
+    /// For each excluded row of a list grouped by conversation, the conversation it stood for:
+    /// unticking such a row leaves the whole conversation out, not only the one message the row
+    /// shows. Empty in a flat list.
+    public private(set) var excludedThreads: [UUID: UUID]
     /// `nil` only for `.empty`, which has nothing to be scoped to.
     public private(set) var scope: MVSelectionScope?
 
-    public static let empty = MVSelection(predicate: nil, included: [:], excluded: [:], scope: nil)
+    public static let empty = MVSelection(
+        predicate: nil, included: [:], excluded: [:], excludedThreads: [:], scope: nil)
 
     private init(
         predicate: MVSelectionPredicate?, included: [UUID: UUID], excluded: [UUID: UUID],
-        scope: MVSelectionScope?
+        excludedThreads: [UUID: UUID], scope: MVSelectionScope?
     ) {
         self.predicate = predicate
         self.included = included
         self.excluded = excluded
+        self.excludedThreads = excludedThreads
         self.scope = scope
     }
 
     /// Select-all over a folder: the predicate alone, nothing explicit on top.
     public static func all(_ predicate: MVSelectionPredicate, in scope: MVSelectionScope) -> MVSelection {
-        MVSelection(predicate: predicate, included: [:], excluded: [:], scope: scope)
+        MVSelection(predicate: predicate, included: [:], excluded: [:], excludedThreads: [:], scope: scope)
     }
 
     /// An explicit pick of every given row — select-all in a unified view, where there is no
@@ -100,7 +108,7 @@ public struct MVSelection: Equatable, Sendable {
     public static func explicit(_ rows: [MVSelectableRow], in scope: MVSelectionScope) -> MVSelection {
         var included: [UUID: UUID] = [:]
         for row in rows { included[row.id] = row.accountId }
-        return MVSelection(predicate: nil, included: included, excluded: [:], scope: scope)
+        return MVSelection(predicate: nil, included: included, excluded: [:], excludedThreads: [:], scope: scope)
     }
 
     /// This selection as it applies to `scope`: itself, or empty once it was made in a
@@ -136,15 +144,21 @@ public struct MVSelection: Equatable, Sendable {
     /// the toggle always starts from one that describes what is on screen.
     public func toggling(_ row: MVSelectableRow, in scope: MVSelectionScope) -> MVSelection {
         var next = scoped(to: scope)
-        next.setChecked(row, !next.isSelected(row))
+        next.setChecked(row, !next.isSelected(row), threaded: scope.threaded)
         next.scope = scope
         return next
     }
 
     /// Sets one row the way whichever mode is active expresses it.
-    private mutating func setChecked(_ row: MVSelectableRow, _ checked: Bool) {
+    private mutating func setChecked(_ row: MVSelectableRow, _ checked: Bool, threaded: Bool) {
         if let predicate, Self.matches(predicate, row) {
-            if checked { excluded[row.id] = nil } else { excluded[row.id] = row.accountId }
+            if checked {
+                excluded[row.id] = nil
+                excludedThreads[row.id] = nil
+            } else {
+                excluded[row.id] = row.accountId
+                if threaded { excludedThreads[row.id] = row.threadId }
+            }
         } else {
             if checked { included[row.id] = row.accountId } else { included[row.id] = nil }
         }

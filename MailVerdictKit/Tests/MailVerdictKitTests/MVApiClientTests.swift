@@ -134,4 +134,22 @@ private func assertThrowsErrorAsync<T>(
     } catch {
         // Expected.
     }
+
+    /// The detach answer is `{"order": …}` now; a bare order and an empty body, which earlier
+    /// servers sent, read the same way.
+    func testDetachAnswerReadsTheWrappedBareAndEmptyShapes() throws {
+        let order = OrderDetail(
+            id: UUID(), merchant: "Shop", subject: "Parcel", status: "sent", title: "t", isOpen: true, icon: "box",
+            summaryPreview: "p", firstMailAt: nil, lastMailAt: nil, mailCount: 1, accountIds: [], textStale: false,
+            updatedAt: Date(timeIntervalSince1970: 1_000), summary: "s", facts: [], mails: [], documents: [],
+            kind: .ticket, eventStart: nil, timelineDate: nil)
+        let bare = try JSONEncoder.mvDefault.encode(order)
+        let wrapped = try JSONEncoder.mvDefault.encode(OrderDetachResponse(order: order))
+        let deleted = Data(#"{"order":null}"#.utf8)
+
+        XCTAssertEqual(try MVApiClient.decodeDetachAnswer(wrapped), order)
+        XCTAssertEqual(try MVApiClient.decodeDetachAnswer(bare), order)
+        XCTAssertNil(try MVApiClient.decodeDetachAnswer(deleted))
+        XCTAssertNil(try MVApiClient.decodeDetachAnswer(Data()))
+    }
 }

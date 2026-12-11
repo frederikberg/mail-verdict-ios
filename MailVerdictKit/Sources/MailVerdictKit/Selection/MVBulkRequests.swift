@@ -33,7 +33,8 @@ public enum MVBulkRequestBuilder {
         if let predicate = selection.predicate {
             let scope = BulkActionScope(
                 folderId: predicate.folderId, filter: predicate.filter.rawValue,
-                excludeIds: sortedIds(selection.excluded.keys), snapshotAt: predicate.snapshotAt
+                excludeIds: sortedIds(selection.excluded.keys),
+                excludeThreadIds: sortedIds(Set(selection.excludedThreads.values)), snapshotAt: predicate.snapshotAt
             )
             let extra = sortedIds(selection.included.keys)
             requests.append((predicate.accountId, extra.isEmpty ? nil : extra, scope, false))

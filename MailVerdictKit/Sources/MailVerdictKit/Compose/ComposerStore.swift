@@ -7,20 +7,21 @@ public struct ComposerDependencies: Sendable {
     public var listAccounts: @Sendable () async throws -> [AccountResponse]
     public var listIdentities: @Sendable () async throws -> [IdentityResponse]
     public var getMessage: @Sendable (UUID) async throws -> MessageDetail
-    public var getQuote: @Sendable (UUID) async throws -> MessageQuoteResponse
+    public var getQuote: @Sendable (_ id: UUID, _ keepInlineImages: Bool) async throws -> MessageQuoteResponse
     public var getAttachment:
         @Sendable (_ messageId: UUID, _ attachmentId: UUID) async throws -> (
             data: Data, contentType: String?, suggestedFilename: String?
         )
     public var createOutbox:
         @Sendable (OutboxCreateRequest, [MVOutboxAttachmentUpload]) async throws -> MVOutboxCreateResult
+    public var createIdentity: @Sendable (IdentityCreate) async throws -> IdentityResponse
     public var recovery: ComposeRecoveryStore?
 
     public init(
         listAccounts: @escaping @Sendable () async throws -> [AccountResponse],
         listIdentities: @escaping @Sendable () async throws -> [IdentityResponse],
         getMessage: @escaping @Sendable (UUID) async throws -> MessageDetail,
-        getQuote: @escaping @Sendable (UUID) async throws -> MessageQuoteResponse,
+        getQuote: @escaping @Sendable (UUID, Bool) async throws -> MessageQuoteResponse,
         getAttachment:
             @escaping @Sendable (UUID, UUID) async throws -> (
                 data: Data, contentType: String?, suggestedFilename: String?
@@ -28,6 +29,7 @@ public struct ComposerDependencies: Sendable {
         createOutbox:
             @escaping @Sendable (OutboxCreateRequest, [MVOutboxAttachmentUpload]) async throws ->
             MVOutboxCreateResult,
+        createIdentity: @escaping @Sendable (IdentityCreate) async throws -> IdentityResponse,
         recovery: ComposeRecoveryStore?
     ) {
         self.listAccounts = listAccounts
@@ -36,6 +38,7 @@ public struct ComposerDependencies: Sendable {
         self.getQuote = getQuote
         self.getAttachment = getAttachment
         self.createOutbox = createOutbox
+        self.createIdentity = createIdentity
         self.recovery = recovery
     }
 
@@ -44,9 +47,10 @@ public struct ComposerDependencies: Sendable {
             listAccounts: { try await client.listAccounts() },
             listIdentities: { try await client.listIdentities() },
             getMessage: { try await client.getMessage(id: $0) },
-            getQuote: { try await client.getMessageQuote(id: $0) },
+            getQuote: { try await client.getMessageQuote(id: $0, keepInlineImages: $1) },
             getAttachment: { try await client.getAttachment(messageId: $0, attachmentId: $1) },
             createOutbox: { try await client.createOutbox($0, attachments: $1) },
+            createIdentity: { try await client.createIdentity($0) },
             recovery: recovery)
     }
 }
@@ -113,6 +117,9 @@ public final class ComposerStore {
     /// and still exist nowhere durable.
     private var holdsUnsavedRestore = false
     private var submitting = false
+    /// The identity added for an account's own address, kept so a retry after a failed send does
+    /// not add it twice.
+    private var createdIdentityIds: [String: UUID] = [:]
     private var completed = false
     // One per kind for the composer's lifetime: the server answers a repeat of either with the row
     // the first one created, and a draft save and a send are never the same request.
@@ -223,7 +230,8 @@ public final class ComposerStore {
         case .forward(let messageId):
             try await loadForward(messageId, everyAddress: everyAddress, identities: identities)
         case .draft(let messageId):
-            try await loadDraft(messageId, everyAddress: everyAddress, identities: identities)
+            let draft = try await loadDraft(messageId, everyAddress: everyAddress, identities: identities)
+            await loadDraftInlineImages(of: draft)
         case .undoRestore:
             try applyRestoration(everyAddress: everyAddress, identities: identities)
         }
@@ -233,7 +241,7 @@ public final class ComposerStore {
         _ messageId: UUID, mode: ComposeReplyMode, everyAddress: [ComposeFromAddress], identities: [IdentityResponse]
     ) async throws {
         async let messageResult = dependencies.getMessage(messageId)
-        async let quoteResult = dependencies.getQuote(messageId)
+        async let quoteResult = dependencies.getQuote(messageId, false)
         let (message, quoteResponse) = try await (messageResult, quoteResult)
         let accountIdentities = identities.filter { $0.accountId == message.accountId }
         let ownAddresses =
@@ -257,7 +265,7 @@ public final class ComposerStore {
         _ messageId: UUID, everyAddress: [ComposeFromAddress], identities: [IdentityResponse]
     ) async throws {
         async let messageResult = dependencies.getMessage(messageId)
-        async let quoteResult = dependencies.getQuote(messageId)
+        async let quoteResult = dependencies.getQuote(messageId, false)
         let (message, quoteResponse) = try await (messageResult, quoteResult)
         let forward = ComposeReply.forward(message)
         subject = forward.subject
@@ -290,13 +298,17 @@ public final class ComposerStore {
 
     /// A draft's body is read from the quote endpoint, not `body_html`: that copy is shaped for
     /// display, with `cid:` images rewritten to local URLs that mean nothing in a message sent
-    /// again. Its own quote is split back out into the quote card.
+    /// again. Asked to keep inline images, the quote leaves the draft's own `cid:` references in
+    /// place; each is matched to the attachment carrying that content id and downloaded, so
+    /// sending the draft again uploads it as an inline image once more. Its own quote is split
+    /// back out into the quote card.
     private func loadDraft(
         _ messageId: UUID, everyAddress: [ComposeFromAddress], identities: [IdentityResponse]
-    ) async throws {
-        async let messageResult = dependencies.getMessage(messageId)
-        async let quoteResult = dependencies.getQuote(messageId)
-        let (message, quoteResponse) = try await (messageResult, quoteResult)
+    ) async throws -> MessageDetail {
+        // Awaited one after the other: with `async let` this function aborts under the Linux
+        // toolchain ("freed pointer was not the last allocation").
+        let message = try await dependencies.getMessage(messageId)
+        let quoteResponse = try await dependencies.getQuote(messageId, true)
         let split = ComposeQuoteSplitter.split(quoteResponse.html)
         loadBody(split.body)
         quote = split.quote
@@ -315,6 +327,25 @@ public final class ComposerStore {
         scopeFrom(
             to: message.accountId, everyAddress: everyAddress,
             matched: ComposeIdentityRules.matchIdentity([message.fromAddr], in: accountIdentities))
+        return message
+    }
+
+    /// The bytes behind every `cid:` image the draft's body still references. One that cannot be
+    /// downloaded is named in `unrestoredAttachments`; the submission leaves out an image whose
+    /// bytes are missing rather than sending a broken reference.
+    private func loadDraftInlineImages(of message: MessageDetail) async {
+        for contentId in document.referencedContentIds where inlineImages[contentId] == nil {
+            guard let attachment = message.attachments.first(where: { $0.contentId == contentId }) else { continue }
+            let name = attachment.filename ?? "image"
+            do {
+                let download = try await dependencies.getAttachment(message.id, attachment.id)
+                inlineImages[contentId] = ComposeInlineImage(
+                    contentId: contentId, filename: name, contentType: attachment.contentType ?? download.contentType,
+                    data: download.data)
+            } catch {
+                unrestoredAttachments.append(name)
+            }
+        }
     }
 
     /// Everything the cancelled send staged comes back — pasted images into the body, other files
@@ -471,11 +502,21 @@ public final class ComposerStore {
         submitting = true
         submitError = nil
         if kind == .send { phase = .sending }
+        let identityId: UUID?
+        do {
+            identityId = try await resolvedIdentityId(for: from)
+        } catch {
+            submitting = false
+            phase = .editing
+            let message = "\(kind == .send ? "Not sent" : "Not saved"): \(error.mvUserMessage)"
+            submitError = message
+            return .failed(message)
+        }
         let built = ComposeSubmission.build(
             ComposeSubmissionInput(
                 accountId: from.accountId, kind: kind, to: recipients(.to), cc: recipients(.cc), bcc: recipients(.bcc),
                 subject: subject, document: document, quote: quote, quotedText: quotedText, inReplyTo: inReplyTo,
-                references: references, identityId: from.identityId, replacesMessageId: replacesMessageId,
+                references: references, identityId: identityId, replacesMessageId: replacesMessageId,
                 attachments: attachments, inlineImages: inlineImages,
                 idempotencyKey: kind == .send ? sendIdempotencyKey : draftIdempotencyKey))
         do {
@@ -493,6 +534,15 @@ public final class ComposerStore {
             submitError = message
             return .failed(message)
         }
+    }
+
+    private func resolvedIdentityId(for from: ComposeFromAddress) async throws -> UUID? {
+        guard from.createsIdentity else { return from.identityId }
+        if let known = createdIdentityIds[from.key] { return known }
+        let created = try await dependencies.createIdentity(
+            IdentityCreate(accountId: from.accountId, address: from.address))
+        createdIdentityIds[from.key] = created.id
+        return created.id
     }
 
     /// A deliberate discard — the one way out that sends nothing and keeps nothing.

@@ -48,17 +48,26 @@ extension MVApiClient {
     }
 
     /// `mailKey` is the mail's own `order_mails.id` (`OrderMailOut.key`), never `messageId`.
-    /// Returns the order the mail left, or `nil` (a `204` with no body) when removing it emptied
-    /// the order and deleted it -- `send()` can't be used here since it always expects a decodable
-    /// body, which a `204` never has.
+    /// Returns the order the mail left, or `nil` when removing it emptied the order and deleted
+    /// it. The server answers `{"order": <detail or null>}`; an earlier one answered a bare
+    /// order, or a `204` with no body for the deleted case, and both still read the same here.
     public func detachOrderMail(orderId: UUID, mailKey: UUID, moveTo: UUID? = nil) async throws -> OrderDetail? {
         let (data, response) = try await rawSend(
             path: "/api/orders/\(orderId)/mails/\(mailKey)/detach", method: "POST", query: [],
             body: try Self.encodeBody(OrderDetachRequest(moveTo: moveTo)), contentType: "application/json"
         )
         try checkStatus(response: response, data: data)
+        return try Self.decodeDetachAnswer(data)
+    }
+
+    static func decodeDetachAnswer(_ data: Data) throws -> OrderDetail? {
         guard !data.isEmpty else { return nil }
         do {
+            if let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                object.keys.contains("order")
+            {
+                return try JSONDecoder.mvDefault.decode(OrderDetachResponse.self, from: data).order
+            }
             return try JSONDecoder.mvDefault.decode(OrderDetail.self, from: data)
         } catch {
             throw MVError.decoding("\(error)")

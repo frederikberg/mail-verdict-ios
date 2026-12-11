@@ -20,7 +20,8 @@ public struct TagResponse: ContractModel, Codable, Sendable, Equatable {
 public struct AttachmentSummary: ContractModel, Codable, Sendable, Equatable, Identifiable {
     public static let schemaName = "AttachmentSummary"
     public enum ContractKeys: String, CodingKey, CaseIterable {
-        case id, filename, contentType = "content_type", sizeBytes = "size_bytes"
+        case id, filename, contentType = "content_type", sizeBytes = "size_bytes",
+            contentId = "content_id"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -28,12 +29,15 @@ public struct AttachmentSummary: ContractModel, Codable, Sendable, Equatable, Id
     public let filename: String?
     public let contentType: String?
     public let sizeBytes: Int?
+    /// The Content-ID without angle brackets: what a `cid:` reference in the body resolves to.
+    public let contentId: String?
 
-    public init(id: UUID, filename: String?, contentType: String?, sizeBytes: Int?) {
+    public init(id: UUID, filename: String?, contentType: String?, sizeBytes: Int?, contentId: String? = nil) {
         self.id = id
         self.filename = filename
         self.contentType = contentType
         self.sizeBytes = sizeBytes
+        self.contentId = contentId
     }
 }
 
