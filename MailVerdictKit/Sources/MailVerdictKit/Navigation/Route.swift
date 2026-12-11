@@ -92,4 +92,6 @@ public enum Route: Hashable, Codable, Sendable {
     case assistantChat(UUID)
     /// Adding an account through the assistant: the short form that opens a setup chat.
     case assistantSetup
+    /// The person's own assistant settings: the allowance, how it acts, its notes about them.
+    case assistantSettings
 }

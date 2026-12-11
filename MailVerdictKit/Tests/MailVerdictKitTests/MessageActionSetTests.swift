@@ -96,13 +96,19 @@ final class MessageActionSetTests: XCTestCase {
         XCTAssertFalse(actions(groups, in: .state)?.contains(.archive) ?? true)
     }
 
-    func testAskAboutThisMailIsAReaderToolForLiveMailOnly() {
+    /// The four assistant entries come together (the menu draws them as one submenu), each with
+    /// its own intent, for live mail only.
+    func testTheAssistantEntriesAreReaderToolsForLiveMailOnly() {
+        let entries: [MVMessageUIAction] = [
+            .askAboutMail, .summariseMail, .draftReplyWithAssistant, .addToCalendarWithAssistant,
+        ]
         let live = actions(MessageActionSet.actions(for: context(surface: .readerOptionsMenu)), in: .tools) ?? []
-        XCTAssertTrue(live.contains(.askAboutMail))
+        XCTAssertEqual(live.filter { $0.assistantIntent != nil }, entries)
+        XCTAssertEqual(entries.map(\.assistantIntent), [.ask, .summarise, .draftReply, .addToCalendar])
         let glacier =
             actions(MessageActionSet.actions(for: context(surface: .readerOptionsMenu, isInGlacier: true)), in: .tools)
             ?? []
-        XCTAssertFalse(glacier.contains(.askAboutMail))
+        XCTAssertTrue(glacier.allSatisfy { $0.assistantIntent == nil })
     }
 
     func testAddRuleIsAReaderToolForLiveMailOnly() {

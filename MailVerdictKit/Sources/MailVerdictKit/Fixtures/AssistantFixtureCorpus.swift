@@ -29,7 +29,10 @@ import Foundation
 
         public static var items: [String] {
             [
-                item("user_message", 1, #""text":"Did the heater company send the invoice yet?","chips":[]"#),
+                item(
+                    "user_message", 1,
+                    #""text":"Did the heater company send the invoice yet? This is their last letter.","chips":[],"attachments":[{"id":"a5515700-0000-4000-8000-0000000000f2","filename":"letter.pdf","content_type":"application/pdf","size_bytes":48211}]"#
+                ),
                 item(
                     "activity", 2,
                     #""state":"done","summary":"Looked at 12 mails and your calendar","steps":[{"id":"s1","sentence":"Searching your mail for heater","state":"done","chips":[]},{"id":"s2","sentence":"Reading 3 mails","state":"done","chips":[\#(mailChip)]}]"#
@@ -108,6 +111,10 @@ import Foundation
             #"{"id":"\#(contactId.uuidString)","addressbook_id":"a5515700-0000-4000-8000-0000000000c2","addressbook_name":"Personal","read_only":false,"summary":"Jonas Krause","emails":[{"email":"jonas@heizung-krause.example","type":"work"}],"organization":"Heizung Krause","title":null,"phones":[{"number":"+49 241 555 0100","type":"work"}],"addresses":[{"label":"work","text":"Beispielweg 4, 52062 Aachen"}],"birthday":null,"urls":["https://heizung-krause.example"],"notes":null,"categories":[],"photo":null}"#
         }
 
+        public static var notes: String {
+            #"{"body":"The work calendar is read-only: never add events to it.\nReplies to the heater company go out in German.","updated_at":"2026-12-10T18:00:00Z"}"#
+        }
+
         /// Answers every route the assistant's screens ask in a fixture run.
         public static func register() {
             let routes: [(String, String, String)] = [
@@ -117,6 +124,7 @@ import Foundation
                 ("GET", "/api/assistant/chats/\(chatId.uuidString)", chatDetail),
                 ("GET", "/api/assistant/chats/\(chatId.uuidString)/items", itemsPage),
                 ("GET", "/api/contacts/\(contactId.uuidString)", contact),
+                ("GET", "/api/assistant/notes", notes),
             ]
             for (method, path, body) in routes {
                 let data = Data(body.utf8)

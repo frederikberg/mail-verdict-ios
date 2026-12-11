@@ -599,6 +599,11 @@ public struct ChatStarter: ContractModel, Codable, Sendable, Hashable {
         ChatStarter(kind: .mail, intent: .ask, messageId: messageId)
     }
 
+    /// One of the reader's assistant entries for the open mail.
+    public static func mail(messageId: UUID, intent: AssistantMailIntent) -> ChatStarter {
+        ChatStarter(kind: .mail, intent: intent, messageId: messageId)
+    }
+
     /// "Add rule" on an open mail.
     public static func rule(messageId: UUID?) -> ChatStarter {
         ChatStarter(kind: .rule, messageId: messageId)
@@ -860,6 +865,71 @@ public struct ItemUndoRequest: ContractModel, Codable, Sendable, Hashable {
     public let rowIds: [UUID]?
 
     public init(rowIds: [UUID]?) { self.rowIds = rowIds }
+}
+
+// MARK: - Technical details
+
+/// One call behind an item. `result` is shortened by the server; `arguments` is whatever the
+/// call was given.
+public struct ToolCallDetail: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "ToolCallDetail"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case tool, arguments, result, isError = "is_error", startedAt = "started_at", durationMs = "duration_ms"
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let tool: String
+    public let arguments: [String: MVAnyJSON]
+    public let result: String
+    @MVDefaulted<MVDefaultFalse> public var isError: Bool
+    public let startedAt: Date
+    public let durationMs: Int?
+}
+
+/// What "Show technical details" adds to one item: the model behind it, the tokens of that step,
+/// and the calls.
+public struct ItemDetails: ContractModel, Decodable, Sendable, Equatable {
+    public static let schemaName = "ItemDetails"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case itemId = "item_id", model, inputTokens = "input_tokens", outputTokens = "output_tokens", calls
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let itemId: UUID
+    public let model: String?
+    public let inputTokens: Int?
+    public let outputTokens: Int?
+    @MVDefaulted<MVDefaultEmptyArray<ToolCallDetail>> public var calls: [ToolCallDetail]
+}
+
+// MARK: - Notes
+
+/// What the assistant keeps in mind about the person, as plain text they can read and change.
+public struct AssistantNotes: ContractModel, Decodable, Sendable, Hashable {
+    public static let schemaName = "AssistantNotes"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case body, updatedAt = "updated_at" }
+    public typealias CodingKeys = ContractKeys
+
+    public let body: String
+    /// Nil until anything was ever written.
+    public let updatedAt: Date?
+
+    public init(body: String, updatedAt: Date?) {
+        self.body = body
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct AssistantNotesUpdate: ContractModel, Codable, Sendable, Hashable {
+    public static let schemaName = "AssistantNotesUpdate"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case body }
+    public typealias CodingKeys = ContractKeys
+
+    public static let maxLength = 20000
+
+    public let body: String
+
+    public init(body: String) { self.body = body }
 }
 
 // MARK: - The assistant as a whole

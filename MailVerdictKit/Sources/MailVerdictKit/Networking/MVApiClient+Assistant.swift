@@ -87,6 +87,38 @@ extension MVApiClient {
             path: "/api/assistant/chats/\(chatId)/secrets/\(Self.pathSegment(name))", method: "DELETE")
     }
 
+    /// Uploads an image or a PDF to name in a later message's `attachmentIds`. A `413` is larger
+    /// than `AssistantState.maxAttachmentBytes`, a `415` not one of its `attachmentContentTypes`.
+    public func uploadChatAttachment(chatId: UUID, data: Data, filename: String, contentType: String)
+        async throws -> AssistantAttachmentInfo
+    {
+        try await sendMultipart(
+            path: "/api/assistant/chats/\(chatId)/attachments",
+            parts: [MVMultipartPart(name: "file", data: data, filename: filename, contentType: contentType)])
+    }
+
+    /// The bytes of a file attached to a message of this chat.
+    public func getChatAttachment(chatId: UUID, attachmentId: UUID) async throws -> (
+        data: Data, contentType: String?, suggestedFilename: String?
+    ) {
+        try await sendRaw(path: "/api/assistant/chats/\(chatId)/attachments/\(attachmentId)")
+    }
+
+    /// The calls behind an item, the model and its token counts.
+    public func getChatItemDetails(chatId: UUID, itemId: UUID) async throws -> ItemDetails {
+        try await send(path: "/api/assistant/chats/\(chatId)/items/\(itemId)/details")
+    }
+
+    public func getAssistantNotes() async throws -> AssistantNotes {
+        try await send(path: "/api/assistant/notes")
+    }
+
+    /// Replaces the notes whole.
+    public func putAssistantNotes(_ body: String) async throws -> AssistantNotes {
+        try await send(
+            path: "/api/assistant/notes", method: "PUT", body: try Self.encodeBody(AssistantNotesUpdate(body: body)))
+    }
+
     /// One contact, for a contact chip's sheet.
     public func getContact(id: UUID) async throws -> ContactResponse {
         try await send(path: "/api/contacts/\(id)")

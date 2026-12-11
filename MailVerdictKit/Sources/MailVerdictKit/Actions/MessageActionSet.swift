@@ -91,6 +91,11 @@ public enum MVMessageUIAction: Sendable, Equatable {
     case shareMessageFile
     /// Opens an assistant chat about the open mail.
     case askAboutMail
+    /// Open an assistant chat that starts at once on the open mail: its summary, a reply drafted,
+    /// what it describes added to the calendar.
+    case summariseMail
+    case draftReplyWithAssistant
+    case addToCalendarWithAssistant
     /// Opens an assistant chat about a rule for mail like the open one.
     case addRule
     case showInFolder
@@ -155,7 +160,9 @@ public enum MessageActionSet {
             tools.append(.shareMessageFile)
             // The assistant reads the message from the mailbox, which a glaciered one is not in.
             if !context.isInGlacier {
-                tools.append(.askAboutMail)
+                tools.append(contentsOf: [
+                    .askAboutMail, .summariseMail, .draftReplyWithAssistant, .addToCalendarWithAssistant,
+                ])
                 if context.verdict == nil { tools.append(.addRule) }
             }
             if context.source == .search || context.source == .spamReview || context.source == .order {

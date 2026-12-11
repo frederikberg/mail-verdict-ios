@@ -25,6 +25,14 @@ public final class AssistantDraftStore {
     }
 }
 
+/// A file picked for the next message. `attachmentId` is nil while it uploads.
+public struct AssistantComposerAttachment: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let filename: String
+    public let sizeBytes: Int
+    public internal(set) var attachmentId: UUID?
+}
+
 /// One open chat: its transcript, the composer, and every button its items carry.
 ///
 /// What the transcript shows comes from the server only: items arrive whole from a page or a live
@@ -44,6 +52,8 @@ public final class AssistantChatStore {
         "What needs my answer?", "Find a mail", "What is on this week?", "Add an event", "Tidy my inbox",
     ]
     public static let maxMessageLength = 20000
+    /// Files one message may carry.
+    public static let maxAttachments = 10
 
     public let chatId: UUID
     public private(set) var detail: ChatDetail?
@@ -66,6 +76,11 @@ public final class AssistantChatStore {
 
     /// Items the person unfolded: an activity line's steps, a summary, a rule's details.
     public private(set) var unfolded: Set<UUID> = []
+    /// Files picked for the next message, in the order picked. Sent with it, kept if it is refused.
+    public private(set) var attachments: [AssistantComposerAttachment] = []
+    /// The person's "Show technical details" setting, which adds a details button to the items a
+    /// model step produced.
+    public var showsTechnicalDetails = false
 
     /// The rows of a selectable confirmation the person has unticked; all are ticked until then.
     private var untickedRows: [UUID: Set<UUID>] = [:]
@@ -85,7 +100,7 @@ public final class AssistantChatStore {
     private let timeZone: @Sendable () -> String
     /// The id of the message being sent, reused for a retry of the same text so the server
     /// answers a repeat with the message it already took.
-    @ObservationIgnored private var pendingClientId: (text: String, id: String)?
+    @ObservationIgnored private var pendingClientId: (text: String, attachments: [UUID], id: String)?
     @ObservationIgnored private var catchUpTask: Task<Void, Never>?
     @ObservationIgnored private var liveSubscriptionToken: MVSubscriptionToken?
 
@@ -125,7 +140,11 @@ public final class AssistantChatStore {
     public var canSend: Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         return !text.isEmpty && draft.count <= Self.maxMessageLength && !isSending && !isRunning && !isDeleted
+            && !isUploading
     }
+
+    /// A picked file is still on its way to the server; the message waits for it.
+    public var isUploading: Bool { attachments.contains { $0.attachmentId == nil } }
 
     /// The line over the composer while something waits or the assistant works.
     public var composerNotice: String? {
@@ -213,17 +232,24 @@ public final class AssistantChatStore {
     private func send(text: String, fromComposer: Bool) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= Self.maxMessageLength, !isSending, !isDeleted else { return }
+        guard !isUploading else { return }
         isSending = true
         composerError = nil
         defer { isSending = false }
-        let clientId = pendingClientId.flatMap { $0.text == trimmed ? $0.id : nil } ?? UUID().uuidString
-        pendingClientId = (trimmed, clientId)
+        let attachmentIds = attachments.compactMap(\.attachmentId)
+        let clientId =
+            pendingClientId.flatMap { $0.text == trimmed && $0.attachments == attachmentIds ? $0.id : nil }
+            ?? UUID().uuidString
+        pendingClientId = (trimmed, attachmentIds, clientId)
         do {
             let accepted = try await apiClient.postChatMessage(
-                chatId: chatId, MessageCreateRequest(text: trimmed, timezone: timeZone(), clientId: clientId))
+                chatId: chatId,
+                MessageCreateRequest(
+                    text: trimmed, attachmentIds: attachmentIds, timezone: timeZone(), clientId: clientId))
             pendingClientId = nil
             transcript.apply(accepted.item)
             apply(summary: accepted.chat)
+            attachments.removeAll { $0.attachmentId.map(attachmentIds.contains) ?? false }
             if fromComposer, draft.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed { draft = "" }
             jumpToEndRequests += 1
         } catch {
@@ -231,6 +257,56 @@ public final class AssistantChatStore {
             composerError = AssistantErrorText.message(for: error)
             if (error as? MVError)?.statusCode == 409 { catchUp() }
         }
+    }
+
+    // MARK: - Attachments
+
+    /// Uploads a picked file for the next message. A file the server would refuse (`limits`, from
+    /// `AssistantState`) is refused here with the same reason, and nothing is sent.
+    public func attach(filename: String, contentType: String, data: Data, limits: AssistantState?) async {
+        guard !isDeleted else { return }
+        let name = filename.isEmpty ? "file" : filename
+        if attachments.count >= Self.maxAttachments {
+            composerError = "At most \(Self.maxAttachments) files can go with one message."
+            return
+        }
+        if let limits {
+            if !limits.attachmentContentTypes.isEmpty, !limits.attachmentContentTypes.contains(contentType) {
+                composerError = "\(name) cannot be attached: only images and PDFs can."
+                return
+            }
+            if data.count > limits.maxAttachmentBytes {
+                let megabytes = max(1, Int((Double(limits.maxAttachmentBytes) / 1_000_000).rounded()))
+                composerError = "\(name) is too large to attach (at most \(megabytes) MB)."
+                return
+            }
+        }
+        let local = AssistantComposerAttachment(id: UUID(), filename: name, sizeBytes: data.count, attachmentId: nil)
+        attachments.append(local)
+        do {
+            let info = try await apiClient.uploadChatAttachment(
+                chatId: chatId, data: data, filename: name, contentType: contentType)
+            guard let index = attachments.firstIndex(where: { $0.id == local.id }) else { return }
+            guard let attachmentId = info.id else {
+                attachments.remove(at: index)
+                composerError = "\(name) could not be attached."
+                return
+            }
+            attachments[index].attachmentId = attachmentId
+        } catch {
+            attachments.removeAll { $0.id == local.id }
+            if !error.mvIsCancellation { composerError = "\(name) could not be attached: \(error.mvUserMessage)" }
+        }
+    }
+
+    /// A picked file could not be read on the device.
+    public func pickFailed(_ error: Error) {
+        composerError = "The file could not be read: \(error.mvUserMessage)"
+    }
+
+    /// Takes a picked file off the next message.
+    public func removeAttachment(_ id: UUID) {
+        attachments.removeAll { $0.id == id }
     }
 
     public func stop() async {
@@ -286,6 +362,7 @@ public final class AssistantChatStore {
         hasher.combine(itemErrors[item.id])
         hasher.combine(untickedRows[item.id])
         hasher.combine(chosenSender[item.id])
+        hasher.combine(showsTechnicalDetails && AssistantPresentation.offersTechnicalDetails(item))
         return hasher.finalize()
     }
 
@@ -355,6 +432,17 @@ public final class AssistantChatStore {
     }
 
     /// Takes back receipt rows; every row that can be when `rowIds` is nil.
+    /// The calls, model and tokens behind an item, for its technical details.
+    public func details(of item: AssistantItem) async throws -> ItemDetails {
+        try await apiClient.getChatItemDetails(chatId: chatId, itemId: item.id)
+    }
+
+    /// The bytes of a file attached to a message of this chat.
+    public func attachmentData(_ attachment: AssistantAttachmentInfo) async throws -> Data {
+        guard let id = attachment.id else { throw MVError.http(statusCode: 404, reason: "Not Found") }
+        return try await apiClient.getChatAttachment(chatId: chatId, attachmentId: id).data
+    }
+
     public func undo(_ item: AssistantItem, rowIds: [UUID]?) async {
         guard !busyItems.contains(item.id) else { return }
         busyItems.insert(item.id)

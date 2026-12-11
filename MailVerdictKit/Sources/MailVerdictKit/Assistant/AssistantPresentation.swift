@@ -203,6 +203,93 @@ public enum AssistantPresentation {
         item.state != .running && !item.steps.isEmpty
     }
 
+    // MARK: Starters
+
+    /// The first message a chat opened from a mail starts with, shown as the person's own: the
+    /// entries that ask for something specific start the assistant at once. Nil where the person
+    /// writes the first message (asking about the mail, a rule, a blank chat).
+    public static func openingText(for starter: ChatStarter) -> String? {
+        guard starter.kind == .mail else { return nil }
+        switch starter.intent {
+        case .summarise?: return "Summarise this mail."
+        case .draftReply?: return "Draft a reply to this mail."
+        case .addToCalendar?: return "Add this to my calendar."
+        default: return nil
+        }
+    }
+
+    /// The items "Show technical details" adds a details view to: those a model step produced.
+    public static func offersTechnicalDetails(_ item: AssistantItem) -> Bool {
+        switch item.content {
+        case .assistantText, .activity, .receipt, .confirmation, .sendPreview, .ruleProposal: return true
+        default: return false
+        }
+    }
+
+    // MARK: Allowance
+
+    public enum AllowanceTone: Sendable, Equatable {
+        case normal, low, exhausted
+    }
+
+    /// Amber from 80 percent, the point at which a chat says so too; red once used up, where the
+    /// server's own `exhausted` wins over the fraction.
+    public static func allowanceTone(_ allowance: AssistantAllowance) -> AllowanceTone {
+        if allowance.exhausted || allowance.usedFraction >= 1 { return .exhausted }
+        return allowance.usedFraction >= 0.8 ? .low : .normal
+    }
+
+    private static let fractionWords: [(Double, String)] = [
+        (0.1, "a tenth"), (0.25, "a quarter"), (1.0 / 3, "a third"), (0.5, "half"), (2.0 / 3, "two thirds"),
+        (0.75, "three quarters"), (0.9, "nine tenths"),
+    ]
+
+    /// "About a third of this month used.": a rough share, never a number.
+    public static func allowanceUsedWords(_ allowance: AssistantAllowance) -> String {
+        let fraction = allowance.exhausted ? 1 : allowance.usedFraction
+        if fraction >= 1 { return "This month's allowance is used up." }
+        if fraction >= 0.95 { return "Nearly all of this month used." }
+        if fraction < 0.05 { return "Hardly any of this month used yet." }
+        let closest = fractionWords.min { abs($0.0 - fraction) < abs($1.0 - fraction) }!
+        return "About \(closest.1) of this month used."
+    }
+
+    /// "It starts again on 1 January.", in the reader's own calendar.
+    public static func allowanceResetLine(
+        _ allowance: AssistantAllowance, timeZone: TimeZone = .current, locale: Locale = .current
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate("dMMMM")
+        return "It starts again on \(formatter.string(from: allowance.resetsAt))."
+    }
+
+    // MARK: Technical details
+
+    /// "model-a · 1200 in · 300 out", or what stands in for a step that made no model call.
+    public static func detailsHeadline(_ details: ItemDetails) -> String {
+        var parts = [details.model ?? "No model call"]
+        if let tokens = details.inputTokens { parts.append("\(tokens) in") }
+        if let tokens = details.outputTokens { parts.append("\(tokens) out") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "search_mail · 120 ms".
+    public static func callHeadline(_ call: ToolCallDetail) -> String {
+        call.durationMs.map { "\(call.tool) · \($0) ms" } ?? call.tool
+    }
+
+    /// A call's arguments as indented JSON with sorted keys.
+    public static func callArguments(_ call: ToolCallDetail) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(call.arguments), let text = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return text
+    }
+
     private static func thousands(_ value: Int) -> String {
         value >= 1000 ? "\(Int((Double(value) / 1000).rounded()))k" : "\(value)"
     }

@@ -211,6 +211,91 @@ final class AssistantChatStoreTests: XCTestCase {
             AssistantFixtures.uuid(301))
     }
 
+    // MARK: Attachments
+
+    private func limits(types: [String] = ["image/jpeg", "application/pdf"], maxBytes: Int = 1_000_000)
+        -> AssistantState
+    {
+        AssistantState(
+            available: true, unavailableReason: nil, provider: "Provider", webLookup: false,
+            allowance: AssistantAllowance(limited: false, usedFraction: 0, exhausted: false, resetsAt: Date()),
+            waitingChats: 0, maxAttachmentBytes: maxBytes, attachmentContentTypes: types)
+    }
+
+    /// A picked file is uploaded to the chat at once and goes with the next message by its id;
+    /// once the server took the message, the composer is empty of it.
+    func testAPickedFileGoesWithTheNextMessage() async throws {
+        let store = await loadedStore()
+        MVStubURLProtocol.stubsByPath[chatPath + "/attachments"] = AssistantFixtures.ok(
+            #"{"id":"\#(AssistantFixtures.uuid(40))","filename":"flyer.jpg","content_type":"image/jpeg","size_bytes":3}"#
+        )
+        await store.attach(filename: "flyer.jpg", contentType: "image/jpeg", data: Data([1, 2, 3]), limits: limits())
+        XCTAssertEqual(store.attachments.map(\.attachmentId?.uuidString), [AssistantFixtures.uuid(40).uppercased()])
+        let upload = try XCTUnwrap(MVStubURLProtocol.capturedRequests.last)
+        XCTAssertEqual(upload.httpMethod, "POST")
+        XCTAssertTrue(upload.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data") ?? false)
+        XCTAssertTrue(String(decoding: upload.assistantBody(), as: UTF8.self).contains(#"filename="flyer.jpg""#))
+
+        store.draft = "Add this to my calendar"
+        MVStubURLProtocol.stubsByPath[chatPath + "/messages"] = AssistantFixtures.ok(
+            #"{"chat":\#(AssistantFixtures.chatSummary(version: 2, status: "running")),"item":\#(AssistantFixtures.userMessage(id: 1, seq: 1, version: 2))}"#
+        )
+        await store.send()
+        let body = try XCTUnwrap(MVStubURLProtocol.capturedRequests.last?.assistantJSON())
+        XCTAssertEqual(
+            (body["attachment_ids"] as? [String])?.map { $0.lowercased() }, [AssistantFixtures.uuid(40)])
+        XCTAssertTrue(store.attachments.isEmpty)
+    }
+
+    /// A message the server refuses keeps its files with its text.
+    func testARefusedMessageKeepsItsFiles() async throws {
+        let store = await loadedStore()
+        MVStubURLProtocol.stubsByPath[chatPath + "/attachments"] = AssistantFixtures.ok(
+            #"{"id":"\#(AssistantFixtures.uuid(40))","filename":"a.pdf","content_type":"application/pdf","size_bytes":1}"#
+        )
+        await store.attach(filename: "a.pdf", contentType: "application/pdf", data: Data([1]), limits: limits())
+        store.draft = "Read this"
+        MVStubURLProtocol.stubsByPath[chatPath + "/messages"] = AssistantFixtures.status(429, detail: "x")
+        await store.send()
+        XCTAssertEqual(store.attachments.count, 1)
+        XCTAssertEqual(store.draft, "Read this")
+    }
+
+    /// What the server would refuse is refused before anything is uploaded, saying why.
+    func testAFileTheServerWouldRefuseIsNeverUploaded() async {
+        let store = await loadedStore()
+        let before = MVStubURLProtocol.capturedRequests.count
+        await store.attach(filename: "a.zip", contentType: "application/zip", data: Data([1]), limits: limits())
+        XCTAssertTrue(store.composerError?.contains("only images and PDFs") ?? false, store.composerError ?? "nil")
+        await store.attach(
+            filename: "big.jpg", contentType: "image/jpeg", data: Data(count: 2_000_001),
+            limits: limits(maxBytes: 2_000_000))
+        XCTAssertEqual(store.composerError, "big.jpg is too large to attach (at most 2 MB).")
+        XCTAssertEqual(MVStubURLProtocol.capturedRequests.count, before)
+        XCTAssertTrue(store.attachments.isEmpty)
+    }
+
+    func testAnUploadTheServerRefusesLeavesNoFileAndSaysWhy() async {
+        let store = await loadedStore()
+        MVStubURLProtocol.stubsByPath[chatPath + "/attachments"] = AssistantFixtures.status(413, detail: "too large")
+        await store.attach(filename: "a.pdf", contentType: "application/pdf", data: Data([1]), limits: nil)
+        XCTAssertTrue(store.attachments.isEmpty)
+        XCTAssertTrue(store.composerError?.hasPrefix("a.pdf could not be attached") ?? false)
+    }
+
+    /// Switching technical details on re-measures exactly the items that gain the details button.
+    func testTechnicalDetailsChangeTheDrawnItemsThatOfferThem() async throws {
+        let store = await loadedStore(items: [
+            AssistantFixtures.userMessage(id: 1, seq: 1, version: 1),
+            AssistantFixtures.text(id: 2, seq: 2, version: 1),
+        ])
+        let before = store.items.map { store.renderKey(of: $0) }
+        store.showsTechnicalDetails = true
+        let after = store.items.map { store.renderKey(of: $0) }
+        XCTAssertEqual(before[0], after[0])
+        XCTAssertNotEqual(before[1], after[1])
+    }
+
     func testADeletedChatSaysSo() async {
         let store = await loadedStore()
         store.apply([.assistantChatDeleted(AssistantFixtures.chatId)])
@@ -269,6 +354,84 @@ final class AssistantChatListStoreTests: XCTestCase {
     }
 }
 
+@MainActor
+final class AssistantNotesStoreTests: XCTestCase {
+    private var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        defaults = UserDefaults(suiteName: "assistant-notes-tests-\(UUID().uuidString)")
+    }
+
+    override func tearDown() async throws {
+        MVStubURLProtocol.reset()
+    }
+
+    private func store() -> AssistantNotesStore {
+        let factory = try! MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        return AssistantNotesStore(
+            apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()),
+            owner: "user-a", defaults: defaults)
+    }
+
+    private func serve(_ body: String, at time: String) {
+        MVStubURLProtocol.stubsByPath["/api/assistant/notes"] = AssistantFixtures.ok(
+            #"{"body":"\#(body.replacingOccurrences(of: "\n", with: #"\n"#))","updated_at":"\#(time)"}"#)
+    }
+
+    /// Typing is kept on the device until it is saved, then the stored notes are what shows.
+    func testTypingSurvivesARelaunchUntilSaved() async throws {
+        serve("The work calendar is read-only.", at: "2026-12-11T10:00:00Z")
+        let notes = store()
+        await notes.load()
+        notes.setText("The work calendar is read-only.\nMy landlord is Mr Weber.")
+        XCTAssertTrue(notes.canSave)
+
+        let relaunched = store()
+        await relaunched.load()
+        XCTAssertEqual(relaunched.text, "The work calendar is read-only.\nMy landlord is Mr Weber.")
+
+        serve("The work calendar is read-only.\nMy landlord is Mr Weber.", at: "2026-12-11T11:00:00Z")
+        await relaunched.save()
+        let put = try XCTUnwrap(MVStubURLProtocol.capturedRequests.last)
+        XCTAssertEqual(put.httpMethod, "PUT")
+        XCTAssertEqual(
+            put.assistantJSON()["body"] as? String, "The work calendar is read-only.\nMy landlord is Mr Weber.")
+        XCTAssertNil(relaunched.draft)
+        XCTAssertFalse(relaunched.isDirty)
+        XCTAssertNil(store().draft, "a saved draft is gone from the device")
+    }
+
+    /// The assistant writing to the notes while the person types keeps the typing and says so;
+    /// discarding shows the assistant's version.
+    func testTheAssistantWritingMeanwhileIsSaidAndTheTypingKept() async {
+        serve("Old", at: "2026-12-11T10:00:00Z")
+        let notes = store()
+        await notes.load()
+        notes.setText("Old, edited")
+        XCTAssertFalse(notes.changedMeanwhile)
+
+        serve("Old\nRemembered: dentist on Thursdays", at: "2026-12-11T10:05:00Z")
+        await notes.load()
+        XCTAssertTrue(notes.changedMeanwhile)
+        XCTAssertEqual(notes.text, "Old, edited")
+
+        notes.discard()
+        XCTAssertEqual(notes.text, "Old\nRemembered: dentist on Thursdays")
+        XCTAssertFalse(notes.changedMeanwhile)
+        XCTAssertFalse(notes.isDirty)
+    }
+
+    func testNotesTooLongForTheServerCannotBeSaved() async {
+        serve("", at: "2026-12-11T10:00:00Z")
+        let notes = store()
+        await notes.load()
+        notes.setText(String(repeating: "a", count: AssistantNotesUpdate.maxLength + 1))
+        XCTAssertTrue(notes.isTooLong)
+        XCTAssertFalse(notes.canSave)
+    }
+}
+
 final class AssistantLiveMappingTests: XCTestCase {
     private func map(_ name: String, _ json: String) -> MVLiveInvalidation {
         LiveEventHub.mapRecord(MVSseRecord(id: "1-1", name: name, data: json))
@@ -289,8 +452,8 @@ final class AssistantLiveMappingTests: XCTestCase {
         XCTAssertEqual(map("assistant.chat", "{}"), .assistantStale(chatId: nil))
     }
 
-    func testTheNotesEventIsIgnored() {
-        XCTAssertEqual(map("assistant.notes", #"{"updated_at":"2026-12-11T10:00:00Z"}"#), .ignored(.assistantNotes))
+    func testTheNotesEventSaysTheNotesChanged() {
+        XCTAssertEqual(map("assistant.notes", #"{"updated_at":"2026-12-11T10:00:00Z"}"#), .assistantNotes)
     }
 
     func testChatSecretsAndDeletionEventsMap() {
