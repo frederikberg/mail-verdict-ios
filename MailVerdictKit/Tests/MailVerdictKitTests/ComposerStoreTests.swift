@@ -6,12 +6,15 @@ import XCTest
 private actor Recorder {
     private(set) var requests: [OutboxCreateRequest] = []
     func record(_ request: OutboxCreateRequest) { requests.append(request) }
+    private(set) var identities: [IdentityCreate] = []
+    func recordIdentity(_ identity: IdentityCreate) { identities.append(identity) }
 }
 
 @MainActor
 final class ComposerStoreTests: XCTestCase {
 
     private let accountId = ComposeReplyIdentityTests.accountId
+    nonisolated static let createdIdentityId = UUID()
 
     private func outboxResponse() -> OutboxResponse {
         OutboxResponse(
@@ -21,7 +24,8 @@ final class ComposerStoreTests: XCTestCase {
 
     private func dependencies(
         recorder: Recorder, message: MessageDetail? = nil, identities: [IdentityResponse] = [],
-        failSubmit: Bool = false, recovery: ComposeRecoveryStore? = nil
+        failSubmit: Bool = false, recovery: ComposeRecoveryStore? = nil, quoteHTML: String = "<p>quoted</p>",
+        quoteKeepingImages: (@Sendable (UUID, Bool) -> String)? = nil
     ) -> ComposerDependencies {
         let accountId = accountId
         let response = outboxResponse()
@@ -32,13 +36,19 @@ final class ComposerStoreTests: XCTestCase {
                 guard let message else { throw MVError.transport("no message") }
                 return message
             },
-            getQuote: { _ in MessageQuoteResponse(html: "<p>quoted</p>") },
-            getAttachment: { _, _ in (Data(), nil, nil) },
+            getQuote: { id, keep in MessageQuoteResponse(html: quoteKeepingImages?(id, keep) ?? quoteHTML) },
+            getAttachment: { _, _ in (Data("png".utf8), "image/png", nil) },
             createOutbox: { request, _ in
                 await recorder.record(request)
                 try await Task.sleep(for: .milliseconds(20))
                 if failSubmit { throw MVError.transport("offline") }
                 return .sent(response)
+            },
+            createIdentity: { create in
+                await recorder.recordIdentity(create)
+                return IdentityResponse(
+                    id: ComposerStoreTests.createdIdentityId, accountId: create.accountId, address: create.address,
+                    displayName: nil, isDefault: false, createdAt: Date())
             },
             recovery: recovery)
     }
@@ -153,5 +163,59 @@ final class ComposerStoreTests: XCTestCase {
             dependencies: dependencies(recorder: Recorder()))
         await store.load()
         XCTAssertEqual(store.phase, .loadFailed("The cancelled message could not be found."))
+    }
+
+    /// A reopened draft asks the quote for its own inline images and downloads the attachment each
+    /// `cid:` reference names, so the image goes out again as an inline attachment.
+    func testReopenedDraftCarriesItsInlineImagesBack() async {
+        let attachmentId = UUID()
+        var message = ComposeReplyIdentityTests.message()
+        message = MessageDetail(
+            id: message.id, accountId: message.accountId, folderId: message.folderId, threadId: message.threadId,
+            subject: "Draft", fromAddr: "me@example.com", toAddrs: .array(["ann@example.com"]),
+            receivedAt: message.receivedAt, isDraft: true, snippet: nil, messageId: nil, ccAddrs: nil, bccAddrs: nil,
+            replyTo: nil, inReplyTo: nil, references: nil, bodyText: "hi", bodyHtml: nil, sizeBytes: nil,
+            createdAt: Date(),
+            attachments: [
+                AttachmentSummary(
+                    id: attachmentId, filename: "logo.png", contentType: "image/png", sizeBytes: 3, contentId: "logo1")
+            ], verdict: nil)
+        let recorder = Recorder()
+        let store = ComposerStore(
+            intent: ComposeIntent(kind: .draft(messageId: message.id)),
+            dependencies: dependencies(
+                recorder: recorder, message: message,
+                quoteKeepingImages: { _, keep in keep ? "<p>hi <img src=\"cid:logo1\"></p>" : "<p>hi</p>" }))
+        await store.load()
+
+        XCTAssertEqual(store.inlineImages["logo1"]?.filename, "logo.png")
+        XCTAssertEqual(store.document.referencedContentIds, ["logo1"])
+        store.addRecipient("ann@example.com", to: .to)
+        _ = await store.submit(.draft)
+        let request = await recorder.requests.first
+        XCTAssertEqual(request?.inlineAttachmentContentIds, ["logo1"])
+    }
+
+    /// With identities, the server sends a message naming none as the default identity, so the
+    /// account's own address becomes an identity the moment it is picked to send from.
+    func testSendingFromTheAccountsOwnAddressAddsItAsAnIdentityOnce() async {
+        let recorder = Recorder()
+        let store = ComposerStore(
+            intent: ComposeIntent(kind: .new(accountId: nil)),
+            dependencies: dependencies(
+                recorder: recorder,
+                identities: [ComposeReplyIdentityTests.identity("alias@example.com", isDefault: true)])
+        )
+        await store.load()
+        let own = store.fromOptions.first { $0.createsIdentity }
+        XCTAssertEqual(own?.address, "me@example.com")
+        store.selectedFromKey = own?.key
+        store.addRecipient("bob@example.com", to: .to)
+        _ = await store.submit(.send)
+
+        let created = await recorder.identities
+        XCTAssertEqual(created.map(\.address), ["me@example.com"])
+        let request = await recorder.requests.first
+        XCTAssertEqual(request?.identityId, ComposerStoreTests.createdIdentityId)
     }
 }

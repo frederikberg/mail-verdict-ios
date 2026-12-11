@@ -458,6 +458,20 @@ public struct OrderDetachRequest: ContractModel, Codable, Sendable, Equatable {
     }
 }
 
+/// The order a mail was removed from, as it stands afterwards; `nil` when removing the mail
+/// emptied the order and deleted it.
+public struct OrderDetachResponse: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "OrderDetachResponse"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case order }
+    public typealias CodingKeys = ContractKeys
+
+    public let order: OrderDetail?
+
+    public init(order: OrderDetail?) {
+        self.order = order
+    }
+}
+
 public struct OrderCatchUpRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "OrderCatchUpRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {

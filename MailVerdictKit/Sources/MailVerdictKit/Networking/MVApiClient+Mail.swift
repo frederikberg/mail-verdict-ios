@@ -46,8 +46,12 @@ extension MVApiClient {
         try await send(path: "/api/messages/\(id)/location", timeout: timeout)
     }
 
-    public func getMessageQuote(id: UUID) async throws -> MessageQuoteResponse {
-        try await send(path: "/api/messages/\(id)/quote")
+    /// `keepInlineImages` leaves a message's own `cid:` images in the quote, for reopening a draft;
+    /// a reply or forward quote drops them.
+    public func getMessageQuote(id: UUID, keepInlineImages: Bool = false) async throws -> MessageQuoteResponse {
+        try await send(
+            path: "/api/messages/\(id)/quote",
+            query: keepInlineImages ? [URLQueryItem(name: "keep_inline_images", value: "true")] : [])
     }
 
     /// The message's full RFC822 source, for the reader's "Share Message File…" and `.eml`

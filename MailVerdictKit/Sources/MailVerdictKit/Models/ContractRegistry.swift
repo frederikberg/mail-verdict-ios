@@ -166,6 +166,7 @@ public enum ContractRegistry {
         OrderUpdateRequest.self,
         OrderMergeRequest.self,
         OrderDetachRequest.self,
+        OrderDetachResponse.self,
         OrderCatchUpRequest.self,
         OrderCatchUpResponse.self,
         // Me.swift

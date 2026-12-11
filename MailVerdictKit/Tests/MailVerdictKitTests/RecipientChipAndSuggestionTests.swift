@@ -11,8 +11,9 @@ final class RecipientChipAndSuggestionTests: XCTestCase {
             intent: ComposeIntent(kind: .new(accountId: nil)),
             dependencies: ComposerDependencies(
                 listAccounts: { [] }, listIdentities: { [] }, getMessage: { _ in throw MVError.transport("none") },
-                getQuote: { _ in MessageQuoteResponse(html: "") }, getAttachment: { _, _ in (Data(), nil, nil) },
-                createOutbox: { _, _ in throw MVError.transport("none") }, recovery: nil))
+                getQuote: { _, _ in MessageQuoteResponse(html: "") }, getAttachment: { _, _ in (Data(), nil, nil) },
+                createOutbox: { _, _ in throw MVError.transport("none") },
+                createIdentity: { _ in throw MVError.transport("none") }, recovery: nil))
         return store
     }
 

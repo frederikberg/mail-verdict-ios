@@ -70,6 +70,29 @@ final class MVSelectionTests: XCTestCase {
         XCTAssertNil(MVSelectionText.scopeNote(for: explicit, threaded: false))
         XCTAssertNotNil(MVSelectionText.scopeNote(for: unreadAll, threaded: true))
     }
+
+    /// Unticking a conversation row under a threaded select-all leaves the whole conversation
+    /// out, not only the message the row shows.
+    func testUntickingAConversationUnderSelectAllExcludesItsThread() {
+        let scope = MVSelectionScope(listScope: .folder(accountId: testAccount, folderId: testFolder), threaded: true)
+        let thread = testUUID(900)
+        let row = MVSelectableRow(testRow(1, thread: thread, mirroredAt: snapshot.addingTimeInterval(-60)))
+        let selection = MVSelection.all(predicate(), in: scope).toggling(row, in: scope)
+
+        let plan = MVBulkRequestBuilder.plans(for: selection, action: .archive).plans[0].request
+
+        XCTAssertEqual(plan.scope?.excludeThreadIds, [thread])
+        XCTAssertEqual(plan.scope?.excludeIds, [testUUID(1)])
+        XCTAssertEqual(selection.toggling(row, in: scope).excludedThreads, [:], "ticking it again takes it back")
+    }
+
+    func testAFlatListExcludesOnlyTheMessage() {
+        let selection = MVSelection.all(predicate(), in: folderScope).toggling(selectable(1), in: folderScope)
+
+        let plan = MVBulkRequestBuilder.plans(for: selection, action: .archive).plans[0].request
+
+        XCTAssertEqual(plan.scope?.excludeThreadIds, [])
+    }
 }
 
 final class MVBulkRequestBuilderTests: XCTestCase {

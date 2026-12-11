@@ -19,7 +19,8 @@ public enum MVBulkAction: String, Sendable, Equatable, CaseIterable, Codable {
 public struct BulkActionScope: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "BulkActionScope"
     public enum ContractKeys: String, CodingKey, CaseIterable {
-        case folderId = "folder_id", filter, excludeIds = "exclude_ids", snapshotAt = "snapshot_at"
+        case folderId = "folder_id", filter, excludeIds = "exclude_ids",
+            excludeThreadIds = "exclude_thread_ids", snapshotAt = "snapshot_at"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -27,12 +28,18 @@ public struct BulkActionScope: ContractModel, Codable, Sendable, Equatable {
     /// `"unread"` or `"all"`, or omitted for no predicate filter on top of the scope itself.
     public let filter: String?
     @MVDefaulted<MVDefaultEmptyArray<UUID>> public var excludeIds: [UUID]
+    /// Conversations left out whole: no message of these threads is acted on.
+    @MVDefaulted<MVDefaultEmptyArray<UUID>> public var excludeThreadIds: [UUID]
     public let snapshotAt: Date
 
-    public init(folderId: UUID, filter: String? = nil, excludeIds: [UUID] = [], snapshotAt: Date) {
+    public init(
+        folderId: UUID, filter: String? = nil, excludeIds: [UUID] = [], excludeThreadIds: [UUID] = [],
+        snapshotAt: Date
+    ) {
         self.folderId = folderId
         self.filter = filter
         self.excludeIds = excludeIds
+        self.excludeThreadIds = excludeThreadIds
         self.snapshotAt = snapshotAt
     }
 }
