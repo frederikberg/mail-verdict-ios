@@ -41,6 +41,16 @@ import MailVerdictKit
             register(.get, "/api/accounts/\(accountId2)/sync-status", syncStatus2)
         }
 
+        /// A person with no account yet: Mailboxes shows the first-open field instead of the overview.
+        static func registerNoAccountsIfNeeded() {
+            guard MVFixtureLaunch.isEnabled() else { return }
+
+            register(.get, "/api/accounts", [AccountResponse]())
+            register(.get, "/api/outbox", [OutboxResponse]())
+            register(.get, "/api/alerts/badge", AlertBadgeResponse(count: 0))
+            register(.get, "/api/unified/folders", [UnifiedFolderResponse]())
+        }
+
         private static var account: AccountResponse {
             AccountResponse(
                 id: accountId, name: "Posteo", imapHost: "posteo.de", imapPort: 993, imapUser: "me@posteo.de",

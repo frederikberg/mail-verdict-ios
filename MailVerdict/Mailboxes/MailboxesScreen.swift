@@ -24,114 +24,125 @@ struct MailboxesScreen: View {
     }
 
     var body: some View {
-        List {
-            if let bannerText = store.deadOutboxBannerText {
-                DeadOutboxBannerRow(text: bannerText) { environment.navigationPath.append(.accounts) }
-            }
-
-            assistantSection
-            unifiedSection
-            ForEach(store.accountSections) { section in
-                accountSection(section)
-            }
-            mailVerdictSection
-        }
-        .scrollPosition(id: $scrollTarget, anchor: .top)
-        .navigationTitle("Mailboxes")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    environment.navigationPath.append(.notifications)
-                } label: {
-                    Image(systemName: MVSymbols.bell)
-                        .overlay(alignment: .topTrailing) {
-                            if store.bellBadgeCount > 0 {
-                                Text(store.bellBadgeCount > 99 ? "99+" : "\(store.bellBadgeCount)")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .padding(3)
-                                    .background(Circle().fill(.red))
-                                    .foregroundStyle(.white)
-                                    .offset(x: 8, y: -6)
+        content
+            .navigationTitle("Mailboxes")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        environment.navigationPath.append(.notifications)
+                    } label: {
+                        Image(systemName: MVSymbols.bell)
+                            .overlay(alignment: .topTrailing) {
+                                if store.bellBadgeCount > 0 {
+                                    Text(store.bellBadgeCount > 99 ? "99+" : "\(store.bellBadgeCount)")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .padding(3)
+                                        .background(Circle().fill(.red))
+                                        .foregroundStyle(.white)
+                                        .offset(x: 8, y: -6)
+                                }
                             }
+                    }
+                    .accessibilityIdentifier("mailboxes-bell")
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if store.hasAnyAccount { bottomBar }
+            }
+            .sheet(item: $createFolderContext) { context in
+                FolderCreateSheet(
+                    accountId: context.accountId, parentId: context.parentId, store: store
+                )
+            }
+            .alert("Empty folder?", isPresented: isEmptyFolderAlertPresented, presenting: pendingEmptyFolder) {
+                pending in
+                Button("Empty Folder", role: .destructive) {
+                    Task {
+                        do {
+                            try await store.emptyFolder(
+                                accountId: pending.accountId, folderId: pending.folderId,
+                                confirmMessageCount: pending.messageCount, snapshotAt: pending.snapshotAt
+                            )
+                        } catch {
+                            showError(error)
                         }
-                }
-                .accessibilityIdentifier("mailboxes-bell")
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            bottomBar
-        }
-        .refreshable { await store.load() }
-        .sheet(item: $createFolderContext) { context in
-            FolderCreateSheet(
-                accountId: context.accountId, parentId: context.parentId, store: store
-            )
-        }
-        .alert("Empty folder?", isPresented: isEmptyFolderAlertPresented, presenting: pendingEmptyFolder) { pending in
-            Button("Empty Folder", role: .destructive) {
-                Task {
-                    do {
-                        try await store.emptyFolder(
-                            accountId: pending.accountId, folderId: pending.folderId,
-                            confirmMessageCount: pending.messageCount, snapshotAt: pending.snapshotAt
-                        )
-                    } catch {
-                        showError(error)
                     }
                 }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text(
+                    "Empty \(pending.folderName)? This permanently deletes \(pending.messageCount) messages "
+                        + "from the mail server. It cannot be undone."
+                )
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text(
-                "Empty \(pending.folderName)? This permanently deletes \(pending.messageCount) messages "
-                    + "from the mail server. It cannot be undone."
-            )
-        }
-        .alert(
-            "Delete folder?", isPresented: isDeleteFolderAlertPresented, presenting: pendingDeleteFolder
-        ) { pending in
-            Button("Delete", role: .destructive) {
-                Task {
-                    do {
-                        try await store.deleteFolder(
-                            accountId: pending.accountId, folderId: pending.folderId,
-                            confirmMessageCount: pending.messageCount
-                        )
-                    } catch {
-                        showError(error)
+            .alert(
+                "Delete folder?", isPresented: isDeleteFolderAlertPresented, presenting: pendingDeleteFolder
+            ) { pending in
+                Button("Delete", role: .destructive) {
+                    Task {
+                        do {
+                            try await store.deleteFolder(
+                                accountId: pending.accountId, folderId: pending.folderId,
+                                confirmMessageCount: pending.messageCount
+                            )
+                        } catch {
+                            showError(error)
+                        }
                     }
                 }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text(
+                    "Delete \(pending.folderName)? This destroys \(pending.messageCount) messages on the mail "
+                        + "server. It cannot be undone."
+                )
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text(
-                "Delete \(pending.folderName)? This destroys \(pending.messageCount) messages on the mail "
-                    + "server. It cannot be undone."
-            )
-        }
-        .task {
+            .task {
+                #if DEBUG
+                    MailboxesFixtures.activeStore = store
+                #endif
+                scrollTarget = store.topVisibleRowId
+                store.subscribeToLive(connection.liveEventHub)
+                await store.load()
+                store.startSyncStatusPolling()
+            }
+            .onDisappear {
+                store.stopSyncStatusPolling()
+                store.unsubscribeFromLive(connection.liveEventHub)
+            }
+            .onChange(of: scrollTarget) { _, newValue in store.topVisibleRowId = newValue }
+            // Recorded from the push rather than a tap gesture on the row: a simultaneous gesture on a
+            // List's NavigationLink claims taps on the label's text and icon, so the push never fires.
+            .onChange(of: environment.navigationPath) { oldPath, newPath in
+                if let kind = MailboxesSupport.viewedRowKind(from: oldPath, to: newPath) { store.recordViewed(kind) }
+            }
             #if DEBUG
-                MailboxesFixtures.activeStore = store
+                .screenshotReadyRoot(environment: environment, connection: connection)
             #endif
-            scrollTarget = store.topVisibleRowId
-            store.subscribeToLive(connection.liveEventHub)
-            await store.load()
-            store.startSyncStatusPolling()
+    }
+
+    /// The overview, or for a person with no mail account the one field that starts the first.
+    @ViewBuilder
+    private var content: some View {
+        if store.hasAnyAccount {
+            List {
+                if let bannerText = store.deadOutboxBannerText {
+                    DeadOutboxBannerRow(text: bannerText) { environment.navigationPath.append(.accounts) }
+                }
+
+                assistantSection
+                unifiedSection
+                ForEach(store.accountSections) { section in
+                    accountSection(section)
+                }
+                mailVerdictSection
+            }
+            .scrollPosition(id: $scrollTarget, anchor: .top)
+            .refreshable { await store.load() }
+        } else {
+            FirstOpenView(environment: environment, connection: connection)
         }
-        .onDisappear {
-            store.stopSyncStatusPolling()
-            store.unsubscribeFromLive(connection.liveEventHub)
-        }
-        .onChange(of: scrollTarget) { _, newValue in store.topVisibleRowId = newValue }
-        // Recorded from the push rather than a tap gesture on the row: a simultaneous gesture on a
-        // List's NavigationLink claims taps on the label's text and icon, so the push never fires.
-        .onChange(of: environment.navigationPath) { oldPath, newPath in
-            if let kind = MailboxesSupport.viewedRowKind(from: oldPath, to: newPath) { store.recordViewed(kind) }
-        }
-        #if DEBUG
-            .screenshotReadyRoot(environment: environment, connection: connection)
-        #endif
     }
 
     // MARK: - Assistant

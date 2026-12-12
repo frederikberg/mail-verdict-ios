@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- With no mail account, Mailboxes asks for the email address on its own and continues in the setup
+  chat, in place of an empty overview.
+
 ## [0.24.0] - 2026-12-11
 
 ### Added
