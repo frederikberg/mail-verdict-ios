@@ -17,6 +17,7 @@ struct AssistantChatScreen: View {
     @State private var renameText = ""
     @State private var confirmingDelete = false
     @State private var quickLookURL: URL?
+    @State private var keyboardOverlap: CGFloat = 0
     @FocusState private var composerFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -32,6 +33,12 @@ struct AssistantChatScreen: View {
 
     private var status: AssistantStatusStore { connection.assistant }
 
+    /// The composer was asked for (a new chat from a shortcut) and the chat has loaded, in either
+    /// order.
+    private var focusRequested: Bool {
+        store.loadState == .loaded && environment.focusesComposerOf == chatId
+    }
+
     var body: some View {
         presentations
             .onChange(of: store.isDeleted) { _, deleted in
@@ -40,8 +47,8 @@ struct AssistantChatScreen: View {
             .onChange(of: status.settings.showTechnicalDetails, initial: true) { _, shows in
                 store.showsTechnicalDetails = shows
             }
-            .onChange(of: store.loadState, initial: true) { _, state in
-                guard state == .loaded, environment.focusesComposerOf == chatId else { return }
+            .onChange(of: focusRequested, initial: true) { _, requested in
+                guard requested else { return }
                 environment.focusesComposerOf = nil
                 // Focus asked for while the push still animates is dropped; it is asked once the
                 // screen has settled.
@@ -129,6 +136,22 @@ struct AssistantChatScreen: View {
                     openKeys: { sheet = .keys },
                     openOrigin: { chip in itemActions.openChip(chip) })
             }
+            // The room for the keyboard is made here, from UIKit's keyboard layout guide, rather
+            // than by SwiftUI's avoidance (`KeyboardOverlapReader` says why).
+            .padding(.bottom, keyboardOverlap)
+            .background {
+                KeyboardOverlapReader { overlap, duration in
+                    if duration > 0 {
+                        withAnimation(.easeOut(duration: duration)) { keyboardOverlap = overlap }
+                    } else {
+                        keyboardOverlap = overlap
+                    }
+                    #if DEBUG
+                        AssistantDebugState.shared.keyboardOverlap = Double(overlap)
+                    #endif
+                }
+            }
+            .ignoresSafeArea(.keyboard)
         }
     }
 
@@ -227,7 +250,8 @@ struct AssistantChatScreen: View {
             openLink: { url in pendingLink = url },
             editDraft: { draftId in environment.presentedCompose = ComposeIntent(kind: .draft(messageId: draftId)) },
             openAttachment: { attachment in open(attachment) },
-            openDetails: { item in sheet = .details(item) })
+            openDetails: { item in sheet = .details(item) },
+            enterSecret: { item in sheet = .secret(itemId: item.id) })
     }
 
     /// A file of a message, downloaded and shown in Quick Look.
@@ -310,6 +334,8 @@ struct AssistantChatScreen: View {
             AssistantKeysSheet(store: store)
         case .details(let item):
             AssistantItemDetailsSheet(item: item, store: store)
+        case .secret(let itemId):
+            AssistantSecretEntrySheet(itemId: itemId, store: store)
         }
     }
 
@@ -337,6 +363,7 @@ enum AssistantChatSheet: Identifiable {
     case rule(name: String, sentence: String)
     case keys
     case details(AssistantItem)
+    case secret(itemId: UUID)
 
     var id: String {
         switch self {
@@ -345,6 +372,7 @@ enum AssistantChatSheet: Identifiable {
         case .rule(let name, _): return "rule-\(name)"
         case .keys: return "keys"
         case .details(let item): return "details-\(item.id)"
+        case .secret(let itemId): return "secret-\(itemId)"
         }
     }
 }

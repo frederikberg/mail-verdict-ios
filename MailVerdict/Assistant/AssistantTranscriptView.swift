@@ -86,7 +86,7 @@ final class AssistantTranscriptController: UIViewController, UITableViewDelegate
         tableView.estimatedSectionFooterHeight = 0
         tableView.sectionHeaderTopPadding = 0
         tableView.selfSizingInvalidation = .disabled
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellIdentifier)
+        tableView.register(AssistantItemCell.self, forCellReuseIdentifier: Self.cellIdentifier)
         tableView.accessibilityIdentifier = "assistant-transcript"
         let header = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 36))
         olderSpinner.translatesAutoresizingMaskIntoConstraints = false
@@ -114,7 +114,9 @@ final class AssistantTranscriptController: UIViewController, UITableViewDelegate
             measuredWidth = width
             heights = [:]
             apply(reloadAll: true)
-        } else if follow.isFollowing {
+        } else if follow.isFollowing && !readerIsScrolling {
+            // The table changed height (the keyboard, the composer growing) under a reader at the
+            // end; a finger dragging the keyboard away keeps the list it is holding.
             scrollToEnd()
         }
     }
@@ -277,17 +279,11 @@ final class AssistantTranscriptController: UIViewController, UITableViewDelegate
     private func makeDataSource() -> UITableViewDiffableDataSource<Int, UUID> {
         UITableViewDiffableDataSource<Int, UUID>(tableView: tableView) { [weak self] tableView, indexPath, itemId in
             MainActor.assumeIsolated {
-                let cell = tableView.dequeueReusableCell(
+                let dequeued = tableView.dequeueReusableCell(
                     withIdentifier: AssistantTranscriptController.cellIdentifier, for: indexPath)
-                cell.clipsToBounds = true
-                cell.backgroundColor = .clear
-                guard let self, let item = self.itemsById[itemId] else { return cell }
-                let store = self.store
-                let actions = self.actions
-                cell.contentConfiguration = UIHostingConfiguration {
-                    AssistantItemRow(item: item, store: store, actions: actions)
-                }
-                .margins(.all, 0)
+                guard let cell = dequeued as? AssistantItemCell, let self, let item = self.itemsById[itemId]
+                else { return dequeued }
+                cell.show(AssistantItemRow(item: item, store: self.store, actions: self.actions), in: self)
                 cell.accessibilityIdentifier = "assistant-item-\(item.base.kind ?? "unknown")"
                 return cell
             }
@@ -310,9 +306,50 @@ final class AssistantTranscriptController: UIViewController, UITableViewDelegate
         let host = UIHostingController(
             rootView: AssistantItemRow(item: item, store: store, actions: actions)
                 .environment(\.dynamicTypeSize, dynamicType))
+        host.safeAreaRegions = []
         let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         let scale = max(traitCollection.displayScale, 1)
         return (size.height * scale).rounded(.up) / scale
+    }
+}
+
+/// A transcript row's cell. The row is hosted by a `UIHostingController` with no safe area
+/// regions, never by a `UIHostingConfiguration`: a hosted SwiftUI view moves its content out of
+/// the keyboard's way on its own, and a row the keyboard overlaps would then draw shifted inside
+/// its clipped cell, cut off at both ends or blank. The table alone decides where a row is.
+final class AssistantItemCell: UITableViewCell {
+    private var host: UIHostingController<AssistantItemRow>?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        // Measured heights are trusted; a row that disagrees shows as a cut edge on itself rather
+        // than painting over its neighbour.
+        clipsToBounds = true
+        backgroundColor = .clear
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ row: AssistantItemRow, in parent: UIViewController) {
+        if let host {
+            host.rootView = row
+            return
+        }
+        let host = UIHostingController(rootView: row)
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        parent.addChild(host)
+        contentView.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: contentView.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            host.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+        host.didMove(toParent: parent)
+        self.host = host
     }
 }
 

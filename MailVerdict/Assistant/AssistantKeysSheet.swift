@@ -2,8 +2,8 @@ import MailVerdictKit
 import SwiftUI
 
 /// A chat's secrets by name and what became of them, never a value; Replace and Remove for each,
-/// and Add Secret. A value typed here lives in its secure field until Save sends it on the secret
-/// route, and the field is emptied then.
+/// and Add Secret. A value typed here lives in its key field (`AssistantSecretField`) until Save
+/// sends it on the secret route, and the field is emptied then.
 struct AssistantKeysSheet: View {
     let store: AssistantChatStore
 
@@ -30,8 +30,7 @@ struct AssistantKeysSheet: View {
                     TextField("Name", text: $newName)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("Value", text: $newValue)
-                        .textContentType(.password)
+                    AssistantSecretField(label: "Value", value: $newValue)
                     Button("Save") { save(name: newName, value: newValue, replacing: false) }
                         .disabled(!AssistantSetupForm.isValidSecretName(newName) || newValue.isEmpty || saving)
                     if !newName.isEmpty && !AssistantSetupForm.isValidSecretName(newName) {
@@ -51,6 +50,8 @@ struct AssistantKeysSheet: View {
                 }
             }
         }
+        // A value typed and not yet saved is not lost to a swipe; Done still closes.
+        .interactiveDismissDisabled(!newValue.isEmpty || !replaceValue.isEmpty)
         .onDisappear {
             newValue = ""
             replaceValue = ""
@@ -70,7 +71,7 @@ struct AssistantKeysSheet: View {
             Text("Entered \(secret.createdAt.formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption).foregroundStyle(.secondary)
             if replacing == secret.name {
-                SecureField("New value", text: $replaceValue).textContentType(.password)
+                AssistantSecretField(label: "New value", value: $replaceValue)
                 HStack {
                     Button("Save") { save(name: secret.name, value: replaceValue, replacing: true) }
                         .disabled(replaceValue.isEmpty || saving)

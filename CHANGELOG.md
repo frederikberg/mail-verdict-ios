@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A secret the assistant asks for is entered on a sheet of its own, opened from the card in the
+  chat: Paste fills it in one tap, the eye shows what was typed or pasted, and a value entered
+  there survives a refusal and cannot be swiped away. Keys has the same field.
+
+### Fixed
+
+- The keyboard no longer cuts off or blanks the messages of an assistant chat, and the message
+  field returns to the bottom of the screen once the keyboard has gone.
+
 ## [0.24.0] - 2026-12-11
 
 ### Added

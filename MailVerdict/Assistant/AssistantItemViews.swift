@@ -2,14 +2,15 @@ import MailVerdictKit
 import SwiftUI
 
 /// What a row asks of its screen: opening what a chip points at, opening a draft in the composer,
-/// a message's file, an item's technical details. Answers, undo, ticks and secrets go to the store
-/// directly.
+/// a message's file, an item's technical details, the entry sheet of a secret request. Answers,
+/// undo and ticks go to the store directly.
 struct AssistantItemActions {
     var openChip: @MainActor (AssistantChip) -> Void
     var openLink: @MainActor (URL) -> Void
     var editDraft: @MainActor (UUID) -> Void
     var openAttachment: @MainActor (AssistantAttachmentInfo) -> Void = { _ in }
     var openDetails: @MainActor (AssistantItem) -> Void = { _ in }
+    var enterSecret: @MainActor (AssistantItem) -> Void = { _ in }
 }
 
 /// One transcript row, drawn entirely from the item: every sentence, label, warning and button is
@@ -800,34 +801,25 @@ struct RuleProposalCard: View {
     }
 }
 
-/// The assistant needs a value only the person has: a secure field and Save. The value lives in
-/// the field until Save sends it on the secret route, then the field is emptied.
+/// The assistant needs a value only the person has. The card holds no field: Enter opens
+/// `AssistantSecretEntrySheet`, so the value is typed or pasted on a screen of its own rather than
+/// in a transcript row that the table measures, moves and redraws.
 struct SecretRequestCard: View {
     let item: AssistantItem
     let request: SecretRequestItem
     let store: AssistantChatStore
     let actions: AssistantItemActions
 
-    @State private var value = ""
-
     var body: some View {
         AssistantCard(title: request.prompt, systemImage: AssistantSymbols.keys) {
             if request.state == .open {
-                SecureField(request.fieldLabel, text: $value)
-                    .textContentType(.password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder)
-                    .submitLabel(.done)
-                    .onSubmit(save)
                 HStack {
-                    Button("Save", action: save)
+                    Button("Enter \(request.fieldLabel)") { actions.enterSecret(item) }
                         .buttonStyle(.borderedProminent)
-                        .disabled(value.isEmpty || store.busyItems.contains(item.id))
+                        .disabled(store.busyItems.contains(item.id))
+                        .accessibilityIdentifier("assistant-secret-enter")
                     AssistantItemButtons(item: item, store: store)
                 }
-                Text("Passwords go in the key field, never in the message.")
-                    .font(.caption).foregroundStyle(.secondary)
             } else {
                 Label(request.secretName, systemImage: AssistantSymbols.keys).font(.subheadline)
                 AssistantStateLine(state: request.state, answer: nil)
@@ -839,15 +831,6 @@ struct SecretRequestCard: View {
             if let error = store.itemErrors[item.id] {
                 Text(error).font(.footnote).foregroundStyle(.red)
             }
-        }
-        .onDisappear { value = "" }
-    }
-
-    private func save() {
-        let entered = value
-        guard !entered.isEmpty else { return }
-        Task {
-            if await store.saveSecret(name: request.secretName, value: entered, for: item.id) { value = "" }
         }
     }
 }
