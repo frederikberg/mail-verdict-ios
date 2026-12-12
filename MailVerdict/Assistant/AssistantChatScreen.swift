@@ -196,6 +196,13 @@ struct AssistantChatScreen: View {
             .background(.bar)
             .accessibilityHint("Turns asking before every change on or off, on all your devices")
             .accessibilityIdentifier("assistant-ask-line")
+            #if DEBUG
+                .onGeometryChange(for: CGRect.self) {
+                    $0.frame(in: .global)
+                } action: { frame in
+                    AssistantDebugState.shared.askLineFrame = frame
+                }
+            #endif
         }
     }
 
