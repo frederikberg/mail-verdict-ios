@@ -78,6 +78,10 @@ struct AssistantChatScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { menu }
             .safeAreaInset(edge: .top, spacing: 0) { askLine }
+            // Outside the top inset, so the whole screen keeps its frame with the keyboard up.
+            // Ignored on the chat below the inset alone, the keyboard moved the line under the
+            // title up over the title.
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .sheet(item: $sheet) { sheet in sheetView(sheet) }
             .quickLookPreview($quickLookURL)
             .confirmationDialog(
@@ -151,7 +155,6 @@ struct AssistantChatScreen: View {
                     #endif
                 }
             }
-            .ignoresSafeArea(.keyboard)
         }
     }
 
