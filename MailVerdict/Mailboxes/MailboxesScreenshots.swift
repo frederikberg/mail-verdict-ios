@@ -10,12 +10,19 @@ import MailVerdictKit
     /// screenshot launch, not only this one's.
     enum MailboxesScreenshots {
         static let entries: [MVScreenshotEntry] = [
-            MVScreenshotEntry(id: "mailboxes", destination: .root, prepare: { _, _ in await loadFixtures() })
+            MVScreenshotEntry(id: "mailboxes", destination: .root, prepare: { _, _ in await loadFixtures() }),
+            MVScreenshotEntry(
+                id: "mailboxes-first-open", destination: .root,
+                prepare: { _, _ in await loadFixtures(noAccounts: true) }),
         ]
 
         @MainActor
-        private static func loadFixtures() async {
-            MailboxesFixtures.registerIfNeeded()
+        private static func loadFixtures(noAccounts: Bool = false) async {
+            if noAccounts {
+                MailboxesFixtures.registerNoAccountsIfNeeded()
+            } else {
+                MailboxesFixtures.registerIfNeeded()
+            }
             guard let store = await poll({ MailboxesFixtures.activeStore }) else { return }
             await store.load()
             if store.loadError != nil { await store.load() }

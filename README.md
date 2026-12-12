@@ -136,6 +136,9 @@ assistant keeps working while the app is closed.
   server's secret routes and kept nowhere on the phone; one a server refuses at sign-in shows as
   refused in Keys and is entered again there. Where the server's assistant cannot set accounts up,
   Add Account opens the form with the server's reason above it.
+- **First open:** with no mail account, Mailboxes is one field, Your Email Address, and Continue
+  opens the same setup chat; Settings stays below it. Where the assistant cannot set accounts up,
+  an Add Your Mail Account button opens the form with the server's reason.
 
 ## Sharing into MailVerdict
 

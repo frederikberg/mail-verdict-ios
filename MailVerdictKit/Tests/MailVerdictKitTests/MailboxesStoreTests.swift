@@ -109,6 +109,24 @@ final class MailboxesStoreTests: XCTestCase {
         XCTAssertEqual(store.accountSections.map(\.id), [accountId])
         XCTAssertNotNil(store.loadError)
     }
+
+    /// Mailboxes shows its first-open field instead of the overview on `hasAnyAccount == false`,
+    /// so a server that answers with no accounts has to flip it, and a screen that has not heard
+    /// yet must not show the field.
+    func testNoAccountsFromTheServerShowsTheFirstOpenState() async {
+        defer { MVStubURLProtocol.reset() }
+        MVStubURLProtocol.stub = .init(statusCode: 200, headers: [:], body: Data("[]".utf8))
+        MVStubURLProtocol.stubsByPath = [
+            "/api/alerts/badge": .init(statusCode: 200, headers: [:], body: Data(#"{"count":0}"#.utf8))
+        ]
+        let store = makeStore()
+        XCTAssertTrue(store.hasAnyAccount, "the first-open field showed before the server was asked")
+
+        await store.load()
+
+        XCTAssertNil(store.loadError)
+        XCTAssertFalse(store.hasAnyAccount)
+    }
 }
 
 final class MailboxesFolderRowTests: XCTestCase {
