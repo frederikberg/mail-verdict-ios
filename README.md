@@ -131,8 +131,9 @@ assistant keeps working while the app is closed.
   discarded.
 - **Adding an account:** Accounts → Add Account asks only for the address (for calendars and
   contacts, a line about what to add), then opens a chat in which the assistant says what the
-  provider needs, asks for the password in a key field, finds the servers and tests the sign-in;
-  Set Up by Hand Instead is the form. A password is typed only into a key field, sent only to the
+  provider needs, asks for the password in a key card, finds the servers and tests the sign-in;
+  the card opens a field of its own with Paste and a button showing what was entered. Set Up by
+  Hand Instead is the form. A password is typed only into a key field, sent only to the
   server's secret routes and kept nowhere on the phone; one a server refuses at sign-in shows as
   refused in Keys and is entered again there. Where the server's assistant cannot set accounts up,
   Add Account opens the form with the server's reason above it.
