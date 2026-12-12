@@ -32,6 +32,10 @@ struct AssistantChatScreen: View {
 
     private var status: AssistantStatusStore { connection.assistant }
 
+    private var focusRequested: Bool {
+        store.loadState == .loaded && environment.focusesComposerOf == chatId
+    }
+
     var body: some View {
         presentations
             .onChange(of: store.isDeleted) { _, deleted in
@@ -40,8 +44,8 @@ struct AssistantChatScreen: View {
             .onChange(of: status.settings.showTechnicalDetails, initial: true) { _, shows in
                 store.showsTechnicalDetails = shows
             }
-            .onChange(of: store.loadState, initial: true) { _, state in
-                guard state == .loaded, environment.focusesComposerOf == chatId else { return }
+            .onChange(of: focusRequested, initial: true) { _, requested in
+                guard requested else { return }
                 environment.focusesComposerOf = nil
                 // Focus asked for while the push still animates is dropped; it is asked once the
                 // screen has settled.
@@ -170,6 +174,13 @@ struct AssistantChatScreen: View {
             .background(.bar)
             .accessibilityHint("Turns asking before every change on or off, on all your devices")
             .accessibilityIdentifier("assistant-ask-line")
+            #if DEBUG
+                .onGeometryChange(for: CGRect.self) {
+                    $0.frame(in: .global)
+                } action: { frame in
+                    AssistantDebugState.shared.askLineFrame = frame
+                }
+            #endif
         }
     }
 
