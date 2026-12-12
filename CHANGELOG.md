@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - With no mail account, Mailboxes asks for the email address on its own and continues in the setup
   chat, in place of an empty overview.
+- A secret the assistant asks for is entered on a sheet of its own, opened from the card in the
+  chat: Paste fills it in one tap, the eye shows what was typed or pasted, and a value entered
+  there survives a refusal and cannot be swiped away. Keys has the same field.
+
+### Fixed
+
+- The keyboard no longer cuts off or blanks the messages of an assistant chat.
 
 ## [0.24.0] - 2026-12-11
 
