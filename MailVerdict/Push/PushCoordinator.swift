@@ -220,21 +220,45 @@ final class PushCoordinator {
             DeliveredNotification(identifier: $0.request.identifier, userInfo: $0.request.content.userInfo)
         }
         let outcome = await PushReconciler(backend: context.backend).reconcile(
-            delivered: delivered, subscriptionId: record?.isRegistered == true ? record?.subscriptionId : nil)
+            delivered: delivered, notificationsEnabled: record?.isEnabled == true,
+            subscriptionId: record?.subscriptionId)
         if !outcome.identifiersToRemove.isEmpty {
             center.removeDeliveredNotifications(withIdentifiers: outcome.identifiersToRemove)
         }
         if let badge = outcome.badge {
             try? await center.setBadgeCount(badge)
         }
+        if outcome.subscriptionLost { await forgetLostSubscription(record?.subscriptionId, origin: context.origin) }
+    }
+
+    /// The server dropped this device's row, or it is someone else's now: registering again is
+    /// the only way pushes resume, and `PushRefreshPolicy` registers a record without an id.
+    private func forgetLostSubscription(_ lost: UUID?, origin: String) async {
+        guard var record = records.load(serverOrigin: origin), record.subscriptionId == lost else { return }
+        record.subscriptionId = nil
+        records.save(record, serverOrigin: origin)
+        publishDebugState()
+        await refreshIfNeeded()
+    }
+
+    /// This device's subscription while registered with `environment`'s server: what scopes the
+    /// bell in Mailboxes to the number the icon shows.
+    func registeredSubscriptionId(for environment: AppEnvironment) -> UUID? {
+        guard let record = records.load(serverOrigin: Self.serverOrigin(environment)), record.isRegistered else {
+            return nil
+        }
+        return record.subscriptionId
     }
 
     /// APNs is the one source of banners — the app never raises its own from live events — so
     /// the only thing to decide in front is whether this one would announce what is on screen.
+    /// The badge a push carries is the number when it was sent, so in front the icon is set from
+    /// the server's current one instead.
     func presentationOptions(messageId: UUID?) -> UNNotificationPresentationOptions {
+        Task { await reconcile() }
         let path = attachedEnvironment?.navigationPath ?? []
         return PushPresentation.shouldPresent(messageId: messageId, navigationPath: path)
-            ? [.banner, .list, .sound, .badge] : []
+            ? [.banner, .list, .sound] : []
     }
 
     /// Parked until the shell has a connection to navigate on: a tap that launched the app arrives

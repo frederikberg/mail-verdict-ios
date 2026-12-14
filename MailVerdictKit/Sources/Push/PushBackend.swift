@@ -20,6 +20,8 @@ public protocol PushBackend: Sendable {
     func sendTestPush(subscriptionId: UUID) async throws
     func lookupAlerts(ids: [UUID]) async throws -> [AlertResponse]
     func badge(subscriptionId: UUID) async throws -> Int
+    /// The badge over every folder: what a device with no subscription of its own shows.
+    func unscopedBadge() async throws -> Int
     func accounts() async throws -> [AccountResponse]
     func folders(accountId: UUID) async throws -> [FolderResponse]
     func markRead(messageId: UUID) async throws
@@ -60,6 +62,10 @@ extension MVApiClient: PushBackend {
 
     public func badge(subscriptionId: UUID) async throws -> Int {
         try await getAlertBadge(subscriptionId: subscriptionId).count
+    }
+
+    public func unscopedBadge() async throws -> Int {
+        try await getAlertBadge(folderIds: nil).count
     }
 
     public func accounts() async throws -> [AccountResponse] {

@@ -88,6 +88,9 @@ public final class MailboxesStore {
 
     private let apiClient: MVApiClient
     private let ledger: MVIntentLedger
+    /// This device's push subscription while it has one, which scopes the bell to the number the
+    /// app icon shows (`MVDeviceBadge`).
+    private let deviceSubscription: @MainActor () -> UUID?
     private let uiState: MailboxesUIState
     /// The overview last shown, painted before the network answers; `nil` keeps none.
     private let diskCache: MailboxesDiskCache?
@@ -108,10 +111,12 @@ public final class MailboxesStore {
     public init(
         apiClient: MVApiClient, ledger: MVIntentLedger, uiState: MailboxesUIState = MailboxesUIState(),
         diskCache: MailboxesDiskCache? = nil, recentViews: MVRecentViewRecord = MVRecentViewRecord(),
-        membership: MailboxesUnifiedMembership = MailboxesUnifiedMembership()
+        membership: MailboxesUnifiedMembership = MailboxesUnifiedMembership(),
+        deviceSubscription: @escaping @MainActor () -> UUID? = { nil }
     ) {
         self.apiClient = apiClient
         self.ledger = ledger
+        self.deviceSubscription = deviceSubscription
         self.uiState = uiState
         self.diskCache = diskCache
         self.recentViews = recentViews
@@ -208,11 +213,12 @@ public final class MailboxesStore {
     private func loadEverything() async {
         isLoading = unifiedRows.isEmpty && accountSections.isEmpty
         loadError = nil
+        let subscriptionId = deviceSubscription()
         do {
             async let accounts = apiClient.listAccounts()
             async let unified = apiClient.listUnifiedFolders()
             async let deadOutbox = apiClient.listOutbox(status: "dead")
-            async let badge = apiClient.getAlertBadge(folderIds: nil)
+            async let badge = apiClient.getDeviceBadge(subscriptionId: subscriptionId)
             async let totalsSetting: Void = reloadFolderTotalsSetting()
 
             let (accountList, unifiedList, deadList, badgeResponse) =
@@ -301,7 +307,7 @@ public final class MailboxesStore {
     }
 
     private func reloadBadge() async {
-        guard let badge = try? await apiClient.getAlertBadge(folderIds: nil) else { return }
+        guard let badge = try? await apiClient.getDeviceBadge(subscriptionId: deviceSubscription()) else { return }
         if badge.count != bellBadgeCount { bellBadgeCount = badge.count }
     }
 

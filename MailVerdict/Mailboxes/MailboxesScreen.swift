@@ -20,7 +20,8 @@ struct MailboxesScreen: View {
         self._store = State(
             initialValue: MailboxesStore(
                 apiClient: connection.apiClient, ledger: connection.intentLedger,
-                diskCache: connection.offlineCache?.mailboxesSnapshot, membership: connection.membership))
+                diskCache: connection.offlineCache?.mailboxesSnapshot, membership: connection.membership,
+                deviceSubscription: { PushCoordinator.shared.registeredSubscriptionId(for: environment) }))
     }
 
     var body: some View {

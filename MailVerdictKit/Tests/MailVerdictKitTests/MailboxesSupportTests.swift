@@ -299,6 +299,7 @@ final class MailboxesSupportReloadPlanTests: XCTestCase {
 
     func testAlertAndOutboxEventsReloadOnlyTheirOwnPiece() {
         XCTAssertEqual(plan([.alertsChanged]), MailboxesReloadPlan(badge: true))
+        XCTAssertEqual(plan([.notificationsChanged]), MailboxesReloadPlan(badge: true))
         XCTAssertEqual(plan([.outboxUpdated(MVOutboxEventPayload(id: nil))]), MailboxesReloadPlan(deadOutbox: true))
     }
 

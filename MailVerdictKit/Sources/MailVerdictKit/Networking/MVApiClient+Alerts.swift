@@ -82,9 +82,62 @@ extension MVApiClient {
         )
     }
 
+    /// `nil` is every folder, the same as `listAlerts`; an empty list is folder-less alerts only.
     public func getAlertBadge(folderIds: [UUID]?) async throws -> AlertBadgeResponse {
-        var query: [URLQueryItem] = [URLQueryItem(name: "folder_scoped", value: "true")]
-        folderIds?.forEach { query.append(URLQueryItem(name: "folder_ids", value: $0.uuidString)) }
+        var query: [URLQueryItem] = []
+        if let folderIds {
+            folderIds.forEach { query.append(URLQueryItem(name: "folder_ids", value: $0.uuidString)) }
+            query.append(URLQueryItem(name: "folder_scoped", value: "true"))
+        }
         return try await send(path: "/api/alerts/badge", query: query)
+    }
+
+    /// The number this device's bell and its app icon both show.
+    public func getDeviceBadge(subscriptionId: UUID?) async throws -> MVDeviceBadge {
+        try await MVDeviceBadge.read(
+            subscriptionId: subscriptionId,
+            subscriptionBadge: { try await self.getAlertBadge(subscriptionId: $0).count },
+            unscopedBadge: { try await self.getAlertBadge(folderIds: nil).count })
+    }
+}
+
+/// The one badge a device shows, on its bell and on its app icon alike, as the server counts it
+/// (`alerts/badge.py`): the device's own push subscription while the server still has it for this
+/// user, every folder when the device has none — the choice the web bell makes too.
+public struct MVDeviceBadge: Sendable, Equatable {
+    public let count: Int
+    /// The subscription asked about is gone (404) or now someone else's (403): `count` is the
+    /// unscoped number, and the device is pushed nothing until it registers again.
+    public let subscriptionLost: Bool
+
+    public init(count: Int, subscriptionLost: Bool) {
+        self.count = count
+        self.subscriptionLost = subscriptionLost
+    }
+
+    /// Throws only when the server could not be asked at all. A server that answers the
+    /// subscription's count with an error is asked for the unscoped one instead: a refusal that
+    /// repeats on every read would otherwise keep whatever number the icon showed before, for good.
+    public static func read(
+        subscriptionId: UUID?,
+        subscriptionBadge: @Sendable (UUID) async throws -> Int,
+        unscopedBadge: @Sendable () async throws -> Int
+    ) async throws -> MVDeviceBadge {
+        guard let subscriptionId else {
+            return MVDeviceBadge(count: try await unscopedBadge(), subscriptionLost: false)
+        }
+        do {
+            return MVDeviceBadge(count: try await subscriptionBadge(subscriptionId), subscriptionLost: false)
+        } catch let error as MVError where error.statusCode != nil || error.isDecoding {
+            let lost = error.statusCode == 404 || error.statusCode == 403
+            return MVDeviceBadge(count: try await unscopedBadge(), subscriptionLost: lost)
+        }
+    }
+}
+
+extension MVError {
+    fileprivate var isDecoding: Bool {
+        if case .decoding = self { return true }
+        return false
     }
 }

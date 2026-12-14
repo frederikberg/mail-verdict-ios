@@ -223,7 +223,7 @@ public enum MailboxesSupport {
                 if MVLiveInvalidation.messageUpdateMovesCounts(changed: changed) {
                     countsChanged(accountId: accountId, folderId: folderId)
                 }
-            case .alertsChanged:
+            case .alertsChanged, .notificationsChanged:
                 plan.badge = true
             case .outboxUpdated:
                 plan.deadOutbox = true
