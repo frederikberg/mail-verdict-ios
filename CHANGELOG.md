@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-14
+
 ### Added
 
 - Settings → Rules lists your rules as sentences, grouped by what they do: switch a rule on or off,
