@@ -254,10 +254,10 @@ final class PushCoordinator {
     /// the only thing to decide in front is whether this one would announce what is on screen.
     /// The badge a push carries is the number when it was sent, so in front the icon is set from
     /// the server's current one instead.
-    func presentationOptions(messageId: UUID?) -> UNNotificationPresentationOptions {
+    func presentationOptions(messageId: UUID?, chatId: UUID?) -> UNNotificationPresentationOptions {
         Task { await reconcile() }
         let path = attachedEnvironment?.navigationPath ?? []
-        return PushPresentation.shouldPresent(messageId: messageId, navigationPath: path)
+        return PushPresentation.shouldPresent(messageId: messageId, chatId: chatId, navigationPath: path)
             ? [.banner, .list, .sound] : []
     }
 
@@ -291,6 +291,10 @@ final class PushCoordinator {
             environment.navigationPath = []
         case .notifications:
             environment.navigationPath = [.notifications]
+        case .assistant:
+            environment.navigationPath = [.assistant]
+        case .assistantChat(let chatId):
+            environment.navigationPath = [.assistant, .assistantChat(chatId)]
         case .message(let messageId):
             Task {
                 switch await connection.placeResolver.resolve(messageId: messageId) {

@@ -6,15 +6,12 @@ import XCTest
 private actor Recorder {
     private(set) var requests: [OutboxCreateRequest] = []
     func record(_ request: OutboxCreateRequest) { requests.append(request) }
-    private(set) var identities: [IdentityCreate] = []
-    func recordIdentity(_ identity: IdentityCreate) { identities.append(identity) }
 }
 
 @MainActor
 final class ComposerStoreTests: XCTestCase {
 
     private let accountId = ComposeReplyIdentityTests.accountId
-    nonisolated static let createdIdentityId = UUID()
 
     private func outboxResponse() -> OutboxResponse {
         OutboxResponse(
@@ -43,12 +40,6 @@ final class ComposerStoreTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(20))
                 if failSubmit { throw MVError.transport("offline") }
                 return .sent(response)
-            },
-            createIdentity: { create in
-                await recorder.recordIdentity(create)
-                return IdentityResponse(
-                    id: ComposerStoreTests.createdIdentityId, accountId: create.accountId, address: create.address,
-                    displayName: nil, isDefault: false, createdAt: Date())
             },
             recovery: recovery)
     }
@@ -194,51 +185,5 @@ final class ComposerStoreTests: XCTestCase {
         _ = await store.submit(.draft)
         let request = await recorder.requests.first
         XCTAssertEqual(request?.inlineAttachmentContentIds, ["logo1"])
-    }
-
-    /// With identities, the server sends a message naming none as the default identity, so the
-    /// account's own address becomes an identity the moment it is picked to send from.
-    func testSendingFromTheAccountsOwnAddressAddsItAsAnIdentityOnce() async {
-        let recorder = Recorder()
-        let store = ComposerStore(
-            intent: ComposeIntent(kind: .new(accountId: nil)),
-            dependencies: dependencies(
-                recorder: recorder,
-                identities: [ComposeReplyIdentityTests.identity("alias@example.com", isDefault: true)])
-        )
-        await store.load()
-        let own = store.fromOptions.first { $0.createsIdentity }
-        XCTAssertEqual(own?.address, "me@example.com")
-        store.selectedFromKey = own?.key
-        store.addRecipient("bob@example.com", to: .to)
-        _ = await store.submit(.send)
-
-        let created = await recorder.identities
-        XCTAssertEqual(created.map(\.address), ["me@example.com"])
-        let request = await recorder.requests.first
-        XCTAssertEqual(request?.identityId, ComposerStoreTests.createdIdentityId)
-    }
-
-    /// Picking the account's own address and saving a draft adds nothing to the account's addresses,
-    /// and the menu entry says what a send would add.
-    func testSavingADraftFromTheAccountsOwnAddressAddsNoIdentity() async {
-        let recorder = Recorder()
-        let store = ComposerStore(
-            intent: ComposeIntent(kind: .new(accountId: nil)),
-            dependencies: dependencies(
-                recorder: recorder,
-                identities: [ComposeReplyIdentityTests.identity("alias@example.com", isDefault: true)])
-        )
-        await store.load()
-        let own = store.fromOptions.first { $0.createsIdentity }
-        XCTAssertEqual(own?.menuLabel, "me@example.com (adds it to your addresses)")
-        XCTAssertEqual(store.fromOptions.first { !$0.createsIdentity }?.menuLabel, "alias@example.com")
-        store.selectedFromKey = own?.key
-        _ = await store.submit(.draft)
-
-        let created = await recorder.identities
-        XCTAssertTrue(created.isEmpty)
-        let request = await recorder.requests.first
-        XCTAssertNil(request?.identityId)
     }
 }

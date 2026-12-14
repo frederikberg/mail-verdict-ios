@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A notification for a chat that waits for your answer: tapping it opens the chat on the waiting
+  card, and no banner shows while that chat is on screen.
+- Settings → Assistant takes your own Anthropic key (add, replace, remove; only its last four
+  characters show). While it is stored your chats are billed to it and the monthly limit does not
+  apply; a key the server can no longer read is explained where the assistant is unavailable.
+- Settings → Assistant shows what this month cost in euros, an estimate from the tokens, or says
+  the cost is unknown when a model has no price.
+
+### Changed
+
+- The From menu lists an account's addresses only; every account already sends as its own sign-in
+  address, so the entry that added it on the first send is gone.
+
 ### Fixed
 
 - The app icon's badge and the bell in Mailboxes show one number, the server's current one for this

@@ -13,6 +13,8 @@ public enum PushNotificationKeys {
     public static let url = "url"
 
     public static let mailKind = "mail"
+    /// A chat of the assistant waits for the person's answer; the alert's `url` names the chat.
+    public static let assistantWaitingKind = "assistant_waiting"
     /// Carries the Mark as Read action; only a mail alert that names its message gets it.
     public static let mailCategory = "mv.mail"
     public static let markReadAction = "mv.markRead"

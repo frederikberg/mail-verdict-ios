@@ -236,7 +236,31 @@ final class AssistantPresentationTests: XCTestCase {
     private func allowance(_ fraction: Double, exhausted: Bool = false) -> AssistantAllowance {
         AssistantAllowance(
             limited: true, usedFraction: fraction, exhausted: exhausted,
-            resetsAt: ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z")!)
+            resetsAt: ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z")!, usedEur: nil)
+    }
+
+    func testEurosAreShownAsMoneyAndAnUnpricedAmountSaysUnknown() {
+        XCTAssertEqual(AssistantPresentation.euroAmount(0.42), "€0.42")
+        XCTAssertEqual(AssistantPresentation.euroAmount(nil), "cost unknown")
+        XCTAssertTrue(AssistantPresentation.costLine(nil, where: "on your key").contains("unknown"))
+        XCTAssertEqual(
+            AssistantPresentation.costLine(1.5, where: "on your key"),
+            "€1.50 used this month on your key, estimated from the tokens.")
+    }
+
+    func testTheOwnKeyShowsItsLastFourAndNeverMoreThanTheServerSent() throws {
+        func status(_ json: String) throws -> AssistantKeyStatus {
+            try JSONDecoder.mvDefault.decode(AssistantKeyStatus.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(
+            AssistantPresentation.ownKeyStatusLine(try status(#"{"configured":false,"hint":null,"used_eur":null}"#)),
+            "No key of your own")
+        XCTAssertEqual(
+            AssistantPresentation.ownKeyStatusLine(try status(#"{"configured":true,"hint":"wxyz","used_eur":0}"#)),
+            "Your key ending …wxyz")
+        XCTAssertEqual(
+            AssistantPresentation.ownKeyStatusLine(try status(#"{"configured":true,"hint":null,"used_eur":null}"#)),
+            "Your key, which can no longer be read")
     }
 
     func testTheAllowanceBarTurnsAmberAt80PercentAndRedWhenUsedUp() {

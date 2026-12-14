@@ -3,9 +3,7 @@ import Foundation
 /// One address the From menu offers: a real sending identity, or — for an account that has none
 /// — a stand-in for the address it sends with anyway (`imap_user`, the server's own fallback).
 /// The stand-in has no `identityId` and must never be sent as `identity_id`, since it names no
-/// row that exists. For an account that has identities, the server sends a message naming none
-/// as its default identity, so the account's own address is offered as an address that
-/// `createsIdentity`: sending from it first adds it as an identity (Save Draft adds nothing).
+/// row that exists.
 public struct ComposeFromAddress: Identifiable, Hashable, Sendable {
     public var id: String { key }
     public let key: String
@@ -14,11 +12,10 @@ public struct ComposeFromAddress: Identifiable, Hashable, Sendable {
     public let address: String
     public let displayName: String?
     public let isDefault: Bool
-    public let createsIdentity: Bool
 
     public init(
         key: String, accountId: UUID, identityId: UUID?, address: String, displayName: String?,
-        isDefault: Bool, createsIdentity: Bool = false
+        isDefault: Bool
     ) {
         self.key = key
         self.accountId = accountId
@@ -26,7 +23,6 @@ public struct ComposeFromAddress: Identifiable, Hashable, Sendable {
         self.address = address
         self.displayName = displayName
         self.isDefault = isDefault
-        self.createsIdentity = createsIdentity
     }
 
     /// "Name <address>", or the bare address. The address is never dropped: several identities
@@ -35,10 +31,6 @@ public struct ComposeFromAddress: Identifiable, Hashable, Sendable {
         guard let displayName, !displayName.isEmpty else { return address }
         return "\(displayName) <\(address)>"
     }
-
-    /// What the From menu lists: an entry that adds an identity says so, since picking it is not
-    /// only a choice of sender.
-    public var menuLabel: String { createsIdentity ? "\(label) (adds it to your addresses)" : label }
 }
 
 /// Port of the web's `matchIdentity` (`lib/identities.ts`) and `compose-dialog.tsx`'s
@@ -72,22 +64,11 @@ public enum ComposeIdentityRules {
                         address: account.imapUser, displayName: nil, isDefault: true)
                 ]
             }
-            let identities = own.map {
+            return own.map {
                 ComposeFromAddress(
                     key: $0.id.uuidString, accountId: account.id, identityId: $0.id, address: $0.address,
                     displayName: $0.displayName, isDefault: $0.isDefault)
             }
-            // A login name is not always an address (`me` for a Gmail preset); only an address can
-            // become an identity.
-            let ownAddress = account.imapUser
-            guard ownAddress.contains("@"),
-                !own.contains(where: { $0.address.caseInsensitiveCompare(ownAddress) == .orderedSame })
-            else { return identities }
-            return identities + [
-                ComposeFromAddress(
-                    key: "account-own:\(account.id.uuidString)", accountId: account.id, identityId: nil,
-                    address: ownAddress, displayName: nil, isDefault: false, createsIdentity: true)
-            ]
         }
     }
 

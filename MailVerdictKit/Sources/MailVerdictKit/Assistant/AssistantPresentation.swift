@@ -369,6 +369,46 @@ public enum AssistantPresentation {
         return "It starts again on \(formatter.string(from: allowance.resetsAt))."
     }
 
+    // MARK: Cost and the person's own key
+
+    /// "€0.42"; `nil` is an amount the server could not price.
+    public static func euroAmount(_ eur: Double?) -> String {
+        guard let eur else { return "cost unknown" }
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_IE")
+        formatter.numberStyle = .currency
+        formatter.currencyCode = "EUR"
+        return formatter.string(from: NSNumber(value: eur)) ?? "€\(eur)"
+    }
+
+    /// "€0.42 used this month on your key, estimated from the tokens.", or why there is no amount.
+    public static func costLine(_ eur: Double?, where place: String) -> String {
+        guard let eur else {
+            return "What this month cost \(place) is unknown: a model used has no price on this server."
+        }
+        return "\(euroAmount(eur)) used this month \(place), estimated from the tokens."
+    }
+
+    /// The row above the key's buttons.
+    public static func ownKeyStatusLine(_ key: AssistantKeyStatus) -> String {
+        guard key.configured else { return "No key of your own" }
+        if let hint = key.hint { return "Your key ending …\(hint)" }
+        return "Your key, which can no longer be read"
+    }
+
+    /// Why a key was not stored or removed, and that nothing changed. The server's answer for a
+    /// refused key carries only `key_refused` here; what Anthropic said is not read.
+    public static func ownKeyRefusal(_ error: Error) -> String {
+        var detail: String?
+        if case .detail(let text, _)? = error as? MVError { detail = text }
+        switch detail {
+        case "key_refused": return "Anthropic refused this key. Nothing was stored."
+        case "no_encryption_key":
+            return "This server cannot store keys: it has no encryption key. Your administrator can set one."
+        default: return "Your key was not changed: \(error.mvUserMessage)"
+        }
+    }
+
     // MARK: Technical details
 
     /// "model-a · 1200 in · 300 out", or what stands in for a step that made no model call.

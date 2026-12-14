@@ -120,10 +120,8 @@ final class ComposeReplyIdentityTests: XCTestCase {
             accounts: [withIdentities, bare], identities: [Self.identity("plain@example.com"), starred])
         XCTAssertEqual(
             addresses.map(\.address),
-            ["plain@example.com", "star@example.com", "login@example.com", "login@bare.test"])
-        XCTAssertNil(addresses[3].identityId)
-        XCTAssertFalse(addresses[3].createsIdentity)
-        XCTAssertTrue(addresses[2].createsIdentity, "an account with identities offers its own address too")
+            ["plain@example.com", "star@example.com", "login@bare.test"])
+        XCTAssertNil(addresses[2].identityId)
         XCTAssertEqual(
             ComposeIdentityRules.defaultAddress(in: addresses, accountId: Self.accountId)?.address, "star@example.com")
         XCTAssertEqual(

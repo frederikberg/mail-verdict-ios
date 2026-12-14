@@ -14,7 +14,6 @@ public struct ComposerDependencies: Sendable {
         )
     public var createOutbox:
         @Sendable (OutboxCreateRequest, [MVOutboxAttachmentUpload]) async throws -> MVOutboxCreateResult
-    public var createIdentity: @Sendable (IdentityCreate) async throws -> IdentityResponse
     public var recovery: ComposeRecoveryStore?
 
     public init(
@@ -29,7 +28,6 @@ public struct ComposerDependencies: Sendable {
         createOutbox:
             @escaping @Sendable (OutboxCreateRequest, [MVOutboxAttachmentUpload]) async throws ->
             MVOutboxCreateResult,
-        createIdentity: @escaping @Sendable (IdentityCreate) async throws -> IdentityResponse,
         recovery: ComposeRecoveryStore?
     ) {
         self.listAccounts = listAccounts
@@ -38,7 +36,6 @@ public struct ComposerDependencies: Sendable {
         self.getQuote = getQuote
         self.getAttachment = getAttachment
         self.createOutbox = createOutbox
-        self.createIdentity = createIdentity
         self.recovery = recovery
     }
 
@@ -50,7 +47,6 @@ public struct ComposerDependencies: Sendable {
             getQuote: { try await client.getMessageQuote(id: $0, keepInlineImages: $1) },
             getAttachment: { try await client.getAttachment(messageId: $0, attachmentId: $1) },
             createOutbox: { try await client.createOutbox($0, attachments: $1) },
-            createIdentity: { try await client.createIdentity($0) },
             recovery: recovery)
     }
 }
@@ -117,9 +113,6 @@ public final class ComposerStore {
     /// and still exist nowhere durable.
     private var holdsUnsavedRestore = false
     private var submitting = false
-    /// The identity added for an account's own address, kept so a retry after a failed send does
-    /// not add it twice.
-    private var createdIdentityIds: [String: UUID] = [:]
     private var completed = false
     // One per kind for the composer's lifetime: the server answers a repeat of either with the row
     // the first one created, and a draft save and a send are never the same request.
@@ -502,21 +495,11 @@ public final class ComposerStore {
         submitting = true
         submitError = nil
         if kind == .send { phase = .sending }
-        let identityId: UUID?
-        do {
-            identityId = try await resolvedIdentityId(for: from, kind: kind)
-        } catch {
-            submitting = false
-            phase = .editing
-            let message = "\(kind == .send ? "Not sent" : "Not saved"): \(error.mvUserMessage)"
-            submitError = message
-            return .failed(message)
-        }
         let built = ComposeSubmission.build(
             ComposeSubmissionInput(
                 accountId: from.accountId, kind: kind, to: recipients(.to), cc: recipients(.cc), bcc: recipients(.bcc),
                 subject: subject, document: document, quote: quote, quotedText: quotedText, inReplyTo: inReplyTo,
-                references: references, identityId: identityId, replacesMessageId: replacesMessageId,
+                references: references, identityId: from.identityId, replacesMessageId: replacesMessageId,
                 attachments: attachments, inlineImages: inlineImages,
                 idempotencyKey: kind == .send ? sendIdempotencyKey : draftIdempotencyKey))
         do {
@@ -534,19 +517,6 @@ public final class ComposerStore {
             submitError = message
             return .failed(message)
         }
-    }
-
-    /// Only a send adds the account's own address as an identity; a draft goes without one and the
-    /// server files it under the account's default.
-    private func resolvedIdentityId(for from: ComposeFromAddress, kind: OutboxCreateRequest.Kind) async throws -> UUID?
-    {
-        guard from.createsIdentity else { return from.identityId }
-        if kind != .send { return createdIdentityIds[from.key] }
-        if let known = createdIdentityIds[from.key] { return known }
-        let created = try await dependencies.createIdentity(
-            IdentityCreate(accountId: from.accountId, address: from.address))
-        createdIdentityIds[from.key] = created.id
-        return created.id
     }
 
     /// A deliberate discard — the one way out that sends nothing and keeps nothing.

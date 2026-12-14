@@ -118,6 +118,16 @@ extension MVApiClient {
         try await send(path: "/api/assistant/notes", method: "PUT", body: try Self.encodeBody(update))
     }
 
+    /// Stores the person's own Anthropic key, after the server has asked Anthropic whether it works;
+    /// a refused key is not stored (422, detail `key_refused`).
+    public func putAssistantKey(_ update: AssistantKeyUpdate) async throws -> AssistantKeyStatus {
+        try await send(path: "/api/me/assistant-key", method: "PUT", body: try Self.encodeBody(update))
+    }
+
+    public func deleteAssistantKey() async throws -> AssistantKeyStatus {
+        try await send(path: "/api/me/assistant-key", method: "DELETE")
+    }
+
     /// One contact, for a contact chip's sheet.
     public func getContact(id: UUID) async throws -> ContactResponse {
         try await send(path: "/api/contacts/\(id)")

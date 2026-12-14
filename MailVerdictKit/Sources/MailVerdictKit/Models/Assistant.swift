@@ -963,14 +963,56 @@ public struct AssistantNotesUpdate: ContractModel, Codable, Sendable, Hashable {
 public struct AssistantAllowance: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "AssistantAllowance"
     public enum ContractKeys: String, CodingKey, CaseIterable {
-        case limited, usedFraction = "used_fraction", exhausted, resetsAt = "resets_at"
+        case limited, usedFraction = "used_fraction", exhausted, resetsAt = "resets_at", usedEur = "used_eur"
     }
     public typealias CodingKeys = ContractKeys
 
+    /// False while there is nothing to run out of: no limit is set, or the person's own key pays.
     public let limited: Bool
     public let usedFraction: Double
     public let exhausted: Bool
     public let resetsAt: Date
+    /// This month's cost of the chats counted against the allowance, in euros, estimated from the
+    /// tokens for display only; `nil` when a model used has no price on the server.
+    public let usedEur: Double?
+}
+
+/// The person's own Anthropic key, never the key itself.
+public struct AssistantKeyStatus: ContractModel, Codable, Sendable, Hashable {
+    public static let schemaName = "AssistantKeyStatus"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case configured, hint, usedEur = "used_eur" }
+    public typealias CodingKeys = ContractKeys
+
+    public let configured: Bool
+    /// The key's last four characters; `nil` when none is stored, or when it is stored but can no
+    /// longer be read.
+    public let hint: String?
+    /// This month's cost of the chats billed to the key, in euros; `nil` when a model used has no
+    /// price on the server.
+    public let usedEur: Double?
+}
+
+/// The body of `PUT /api/me/assistant-key`: the key travels in this request and nowhere else. The
+/// same care as `SecretSetRequest`, and not a `ContractModel` for the same reason.
+public struct AssistantKeyUpdate: Encodable, Sendable, CustomStringConvertible, CustomDebugStringConvertible,
+    CustomReflectable
+{
+    public enum CodingKeys: String, CodingKey, CaseIterable { case key }
+
+    public static let maxLength = 4096
+
+    private let key: String
+
+    public init(key: String) { self.key = key }
+
+    public var description: String { "AssistantKeyUpdate" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(key, forKey: .key)
+    }
 }
 
 /// Why accounts cannot be added or fixed through the assistant although it answers. `text` is the
@@ -994,7 +1036,7 @@ public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "AssistantState"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case available, unavailableReason = "unavailable_reason", provider, webLookup = "web_lookup", allowance,
-            waitingChats = "waiting_chats", maxAttachmentBytes = "max_attachment_bytes",
+            ownKey = "own_key", waitingChats = "waiting_chats", maxAttachmentBytes = "max_attachment_bytes",
             attachmentContentTypes = "attachment_content_types", setupUnavailable = "setup_unavailable"
     }
     public typealias CodingKeys = ContractKeys
@@ -1005,6 +1047,7 @@ public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public let provider: String?
     public let webLookup: Bool
     public let allowance: AssistantAllowance
+    public let ownKey: AssistantKeyStatus
     public let waitingChats: Int
     public let maxAttachmentBytes: Int
     public let attachmentContentTypes: [String]

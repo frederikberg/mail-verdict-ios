@@ -251,4 +251,6 @@ public struct AssistantUnavailableReason: MVOpenString {
     public static let noProviderKey = Self(rawValue: "no_provider_key")
     public static let providerUnsupported = Self(rawValue: "provider_unsupported")
     public static let disabledForUser = Self(rawValue: "disabled_for_user")
+    /// The person's own key is stored but can no longer be read on the server.
+    public static let ownKeyUnreadable = Self(rawValue: "own_key_unreadable")
 }
