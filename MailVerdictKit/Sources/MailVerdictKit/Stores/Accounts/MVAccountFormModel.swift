@@ -5,6 +5,11 @@ import Foundation
 /// happen once, in `buildCreateBody`/`buildUpdateBody`, not per keystroke.
 public struct MVAccountFormInput: Equatable, Sendable {
     public var name: String = ""
+    /// The provider chosen when adding an account (`MVAccountPresets`); nil is "Other server". With
+    /// a provider the person types an address and an app password and the server fields follow.
+    public var presetId: String?
+    public var email: String = ""
+    public var appPassword: String = ""
     public var imapHost: String = ""
     public var imapPort: String = "993"
     public var imapUser: String = ""
@@ -32,6 +37,8 @@ public struct MVAccountFormInput: Equatable, Sendable {
 
     public init() {}
 
+    public var preset: MVAccountPreset? { MVAccountPresets.preset(id: presetId) }
+
     /// Pre-fills an edit — `imapHost`/`imapPort` are shown but never sent back, since PostIMAP's
     /// own contract makes them insert-only on an existing account.
     public init(account: AccountResponse) {
@@ -56,6 +63,9 @@ public enum MVAccountFormError: Error, Equatable {
     case missingName
     case missingImapHost
     case missingImapUser
+    case missingEmail
+    case invalidEmail
+    case missingAppPassword
     case invalidImapPort
     case invalidSmtpPort
     case invalidTrashRetention
@@ -67,6 +77,7 @@ public enum MVAccountFormModel {
 
     public static func buildCreateRequest(_ input: MVAccountFormInput) throws -> AccountCreateRequest {
         let name = try trimmedOrThrow(input.name, .missingName)
+        if let preset = input.preset { return try buildPresetRequest(input, name: name, preset: preset) }
         let imapHost = try trimmedOrThrow(input.imapHost, .missingImapHost)
         let imapUser = try trimmedOrThrow(input.imapUser, .missingImapUser)
         guard let imapPort = Int(input.imapPort.trimmingCharacters(in: .whitespaces)), imapPort > 0 else {
@@ -83,6 +94,31 @@ public enum MVAccountFormModel {
             ordersEnabled: input.ordersEnabled, trashRetentionDays: trashRetentionDays,
             junkRetentionDays: junkRetentionDays
         )
+    }
+
+    /// The provider's servers with the address as the SMTP login and the app password for both
+    /// sign-ins, as the web form's `presetConnection` builds it.
+    private static func buildPresetRequest(
+        _ input: MVAccountFormInput, name: String, preset: MVAccountPreset
+    ) throws -> AccountCreateRequest {
+        let address = try trimmedOrThrow(input.email, .missingEmail)
+        guard looksLikeAddress(address) else { throw MVAccountFormError.invalidEmail }
+        guard !input.appPassword.isEmpty else { throw MVAccountFormError.missingAppPassword }
+        let trashRetentionDays = try optionalRetention(input.trashRetentionDays, error: .invalidTrashRetention)
+        let junkRetentionDays = try optionalRetention(input.junkRetentionDays, error: .invalidJunkRetention)
+        let connection = preset.connection(address: address, appPassword: input.appPassword)
+        return AccountCreateRequest(
+            name: name, imapHost: connection.imapHost, imapPort: connection.imapPort,
+            imapUser: connection.imapUser, imapPassword: connection.password, smtpHost: connection.smtpHost,
+            smtpPort: connection.smtpPort, smtpUser: connection.smtpUser, smtpPassword: connection.password,
+            spamEnabled: input.spamEnabled, ordersEnabled: input.ordersEnabled,
+            trashRetentionDays: trashRetentionDays, junkRetentionDays: junkRetentionDays)
+    }
+
+    /// Something on both sides of an `@` and no space: enough to catch a typo, not a validator.
+    private static func looksLikeAddress(_ value: String) -> Bool {
+        guard let at = value.firstIndex(of: "@"), at != value.startIndex else { return false }
+        return value.index(after: at) != value.endIndex && !value.contains(" ")
     }
 
     /// `imapHost`/`imapPort` are never part of this request at all — they are insert-only

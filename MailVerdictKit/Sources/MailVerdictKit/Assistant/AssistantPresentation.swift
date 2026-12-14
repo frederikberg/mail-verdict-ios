@@ -10,7 +10,7 @@ public enum AssistantChipTarget: Sendable, Equatable {
     case event(objectId: UUID, recurrenceId: String?)
     /// The read-only contact sheet.
     case contact(UUID)
-    /// The rule's sentence in a sheet: there is no Rules screen on the phone.
+    /// The rule's sentence in a sheet; the chip names a rule or a proposal, which the Rules screen may not hold yet.
     case rule(name: String, sentence: String)
     /// Opened only after the address has been shown.
     case link(URL)
@@ -389,6 +389,21 @@ public enum AssistantPresentation {
         return "\(euroAmount(eur)) used this month \(place), estimated from the tokens."
     }
 
+    /// Whether the person's own key is what pays for their chats: stored, and used by this server.
+    public static func ownKeyPays(_ key: AssistantKeyStatus) -> Bool {
+        key.applies && key.configured
+    }
+
+    /// Why there is no way to add a key here, shown instead of Add and Replace. `provider` is what
+    /// the server says its assistant runs on.
+    public static func ownKeyNotUsedLine(provider: String?, stored: Bool) -> String {
+        let runs =
+            provider.map { "This server's assistant runs on \($0)" }
+            ?? "This server's assistant runs on another provider"
+        return runs + ", which does not use a key of your own."
+            + (stored ? " Your stored key is kept but not used; you can remove it." : "")
+    }
+
     /// The row above the key's buttons.
     public static func ownKeyStatusLine(_ key: AssistantKeyStatus) -> String {
         guard key.configured else { return "No key of your own" }
@@ -403,6 +418,8 @@ public enum AssistantPresentation {
         if case .detail(let text, _)? = error as? MVError { detail = text }
         switch detail {
         case "key_refused": return "Anthropic refused this key. Nothing was stored."
+        case "own_key_not_used":
+            return "This server's assistant does not use a key of your own, so none was stored."
         case "no_encryption_key":
             return "This server cannot store keys: it has no encryption key. Your administrator can set one."
         default: return "Your key was not changed: \(error.mvUserMessage)"

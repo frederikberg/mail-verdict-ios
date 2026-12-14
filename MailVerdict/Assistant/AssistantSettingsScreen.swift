@@ -107,7 +107,7 @@ struct AssistantSettingsScreen: View {
     @ViewBuilder
     private var allowance: some View {
         if let state = status.state {
-            if state.ownKey.configured {
+            if AssistantPresentation.ownKeyPays(state.ownKey) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Your own Anthropic key pays for your chats, so there is no monthly limit.")
                         .foregroundStyle(.secondary)
@@ -158,11 +158,13 @@ struct AssistantSettingsScreen: View {
             Section {
                 Text(AssistantPresentation.ownKeyStatusLine(state.ownKey))
                     .accessibilityIdentifier("assistant-own-key-status")
-                Button(state.ownKey.configured ? "Replace Key" : "Add Key") {
-                    status.clearOwnKeyError()
-                    enteringKey = true
+                if state.ownKey.applies {
+                    Button(state.ownKey.configured ? "Replace Key" : "Add Key") {
+                        status.clearOwnKeyError()
+                        enteringKey = true
+                    }
+                    .accessibilityIdentifier("assistant-own-key-enter")
                 }
-                .accessibilityIdentifier("assistant-own-key-enter")
                 if state.ownKey.configured {
                     Button("Remove Key", role: .destructive) {
                         status.clearOwnKeyError()
@@ -176,9 +178,17 @@ struct AssistantSettingsScreen: View {
             } header: {
                 Text("Your Own Key")
             } footer: {
-                Text(
-                    "With your own Anthropic key your chats are billed to it and the monthly limit does not apply. It is checked with Anthropic before it is stored, and stored encrypted on your server; the assistant never sees it."
-                )
+                if state.ownKey.applies {
+                    Text(
+                        "With your own Anthropic key your chats are billed to it and the monthly limit does not apply. It is checked with Anthropic before it is stored, and stored encrypted on your server; the assistant never sees it."
+                    )
+                } else {
+                    Text(
+                        AssistantPresentation.ownKeyNotUsedLine(
+                            provider: state.provider, stored: state.ownKey.configured)
+                    )
+                    .accessibilityIdentifier("assistant-own-key-not-used")
+                }
             }
         }
     }

@@ -263,6 +263,26 @@ final class AssistantPresentationTests: XCTestCase {
             "Your key, which can no longer be read")
     }
 
+    /// A key stored on a server whose assistant uses another provider is kept but does not pay: the
+    /// allowance shows, and the wording says why no key can be added. A server that does not say
+    /// is Anthropic-only.
+    func testAStoredKeyOnlyPaysWhereTheServerUsesIt() throws {
+        func status(_ json: String) throws -> AssistantKeyStatus {
+            try JSONDecoder.mvDefault.decode(AssistantKeyStatus.self, from: Data(json.utf8))
+        }
+        XCTAssertTrue(
+            AssistantPresentation.ownKeyPays(
+                try status(#"{"configured":true,"hint":"wxyz","used_eur":0,"applies":true}"#)))
+        XCTAssertFalse(
+            AssistantPresentation.ownKeyPays(
+                try status(#"{"configured":true,"hint":"wxyz","used_eur":0,"applies":false}"#)))
+        XCTAssertTrue(
+            AssistantPresentation.ownKeyPays(try status(#"{"configured":true,"hint":"wxyz","used_eur":0}"#)))
+        let line = AssistantPresentation.ownKeyNotUsedLine(provider: "OpenAI", stored: true)
+        XCTAssertTrue(line.contains("OpenAI") && line.contains("remove it"))
+        XCTAssertFalse(AssistantPresentation.ownKeyNotUsedLine(provider: nil, stored: false).contains("remove"))
+    }
+
     func testTheAllowanceBarTurnsAmberAt80PercentAndRedWhenUsedUp() {
         XCTAssertEqual(AssistantPresentation.allowanceTone(allowance(0.79)), .normal)
         XCTAssertEqual(AssistantPresentation.allowanceTone(allowance(0.8)), .low)

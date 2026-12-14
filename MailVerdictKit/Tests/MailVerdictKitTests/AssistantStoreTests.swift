@@ -459,6 +459,18 @@ final class AssistantStatusStoreTests: XCTestCase {
         XCTAssertEqual(store.ownKeyError, "Anthropic refused this key. Nothing was stored.")
     }
 
+    /// A server whose assistant runs on a provider without personal keys refuses the key; the
+    /// person is told why rather than shown a generic failure.
+    func testAnOwnKeyTheServerDoesNotUseIsRefusedWithItsReason() async {
+        let store = await loadedStore(setupUnavailable: "null")
+        MVStubURLProtocol.stubsByPath["/api/me/assistant-key"] = AssistantFixtures.status(
+            409, detail: "own_key_not_used")
+        let saved = await store.saveOwnKey("sk-whatever")
+        XCTAssertFalse(saved)
+        XCTAssertEqual(
+            store.ownKeyError, "This server's assistant does not use a key of your own, so none was stored.")
+    }
+
     func testRemovingTheOwnKeyDeletesItAndReadsTheStateAgain() async throws {
         let store = await loadedStore(setupUnavailable: "null")
         MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.stateWithKey)

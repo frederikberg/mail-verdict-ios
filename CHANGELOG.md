@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Settings → Rules lists your rules as sentences, grouped by what they do: switch a rule on or off,
+  move it up or down within its group, delete it, pause and resume all of them, restore an earlier
+  version from the history, and switch spam detection and orders per account. A new rule is
+  described to the assistant from there.
+- Adding an account offers Gmail and iCloud: type the address and an app password and the servers
+  and sign-in names follow, with the provider's notes and a link to how its app passwords work.
 - A notification for a chat that waits for your answer: tapping it opens the chat on the waiting
   card, and no banner shows while that chat is on screen.
 - Settings → Assistant takes your own Anthropic key (add, replace, remove; only its last four
@@ -19,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Settings → Assistant follows what the server's assistant runs on: where it uses no personal key,
+  Add and Replace are gone, a stored key can still be removed, the monthly allowance shows, and
+  the server's refusal of a key says why.
 - The From menu lists an account's addresses only; every account already sends as its own sign-in
   address, so the entry that added it on the first send is gone.
 

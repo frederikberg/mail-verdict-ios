@@ -103,6 +103,13 @@ public enum ContractRegistry {
         AlertLookupRequest.self,
         AlertBadgeResponse.self,
         // Pipeline.swift
+        StageOut.self,
+        PipelineHealthEntryOut.self,
+        PipelineDocumentOut.self,
+        PipelineRevisionSummary.self,
+        PipelineWriteRequest.self,
+        StageUpdateRequest.self,
+        StageReorderRequest.self,
         DiffRow.self,
         DiffSegment.self,
         // Assistant.swift
