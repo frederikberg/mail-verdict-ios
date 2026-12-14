@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The app icon's badge and the bell in Mailboxes show one number, the server's current one for this
+  phone. The icon no longer keeps a number from an earlier notification: it is set again when an
+  alert or a sync notification is raised, dismissed or acknowledged anywhere, when a notification
+  arrives with the app open, and when the server no longer knows this phone's registration (which
+  is then renewed). With notifications turned off in the app, the icon shows none.
+
 ## [0.25.0] - 2026-12-12
 
 ### Changed

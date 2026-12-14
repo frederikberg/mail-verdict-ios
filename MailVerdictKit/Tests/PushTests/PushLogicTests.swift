@@ -19,7 +19,11 @@ final class FakePushBackend: PushBackend, @unchecked Sendable {
     var lookupError: Error?
     var lookupRequests: [[UUID]] = []
     var badgeCount = 0
+    var badgeError: Error?
     var badgeRequests = 0
+    var unscopedBadgeCount = 0
+    var unscopedBadgeError: Error?
+    var unscopedBadgeRequests = 0
     var accountsList: [AccountResponse] = []
     var foldersByAccount: [UUID: [FolderResponse]] = [:]
 
@@ -57,7 +61,14 @@ final class FakePushBackend: PushBackend, @unchecked Sendable {
 
     func badge(subscriptionId: UUID) async throws -> Int {
         badgeRequests += 1
+        if let badgeError { throw badgeError }
         return badgeCount
+    }
+
+    func unscopedBadge() async throws -> Int {
+        unscopedBadgeRequests += 1
+        if let unscopedBadgeError { throw unscopedBadgeError }
+        return unscopedBadgeCount
     }
 
     func accounts() async throws -> [AccountResponse] { accountsList }
@@ -280,7 +291,7 @@ final class PushReconcilerTests: XCTestCase {
                 DeliveredNotification(identifier: "b", alertId: dismissed),
                 DeliveredNotification(identifier: "c", alertId: deleted),
             ],
-            subscriptionId: UUID())
+            notificationsEnabled: true, subscriptionId: UUID())
 
         XCTAssertEqual(Set(outcome.identifiersToRemove), ["b", "c"])
         XCTAssertEqual(outcome.badge, 4)
@@ -290,7 +301,8 @@ final class PushReconcilerTests: XCTestCase {
         let backend = FakePushBackend()
         backend.lookupError = MVError.transport("offline")
         let outcome = await PushReconciler(backend: backend).reconcile(
-            delivered: [DeliveredNotification(identifier: "a", alertId: UUID())], subscriptionId: nil)
+            delivered: [DeliveredNotification(identifier: "a", alertId: UUID())], notificationsEnabled: true,
+            subscriptionId: nil)
         XCTAssertEqual(backend.lookupRequests.count, 1)
         XCTAssertEqual(outcome.identifiersToRemove, [])
     }
@@ -298,15 +310,72 @@ final class PushReconcilerTests: XCTestCase {
     func testLooksUpInBatchesTheServerAccepts() async {
         let backend = FakePushBackend()
         let delivered = (0..<201).map { _ in DeliveredNotification(identifier: UUID().uuidString, alertId: UUID()) }
-        _ = await PushReconciler(backend: backend).reconcile(delivered: delivered, subscriptionId: nil)
+        _ = await PushReconciler(backend: backend).reconcile(
+            delivered: delivered, notificationsEnabled: true, subscriptionId: nil)
         XCTAssertEqual(backend.lookupRequests.map(\.count).sorted(), [1, 200])
     }
 
-    func testWithoutARegistrationTheBadgeIsLeftAlone() async {
+    private func badge(_ backend: FakePushBackend, enabled: Bool = true, subscriptionId: UUID? = UUID()) async
+        -> PushReconciler.Outcome
+    {
+        await PushReconciler(backend: backend).reconcile(
+            delivered: [], notificationsEnabled: enabled, subscriptionId: subscriptionId)
+    }
+
+    func testASubscriptionTheServerNoLongerGivesThisUserShowsTheUnscopedNumberAndRegistersAgain() async {
+        for status in [404, 403] {
+            let backend = FakePushBackend()
+            backend.badgeError = MVError.detail("Subscription not found", statusCode: status)
+            backend.unscopedBadgeCount = 0
+            let outcome = await badge(backend)
+            XCTAssertEqual(outcome.badge, 0, "\(status)")
+            XCTAssertTrue(outcome.subscriptionLost, "\(status)")
+        }
+    }
+
+    func testAnyOtherAnswerOfTheServerStillReplacesTheBadge() async {
         let backend = FakePushBackend()
-        let outcome = await PushReconciler(backend: backend).reconcile(delivered: [], subscriptionId: nil)
-        XCTAssertNil(outcome.badge)
+        backend.badgeError = MVError.http(statusCode: 500, reason: "Internal Server Error")
+        backend.unscopedBadgeCount = 2
+        let outcome = await badge(backend)
+        XCTAssertEqual(outcome.badge, 2)
+        XCTAssertFalse(outcome.subscriptionLost)
+    }
+
+    func testAnEnabledDeviceWithoutARegistrationShowsTheUnscopedNumber() async {
+        let backend = FakePushBackend()
+        backend.unscopedBadgeCount = 3
+        let outcome = await badge(backend, subscriptionId: nil)
+        XCTAssertEqual(outcome.badge, 3)
         XCTAssertEqual(backend.badgeRequests, 0)
+    }
+
+    func testWithNotificationsOffTheIconShowsNothing() async {
+        let backend = FakePushBackend()
+        backend.badgeCount = 5
+        backend.unscopedBadgeCount = 5
+        let outcome = await badge(backend, enabled: false)
+        XCTAssertEqual(outcome.badge, 0)
+    }
+
+    func testAnUnreachableServerLeavesTheBadgeUntilItAnswers() async {
+        let backend = FakePushBackend()
+        backend.badgeError = MVError.transport("offline")
+        let unanswered = await badge(backend)
+        XCTAssertNil(unanswered.badge)
+        XCTAssertFalse(unanswered.subscriptionLost)
+
+        backend.badgeError = nil
+        backend.badgeCount = 0
+        let answered = await badge(backend)
+        XCTAssertEqual(answered.badge, 0)
+    }
+
+    func testEveryEventThatChangesTheServersCountReconciles() {
+        XCTAssertTrue(PushReconciler.changesBadge([.alertsChanged]))
+        XCTAssertTrue(PushReconciler.changesBadge([.notificationsChanged]))
+        XCTAssertTrue(PushReconciler.changesBadge([.resync]))
+        XCTAssertFalse(PushReconciler.changesBadge([.mailNew(accountId: nil, folderId: nil, messageId: nil)]))
     }
 }
 
