@@ -133,8 +133,8 @@ extension MVApiClient {
         try await send(path: "/api/contacts/\(id)")
     }
 
-    /// A secret's name is one path segment. The server allows only `[a-z0-9_-]` in a name; anything
-    /// else is percent-encoded rather than sent as a different path.
+    /// A name or id that is one path segment (a secret's name, a rule's id). Anything outside
+    /// `[A-Za-z0-9_-]` is percent-encoded rather than sent as a different path.
     static func pathSegment(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_")))
             ?? value

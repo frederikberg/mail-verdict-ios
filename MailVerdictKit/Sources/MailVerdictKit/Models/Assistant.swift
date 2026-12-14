@@ -980,7 +980,9 @@ public struct AssistantAllowance: ContractModel, Codable, Sendable, Hashable {
 /// The person's own Anthropic key, never the key itself.
 public struct AssistantKeyStatus: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "AssistantKeyStatus"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case configured, hint, usedEur = "used_eur" }
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case configured, hint, usedEur = "used_eur", applies
+    }
     public typealias CodingKeys = ContractKeys
 
     public let configured: Bool
@@ -990,6 +992,17 @@ public struct AssistantKeyStatus: ContractModel, Codable, Sendable, Hashable {
     /// This month's cost of the chats billed to the key, in euros; `nil` when a model used has no
     /// price on the server.
     public let usedEur: Double?
+    /// `false` while the server's assistant runs on a provider that takes no personal key: a stored
+    /// key is kept but not used, the allowance applies, and none can be added. An older server
+    /// that does not say is Anthropic-only.
+    @MVDefaulted<MVDefaultTrue> public var applies: Bool
+
+    public init(configured: Bool, hint: String?, usedEur: Double?, applies: Bool = true) {
+        self.configured = configured
+        self.hint = hint
+        self.usedEur = usedEur
+        self.applies = applies
+    }
 }
 
 /// The body of `PUT /api/me/assistant-key`: the key travels in this request and nowhere else. The

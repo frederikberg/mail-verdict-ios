@@ -87,6 +87,8 @@ public enum Route: Hashable, Codable, Sendable {
     case imageExceptions(UUID)
     case identities(UUID)
     case accessKeys
+    /// The person's rules: what happens to mail as it arrives.
+    case rules
     /// The assistant's chat list.
     case assistant
     case assistantChat(UUID)

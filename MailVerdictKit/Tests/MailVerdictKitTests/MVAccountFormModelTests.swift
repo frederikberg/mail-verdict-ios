@@ -247,4 +247,52 @@ final class UnifiedViewUpdateTests: XCTestCase {
         let object = try encoded(UnifiedViewUpdate(name: "Work"))
         XCTAssertEqual(Array(object.keys), ["name"])
     }
+
+    // MARK: - Provider presets
+
+    func testAnICloudAccountSignsInToImapWithTheNameBeforeTheAtAndToSmtpWithTheFullAddress() throws {
+        var input = MVAccountFormInput()
+        input.name = "Private"
+        input.presetId = "icloud"
+        input.email = " jane.doe@icloud.com "
+        input.appPassword = "abcd-efgh-ijkl-mnop"
+        let request = try MVAccountFormModel.buildCreateRequest(input)
+        XCTAssertEqual(request.imapHost, "imap.mail.me.com")
+        XCTAssertEqual(request.imapUser, "jane.doe")
+        XCTAssertEqual(request.smtpHost, "smtp.mail.me.com")
+        XCTAssertEqual(request.smtpPort, 587)
+        XCTAssertEqual(request.smtpUser, "jane.doe@icloud.com")
+        XCTAssertEqual(request.imapPassword, "abcd-efgh-ijkl-mnop")
+        XCTAssertEqual(request.smtpPassword, "abcd-efgh-ijkl-mnop")
+    }
+
+    func testAGmailAccountUsesTheFullAddressForBothSignIns() throws {
+        var input = MVAccountFormInput()
+        input.name = "Gmail"
+        input.presetId = "gmail"
+        input.email = "jane@gmail.com"
+        input.appPassword = "secret"
+        let request = try MVAccountFormModel.buildCreateRequest(input)
+        XCTAssertEqual(request.imapUser, "jane@gmail.com")
+        XCTAssertEqual(request.smtpUser, "jane@gmail.com")
+        XCTAssertEqual(request.imapPort, 993)
+        XCTAssertEqual(request.smtpPort, 465)
+    }
+
+    func testAProviderAccountNeedsAnAddressAndAnAppPasswordButNoServerFields() {
+        var input = MVAccountFormInput()
+        input.name = "Gmail"
+        input.presetId = "gmail"
+        XCTAssertThrowsError(try MVAccountFormModel.buildCreateRequest(input)) {
+            XCTAssertEqual($0 as? MVAccountFormError, .missingEmail)
+        }
+        input.email = "not an address"
+        XCTAssertThrowsError(try MVAccountFormModel.buildCreateRequest(input)) {
+            XCTAssertEqual($0 as? MVAccountFormError, .invalidEmail)
+        }
+        input.email = "jane@gmail.com"
+        XCTAssertThrowsError(try MVAccountFormModel.buildCreateRequest(input)) {
+            XCTAssertEqual($0 as? MVAccountFormError, .missingAppPassword)
+        }
+    }
 }

@@ -33,6 +33,12 @@ Settings > Access Keys lists the agents, scripts and other clients that sign in 
 server's access keys), what each may do, and signs one out; attaching a key and changing what it
 may do happen on the web.
 
+Settings > Rules shows what happens to incoming mail as sentences, grouped by what each rule does,
+with a switch per rule, reordering within a group, delete, pause all, the version history and the
+per-account spam and orders switches; new rules are described to the assistant and the rule editor
+stays on the web. Adding an account offers Gmail and iCloud presets that need only the address and an
+app password.
+
 ## Reading offline
 
 Mail you have opened and the lists you have visited stay readable without the server: on a plane,

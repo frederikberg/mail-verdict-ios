@@ -26,6 +26,7 @@ struct SettingsScreen: View {
                 if let accountOrderStore, accountOrderStore.accounts.count >= 2 {
                     NavigationLink("Account Order", value: Route.accountOrder)
                 }
+                NavigationLink("Rules", value: Route.rules)
                 NavigationLink("Unified Views", value: Route.unifiedViews)
                 NavigationLink("New Mail Notifications", value: Route.notificationSettings)
                 NavigationLink(

@@ -66,6 +66,71 @@ struct AccountFormView: View {
     /// ordinary Form are otherwise invisible to.
     private static let glacierSectionId = "account-form-glacier-section"
 
+    @ViewBuilder
+    private var serverSections: some View {
+        Section {
+            TextField("imap.example.com", text: $input.imapHost).disabled(isEditing)
+            TextField("Port", text: $input.imapPort).keyboardType(.numberPad).disabled(isEditing)
+            TextField("user@example.com", text: $input.imapUser)
+            SecureField(isEditing ? "(unchanged)" : "Password", text: $input.imapPassword)
+        } header: {
+            Text("IMAP")
+        } footer: {
+            if isEditing {
+                Text(
+                    "IMAP host and port can't be changed on an existing account — "
+                        + "delete and re-add it to connect to a different server. "
+                        + "Changing the user needs PostIMAP 1.12.0 or newer.")
+            }
+        }
+
+        Section("SMTP") {
+            TextField("smtp.example.com", text: $input.smtpHost)
+            TextField("Port", text: $input.smtpPort).keyboardType(.numberPad)
+            TextField("SMTP user", text: $input.smtpUser)
+            SecureField(isEditing ? "(unchanged)" : "Password", text: $input.smtpPassword)
+        }
+    }
+
+    /// Gmail, iCloud or any other server; the choice decides which fields follow.
+    private var providerSection: some View {
+        Section("Provider") {
+            Picker("Provider", selection: $input.presetId) {
+                ForEach(MVAccountPresets.all) { Text($0.label).tag(Optional($0.id)) }
+                Text("Other server").tag(String?.none)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("account-form-provider")
+        }
+    }
+
+    /// A provider's own sign-in: the address and an app password, the servers follow from the
+    /// provider.
+    @ViewBuilder
+    private func presetSections(_ preset: MVAccountPreset) -> some View {
+        Section {
+            TextField("Email address", text: $input.email)
+                .keyboardType(.emailAddress)
+                .textContentType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("account-form-email")
+            SecureField("App password", text: $input.appPassword)
+                .accessibilityIdentifier("account-form-app-password")
+        } header: {
+            Text(preset.label)
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(preset.label) needs an app password. \(preset.prerequisite)")
+                Link(preset.appPasswordLinkLabel, destination: preset.appPasswordLink)
+                ForEach(preset.notes, id: \.self) { Text("• \($0)") }
+                Text(
+                    "Connects to \(preset.imapHost):\(preset.imapPort) and \(preset.smtpHost):\(preset.smtpPort)."
+                )
+            }
+        }
+    }
+
     private var form: some View {
         Form {
             if let notice {
@@ -79,27 +144,14 @@ struct AccountFormView: View {
                 TextField("My Email", text: $input.name)
             }
 
-            Section {
-                TextField("imap.example.com", text: $input.imapHost).disabled(isEditing)
-                TextField("Port", text: $input.imapPort).keyboardType(.numberPad).disabled(isEditing)
-                TextField("user@example.com", text: $input.imapUser)
-                SecureField(isEditing ? "(unchanged)" : "Password", text: $input.imapPassword)
-            } header: {
-                Text("IMAP")
-            } footer: {
-                if isEditing {
-                    Text(
-                        "IMAP host and port can't be changed on an existing account — "
-                            + "delete and re-add it to connect to a different server. "
-                            + "Changing the user needs PostIMAP 1.12.0 or newer.")
-                }
+            if !isEditing {
+                providerSection
             }
 
-            Section("SMTP") {
-                TextField("smtp.example.com", text: $input.smtpHost)
-                TextField("Port", text: $input.smtpPort).keyboardType(.numberPad)
-                TextField("SMTP user", text: $input.smtpUser)
-                SecureField(isEditing ? "(unchanged)" : "Password", text: $input.smtpPassword)
+            if let preset = input.preset, !isEditing {
+                presetSections(preset)
+            } else {
+                serverSections
             }
 
             Section {
@@ -163,6 +215,9 @@ struct AccountFormView: View {
         case MVAccountFormError.missingName: return "Enter an account name."
         case MVAccountFormError.missingImapHost: return "Enter an IMAP host."
         case MVAccountFormError.missingImapUser: return "Enter an IMAP user."
+        case MVAccountFormError.missingEmail: return "Enter your email address."
+        case MVAccountFormError.invalidEmail: return "That does not look like an email address."
+        case MVAccountFormError.missingAppPassword: return "Enter the app password."
         case MVAccountFormError.invalidImapPort: return "The IMAP port must be a positive number."
         case MVAccountFormError.invalidSmtpPort: return "The SMTP port must be a positive number."
         case MVAccountFormError.invalidTrashRetention, MVAccountFormError.invalidJunkRetention:
