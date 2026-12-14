@@ -150,6 +150,24 @@ final class AssistantContractTests: XCTestCase {
         XCTAssertEqual(set?["value"] as? String, "s3cret")
     }
 
+    func testTheOwnKeyRequestSendsExactlyItsSchemasFieldAndPrintsNoValue() throws {
+        let sentinel = "zq-7f3a-SENTINEL"
+        let update = AssistantKeyUpdate(key: sentinel)
+        XCTAssertEqual(
+            Set(AssistantKeyUpdate.CodingKeys.allCases.map(\.stringValue)),
+            Self.properties(Self.schemas["AssistantKeyUpdate"]))
+        XCTAssertEqual(
+            AssistantKeyUpdate.maxLength,
+            Self.schemas["AssistantKeyUpdate"]?["properties"].flatMap {
+                (($0 as? [String: Any])?["key"] as? [String: Any])?["maxLength"] as? Int
+            })
+        for described in [String(describing: update), String(reflecting: update), "\(update)"] {
+            XCTAssertFalse(described.contains(sentinel), described)
+        }
+        let body = String(decoding: try JSONEncoder.mvDefault.encode(update), as: UTF8.self)
+        XCTAssertTrue(body.contains(sentinel))
+    }
+
     func testASecretsValueAppearsInItsRequestBodyAndInNoDescription() throws {
         let sentinel = "zq-7f3a-SENTINEL"
         let input = SecretInput(name: "password", value: sentinel)

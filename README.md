@@ -125,8 +125,13 @@ assistant keeps working while the app is closed.
   the assistant to read; a file in a message of the chat opens in Quick Look.
 - **Technical details:** with Show Technical Details on (the chat's "…" menu, or Settings →
   Assistant), each answer, step and card offers the calls behind it, the model and the tokens.
-- **Settings → Assistant:** how much of this month's allowance is used, Ask Before Changes and
-  Show Technical Details, and the notes in two parts: yours for the assistant, and what it noted
+- **Waiting for you:** when a chat stops for an answer (a card, a send or rule to confirm), a
+  notification says so and tapping it opens that chat; no banner appears while that chat is on
+  screen. It counts in the badge and goes away once the card is answered anywhere.
+- **Settings → Assistant:** how much of this month's allowance is used, with what it cost in euros
+  (an estimate from the tokens), your own Anthropic key (added, replaced or removed here; the
+  server checks it with Anthropic first, and only its last four characters are ever shown, with
+  no monthly limit while it pays), Ask Before Changes and Show Technical Details, and the notes in two parts: yours for the assistant, and what it noted
   on its own; both can be corrected. Text typed there stays on the phone until it is saved or
   discarded.
 - **Adding an account:** Accounts → Add Account asks only for the address (for calendars and

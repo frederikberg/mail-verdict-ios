@@ -512,6 +512,29 @@ final class PushRoutingTests: XCTestCase {
         XCTAssertEqual(PushTapTarget(userInfo: ["kind": "outbox_stalled"]), .notifications)
     }
 
+    /// The chat id travels only in the alert's address.
+    func testAWaitingCardTapOpensItsChat() {
+        let chat = UUID()
+        let waiting = [
+            "kind": "assistant_waiting", "url": "/assistant?chat=\(chat.uuidString.lowercased())",
+        ]
+        XCTAssertEqual(PushTapTarget(userInfo: waiting), .assistantChat(chat))
+        XCTAssertEqual(PushTapTarget(userInfo: ["kind": "assistant_waiting"]), .assistant)
+        XCTAssertEqual(
+            PushTapTarget(userInfo: ["kind": "assistant_waiting", "url": "/assistant?chat=nonsense"]), .assistant)
+    }
+
+    func testNoBannerForTheChatAlreadyOnScreen() {
+        let chat = UUID()
+        XCTAssertFalse(
+            PushPresentation.shouldPresent(
+                messageId: nil, chatId: chat, navigationPath: [.assistant, .assistantChat(chat)]))
+        XCTAssertTrue(
+            PushPresentation.shouldPresent(
+                messageId: nil, chatId: chat, navigationPath: [.assistant, .assistantChat(UUID())]))
+        XCTAssertTrue(PushPresentation.shouldPresent(messageId: nil, chatId: chat, navigationPath: [.assistant]))
+    }
+
     func testNoBannerForTheMessageAlreadyBeingRead() {
         let messageId = UUID()
         let scope = ListScope.folder(accountId: UUID(), folderId: UUID())

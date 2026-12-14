@@ -49,9 +49,11 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         // Only the parsed id crosses to the main actor; the notification itself is not `Sendable`.
-        let messageId = (notification.request.content.userInfo[PushNotificationKeys.messageId] as? String)
-            .flatMap(UUID.init(uuidString:))
-        return await PushCoordinator.shared.presentationOptions(messageId: messageId)
+        let userInfo = Self.stringPayload(notification.request.content.userInfo)
+        let messageId = userInfo[PushNotificationKeys.messageId].flatMap(UUID.init(uuidString:))
+        var chatId: UUID?
+        if case .assistantChat(let id) = PushTapTarget(userInfo: userInfo) { chatId = id }
+        return await PushCoordinator.shared.presentationOptions(messageId: messageId, chatId: chatId)
     }
 
     nonisolated func userNotificationCenter(

@@ -43,6 +43,9 @@ public final class AssistantStatusStore {
     /// Whether `settings` came from the server; until then the switch shows nothing.
     public private(set) var hasSettings = false
     public private(set) var settingsError: String?
+    /// Why the person's own key was not stored or not removed; cleared by the next attempt.
+    public private(set) var ownKeyError: String?
+    public private(set) var isChangingOwnKey = false
 
     private let apiClient: MVApiClient
     private var liveSubscriptionToken: MVSubscriptionToken?
@@ -73,6 +76,9 @@ public final class AssistantStatusStore {
         case .disabledForUser?: return "The assistant is switched off for your account."
         case .noProviderKey?, .providerUnsupported?:
             return "The assistant is not set up on this server yet."
+        case .ownKeyUnreadable?:
+            return
+                "Your own Anthropic key can no longer be read on this server. Enter it again, or remove it to use the shared one."
         default: return "The assistant cannot answer right now."
         }
     }
@@ -93,6 +99,35 @@ public final class AssistantStatusStore {
 
     public func loadState() async {
         if let value = try? await apiClient.getAssistantState() { state = value }
+    }
+
+    /// Stores the person's own key once the server has checked it with Anthropic. `true` when it
+    /// is stored; otherwise `ownKeyError` says why, and nothing changed.
+    public func saveOwnKey(_ key: String) async -> Bool {
+        await changeOwnKey { try await self.apiClient.putAssistantKey(AssistantKeyUpdate(key: key)) }
+    }
+
+    /// Deletes the key from the server; chats go back to the server's key and the allowance.
+    public func removeOwnKey() async -> Bool {
+        await changeOwnKey { try await self.apiClient.deleteAssistantKey() }
+    }
+
+    public func clearOwnKeyError() { ownKeyError = nil }
+
+    private func changeOwnKey(_ call: () async throws -> AssistantKeyStatus) async -> Bool {
+        guard !isChangingOwnKey else { return false }
+        isChangingOwnKey = true
+        ownKeyError = nil
+        defer { isChangingOwnKey = false }
+        do {
+            _ = try await call()
+        } catch {
+            ownKeyError = AssistantPresentation.ownKeyRefusal(error)
+            return false
+        }
+        // The key moves the allowance and availability too, so the whole state is read again.
+        await loadState()
+        return true
     }
 
     public func loadSettings() async {

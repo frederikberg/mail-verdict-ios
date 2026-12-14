@@ -243,7 +243,9 @@ final class AssistantChatStoreTests: XCTestCase {
     {
         AssistantState(
             available: true, unavailableReason: nil, provider: "Provider", webLookup: false,
-            allowance: AssistantAllowance(limited: false, usedFraction: 0, exhausted: false, resetsAt: Date()),
+            allowance: AssistantAllowance(
+                limited: false, usedFraction: 0, exhausted: false, resetsAt: Date(), usedEur: nil),
+            ownKey: AssistantKeyStatus(configured: false, hint: nil, usedEur: nil),
             waitingChats: 0, maxAttachmentBytes: maxBytes, attachmentContentTypes: types, setupUnavailable: nil)
     }
 
@@ -389,7 +391,7 @@ final class AssistantStatusStoreTests: XCTestCase {
         let factory = try! MVRequestFactory(
             baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
         MVStubURLProtocol.stub = AssistantFixtures.ok(
-            #"{"available":true,"provider":"Example AI","web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z"},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[],"setup_unavailable":\#(setupUnavailable)}"#
+            #"{"available":true,"provider":"Example AI","web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[],"setup_unavailable":\#(setupUnavailable)}"#
         )
         let store = AssistantStatusStore(
             apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()))
@@ -425,6 +427,62 @@ final class AssistantStatusStoreTests: XCTestCase {
         let unknown = await AssistantStatusStore(apiClient: client).opensChatsDirectly()
         XCTAssertFalse(unknown, "unknown settings land on the chat list")
         XCTAssertEqual(MVShortcutTarget.newAssistantChat.path, [.assistant], "the chat opens over the chat list")
+    }
+
+    private static let stateWithKey =
+        #"{"available":true,"provider":"Example AI","web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":true,"hint":"wxyz","used_eur":1.5},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
+
+    /// A stored key reaches the server as `{"key": …}` and the state is read again, so the allowance
+    /// and the key's status follow what the server now says.
+    func testSavingTheOwnKeySendsItOnceAndReadsTheStateAgain() async throws {
+        let store = await loadedStore(setupUnavailable: "null")
+        XCTAssertFalse(store.state?.ownKey.configured ?? true)
+        MVStubURLProtocol.stubsByPath["/api/me/assistant-key"] = AssistantFixtures.ok(
+            #"{"configured":true,"hint":"wxyz","used_eur":null}"#)
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.stateWithKey)
+        let saved = await store.saveOwnKey("sk-ant-wxyz")
+        XCTAssertTrue(saved)
+        XCTAssertEqual(store.state?.ownKey.hint, "wxyz")
+        let put = try XCTUnwrap(MVStubURLProtocol.capturedRequests.first { $0.httpMethod == "PUT" })
+        XCTAssertEqual(put.url?.path, "/api/me/assistant-key")
+        XCTAssertEqual(put.assistantJSON()["key"] as? String, "sk-ant-wxyz")
+    }
+
+    /// A key Anthropic refuses is not stored: the state stays as it was and the person is told.
+    func testARefusedOwnKeyChangesNothingAndSaysSo() async {
+        let store = await loadedStore(setupUnavailable: "null")
+        MVStubURLProtocol.stubsByPath["/api/me/assistant-key"] = AssistantFixtures.status(
+            422, detail: "key_refused")
+        let saved = await store.saveOwnKey("sk-ant-bad")
+        XCTAssertFalse(saved)
+        XCTAssertFalse(store.state?.ownKey.configured ?? true)
+        XCTAssertEqual(store.ownKeyError, "Anthropic refused this key. Nothing was stored.")
+    }
+
+    func testRemovingTheOwnKeyDeletesItAndReadsTheStateAgain() async throws {
+        let store = await loadedStore(setupUnavailable: "null")
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.stateWithKey)
+        await store.loadState()
+        XCTAssertTrue(store.state?.ownKey.configured ?? false)
+        MVStubURLProtocol.stubsByPath["/api/me/assistant-key"] = AssistantFixtures.ok(
+            #"{"configured":false,"hint":null,"used_eur":null}"#)
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(
+            #"{"available":true,"provider":"Example AI","web_lookup":false,"allowance":{"limited":true,"used_fraction":0.1,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":0.2},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
+        )
+        let removed = await store.removeOwnKey()
+        XCTAssertTrue(removed)
+        XCTAssertEqual(MVStubURLProtocol.capturedRequests.filter { $0.httpMethod == "DELETE" }.count, 1)
+        XCTAssertEqual(store.state?.allowance.limited, true)
+        XCTAssertFalse(store.state?.ownKey.configured ?? true)
+    }
+
+    func testAnUnreadableOwnKeyExplainsWhyTheAssistantCannotAnswer() async {
+        let store = await loadedStore(setupUnavailable: "null")
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(
+            #"{"available":false,"unavailable_reason":"own_key_unreadable","provider":null,"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":true,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
+        )
+        await store.loadState()
+        XCTAssertTrue(store.unavailableText?.contains("own Anthropic key can no longer be read") ?? false)
     }
 
     func testWithoutSetupUnavailableAccountsAreAddedThroughTheAssistant() async {

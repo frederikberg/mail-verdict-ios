@@ -8,6 +8,8 @@ struct AssistantSettingsScreen: View {
     let connection: AppEnvironment.Connection
 
     @State private var notes: AssistantNotesStore?
+    @State private var enteringKey = false
+    @State private var confirmingKeyRemoval = false
     @FocusState private var notesFocused: Bool
 
     private var status: AssistantStatusStore { connection.assistant }
@@ -31,6 +33,7 @@ struct AssistantSettingsScreen: View {
             Section("This Month") {
                 allowance
             }
+            ownKey
             Section {
                 if status.hasSettings {
                     Toggle(
@@ -62,6 +65,16 @@ struct AssistantSettingsScreen: View {
         }
         .navigationTitle("Assistant")
         .accessibilityIdentifier("assistant-settings-screen")
+        .sheet(isPresented: $enteringKey) {
+            AssistantOwnKeySheet(status: status)
+        }
+        .confirmationDialog("Remove your key?", isPresented: $confirmingKeyRemoval, titleVisibility: .visible) {
+            Button("Remove Key", role: .destructive) { Task { _ = await status.removeOwnKey() } }
+        } message: {
+            Text(
+                "Your chats go back to this server's key, and your monthly allowance applies again. The key is deleted from this server."
+            )
+        }
         .toolbar {
             if notesFocused {
                 ToolbarItem(placement: .keyboard) {
@@ -94,7 +107,13 @@ struct AssistantSettingsScreen: View {
     @ViewBuilder
     private var allowance: some View {
         if let state = status.state {
-            if state.allowance.limited {
+            if state.ownKey.configured {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Your own Anthropic key pays for your chats, so there is no monthly limit.")
+                        .foregroundStyle(.secondary)
+                    costLine(state.ownKey.usedEur, where: "on your key")
+                }
+            } else if state.allowance.limited {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(value: min(max(state.allowance.usedFraction, 0), 1))
                         .tint(tint(AssistantPresentation.allowanceTone(state.allowance)))
@@ -104,6 +123,7 @@ struct AssistantSettingsScreen: View {
                             + (state.allowance.exhausted ? " Your administrator can raise it." : "")
                     )
                     .font(.subheadline)
+                    costLine(state.allowance.usedEur, where: "on this server")
                     Text(
                         "A chat that sets up an account is free until its sign-in test passes, for a limited number of replies a day."
                     )
@@ -112,10 +132,54 @@ struct AssistantSettingsScreen: View {
                 }
                 .padding(.vertical, 4)
             } else {
-                Text("There is no monthly limit for you.").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("There is no monthly limit for you.").foregroundStyle(.secondary)
+                    costLine(state.allowance.usedEur, where: "on this server")
+                }
             }
         } else {
             ProgressView()
+        }
+    }
+
+    /// The month's cost in euros, estimated from the tokens; tokens are what limits use.
+    private func costLine(_ eur: Double?, where place: String) -> some View {
+        Text(AssistantPresentation.costLine(eur, where: place))
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("assistant-cost-line")
+    }
+
+    /// The person's own Anthropic key: what is stored (its last four characters, never the key),
+    /// and Add, Replace and Remove.
+    @ViewBuilder
+    private var ownKey: some View {
+        if let state = status.state {
+            Section {
+                Text(AssistantPresentation.ownKeyStatusLine(state.ownKey))
+                    .accessibilityIdentifier("assistant-own-key-status")
+                Button(state.ownKey.configured ? "Replace Key" : "Add Key") {
+                    status.clearOwnKeyError()
+                    enteringKey = true
+                }
+                .accessibilityIdentifier("assistant-own-key-enter")
+                if state.ownKey.configured {
+                    Button("Remove Key", role: .destructive) {
+                        status.clearOwnKeyError()
+                        confirmingKeyRemoval = true
+                    }
+                    .disabled(status.isChangingOwnKey)
+                }
+                if !enteringKey, let error = status.ownKeyError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
+            } header: {
+                Text("Your Own Key")
+            } footer: {
+                Text(
+                    "With your own Anthropic key your chats are billed to it and the monthly limit does not apply. It is checked with Anthropic before it is stored, and stored encrypted on your server; the assistant never sees it."
+                )
+            }
         }
     }
 
