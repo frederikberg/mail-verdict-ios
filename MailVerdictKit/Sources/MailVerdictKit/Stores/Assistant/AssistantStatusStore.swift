@@ -4,30 +4,25 @@ import Observation
 /// The person's own assistant settings, the user keys of the `assistant` settings category.
 public struct AssistantUserSettings: Decodable, Sendable, Equatable {
     public enum CodingKeys: String, CodingKey, CaseIterable {
-        case askBeforeChanges = "ask_before_changes", showTechnicalDetails = "show_technical_details",
-            providerNoticeAcknowledged = "provider_notice_acknowledged"
+        case askBeforeChanges = "ask_before_changes", showTechnicalDetails = "show_technical_details"
     }
+
+    /// The setting a person's OK on the provider notice writes: the provider they were shown.
+    static let providerNoticeAcknowledgedProviderKey = "provider_notice_acknowledged_provider"
 
     /// Every change waits for a yes, not only the kinds that always do.
     public var askBeforeChanges: Bool
     public var showTechnicalDetails: Bool
-    /// The person has read where their words and mail go.
-    public var providerNoticeAcknowledged: Bool
 
-    public init(
-        askBeforeChanges: Bool = false, showTechnicalDetails: Bool = false, providerNoticeAcknowledged: Bool = false
-    ) {
+    public init(askBeforeChanges: Bool = false, showTechnicalDetails: Bool = false) {
         self.askBeforeChanges = askBeforeChanges
         self.showTechnicalDetails = showTechnicalDetails
-        self.providerNoticeAcknowledged = providerNoticeAcknowledged
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         askBeforeChanges = try container.decodeIfPresent(Bool.self, forKey: .askBeforeChanges) ?? false
         showTechnicalDetails = try container.decodeIfPresent(Bool.self, forKey: .showTechnicalDetails) ?? false
-        providerNoticeAcknowledged =
-            try container.decodeIfPresent(Bool.self, forKey: .providerNoticeAcknowledged) ?? false
     }
 }
 
@@ -50,6 +45,9 @@ public final class AssistantStatusStore {
     private let apiClient: MVApiClient
     private var liveSubscriptionToken: MVSubscriptionToken?
     private var settingsWrite = 0
+    /// The provider the person just acknowledged, held until the server's state says so too, so
+    /// the notice does not return in between.
+    private var acknowledgedProvider: String?
 
     public init(apiClient: MVApiClient) {
         self.apiClient = apiClient
@@ -89,12 +87,22 @@ public final class AssistantStatusStore {
         _ = await (state, settings)
     }
 
+    /// Whether the person still has to be told where their words and mail go: the server says the
+    /// provider in use is not the one they acknowledged.
+    private var providerNoticePending: Bool {
+        guard let state, let provider = state.provider else { return false }
+        return state.providerNoticePending && acknowledgedProvider != provider
+    }
+
+    /// Whether the provider notice is due before the first chat; the chat list asks it.
+    public var showsProviderNotice: Bool { state?.available == true && providerNoticePending }
+
     /// Whether a new chat may open straight away, skipping the chat list: only once the person
-    /// has acknowledged where their words go, which the list asks first. Reads the settings when
-    /// they have not arrived yet (a shortcut on a cold launch).
+    /// has acknowledged where their words go, which the list asks first. Reads the state when it
+    /// has not arrived yet (a shortcut on a cold launch).
     public func opensChatsDirectly() async -> Bool {
-        if !hasSettings { await loadSettings() }
-        return hasSettings && settings.providerNoticeAcknowledged
+        if state == nil { await loadState() }
+        return state != nil && !providerNoticePending
     }
 
     public func loadState() async {
@@ -150,10 +158,23 @@ public final class AssistantStatusStore {
             \.showTechnicalDetails, key: AssistantUserSettings.CodingKeys.showTechnicalDetails.rawValue, value: value)
     }
 
+    /// Records on the server that the person read the notice for the provider shown, then reads
+    /// the state again so every screen agrees it is no longer pending.
     public func acknowledgeProviderNotice() async {
-        await write(
-            \.providerNoticeAcknowledged, key: AssistantUserSettings.CodingKeys.providerNoticeAcknowledged.rawValue,
-            value: true)
+        guard let provider = state?.provider else { return }
+        acknowledgedProvider = provider
+        settingsError = nil
+        do {
+            let body = try JSONSerialization.data(withJSONObject: [
+                "data": [AssistantUserSettings.providerNoticeAcknowledgedProviderKey: provider]
+            ])
+            _ = try await apiClient.updateSettings(category: .assistant, data: body)
+        } catch {
+            acknowledgedProvider = nil
+            settingsError = error.mvUserMessage
+            return
+        }
+        await loadState()
     }
 
     private func write(_ keyPath: WritableKeyPath<AssistantUserSettings, Bool>, key: String, value: Bool) async {
@@ -194,7 +215,11 @@ extension AssistantStatusStore: LiveEventSubscriber {
             case .assistantChat, .assistantChatDeleted, .assistantStale:
                 state = true
             case .settingsChanged(let category):
-                settings = settings || category == nil || category == "assistant"
+                // The provider notice follows the state, which another device's acknowledgement
+                // or the admin's provider change moves.
+                let assistant = category == nil || category == "assistant"
+                settings = settings || assistant
+                state = state || assistant
             default:
                 break
             }

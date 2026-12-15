@@ -1956,7 +1956,7 @@
         "type": "object"
       },
       "AssistantState": {
-        "description": "What a client needs before it shows the assistant at all.\n\n`available` false means it cannot answer; `unavailable_reason` says\nwhy, and adding an account falls back to the form. `setup_unavailable`\nset means it answers but cannot add or fix accounts, so adding an\naccount falls back to the form as well. `provider` is the\nname of the company the person's words and mail are sent to, for the\nnotice shown before the first chat. `waiting_chats` counts chats with\nan item waiting for the person. `own_key` is the person's own key.",
+        "description": "What a client needs before it shows the assistant at all.\n\n`available` false means it cannot answer; `unavailable_reason` says\nwhy, and adding an account falls back to the form. `setup_unavailable`\nset means it answers but cannot add or fix accounts, so adding an\naccount falls back to the form as well. `provider` is the\nname of the company the person's words and mail are sent to, for the\nnotice shown before the first chat. `provider_notice_pending` true means\nthat notice is to be shown: the person has not yet acknowledged this\nprovider (the name last acknowledged is the setting\n`provider_notice_acknowledged_provider`, which a client sets to\n`provider` when the person confirms); always false while `provider` is\nnull. `waiting_chats` counts chats with\nan item waiting for the person. `own_key` is the person's own key.",
         "properties": {
           "allowance": {
             "$ref": "#/components/schemas/AssistantAllowance"
@@ -1989,6 +1989,10 @@
               }
             ],
             "title": "Provider"
+          },
+          "provider_notice_pending": {
+            "title": "Provider Notice Pending",
+            "type": "boolean"
           },
           "setup_unavailable": {
             "anyOf": [
@@ -2028,6 +2032,7 @@
         },
         "required": [
           "available",
+          "provider_notice_pending",
           "web_lookup",
           "allowance",
           "own_key",
@@ -19895,7 +19900,7 @@
         ]
       },
       "put": {
-        "description": "Store the caller's own Anthropic key: their chats are billed to it\nand the monthly allowance no longer applies to them. Anthropic is asked\nfirst whether the key may use the assistant's model; a refused key is\nnot stored (422 `key_refused`, the provider's words in `provider_said`).\n409 `own_key_not_used` while the assistant runs on a provider that does\nnot use one (AssistantKeyStatus.applies). 503 `no_encryption_key`\nwithout the server's encryption key.",
+        "description": "Store the caller's own Anthropic key: their chats are billed to it\nand the monthly allowance no longer applies to them. Anthropic is asked\nfirst whether the key may use the assistant's model; a refused key is\nnot stored (422 `key_refused`, the provider's words in `provider_said`;\na key containing whitespace or a control character is refused the same\nway, `provider_said` null, without asking). 429 `rate_limited` past\n`assistant.own_key_checks_per_minute` checks in a minute. 409\n`own_key_not_used` while the assistant runs on a provider that does not\nuse one (AssistantKeyStatus.applies). 503 `no_encryption_key` without\nthe server's encryption key.",
         "operationId": "put_assistant_key_me_assistant_key_put",
         "requestBody": {
           "content": {

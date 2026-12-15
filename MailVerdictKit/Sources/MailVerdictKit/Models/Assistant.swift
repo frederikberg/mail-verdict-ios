@@ -1048,7 +1048,9 @@ public struct AssistantSetupUnavailable: ContractModel, Codable, Sendable, Hasha
 public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "AssistantState"
     public enum ContractKeys: String, CodingKey, CaseIterable {
-        case available, unavailableReason = "unavailable_reason", provider, webLookup = "web_lookup", allowance,
+        case available, unavailableReason = "unavailable_reason", provider, providerNoticePending =
+            "provider_notice_pending",
+            webLookup = "web_lookup", allowance,
             ownKey = "own_key", waitingChats = "waiting_chats", maxAttachmentBytes = "max_attachment_bytes",
             attachmentContentTypes = "attachment_content_types", setupUnavailable = "setup_unavailable"
     }
@@ -1058,6 +1060,9 @@ public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public let unavailableReason: AssistantUnavailableReason?
     /// The company the person's words and mail go to.
     public let provider: String?
+    /// The person has not yet acknowledged `provider`, the one now in use. The server decides it,
+    /// so a switch of provider shows the notice again; never re-derived here.
+    public let providerNoticePending: Bool
     public let webLookup: Bool
     public let allowance: AssistantAllowance
     public let ownKey: AssistantKeyStatus

@@ -144,10 +144,7 @@ struct AssistantChatListScreen: View {
 
     private var showsProviderNotice: Binding<Bool> {
         Binding(
-            get: {
-                status.hasSettings && status.state?.available == true && !status.settings.providerNoticeAcknowledged
-            },
-            set: { _ in })
+            get: { status.showsProviderNotice }, set: { _ in })
     }
 }
 

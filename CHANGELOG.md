@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The provider notice before the first assistant chat shows again after the admin switches the
+  assistant to another provider, and its OK is remembered per provider.
+- A refused key with a line break or space in it, and too many key checks in a minute, say so in
+  the key sheet.
+
+### Fixed
+
+- Tapping a waiting-chat row in the bell opens that chat and leaves the row for the server to
+  withdraw once the chat stops waiting; it used to dismiss the row and open nothing.
+
 ## [0.26.0] - 2026-12-14
 
 ### Added

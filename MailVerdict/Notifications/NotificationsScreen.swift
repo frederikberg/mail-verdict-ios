@@ -1,4 +1,6 @@
 import MailVerdictKit
+import Push
+import PushEnvelope
 import SwiftUI
 
 /// The bell — Mail and System tabs.
@@ -144,10 +146,15 @@ struct NotificationsScreen: View {
 
     private func openAlert(_ alert: AlertResponse) {
         Task {
-            // `alert.url` (a non-mail kind with nowhere else to go) has no iOS route to open —
-            // a web-only path with no native equivalent. Nothing in scope for this run has a
-            // non-mail alert kind that sets it, so this stays unhandled rather than faking a
-            // destination.
+            // A waiting chat opens its chat and stays: the server resolves the alert when the
+            // chat stops waiting. Other kinds name no native destination beyond their message.
+            if alert.kind == PushNotificationKeys.assistantWaitingKind {
+                switch PushTapTarget(alert: alert) {
+                case .assistantChat(let chatId): environment.navigationPath.append(.assistantChat(chatId))
+                default: environment.navigationPath.append(.assistant)
+                }
+                return
+            }
             guard let resolution = await store.resolveAndDismiss(alert, resolver: connection.placeResolver)
             else { return }
             switch resolution {
