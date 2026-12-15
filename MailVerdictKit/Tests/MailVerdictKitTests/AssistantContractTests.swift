@@ -236,8 +236,7 @@ final class AssistantFixtureCorpusTests: XCTestCase {
         _ = try JSONDecoder.mvDefault.decode(ChatDetail.self, from: Data(AssistantFixtureCorpus.chatDetail.utf8))
         _ = try JSONDecoder.mvDefault.decode(AssistantState.self, from: Data(AssistantFixtureCorpus.state.utf8))
         _ = try JSONDecoder.mvDefault.decode(ContactResponse.self, from: Data(AssistantFixtureCorpus.contact.utf8))
-        let settings = try JSONDecoder.mvDefault.decode(
+        _ = try JSONDecoder.mvDefault.decode(
             AssistantUserSettings.self, from: Data(AssistantFixtureCorpus.settings.utf8))
-        XCTAssertTrue(settings.providerNoticeAcknowledged)
     }
 }

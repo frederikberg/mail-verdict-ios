@@ -100,11 +100,11 @@ import Foundation
         }
 
         public static var state: String {
-            #"{"available":true,"unavailable_reason":null,"provider":"Example AI","web_lookup":false,"allowance":{"limited":true,"used_fraction":0.3,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":0.42},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":1,"max_attachment_bytes":10000000,"attachment_content_types":["image/png","application/pdf"]}"#
+            #"{"available":true,"unavailable_reason":null,"provider":"Example AI","provider_notice_pending":false,"web_lookup":false,"allowance":{"limited":true,"used_fraction":0.3,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":0.42},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":1,"max_attachment_bytes":10000000,"attachment_content_types":["image/png","application/pdf"]}"#
         }
 
         public static var settings: String {
-            #"{"ask_before_changes":false,"show_technical_details":true,"provider_notice_acknowledged":true}"#
+            #"{"ask_before_changes":false,"show_technical_details":true,"provider_notice_acknowledged_provider":"Example AI"}"#
         }
 
         public static var contact: String {

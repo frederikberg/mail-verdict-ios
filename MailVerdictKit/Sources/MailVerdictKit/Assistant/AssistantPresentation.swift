@@ -418,6 +418,7 @@ public enum AssistantPresentation {
         if case .detail(let text, _)? = error as? MVError { detail = text }
         switch detail {
         case "key_refused": return "Anthropic refused this key. Nothing was stored."
+        case "rate_limited": return "Too many key checks just now. Wait a minute and try again. Nothing was stored."
         case "own_key_not_used":
             return "This server's assistant does not use a key of your own, so none was stored."
         case "no_encryption_key":

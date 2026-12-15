@@ -242,7 +242,8 @@ final class AssistantChatStoreTests: XCTestCase {
         -> AssistantState
     {
         AssistantState(
-            available: true, unavailableReason: nil, provider: "Provider", webLookup: false,
+            available: true, unavailableReason: nil, provider: "Provider", providerNoticePending: false,
+            webLookup: false,
             allowance: AssistantAllowance(
                 limited: false, usedFraction: 0, exhausted: false, resetsAt: Date(), usedEur: nil),
             ownKey: AssistantKeyStatus(configured: false, hint: nil, usedEur: nil),
@@ -391,7 +392,7 @@ final class AssistantStatusStoreTests: XCTestCase {
         let factory = try! MVRequestFactory(
             baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
         MVStubURLProtocol.stub = AssistantFixtures.ok(
-            #"{"available":true,"provider":"Example AI","web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[],"setup_unavailable":\#(setupUnavailable)}"#
+            #"{"available":true,"provider":"Example AI","provider_notice_pending":false,"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[],"setup_unavailable":\#(setupUnavailable)}"#
         )
         let store = AssistantStatusStore(
             apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()))
@@ -409,28 +410,57 @@ final class AssistantStatusStoreTests: XCTestCase {
         XCTAssertEqual(store.setupUnavailableText, "Accounts are added by hand here.")
     }
 
-    /// A shortcut opens a chat straight away only once the person has acknowledged where their
-    /// words go; on a cold launch the settings are read first.
-    func testAChatOpensDirectlyOnlyAfterTheProviderNotice() async {
+    private static func state(provider: String?, pending: Bool) -> String {
+        let name = provider.map { "\"\($0)\"" } ?? "null"
+        return
+            #"{"available":true,"provider":\#(name),"provider_notice_pending":\#(pending),"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
+    }
+
+    private func statusStore() -> AssistantStatusStore {
         let factory = try! MVRequestFactory(
             baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
-        let client = MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession())
-        MVStubURLProtocol.stubsByPath["/api/settings/assistant"] = AssistantFixtures.ok(
-            #"{"provider_notice_acknowledged":false}"#)
-        let unacknowledged = await AssistantStatusStore(apiClient: client).opensChatsDirectly()
-        XCTAssertFalse(unacknowledged)
-        MVStubURLProtocol.stubsByPath["/api/settings/assistant"] = AssistantFixtures.ok(
-            #"{"provider_notice_acknowledged":true}"#)
-        let acknowledged = await AssistantStatusStore(apiClient: client).opensChatsDirectly()
+        return AssistantStatusStore(
+            apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()))
+    }
+
+    /// A shortcut opens a chat straight away only while the server reports no pending notice; on
+    /// a cold launch the state is read first.
+    func testAChatOpensDirectlyOnlyAfterTheProviderNotice() async {
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.state(provider: "A", pending: true))
+        let pending = await statusStore().opensChatsDirectly()
+        XCTAssertFalse(pending)
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(
+            Self.state(provider: "A", pending: false))
+        let acknowledged = await statusStore().opensChatsDirectly()
         XCTAssertTrue(acknowledged)
-        MVStubURLProtocol.stubsByPath["/api/settings/assistant"] = AssistantFixtures.status(503, detail: "down")
-        let unknown = await AssistantStatusStore(apiClient: client).opensChatsDirectly()
-        XCTAssertFalse(unknown, "unknown settings land on the chat list")
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.status(503, detail: "down")
+        let unknown = await statusStore().opensChatsDirectly()
+        XCTAssertFalse(unknown, "an unknown state lands on the chat list")
         XCTAssertEqual(MVShortcutTarget.newAssistantChat.path, [.assistant], "the chat opens over the chat list")
     }
 
+    /// The OK writes the provider that was shown, and the notice stays gone once the server
+    /// agrees. When the admin then changes provider, the server's pending flag brings it back.
+    func testTheProviderNoticeReturnsWhenTheProviderChanges() async throws {
+        let store = statusStore()
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.state(provider: "A", pending: true))
+        MVStubURLProtocol.stubsByPath["/api/settings/assistant"] = AssistantFixtures.ok("{}")
+        await store.loadState()
+        XCTAssertTrue(store.showsProviderNotice)
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(
+            Self.state(provider: "A", pending: false))
+        await store.acknowledgeProviderNotice()
+        XCTAssertFalse(store.showsProviderNotice)
+        let write = try XCTUnwrap(MVStubURLProtocol.capturedRequests.first { $0.httpMethod == "PUT" })
+        XCTAssertEqual(
+            write.assistantJSON()["data"] as? [String: String], ["provider_notice_acknowledged_provider": "A"])
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.state(provider: "B", pending: true))
+        await store.loadState()
+        XCTAssertTrue(store.showsProviderNotice)
+    }
+
     private static let stateWithKey =
-        #"{"available":true,"provider":"Example AI","web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":true,"hint":"wxyz","used_eur":1.5},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
+        #"{"available":true,"provider":"Example AI","provider_notice_pending":false,"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":true,"hint":"wxyz","used_eur":1.5},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
 
     /// A stored key reaches the server as `{"key": …}` and the state is read again, so the allowance
     /// and the key's status follow what the server now says.
@@ -479,7 +509,7 @@ final class AssistantStatusStoreTests: XCTestCase {
         MVStubURLProtocol.stubsByPath["/api/me/assistant-key"] = AssistantFixtures.ok(
             #"{"configured":false,"hint":null,"used_eur":null}"#)
         MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(
-            #"{"available":true,"provider":"Example AI","web_lookup":false,"allowance":{"limited":true,"used_fraction":0.1,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":0.2},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
+            #"{"available":true,"provider":"Example AI","provider_notice_pending":false,"web_lookup":false,"allowance":{"limited":true,"used_fraction":0.1,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":0.2},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
         )
         let removed = await store.removeOwnKey()
         XCTAssertTrue(removed)
@@ -491,7 +521,7 @@ final class AssistantStatusStoreTests: XCTestCase {
     func testAnUnreadableOwnKeyExplainsWhyTheAssistantCannotAnswer() async {
         let store = await loadedStore(setupUnavailable: "null")
         MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(
-            #"{"available":false,"unavailable_reason":"own_key_unreadable","provider":null,"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":true,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
+            #"{"available":false,"unavailable_reason":"own_key_unreadable","provider":null,"provider_notice_pending":false,"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":true,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
         )
         await store.loadState()
         XCTAssertTrue(store.unavailableText?.contains("own Anthropic key can no longer be read") ?? false)

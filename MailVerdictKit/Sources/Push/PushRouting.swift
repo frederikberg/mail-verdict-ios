@@ -35,6 +35,15 @@ public enum PushTapTarget: Sendable, Equatable {
 }
 
 extension PushTapTarget {
+    /// Where a bell row leads, from the same fields a push carries. Only the kind and the address
+    /// decide a non-mail row; a mail row resolves by its message.
+    public init(alert: AlertResponse) {
+        var info = [PushNotificationKeys.kind: alert.kind]
+        info[PushNotificationKeys.url] = alert.url
+        info[PushNotificationKeys.messageId] = alert.messageId?.uuidString.lowercased()
+        self.init(userInfo: info)
+    }
+
     /// The chat an alert's address (`/assistant?chat=<id>`) names; the only place the server puts
     /// it.
     static func chatId(inURL url: String?) -> UUID? {

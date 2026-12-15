@@ -524,6 +524,19 @@ final class PushRoutingTests: XCTestCase {
             PushTapTarget(userInfo: ["kind": "assistant_waiting", "url": "/assistant?chat=nonsense"]), .assistant)
     }
 
+    /// A bell row for a waiting chat leads where its push does.
+    func testAWaitingChatBellRowRoutesToItsChat() {
+        let chat = UUID()
+        func alert(url: String?) -> AlertResponse {
+            AlertResponse(
+                id: UUID(), kind: "assistant_waiting", title: nil, body: nil, url: url, accountId: nil,
+                messageId: nil, folderId: nil, deliveredAt: nil, dismissedAt: nil, createdAt: Date())
+        }
+        XCTAssertEqual(
+            PushTapTarget(alert: alert(url: "/assistant?chat=\(chat.uuidString.lowercased())")), .assistantChat(chat))
+        XCTAssertEqual(PushTapTarget(alert: alert(url: nil)), .assistant)
+    }
+
     func testNoBannerForTheChatAlreadyOnScreen() {
         let chat = UUID()
         XCTAssertFalse(
