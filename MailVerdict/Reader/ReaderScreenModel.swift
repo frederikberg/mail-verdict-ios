@@ -336,12 +336,26 @@ final class ReaderScreenModel {
         ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
     }
 
+    /// Said with Undo, as the person page's "Add to a contact…" is: a row tapped one too high gives
+    /// the number to the wrong person. A number the contact already had is nothing to undo.
     func addPhone(_ number: String, to contact: ContactResponse) {
+        let digits = MVContactSearchIndex.digits(number)
+        let alreadyThere = contact.phones.contains { MVContactSearchIndex.digits($0.number) == digits }
         Task {
             do {
-                let saved = try await contactsStore.addPhone(number, to: contact.id)
+                let store = contactsStore
+                let saved = try await store.addPhone(number, to: contact.id)
+                let message = "Added to \(MVContactNames.shownName(saved))"
+                guard !alreadyThere else {
+                    environment.toasts.show(MVToast(variant: .info, message: message, duration: 2))
+                    return
+                }
+                let id = contact.id
+                let action: @Sendable () -> Void = {
+                    Task { @MainActor in try? await store.removePhone(number, from: id) }
+                }
                 environment.toasts.show(
-                    MVToast(variant: .info, message: "Added to \(MVContactNames.shownName(saved))", duration: 2))
+                    MVToast(variant: .success, message: message, duration: 6, actionTitle: "Undo", action: action))
             } catch {
                 showError("\(number) was not added to \(MVContactNames.shownName(contact))", error)
             }
