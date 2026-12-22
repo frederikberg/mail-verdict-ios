@@ -238,22 +238,34 @@ public enum MVCalendarRelativeText {
         return rest == 0 ? "\(hours) h" : "\(hours) h \(rest) min"
     }
 
-    /// "Now, 28 min left", "in 58 min"; nil for a finished event, which is dimmed instead.
+    /// "Now · 28 min left", "in 58 min"; nil for a finished event, which is dimmed instead.
     public static func pill(_ mark: MVTodayMarks.Mark) -> String? {
         switch mark {
         case .finished: return nil
-        case .running(let left): return "Now, \(duration(minutes: left)) left"
+        case .running(let left): return "Now · \(duration(minutes: left)) left"
         case .next(let until): return "in \(duration(minutes: until))"
         }
     }
 
-    /// "Today", "Tomorrow", "Yesterday", "in 3 days", "3 days ago".
+    /// "Today", "Tomorrow", "Yesterday", "in 3 days", "3 days ago"; from 14 days away whole weeks
+    /// ("in 2 weeks"), beyond 8 weeks whole 30-day months ("in 2 months"), rounded down.
     public static func dayHeader(fromToday days: Int) -> String {
         switch days {
         case 0: return "Today"
         case 1: return "Tomorrow"
         case -1: return "Yesterday"
-        default: return days > 0 ? "in \(days) days" : "\(-days) days ago"
+        default:
+            let away = abs(days)
+            let distance: String
+            if away < 14 {
+                distance = "\(away) days"
+            } else if away <= 56 {
+                distance = "\(away / 7) weeks"
+            } else {
+                let months = away / 30
+                distance = "\(months) \(months == 1 ? "month" : "months")"
+            }
+            return days > 0 ? "in \(distance)" : "\(distance) ago"
         }
     }
 }
