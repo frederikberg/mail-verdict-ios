@@ -124,9 +124,10 @@ final class CalendarEventPageDecisionTests: XCTestCase {
         let store = MVCalendarStore(
             backend: server, storage: storage, clock: CalendarFixture.clock, now: { CalendarFixture.now },
             saveDelay: .milliseconds(1))
-        await server.setDown(true)
+        // Today's months read, then the connection lost while the event is made.
         await store.load()
         await store.settle()
+        await server.setDown(true)
         let times = CalendarTimeRules.createTimed(
             start: MVWallClock(CalendarFixture.local("2026-12-21T18:00"), in: CalendarFixture.berlin),
             end: MVWallClock(CalendarFixture.local("2026-12-21T19:00"), in: CalendarFixture.berlin),
