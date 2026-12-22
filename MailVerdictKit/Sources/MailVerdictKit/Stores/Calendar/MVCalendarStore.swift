@@ -47,6 +47,8 @@ public final class MVCalendarStore {
     public private(set) var cache = MVCalendarCache()
     public private(set) var queue: [MVQueuedEvent] = []
     public private(set) var invitationCount: Int?
+    /// The person's defaults for new events (length, calendar, reminder), as last read.
+    public private(set) var eventSettings: MVCalendarSettings?
     public private(set) var span: MVCalendarListSpan
     /// The day the strip marks: follows the reader's finger, or the day a jump went to.
     public private(set) var selectedDay: MVCalendarDay
@@ -85,6 +87,8 @@ public final class MVCalendarStore {
     private var queueTask: Task<Void, Never>?
     private var calendarsTask: Task<Void, Never>?
     private var queueAskedAgain = false
+    private var countTask: Task<Void, Never>?
+    private var countAskedAgain = false
     private var saveTask: Task<Void, Never>?
     private var liveToken: MVSubscriptionToken?
     private var wasConnected: Bool?
@@ -130,6 +134,7 @@ public final class MVCalendarStore {
                 self.links = copy.links
                 self.cache = copy.cache
                 self.invitationCount = copy.invitationCount
+                self.eventSettings = copy.settings
             }
             self.queue = await self.storage.loadQueue()
             self.hasLoadedCopy = true
@@ -309,6 +314,7 @@ public final class MVCalendarStore {
             if !error.mvIsCancellation { lastFailure = Failure(error) }
         }
         if let count = try? await backend.openInvitationCount() { invitationCount = count }
+        if let settings = try? await backend.calendarSettings() { eventSettings = settings }
         rebuild()
         saveSoon()
     }
@@ -594,10 +600,95 @@ public final class MVCalendarStore {
         }
     }
 
+    // MARK: - Writing
+
+    /// The calendars a new event can go to, or an event be moved to, in the server's order.
+    public var writableCalendars: [MVCalendar] {
+        calendars.filter { $0.isEnabled && $0.holdsEvents && !$0.readOnly }
+    }
+
+    /// Creates an event on the server and shows it at once: a single event from the answer, a
+    /// series by reading the known months again (the answer names only its first occurrence).
+    @discardableResult
+    public func create(_ request: EventCreateRequest) async throws -> EventInstance {
+        let created = try await backend.createEvent(request)
+        applyWritten(created)
+        return created
+    }
+
+    /// Changes an event on the server and shows the answer at once. A change of a whole series,
+    /// or of a time, can move occurrences anywhere, so the months holding the object are read
+    /// again as well.
+    @discardableResult
+    public func update(_ key: MVEventKey, objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
+        let updated = try await backend.updateEvent(objectId: objectId, request)
+        if request.scope == .this || !updated.isRecurring {
+            if updated.id != key { cache.remove(key) }
+            applyWritten(updated)
+        } else {
+            reread(Set(cache.months.keys))
+        }
+        return updated
+    }
+
+    /// Deletes an event, or one occurrence with `scope` `this`, on the server; it leaves the List
+    /// at once, and a read that left before the delete cannot bring it back.
+    public func delete(_ key: MVEventKey, objectId: UUID, _ request: EventDeleteRequest?) async throws {
+        try await backend.deleteEvent(objectId: objectId, request)
+        let months = Set(cache.months.filter { $0.value.keys.contains(key) }.map(\.key))
+        removalSerial += 1
+        if request?.scope == .this {
+            cache.remove(key)
+        } else {
+            removals.append((removalSerial, objectId.uuidString.lowercased()))
+            cache.removeObject(objectId)
+        }
+        rebuild()
+        saveSoon()
+        reread(months)
+    }
+
+    /// One event or occurrence (`recurrenceId` `nil`: a series as a whole) as the server has it
+    /// now.
+    public func fetch(objectId: UUID, recurrenceId: String?) async throws -> EventInstance {
+        try await backend.event(objectId: objectId, recurrenceId: recurrenceId, timeZone: clock.timeZone)
+    }
+
+    private func applyWritten(_ event: EventInstance) {
+        if event.isRecurring {
+            reread(Set(cache.months.keys))
+            return
+        }
+        cache.upsert(event, timeZone: clock.timeZone)
+        rebuild()
+        saveSoon()
+    }
+
+    /// One read at a time: a burst of changed events (a sync bringing hundreds) asks once more
+    /// after the read under way, not once per event.
+    private func refreshInvitationCount() {
+        if countTask != nil {
+            countAskedAgain = true
+            return
+        }
+        countTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            repeat {
+                self.countAskedAgain = false
+                if let count = try? await self.backend.openInvitationCount(), count != self.invitationCount {
+                    self.invitationCount = count
+                    self.saveSoon()
+                }
+            } while self.countAskedAgain
+            self.countTask = nil
+        }
+    }
+
     // MARK: - Saving
 
     private var currentCopy: MVCalendarCopy {
-        MVCalendarCopy(cache: cache, calendars: calendars, links: links, invitationCount: invitationCount)
+        MVCalendarCopy(
+            cache: cache, calendars: calendars, links: links, invitationCount: invitationCount, settings: eventSettings)
     }
 
     /// Changes in quick succession (three months arriving, a burst of live updates) are written once.
@@ -632,7 +723,23 @@ extension MVCalendarStore: LiveEventSubscriber {
                     saveSoon()
                 }
                 reread(cache.monthsTouched(by: change, timeZone: clock.timeZone))
+                // An answer given from another calendar app reaches the server as a changed event
+                // only; the count is read again rather than worked out here.
+                refreshInvitationCount()
+            case .calendarInvitationsChanged(let count):
+                guard hasLoadedCopy else { continue }
+                if let count {
+                    if count != invitationCount {
+                        invitationCount = count
+                        saveSoon()
+                    }
+                } else {
+                    refreshInvitationCount()
+                }
             case .calendarCollectionChanged, .calendarLinksChanged:
+                guard hasLoadedCopy else { continue }
+                refreshCalendars()
+            case .settingsChanged(let category) where category == nil || category == "calendar":
                 guard hasLoadedCopy else { continue }
                 refreshCalendars()
             case .calendarAccountChanged:

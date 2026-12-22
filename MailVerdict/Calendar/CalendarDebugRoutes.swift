@@ -17,6 +17,9 @@
             router.register("GET", "/calendar/event/state") { _ in
                 .encoding(CalendarEventDebugState.shared.snapshot())
             }
+            router.register("GET", "/calendar/edit/state") { _ in
+                .encoding(CalendarEditDebugState.shared.snapshot())
+            }
         }
     }
 
@@ -118,6 +121,95 @@
         }
 
         func snapshot() -> CalendarEventDebugSnapshot {
+            lock.lock()
+            defer { lock.unlock() }
+            return latest
+        }
+    }
+
+    /// `/calendar/edit/state`: the quick sheet as the person sees it: the line, what was understood
+    /// in it, the chips in their order with their state, the preview, the confirmation, the notice,
+    /// the earlier draft and the question; and the open form's title, save state and question.
+    struct CalendarEditDebugSnapshot: Encodable, Sendable {
+        struct ChipState: Encodable, Sendable {
+            let chip: String
+            let text: String
+            let set: Bool
+            let amber: Bool
+            let dimmed: Bool
+        }
+
+        let line: String
+        let placeholder: String
+        let readings: [String]
+        let chips: [ChipState]
+        let preview: [String]
+        let added: String?
+        let notice: String?
+        let earlierDraft: String?
+        let question: String?
+        let formTitle: String?
+        let formSaveBlock: String?
+        let formFailure: String?
+        let formQuestion: String?
+        let formRestored: String?
+    }
+
+    final class CalendarEditDebugState: @unchecked Sendable {
+        static let shared = CalendarEditDebugState()
+
+        private let lock = NSLock()
+        private var latest = CalendarEditDebugSnapshot(
+            line: "", placeholder: "", readings: [], chips: [], preview: [], added: nil, notice: nil,
+            earlierDraft: nil, question: nil, formTitle: nil, formSaveBlock: nil, formFailure: nil,
+            formQuestion: nil, formRestored: nil)
+
+        @MainActor
+        func record(_ quick: MVQuickEventStore?) {
+            guard let store = quick ?? CalendarEditing.shared.quickSheet?.store else {
+                recordForm()
+                return
+            }
+            let result = store.result
+            let preview = store.preview.map { preview in
+                [preview.title]
+                    + (preview.when + preview.extra).map { part in
+                        part.takeBack.map { "\(part.text) [x: \($0)]" } ?? part.text
+                    } + [preview.uninvited, preview.guests].compactMap { $0 }
+            }
+            let form = CalendarEditing.shared.activeFormStore
+            let snapshot = CalendarEditDebugSnapshot(
+                line: store.line, placeholder: store.placeholder,
+                readings: result.readings.map { "\($0.kind.rawValue): \(store.text(of: $0))" },
+                chips: store.chips.map {
+                    .init(chip: $0.chip.rawValue, text: $0.text, set: $0.isSet, amber: $0.isAmber, dimmed: $0.isDimmed)
+                },
+                preview: preview ?? [], added: store.added?.message, notice: store.notice,
+                earlierDraft: store.earlierDraft?.line, question: store.question?.title,
+                formTitle: form?.form.title, formSaveBlock: form?.saveBlockReason, formFailure: form?.saveFailure,
+                formQuestion: form?.question.map { [$0.title, $0.message].compactMap { $0 }.joined(separator: " ") },
+                formRestored: form?.restoredLine)
+            lock.lock()
+            defer { lock.unlock() }
+            latest = snapshot
+        }
+
+        /// The form alone, with no quick sheet under it.
+        @MainActor
+        private func recordForm() {
+            let form = CalendarEditing.shared.activeFormStore
+            let snapshot = CalendarEditDebugSnapshot(
+                line: "", placeholder: "", readings: [], chips: [], preview: [], added: nil, notice: nil,
+                earlierDraft: nil, question: nil, formTitle: form?.form.title, formSaveBlock: form?.saveBlockReason,
+                formFailure: form?.saveFailure,
+                formQuestion: form?.question.map { [$0.title, $0.message].compactMap { $0 }.joined(separator: " ") },
+                formRestored: form?.restoredLine)
+            lock.lock()
+            defer { lock.unlock() }
+            latest = snapshot
+        }
+
+        func snapshot() -> CalendarEditDebugSnapshot {
             lock.lock()
             defer { lock.unlock() }
             return latest

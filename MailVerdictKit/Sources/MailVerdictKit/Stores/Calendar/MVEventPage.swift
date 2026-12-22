@@ -221,6 +221,8 @@ public struct MVEventPage: Equatable, Sendable {
     public let shareText: String
     /// The day the event starts on where the person is: what "Show in calendar" opens.
     public let firstDay: MVCalendarDay
+    /// Edit in the top bar: an event the person owns or organizes, in a calendar they can write.
+    public let canEdit: Bool
 }
 
 /// What the page is about: an event the server has, or one made on this phone still waiting.
@@ -365,7 +367,7 @@ extension MVEventPage {
                 title: title,
                 when: when(start: event.dtstart, end: event.dtend, allDay: event.allDay, now: input.now, clock: clock),
                 place: event.location, link: event.url),
-            firstDay: firstDay)
+            firstDay: firstDay, canEdit: organizedBySelf && writable)
     }
 
     // MARK: - An event made on this phone
@@ -417,7 +419,7 @@ extension MVEventPage {
             ],
             answerBar: nil,
             shareText: shareText(title: title, when: when, place: queued.location, link: nil),
-            firstDay: firstDay(start: queued.start, allDay: queued.allDay, timeZone: clock.timeZone))
+            firstDay: firstDay(start: queued.start, allDay: queued.allDay, timeZone: clock.timeZone), canEdit: false)
     }
 
     // MARK: - Parts
@@ -651,7 +653,7 @@ extension MVEventPage {
 
     private static func menu(organizedBySelf: Bool, writable: Bool, free: Bool, cancelled: Bool) -> [MenuEntry] {
         func entry(_ kind: MenuEntry.Kind, _ title: String, _ symbol: String, destructive: Bool = false) -> MenuEntry {
-            let available: Bool = kind == .showInCalendar || kind == .shareAsText
+            let available: Bool = [.showInCalendar, .shareAsText, .duplicate, .delete].contains(kind)
             return MenuEntry(kind: kind, title: title, symbol: symbol, isDestructive: destructive, isEnabled: available)
         }
         let common = [

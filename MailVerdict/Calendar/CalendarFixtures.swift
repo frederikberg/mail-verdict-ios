@@ -58,6 +58,16 @@ import MailVerdictKit
                 return (scripted(.failing), copy())
             case "c6-1", "c6-2", "c6-3", "c6-4", "c6-6":
                 return (answering(), MVMemoryCalendarStorage())
+            case "c4-offline", "c4-offline-guests":
+                return (scripted(.unreachable), copy())
+            case "c5-refused":
+                CalendarContactsFixtureCorpus.register(now: now, calendar: calendar)
+                return (
+                    MVCalendarFixtureBackend(
+                        base: apiClient, behaviour: .answering, now: now, calendar: calendar, pageEvents: true,
+                        writeRefusal: "This calendar is read-only"),
+                    MVMemoryCalendarStorage()
+                )
             case "c6-5":
                 return (scripted(.unreachable), copy(pageEvents: true))
             case "c6-queued":
@@ -89,6 +99,41 @@ import MailVerdictKit
                     MVMemoryCalendarStorage()
                 )
             }
+        }
+
+        /// The drafts a fixture run starts with: the last calendar used is Personal, as drawn; the
+        /// screens about a kept draft start with one.
+        static func drafts() -> any MVEventDraftStorage {
+            let now = Self.now
+            let zone = Calendar.current.timeZone
+            switch MVFixtureLaunch.targetScreenId() {
+            case "c4-earlier":
+                let typed = now.addingTimeInterval(-40 * 60)
+                return MVMemoryEventDrafts(
+                    quick: MVQuickEventDrafts(
+                        current: MVQuickEventDraft(
+                            line: "Call plumber about the boiler fri", contextDay: nil, readAt: typed, savedAt: typed)),
+                    lastCalendarId: CalendarContactsFixtureCorpus.personalCalendarId)
+            case "c5-6":
+                guard
+                    let review = CalendarContactsFixtureCorpus.make(now: now, calendar: .current).events.first(where: {
+                        $0.objectId == CalendarContactsFixtureCorpus.designReviewObjectId
+                    })
+                else { break }
+                let base = MVEventForm(event: review, timeZone: zone, ownAddress: "sam@example.com")
+                var typed = base
+                typed.notes =
+                    "Second pass over the bottom bar and the week strip. Mockups: https://docs.example.com/design/nav-2"
+                typed.reminders.append(MVEventForm.Reminder(offsetMinutes: -1440))
+                return MVMemoryEventDrafts([
+                    MVEventDraft(
+                        kind: .edit(key: review.id, changes: typed.changes(from: base), fingerprint: base.fingerprint),
+                        savedAt: now.addingTimeInterval(-10 * 60))
+                ])
+            default:
+                break
+            }
+            return MVMemoryEventDrafts(lastCalendarId: CalendarContactsFixtureCorpus.personalCalendarId)
         }
 
         /// What the phone's reminder check answers in a fixture run: notifications off for the screen

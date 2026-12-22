@@ -13,6 +13,7 @@ struct CalendarEventPage: View {
     @State private var page: MVEventPageStore
     @State private var discarding: String?
     @State private var answersWholeSeries = false
+    @State private var editing: EventPageEditing?
     @Environment(\.openURL) private var openURL
 
     init(key: MVEventKey, environment: AppEnvironment, connection: AppEnvironment.Connection) {
@@ -62,6 +63,10 @@ struct CalendarEventPage: View {
             .onChange(of: store.event(key) == nil) { _, gone in
                 if gone { Task { await page.calendarCopyChanged() } }
             }
+            .modifier(
+                EventPageEditingModifier(
+                    editing: $editing, page: page, connection: connection, serverURL: environment.backendURL,
+                    toasts: environment.toasts, leave: { leave() }))
     }
 
     private var discardIsAsked: Binding<Bool> {
@@ -109,6 +114,11 @@ struct CalendarEventPage: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
+            if let model, model.canEdit {
+                Button("Edit") { editing = .form(EventFormRequest(mode: .edit(key))) }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
             if let model, !model.menu.isEmpty {
                 Menu {
                     ForEach(model.menu, id: \.title) { entry in
@@ -128,7 +138,7 @@ struct CalendarEventPage: View {
             ShareLink(item: model.shareText) { Label(entry.title, systemImage: entry.symbol) }
         } else {
             Button(role: entry.isDestructive ? .destructive : nil) {
-                if entry.kind == .showInCalendar { showInCalendar(model.firstDay) }
+                perform(entry.kind, model: model)
             } label: {
                 Label(entry.title, systemImage: entry.symbol)
             }
@@ -140,6 +150,21 @@ struct CalendarEventPage: View {
     private var answerBar: some View {
         if let bar = model?.answerBar {
             EventAnswerBar(bar: bar, wholeSeries: $answersWholeSeries)
+        }
+    }
+
+    private func perform(_ kind: MVEventPage.MenuEntry.Kind, model: MVEventPage) {
+        switch kind {
+        case .showInCalendar:
+            showInCalendar(model.firstDay)
+        case .duplicate:
+            if let prefill = page.duplicatePrefill {
+                editing = .form(EventFormRequest(mode: .new(prefill: prefill)))
+            }
+        case .delete:
+            if let question = page.deleteQuestion { editing = .delete(question) }
+        default:
+            break
         }
     }
 

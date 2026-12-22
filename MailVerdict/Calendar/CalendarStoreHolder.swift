@@ -13,18 +13,23 @@ final class CalendarStoreHolder {
     private(set) var backend: (any MVCalendarBackend)?
     /// The clock the store and an event's page read: the phone's, or a fixture run's.
     private(set) var clock: @Sendable () -> Date = { Date() }
+    /// The event form's and the quick sheet's drafts, beside the calendar's copy.
+    private(set) var drafts: any MVEventDraftStorage = MVMemoryEventDrafts()
     private weak var hub: LiveEventHub?
 
     func store(for connection: AppEnvironment.Connection, serverURL: String) -> MVCalendarStore {
         if let store, hub === connection.liveEventHub { return store }
         var backend: any MVCalendarBackend = connection.apiClient
-        var storage: any MVCalendarStorage = MVCalendarDiskStorage(
-            directory: MVCalendarDiskStorage.directory(base: Self.base, serverURL: serverURL))
+        let directory = MVCalendarDiskStorage.directory(base: Self.base, serverURL: serverURL)
+        var storage: any MVCalendarStorage = MVCalendarDiskStorage(directory: directory)
+        var drafts: any MVEventDraftStorage = MVEventDiskDrafts(
+            directory: MVEventDiskDrafts.directory(calendarDirectory: directory))
         var clock: @Sendable () -> Date = { Date() }
         #if DEBUG
             if MVFixtureLaunch.isEnabled() {
                 (backend, storage) = CalendarFixtures.backendAndStorage(apiClient: connection.apiClient)
                 clock = CalendarFixtures.clock
+                drafts = CalendarFixtures.drafts()
             }
         #endif
         let made = MVCalendarStore(backend: backend, storage: storage, clock: .current(), now: clock)
@@ -32,6 +37,7 @@ final class CalendarStoreHolder {
         made.subscribeToLive(connection.liveEventHub)
         store = made
         self.backend = backend
+        self.drafts = drafts
         hub = connection.liveEventHub
         return made
     }
@@ -51,6 +57,7 @@ final class CalendarStoreHolder {
         if let store { Task { await store.discardCopy() } }
         store = nil
         backend = nil
+        drafts = MVMemoryEventDrafts()
         hub = nil
         MVCalendarDiskStorage.removeAll(under: Self.base)
     }

@@ -77,8 +77,8 @@ final class CalendarEventPageTests: XCTestCase {
         // The count line counts exactly the rows under it.
         XCTAssertEqual(mine.guests.count, 4)
         XCTAssertEqual(mine.guestsLine, "4 guests · 2 accepted, 1 tentative, 1 no answer")
-        XCTAssertTrue(mine.menu.contains { $0.kind == .delete && !$0.isEnabled })
-        XCTAssertEqual(enabledMenu(mine), [.showInCalendar, .shareAsText])
+        XCTAssertEqual(enabledMenu(mine), [.duplicate, .showInCalendar, .shareAsText, .delete])
+        XCTAssertTrue(mine.canEdit, "the person's own meeting in a writable calendar")
     }
 
     func testAnInvitationAnswersAsTheCalendarsAddressAndNamesWhoInvited() {
@@ -108,6 +108,7 @@ final class CalendarEventPageTests: XCTestCase {
         // A guest's own side waits for its own pieces; nothing that writes is offered yet.
         XCTAssertTrue(invitation.menu.contains { $0.kind == .moveToCalendar && !$0.isEnabled })
         XCTAssertEqual(enabledMenu(invitation), [.showInCalendar, .shareAsText])
+        XCTAssertFalse(invitation.canEdit, "a guest has no Edit for the organizer's event")
     }
 
     func testAnsweredInvitationShowsItsAnswerAndAnUnsentOneSaysSo() {

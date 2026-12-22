@@ -1,0 +1,755 @@
+import MailVerdictKit
+import SwiftUI
+import UIKit
+
+/// The quick sheet: half height, the keyboard up, one line. What the line was read as is tinted in
+/// it and shown as the event that will be saved, each understood value with an x that takes it
+/// back; the chips under it change any value without typing, each opening its picker in place of
+/// the keyboard so the sheet does not jump. Return adds and the sheet stays for the next one.
+/// Every rule is `MVQuickEventStore`'s; this view draws it and hands every change back.
+struct QuickEventSheet: View {
+    let store: MVQuickEventStore
+    let connection: AppEnvironment.Connection
+    let serverURL: String
+    let toasts: MVToastStore
+
+    @State private var contentHeight: CGFloat = 280
+    @State private var choosingGuests = false
+    /// "More": the full form with everything typed so far.
+    @State private var moreForm: EventFormRequest?
+    @State private var lineFocused = true
+    /// Moves on when the Undo's six seconds are over, so the line redraws without it.
+    @State private var undoClock = Date()
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            topLines
+            QuickLineField(
+                text: store.line, placeholder: store.placeholder, tinted: tintedRanges,
+                activeChip: store.activeChip, isFocused: $lineFocused,
+                onChange: { store.setLine($0) },
+                onReturn: { add() },
+                picker: { chip in pickerPanel(chip) })
+            if let preview = store.preview {
+                QuickEventPreviewCard(
+                    preview: preview, takeBack: { store.takeBack($0) }, invite: { store.invitePerson() })
+            }
+            chipsRow
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { value in
+            contentHeight = value
+        }
+        .presentationDetents([.height(contentHeight)])
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.disabled)
+        .sheet(isPresented: $choosingGuests) { guestPicker }
+        .sheet(item: $moreForm) { request in
+            EventFormScreen(request: request, connection: connection, serverURL: serverURL) { outcome in
+                formFinished(outcome)
+            }
+        }
+        .sheet(isPresented: questionShown) { questionSheet }
+        .task {
+            if !store.isOpen { await store.open() }
+        }
+        .task(id: store.added?.until) { await expireAdded() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { Task { await store.flushDraft() } }
+        }
+        .onDisappear { closed() }
+        #if DEBUG
+            .onChange(of: debugKey, initial: true) { _, _ in CalendarEditDebugState.shared.record(store) }
+            .onChange(of: CalendarEditing.shared.quickOpensMore) { _, more in
+                guard more else { return }
+                CalendarEditing.shared.quickOpensMore = false
+                tap(.more)
+            }
+        #endif
+    }
+
+    #if DEBUG
+        /// What `/calendar/edit/state` reports, joined so one change records it.
+        private var debugKey: String {
+            [
+                store.line, String(store.isOpen), store.notice ?? "", store.added?.message ?? "",
+                store.question?.title ?? "", store.activeChip?.rawValue ?? "", String(store.chips.count),
+                store.earlierDraft?.line ?? "",
+            ].joined(separator: "|")
+        }
+    #endif
+
+    // MARK: - Lines above the field
+
+    @ViewBuilder
+    private var topLines: some View {
+        if let earlier = store.earlierDraft {
+            QuickSheetLine(
+                symbol: "arrow.uturn.backward.circle", text: "Earlier draft: \(earlier.line)", tint: .secondary,
+                actionTitle: "Use", action: { store.useEarlierDraft() })
+        }
+        if let added = store.added {
+            addedLine(added)
+        }
+        if let notice = store.notice {
+            QuickSheetLine(symbol: "exclamationmark.triangle", text: notice, tint: MVPalette.calendarWaits)
+        }
+    }
+
+    @ViewBuilder
+    private func addedLine(_ added: MVQuickEventStore.Added) -> some View {
+        if store.canUndo(at: max(undoClock, Date())) {
+            QuickSheetLine(
+                symbol: "checkmark", text: added.message, tint: MVPalette.calendarAccepted, actionTitle: "Undo",
+                action: { Task { await store.undo() } })
+        } else {
+            QuickSheetLine(symbol: "checkmark", text: added.message, tint: MVPalette.calendarAccepted)
+        }
+    }
+
+    /// The confirmation's Undo lasts its six seconds; the line itself stays until the next add.
+    private func expireAdded() async {
+        guard let until = store.added?.until else { return }
+        let left = until.timeIntervalSinceNow
+        if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+        undoClock = Date()
+    }
+
+    // MARK: - The line
+
+    private var tintedRanges: [NSRange] {
+        let result = store.result
+        return result.readings.map { NSRange(location: $0.range.lowerBound, length: $0.range.count) }
+    }
+
+    private func add() {
+        Task {
+            await store.add()
+            #if DEBUG
+                CalendarEditDebugState.shared.record(store)
+            #endif
+            if store.added != nil {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+        }
+    }
+
+    // MARK: - Chips
+
+    private var chipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(store.chips) { state in
+                    QuickChipButton(state: state, isActive: store.activeChip == state.chip) { tap(state.chip) }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollClipDisabled()
+    }
+
+    private func tap(_ chip: MVQuickEventStore.Chip) {
+        switch chip {
+        case .guests:
+            store.activeChip = nil
+            choosingGuests = true
+        case .more:
+            store.activeChip = nil
+            lineFocused = false
+            moreForm = EventFormRequest(mode: .new(prefill: store.prefill))
+        default:
+            store.activeChip = store.activeChip == chip ? nil : chip
+            lineFocused = true
+        }
+    }
+
+    // MARK: - Pickers in place of the keyboard
+
+    @ViewBuilder
+    private func pickerPanel(_ chip: MVQuickEventStore.Chip) -> some View {
+        QuickPickerPanel(store: store, chip: chip) { store.activeChip = nil }
+    }
+
+    private var guestPicker: some View {
+        NavigationStack {
+            EventGuestPicker(
+                guests: store.form.guests, from: store.invitationsFrom, calendarName: store.calendar?.displayName,
+                connection: connection
+            ) { guests in
+                store.setGuests(guests)
+                choosingGuests = false
+            }
+        }
+    }
+
+    // MARK: - The question
+
+    private var questionShown: Binding<Bool> {
+        Binding(get: { store.question != nil }, set: { if !$0 { store.cancelQuestion() } })
+    }
+
+    @ViewBuilder
+    private var questionSheet: some View {
+        if let question = store.question {
+            EventQuestionSheet(
+                question: question,
+                onConfirm: { mail, _ in
+                    Task { await store.answer(mail: mail) }
+                },
+                onCancel: { store.cancelQuestion() })
+        }
+    }
+
+    /// The full form saved what the line held: the line's work is done, and the sheet closes
+    /// with the form's message.
+    private func formFinished(_ outcome: EventFormOutcome) {
+        guard case .saved(let saved) = outcome else { return }
+        Task { await store.formSaved() }
+        switch saved {
+        case .saved(_, let message), .queued(_, let message):
+            toasts.show(MVToast(variant: .success, message: message))
+        }
+        dismiss()
+    }
+
+    // MARK: - Closing
+
+    /// The draft is written, and an Undo still due lives on as a toast for the rest of its time.
+    private func closed() {
+        let store = self.store
+        Task { await store.flushDraft() }
+        guard let added = store.added, store.canUndo(at: Date()) else { return }
+        let left = added.until.timeIntervalSinceNow
+        toasts.show(
+            MVToast(
+                variant: .success, message: added.message, duration: max(1, left), actionTitle: "Undo",
+                action: { Task { @MainActor in await store.undo() } }))
+    }
+}
+
+/// One line above the field: an earlier draft, what was added with Undo, what happened to the
+/// input.
+private struct QuickSheetLine: View {
+    let symbol: String
+    let text: String
+    let tint: Color
+    var actionTitle: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(tint)
+            Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            Spacer(minLength: 4)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 32)
+            }
+        }
+    }
+}
+
+/// The event that will be saved: the calendar's colour, the title, when (each understood value with
+/// an x), the place, and for "New event with Lena" that she is not invited, with Invite.
+private struct QuickEventPreviewCard: View {
+    let preview: MVQuickEventStore.Preview
+    let takeBack: (String) -> Void
+    let invite: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(preview.colorHex.map { MVPalette.calendarColor(hex: $0) } ?? Color.secondary)
+                .frame(width: 4)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(preview.title).font(.headline).lineLimit(2)
+                partsLine(symbol: "clock", parts: preview.when)
+                ForEach(Array(preview.extra.enumerated()), id: \.offset) { _, part in
+                    partsLine(symbol: "smallcircle.filled.circle", parts: [part])
+                }
+                if let guests = preview.guests {
+                    Label(guests, systemImage: "person.2").font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let uninvited = preview.uninvited {
+                    uninvitedLine(uninvited)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func partsLine(symbol: String, parts: [MVQuickEventStore.PreviewPart]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol).font(.footnote).foregroundStyle(.secondary)
+            CalendarFlowLayout(spacing: 4) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    partView(part)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func partView(_ part: MVQuickEventStore.PreviewPart) -> some View {
+        HStack(spacing: 2) {
+            Text(part.text)
+                .font(.subheadline)
+                .foregroundStyle(part.isQuiet ? .tertiary : .secondary)
+            if let words = part.takeBack {
+                Button {
+                    takeBack(words)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Take back \(words)")
+            }
+        }
+    }
+
+    private func uninvitedLine(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Label(text, systemImage: "person.badge.minus").font(.subheadline).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button("Invite", action: invite).font(.subheadline.weight(.semibold)).buttonStyle(.borderless)
+        }
+    }
+}
+
+/// One chip: tinted when its value was typed or picked, amber when the day is the calendar's and
+/// not today, dimmed for a length that waits for a time.
+private struct QuickChipButton: View {
+    let state: MVQuickEventStore.ChipState
+    let isActive: Bool
+    let action: () -> Void
+
+    private var tint: Color {
+        if state.isAmber { return MVPalette.calendarWaits }
+        return state.isSet ? MVPalette.tint : Color.primary
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                icon
+                Text(state.text).lineLimit(1)
+            }
+            .font(.subheadline.weight(state.isSet ? .semibold : .regular))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+            .background(background, in: Capsule())
+            .overlay(Capsule().strokeBorder(isActive ? tint : Color.clear, lineWidth: 1.5))
+            .opacity(state.isDimmed ? 0.55 : 1)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private var background: Color {
+        if state.isAmber { return MVPalette.calendarWaits.opacity(0.15) }
+        return state.isSet ? MVPalette.tint.opacity(0.12) : Color(uiColor: .secondarySystemFill)
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let hex = state.colorHex {
+            Circle().fill(MVPalette.calendarColor(hex: hex)).frame(width: 9, height: 9)
+        } else {
+            Image(systemName: Self.symbol(state.chip))
+        }
+    }
+
+    static func symbol(_ chip: MVQuickEventStore.Chip) -> String {
+        switch chip {
+        case .day: return "calendar"
+        case .time: return "clock"
+        case .length: return "hourglass"
+        case .calendar: return "circle.fill"
+        case .reminder: return "bell"
+        case .repeatRule: return "repeat"
+        case .guests: return "person.2"
+        case .more: return "ellipsis"
+        }
+    }
+}
+
+// MARK: - The line as a UIKit text view
+
+/// The quick sheet's line: a text view, because it tints the words it understood inside the text,
+/// shows a chip's picker in place of the keyboard (its input view) and carries a Hide button above
+/// the keyboard (its accessory). Return is the system's own key and adds the event.
+struct QuickLineField<Picker: View>: UIViewRepresentable {
+    let text: String
+    let placeholder: String
+    /// UTF-16 ranges of what was understood.
+    let tinted: [NSRange]
+    let activeChip: MVQuickEventStore.Chip?
+    @Binding var isFocused: Bool
+    let onChange: (String) -> Void
+    let onReturn: () -> Void
+    let picker: (MVQuickEventStore.Chip) -> Picker
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> QuickLineTextView {
+        let view = QuickLineTextView()
+        view.delegate = context.coordinator
+        view.font = UIFont.preferredFont(forTextStyle: .title3)
+        view.adjustsFontForContentSizeCategory = true
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+        view.textContainer.lineFragmentPadding = 0
+        view.returnKeyType = .default
+        view.autocapitalizationType = .sentences
+        view.accessibilityLabel = "New event"
+        view.inputAccessoryView = context.coordinator.accessory
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateUIView(_ view: QuickLineTextView, context: Context) {
+        context.coordinator.parent = self
+        view.placeholder = placeholder
+        if view.text != text || context.coordinator.lastTinted != tinted {
+            let selection = view.selectedRange
+            view.attributedText = attributed(text, font: view.font)
+            context.coordinator.lastTinted = tinted
+            let length = (text as NSString).length
+            view.selectedRange = NSRange(location: min(selection.location, length), length: 0)
+        }
+        view.updatePlaceholder()
+        context.coordinator.showPicker(activeChip, in: view)
+        if isFocused, !view.isFirstResponder, view.window != nil {
+            DispatchQueue.main.async { view.becomeFirstResponder() }
+        } else if !isFocused, view.isFirstResponder {
+            DispatchQueue.main.async { view.resignFirstResponder() }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: QuickLineTextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 320
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: max(size.height, 44))
+    }
+
+    private func attributed(_ text: String, font: UIFont?) -> NSAttributedString {
+        let result = NSMutableAttributedString(
+            string: text,
+            attributes: [
+                .font: font ?? UIFont.preferredFont(forTextStyle: .title3), .foregroundColor: UIColor.label,
+            ])
+        let length = result.length
+        for range in tinted where range.location + range.length <= length {
+            result.addAttributes(
+                [
+                    .foregroundColor: UIColor.systemBlue,
+                    .backgroundColor: UIColor.systemBlue.withAlphaComponent(0.12),
+                ], range: range)
+        }
+        return result
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: QuickLineField
+        var lastTinted: [NSRange] = []
+        private var shownChip: MVQuickEventStore.Chip?
+        private var host: UIHostingController<Picker>?
+
+        init(_ parent: QuickLineField) {
+            self.parent = parent
+        }
+
+        /// "Hide" over the keyboard: the sheet stays, with its chips.
+        lazy var accessory: UIView = {
+            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+            let hide = UIBarButtonItem(
+                image: UIImage(systemName: "keyboard.chevron.compact.down"), style: .plain, target: self,
+                action: #selector(hideKeyboard))
+            hide.accessibilityLabel = "Hide keyboard"
+            bar.items = [UIBarButtonItem.flexibleSpace(), hide]
+            bar.sizeToFit()
+            return bar
+        }()
+
+        @objc func hideKeyboard() {
+            parent.isFocused = false
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.onChange(textView.text)
+            (textView as? QuickLineTextView)?.updatePlaceholder()
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard text == "\n" else { return true }
+            parent.onReturn()
+            return false
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if !parent.isFocused { parent.isFocused = true }
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if parent.isFocused { parent.isFocused = false }
+        }
+
+        /// A picker chip puts its panel where the keyboard was, at the keyboard's height, so the
+        /// sheet does not move; none brings the keyboard back.
+        func showPicker(_ chip: MVQuickEventStore.Chip?, in view: UITextView) {
+            guard chip != shownChip else { return }
+            shownChip = chip
+            if let chip {
+                let controller = UIHostingController(rootView: parent.picker(chip))
+                controller.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 290)
+                controller.view.autoresizingMask = [.flexibleWidth]
+                controller.view.backgroundColor = .secondarySystemBackground
+                host = controller
+                view.inputView = controller.view
+            } else {
+                host = nil
+                view.inputView = nil
+            }
+            view.reloadInputViews()
+            if !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
+        }
+    }
+}
+
+/// A text view with a placeholder that names the day the event goes to.
+final class QuickLineTextView: UITextView {
+    private let placeholderLabel = UILabel()
+
+    var placeholder: String {
+        get { placeholderLabel.text ?? "" }
+        set { placeholderLabel.text = newValue }
+    }
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        placeholderLabel.textColor = .placeholderText
+        placeholderLabel.font = UIFont.preferredFont(forTextStyle: .title3)
+        placeholderLabel.adjustsFontForContentSizeCategory = true
+        placeholderLabel.numberOfLines = 1
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(placeholderLabel)
+        NSLayoutConstraint.activate([
+            placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            placeholderLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            placeholderLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    func updatePlaceholder() {
+        placeholderLabel.isHidden = !text.isEmpty
+    }
+}
+
+/// A chip's picker, at the keyboard's height: the day, the time with the common lengths, the
+/// length, the calendar, the reminder, the repeat rule.
+private struct QuickPickerPanel: View {
+    let store: MVQuickEventStore
+    let chip: MVQuickEventStore.Chip
+    let done: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            if chip == .time {
+                Button("All day") {
+                    store.pickAllDay()
+                    done()
+                }
+                .buttonStyle(.bordered)
+            }
+            Spacer()
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+            Button("Done", action: done).fontWeight(.semibold)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 48)
+    }
+
+    private var title: String {
+        switch chip {
+        case .day: return "Day"
+        case .time: return "Starts"
+        case .length: return "Length"
+        case .calendar: return "Calendar"
+        case .reminder: return "Reminder"
+        case .repeatRule: return "Repeat"
+        case .guests, .more: return ""
+        }
+    }
+
+    private var clock: MVCalendarClock { MVCalendarClock.current() }
+
+    @ViewBuilder
+    private var content: some View {
+        switch chip {
+        case .day: dayPicker
+        case .time: timePicker
+        case .length: lengthList
+        case .calendar: calendarList
+        case .reminder: reminderList
+        case .repeatRule: repeatList
+        case .guests, .more: EmptyView()
+        }
+    }
+
+    private var dayPicker: some View {
+        let form = store.form
+        return CalendarDatePicker(
+            day: form.startDay, minute: 12 * 60, mode: .date, style: .wheels, timeZone: clock.timeZone
+        ) { day, _ in
+            store.pickDay(day)
+        }
+    }
+
+    private var timePicker: some View {
+        let form = store.form
+        return VStack(spacing: 8) {
+            CalendarDatePicker(
+                day: form.startDay, minute: form.allDay ? 9 * 60 : form.startMinute, mode: .time, style: .wheels,
+                timeZone: clock.timeZone
+            ) { _, minute in
+                store.pickTime(minute: minute)
+            }
+            lengthRow([15, 30, 45, 60, 120])
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func lengthRow(_ lengths: [Int]) -> some View {
+        HStack(spacing: 8) {
+            ForEach(lengths, id: \.self) { minutes in
+                let chosen = !store.form.allDay && store.form.lengthMinutes == minutes
+                Button(MVQuickEventStore.lengthText(minutes)) { store.pickLength(minutes: minutes) }
+                    .buttonStyle(.bordered)
+                    .tint(chosen ? MVPalette.tint : Color.secondary)
+                    .font(.footnote)
+            }
+        }
+    }
+
+    private var lengthList: some View {
+        choiceList(
+            [15, 30, 45, 60, 90, 120, 180, 240, 480].map { minutes in
+                Choice(title: MVQuickEventStore.lengthText(minutes), chosen: store.form.lengthMinutes == minutes) {
+                    store.pickLength(minutes: minutes)
+                }
+            })
+    }
+
+    private var calendarList: some View {
+        let current = store.calendar?.id
+        return choiceList(
+            store.writableCalendars.map { calendar in
+                Choice(
+                    title: calendar.displayName, chosen: calendar.id == current,
+                    colorHex: CalendarColor.resolve(calendar)
+                ) {
+                    store.pickCalendar(calendar.id)
+                }
+            })
+    }
+
+    private var reminderList: some View {
+        let form = store.form
+        var choices = [
+            Choice(title: "No reminder", chosen: form.reminders.isEmpty) { store.pickReminders([]) }
+        ]
+        for offset in MVReminderPresets.offsets(allDay: form.allDay) {
+            let reminder = MVEventForm.Reminder(offsetMinutes: offset)
+            choices.append(
+                Choice(
+                    title: MVReminderPresets.text(offsetMinutes: offset, allDay: form.allDay, clock: clock),
+                    chosen: form.reminders == [reminder]
+                ) { store.pickReminders([reminder]) })
+        }
+        return choiceList(choices)
+    }
+
+    private var repeatList: some View {
+        let form = store.form
+        var choices = [Choice(title: "Never", chosen: form.rrule == nil) { store.pickRepeat(nil) }]
+        for preset in RepeatRule.presets(for: form.startDay) {
+            choices.append(
+                Choice(title: preset.label, chosen: form.rrule == preset.rrule) { store.pickRepeat(preset.rrule) })
+        }
+        return choiceList(choices)
+    }
+
+    private struct Choice {
+        let title: String
+        let chosen: Bool
+        var colorHex: String?
+        let pick: () -> Void
+
+        init(title: String, chosen: Bool, colorHex: String? = nil, pick: @escaping () -> Void) {
+            self.title = title
+            self.chosen = chosen
+            self.colorHex = colorHex
+            self.pick = pick
+        }
+    }
+
+    private func choiceList(_ choices: [Choice]) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(choices.enumerated()), id: \.offset) { _, choice in
+                    choiceRow(choice)
+                    Divider().padding(.leading, 16)
+                }
+            }
+        }
+    }
+
+    private func choiceRow(_ choice: Choice) -> some View {
+        Button(action: choice.pick) {
+            HStack(spacing: 10) {
+                if let hex = choice.colorHex {
+                    Circle().fill(MVPalette.calendarColor(hex: hex)).frame(width: 10, height: 10)
+                }
+                Text(choice.title).foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                if choice.chosen { Image(systemName: "checkmark").foregroundStyle(MVPalette.tint) }
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
