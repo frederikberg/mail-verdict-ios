@@ -30,8 +30,8 @@ public enum MVSymbols {
     public static let custom: Set<String> = [notSpam, spam]
     public static let findInMessage = "text.magnifyingglass"
     public static let remoteImages = "photo"
-    public static let darkBackground = "moon"
-    public static let lightBackground = "sun.max"
+    public static let showInDark = "moon"
+    public static let showOriginalColours = "sun.max"
     public static let shareMessageFile = "square.and.arrow.up"
     public static let addRule = "wand.and.stars"
     public static let showInFolder = "folder.badge.gearshape"

@@ -43,6 +43,9 @@ struct ReaderScreen: View {
             guard phase == .active else { return }
             model?.session.setTheme(canvas(colorScheme))
         }
+        .onChange(of: environment.darkensMail) { _, darkens in
+            model?.session.setDarkensMail(darkens)
+        }
         .onDisappear {
             model?.didDisappear()
         }
@@ -306,6 +309,14 @@ struct ReaderOptionsMenuContent: View {
                         } label: {
                             Label("Assistant", systemImage: AssistantSymbols.assistant)
                         }
+                    } else if action == .originalColoursOnly {
+                        // Says why this mail stays white in the dark theme, where the switch would be.
+                        Button {
+                        } label: {
+                            Label(action.title, menuSymbol: action.symbol)
+                            Text(MVMessageUIAction.originalColoursOnlyExplanation)
+                        }
+                        .disabled(true)
                     } else {
                         button(action)
                     }
@@ -316,13 +327,11 @@ struct ReaderOptionsMenuContent: View {
         }
     }
 
-    /// The remote-images choices collapse into one submenu, and the canvas toggle only applies to
-    /// an HTML body.
+    /// The remote-images choices collapse into one submenu.
     private func tools(_ actions: [MVMessageUIAction]) -> [MVMessageUIAction] {
         actions.filter { action in
             if action == .alwaysLoadFromSender || action == .alwaysLoadFromDomain { return false }
             if action.assistantIntent != nil && action != .askAboutMail { return false }
-            if action == .darkBackground || action == .lightBackground { return model.session.currentHasHTMLBody }
             return true
         }
     }

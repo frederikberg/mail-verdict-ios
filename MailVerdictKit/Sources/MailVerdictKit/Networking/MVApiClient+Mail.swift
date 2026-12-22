@@ -24,22 +24,28 @@ extension MVApiClient {
         return try await send(path: "/api/accounts/\(accountId)/messages", query: query)
     }
 
-    public func getMessage(id: UUID, loadImages: Bool = false, timeout: TimeInterval? = nil) async throws
-        -> MessageDetail
-    {
+    /// `appearance` is `.adaptive` only for a body the reader draws; anything that sends a body on
+    /// (a reply's quote, a draft) keeps the body as written.
+    public func getMessage(
+        id: UUID, loadImages: Bool = false, appearance: MVBodyAppearance = .plain, timeout: TimeInterval? = nil
+    ) async throws -> MessageDetail {
         try await send(
-            path: "/api/messages/\(id)",
-            query: [URLQueryItem(name: "load_images", value: loadImages ? "true" : "false")], timeout: timeout
-        )
+            path: "/api/messages/\(id)", query: Self.bodyQuery(loadImages: loadImages, appearance: appearance),
+            timeout: timeout)
     }
 
     public func getThread(
-        messageId: UUID, loadImages: Bool = true, timeout: TimeInterval? = nil
+        messageId: UUID, loadImages: Bool = true, appearance: MVBodyAppearance = .plain, timeout: TimeInterval? = nil
     ) async throws -> ThreadResponse {
         try await send(
             path: "/api/messages/\(messageId)/thread",
-            query: [URLQueryItem(name: "load_images", value: loadImages ? "true" : "false")], timeout: timeout
-        )
+            query: Self.bodyQuery(loadImages: loadImages, appearance: appearance), timeout: timeout)
+    }
+
+    private static func bodyQuery(loadImages: Bool, appearance: MVBodyAppearance) -> [URLQueryItem] {
+        var query = [URLQueryItem(name: "load_images", value: loadImages ? "true" : "false")]
+        if appearance != .plain { query.append(URLQueryItem(name: "appearance", value: appearance.rawValue)) }
+        return query
     }
 
     public func locateMessage(id: UUID, timeout: TimeInterval? = nil) async throws -> MessageLocation {

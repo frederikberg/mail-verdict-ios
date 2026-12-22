@@ -7,12 +7,12 @@ final class MessageActionSetTests: XCTestCase {
         surface: MVMessageActionSurface, source: MVMessageActionSource = .list, isRead: Bool = false,
         isStarred: Bool = false, isInTrash: Bool = false, isInJunk: Bool = false,
         isInGlacier: Bool = false,
-        verdict: MVMessageVerdictContext? = nil, hasBlockedImages: Bool = false, canvasIsDark: Bool = false
+        verdict: MVMessageVerdictContext? = nil, hasBlockedImages: Bool = false, scheme: MVMessageSchemeContext = .none
     ) -> MVMessageContext {
         MVMessageContext(
             surface: surface, source: source, isRead: isRead, isStarred: isStarred,
             isInTrash: isInTrash, isInJunk: isInJunk, isInGlacier: isInGlacier, verdict: verdict,
-            hasBlockedImages: hasBlockedImages, canvasIsDark: canvasIsDark
+            hasBlockedImages: hasBlockedImages, scheme: scheme
         )
     }
 
@@ -144,14 +144,21 @@ final class MessageActionSetTests: XCTestCase {
         XCTAssertFalse(toolsNotBlocked.contains(.loadImagesOnce))
     }
 
-    func testCanvasToggleOffersTheOppositeOfTheCurrentCanvas() {
-        let dark = actions(
-            MessageActionSet.actions(for: context(surface: .readerOptionsMenu, canvasIsDark: true)), in: .tools)
-        XCTAssertTrue(dark?.contains(.lightBackground) ?? false)
-
-        let light = actions(
-            MessageActionSet.actions(for: context(surface: .readerOptionsMenu, canvasIsDark: false)), in: .tools)
-        XCTAssertTrue(light?.contains(.darkBackground) ?? false)
+    /// The switch is named for what pressing it does: the dark drawing offers the original
+    /// colours, anything else offers the dark one.
+    func testTheSchemeSwitchOffersTheOtherScheme() {
+        func tools(_ scheme: MVMessageSchemeContext) -> [MVMessageUIAction] {
+            actions(MessageActionSet.actions(for: context(surface: .readerOptionsMenu, scheme: scheme)), in: .tools)
+                ?? []
+        }
+        let schemeActions: Set<String> = ["showOriginalColours", "showInDark", "originalColoursOnly"]
+        func schemeEntries(_ scheme: MVMessageSchemeContext) -> [String] {
+            tools(scheme).map { "\($0)" }.filter(schemeActions.contains)
+        }
+        XCTAssertEqual(schemeEntries(.adaptive(.dark)), ["showOriginalColours"])
+        XCTAssertEqual(schemeEntries(.adaptive(.light)), ["showInDark"])
+        XCTAssertEqual(schemeEntries(.originalOnly), ["originalColoursOnly"])
+        XCTAssertEqual(schemeEntries(.none), [])
     }
 
     func testShowInFolderOnlyAppearsForSearchSpamReviewAndOrderSources() {

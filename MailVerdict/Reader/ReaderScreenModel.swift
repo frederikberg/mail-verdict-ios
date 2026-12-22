@@ -96,7 +96,7 @@ final class ReaderScreenModel {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         session = ReaderSession(
             context: context, api: connection.apiClient, ledger: connection.intentLedger,
-            placeResolver: connection.placeResolver, theme: theme,
+            placeResolver: connection.placeResolver, theme: theme, darkensMail: environment.darkensMail,
             cacheDirectory: caches ?? FileManager.default.temporaryDirectory, threadCache: connection.threadCache,
             referenceCache: connection.referenceCache, offlineCache: connection.offlineCache)
         // Held weakly by the hub, so the subscription ends with the reader.
@@ -199,8 +199,10 @@ final class ReaderScreenModel {
             Task { await session.alwaysLoadImages(messageId: message.id, from: .sender) }
         case .alwaysLoadFromDomain:
             Task { await session.alwaysLoadImages(messageId: message.id, from: .domain) }
-        case .darkBackground, .lightBackground:
-            session.toggleCanvas(messageId: message.id)
+        case .showOriginalColours, .showInDark:
+            session.toggleScheme(messageId: message.id)
+        case .originalColoursOnly:
+            break
         case .shareMessageFile:
             Task {
                 do {

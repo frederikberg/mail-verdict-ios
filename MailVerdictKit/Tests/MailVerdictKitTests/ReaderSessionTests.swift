@@ -15,6 +15,8 @@ final class ReaderRouteStub: URLProtocol {
     /// The last request body sent to each recorded key, decoded lazily by a test — most requests
     /// here are asserted by path alone, so this stays a raw payload rather than a typed one.
     nonisolated(unsafe) private static var _recordedBodies: [String: Data] = [:]
+    /// The query string of the last request to each recorded key.
+    nonisolated(unsafe) private static var _recordedQueries: [String: String] = [:]
 
     static func reset() {
         lock.lock()
@@ -22,6 +24,13 @@ final class ReaderRouteStub: URLProtocol {
         routes = [:]
         _recorded = []
         _recordedBodies = [:]
+        _recordedQueries = [:]
+    }
+
+    static func recordedQuery(_ method: String, _ path: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _recordedQueries["\(method) \(path)"]
     }
 
     static func recordedBody(_ method: String, _ path: String) -> Data? {
@@ -60,6 +69,7 @@ final class ReaderRouteStub: URLProtocol {
         Self.lock.lock()
         Self._recorded.append(key)
         if let body = request.httpBody { Self._recordedBodies[key] = body }
+        Self._recordedQueries[key] = request.url?.query ?? ""
         let match = Self.routes[key] ?? (404, Data(#"{"detail":"no route"}"#.utf8))
         Self.lock.unlock()
         let response = HTTPURLResponse(
@@ -119,7 +129,7 @@ final class ReaderSessionTests: XCTestCase {
             context: context, api: client, ledger: makeTestLedger(transport: client, toasts: toasts),
             placeResolver: MVMessagePlaceResolver(apiClient: client), theme: .light,
             registry: registry, tracker: tracker,
-            canvasStore: MVCanvasPreferenceStore(defaults: defaults),
+            schemeStore: MVMessageSchemeStore(defaults: defaults),
             cacheDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
             threadCache: threadCache, referenceCache: referenceCache, offlineCache: offlineCache,
             savedCopyRetryDelays: savedCopyRetryDelays)

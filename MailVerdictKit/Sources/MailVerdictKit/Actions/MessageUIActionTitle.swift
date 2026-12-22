@@ -22,8 +22,9 @@ extension MVMessageUIAction {
         case .loadImagesOnce: return "Load for This Message"
         case .alwaysLoadFromSender: return "Always Load from Sender"
         case .alwaysLoadFromDomain: return "Always Load from Domain"
-        case .darkBackground: return "Dark Background"
-        case .lightBackground: return "Light Background"
+        case .showOriginalColours: return "Show Original Colours"
+        case .showInDark: return "Show in Dark"
+        case .originalColoursOnly: return "Original Colours Only"
         case .shareMessageFile: return "Share Message File…"
         case .askAboutMail: return "Ask About This Mail"
         case .summariseMail: return "Summarise"
@@ -54,8 +55,8 @@ extension MVMessageUIAction {
         case .archive: return MVSymbols.archive
         case .findInMessage: return MVSymbols.findInMessage
         case .loadImagesOnce, .alwaysLoadFromSender, .alwaysLoadFromDomain: return MVSymbols.remoteImages
-        case .darkBackground: return MVSymbols.darkBackground
-        case .lightBackground: return MVSymbols.lightBackground
+        case .showOriginalColours, .originalColoursOnly: return MVSymbols.showOriginalColours
+        case .showInDark: return MVSymbols.showInDark
         case .shareMessageFile: return MVSymbols.shareMessageFile
         case .askAboutMail: return AssistantSymbols.assistant
         case .summariseMail: return "text.alignleft"

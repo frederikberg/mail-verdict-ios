@@ -18,8 +18,15 @@ struct SettingsScreen: View {
 
     var body: some View {
         Form {
-            Section("Appearance") {
+            Section {
                 ThemePicker(environment: environment)
+                Toggle("Dark Theme Also Darkens Mail", isOn: Bindable(environment).darkensMail)
+            } header: {
+                Text("Appearance")
+            } footer: {
+                Text(
+                    "Off, mail always keeps its original colours. Any one mail can still be switched from its Options menu."
+                )
             }
 
             Section("Mail") {

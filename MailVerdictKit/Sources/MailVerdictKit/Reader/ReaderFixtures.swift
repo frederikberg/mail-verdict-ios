@@ -5,8 +5,9 @@
     /// The reader's fixture corpus — a small list whose conversations cover every page shape the
     /// reader draws: a reply with a collapsed quote and attachments, a fixed-width newsletter
     /// with blocked images, an invitation already in a calendar (RSVP row) and one awaiting
-    /// review, and a plain-text message. `install()` answers every endpoint the reader calls, so
-    /// a fixture-mode run and the screenshot sweep need no backend.
+    /// review, and a plain-text message. A list of its own holds every `AppearanceFixtures` body,
+    /// one message each, as the server sends it adapted. `install()` answers every endpoint the
+    /// reader calls, so a fixture-mode run and the screenshot sweep need no backend.
     public enum ReaderFixtures {
 
         public static let accountId = UUID(uuidString: "5B1D7E0A-3C2F-4B8E-9F10-2A6C4D8E0001")!
@@ -44,6 +45,18 @@
 
         public static let listSource = ReaderContext.Source.list(.folder(accountId: accountId, folderId: inboxId))
 
+        /// One row per adaptive fixture body, in the order of `AppearanceFixtures.all`.
+        public static let appearanceRowIds: [UUID] = AppearanceFixtures.all.indices.map { index in
+            UUID(uuidString: String(format: "5B1D7E0A-3C2F-4B8E-9F10-2A6C4D8E1%03X", index))!
+        }
+        static let appearanceFolderId = UUID(uuidString: "5B1D7E0A-3C2F-4B8E-9F10-2A6C4D8E0005")!
+        public static let appearanceListSource = ReaderContext.Source.list(
+            .folder(accountId: accountId, folderId: appearanceFolderId))
+
+        public static func appearanceContext() -> ReaderContext {
+            ReaderContext(source: appearanceListSource, messageId: appearanceRowIds.first ?? conversationRowId)
+        }
+
         public static func context(opening rowId: UUID) -> ReaderContext {
             ReaderContext(source: listSource, messageId: rowId)
         }
@@ -80,11 +93,26 @@
 
         @MainActor public static let glacierSource = GlacierSource()
 
+        /// The adaptive fixture bodies' own list, paged separately from `Source` above.
+        @MainActor
+        public final class AppearanceSource: ReaderListSource {
+            public let rowIds = ReaderFixtures.appearanceRowIds
+            public let hasOlder = false
+            public let hasNewer = false
+            public var readerTitle: String? { "\(rowIds.count) Messages" }
+
+            public func loadOlder() async {}
+            public func loadNewer() async {}
+        }
+
+        @MainActor public static let appearanceSource = AppearanceSource()
+
         /// Registers every fixture route and the fixture list with the reader. Safe to call again.
         @MainActor
         public static func install() {
             ReaderSourceRegistry.shared.register(source, for: listSource)
             ReaderSourceRegistry.shared.register(glacierSource, for: glacierListSource)
+            ReaderSourceRegistry.shared.register(appearanceSource, for: appearanceListSource)
             for (rowId, thread) in threads() {
                 MVFixtureURLProtocol.register(method: "GET", path: "/api/messages/\(rowId)/thread") { json(thread) }
                 for message in thread.messages {
@@ -128,11 +156,26 @@
                 reviewRowId: ThreadResponse(messages: [reviewMessage]),
                 plainRowId: ThreadResponse(messages: [plainMessage]),
                 glacierRowId: ThreadResponse(messages: [glacierMessage]),
-            ]
+            ].merging(appearanceThreads()) { first, _ in first }
+        }
+
+        static func appearanceThreads() -> [UUID: ThreadResponse] {
+            var threads: [UUID: ThreadResponse] = [:]
+            for (index, fixture) in AppearanceFixtures.all.enumerated() {
+                let id = appearanceRowIds[index]
+                threads[id] = ThreadResponse(messages: [
+                    message(
+                        id: id, from: "Appearance Fixtures <fixtures@example.org>", to: ["me@example.org"],
+                        subject: fixture.name, html: fixture.bodyHtml, appearance: .adaptive, text: fixture.about,
+                        minutesAgo: Double(60 + index), folderId: appearanceFolderId)
+                ])
+            }
+            return threads
         }
 
         static func message(
-            id: UUID, from: String, to: [String], subject: String, html: String?, text: String?,
+            id: UUID, from: String, to: [String], subject: String, html: String?,
+            appearance: MVBodyAppearance? = nil, text: String?,
             minutesAgo: Double, isSeen: Bool = true, verdict: VerdictResponse? = nil,
             attachments: [AttachmentSummary] = [], hasBlockedImages: Bool = false, isGlacier: Bool = false,
             originFolderName: String? = nil, folderId: UUID = inboxId, envelopeSender: String? = nil
@@ -143,7 +186,8 @@
                 snippet: text.map { String($0.prefix(120)) } ?? "", messageId: "<\(id)@fixture.invalid>",
                 ccAddrs: nil, bccAddrs: nil, replyTo: nil, envelopeSender: envelopeSender, inReplyTo: nil,
                 references: nil, bodyText: text,
-                bodyHtml: html, sizeBytes: 4096, hasBlockedImages: hasBlockedImages, imagesAllowed: false,
+                bodyHtml: html, bodyAppearance: appearance, sizeBytes: 4096, hasBlockedImages: hasBlockedImages,
+                imagesAllowed: false,
                 createdAt: reference, isGlacier: isGlacier, originFolderName: originFolderName, tags: [],
                 attachments: attachments, verdict: verdict)
         }

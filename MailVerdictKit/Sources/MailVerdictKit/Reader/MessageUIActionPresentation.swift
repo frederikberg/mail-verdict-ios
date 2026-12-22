@@ -15,6 +15,9 @@ extension MVMessageUIAction {
         }
     }
 
+    /// The line under `originalColoursOnly`, saying why this mail stays white in the dark theme.
+    public static let originalColoursOnlyExplanation = "This mail can't be drawn in dark"
+
     /// The remote-images choices, shown together as one submenu.
     public var isRemoteImagesChoice: Bool {
         self == .loadImagesOnce || self == .alwaysLoadFromSender || self == .alwaysLoadFromDomain

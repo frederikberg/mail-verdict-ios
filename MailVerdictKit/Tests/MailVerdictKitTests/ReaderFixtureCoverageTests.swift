@@ -89,7 +89,7 @@
                     context: context, api: client,
                     ledger: makeTestLedger(transport: client), placeResolver: MVMessagePlaceResolver(apiClient: client),
                     theme: .light,
-                    canvasStore: MVCanvasPreferenceStore(defaults: defaults),
+                    schemeStore: MVMessageSchemeStore(defaults: defaults),
                     cacheDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
                 sessions.append(session)
                 session.didSettle(on: rowId)

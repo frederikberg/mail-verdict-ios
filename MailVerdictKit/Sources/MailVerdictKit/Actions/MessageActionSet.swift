@@ -28,6 +28,17 @@ public struct MVMessageVerdictContext: Sendable, Equatable {
     }
 }
 
+/// The scheme state of the open message's body, for the reader's per-message switch.
+public enum MVMessageSchemeContext: Sendable, Equatable {
+    /// Plain text, or no body the reader draws: nothing to switch.
+    case none
+    /// An adaptive body showing in this scheme: the switch offers the other one.
+    case adaptive(MVCanvas)
+    /// An HTML body the server sent as written although the reader asked for an adaptive one, in
+    /// a theme that would otherwise darken it: why this one mail is white.
+    case originalOnly
+}
+
 /// Everything `MessageActionSet.actions(for:)` needs to decide which actions apply — deliberately
 /// just state, no identifiers: the caller already knows which message this is about, and building
 /// the request (and resolving "the thread's latest message" in threaded mode) is `MailActionService`'s
@@ -45,13 +56,14 @@ public struct MVMessageContext: Sendable, Equatable {
     public let isInGlacier: Bool
     public let verdict: MVMessageVerdictContext?
     public let hasBlockedImages: Bool
-    public let canvasIsDark: Bool
+    /// What the per-message switch acts on.
+    public let scheme: MVMessageSchemeContext
 
     public init(
         surface: MVMessageActionSurface, source: MVMessageActionSource, isRead: Bool,
         isStarred: Bool, isInTrash: Bool, isInJunk: Bool, isInGlacier: Bool = false,
         verdict: MVMessageVerdictContext? = nil, hasBlockedImages: Bool = false,
-        canvasIsDark: Bool = false
+        scheme: MVMessageSchemeContext = .none
     ) {
         self.surface = surface
         self.source = source
@@ -62,7 +74,7 @@ public struct MVMessageContext: Sendable, Equatable {
         self.isInGlacier = isInGlacier
         self.verdict = verdict
         self.hasBlockedImages = hasBlockedImages
-        self.canvasIsDark = canvasIsDark
+        self.scheme = scheme
     }
 }
 
@@ -86,8 +98,13 @@ public enum MVMessageUIAction: Sendable, Equatable {
     case loadImagesOnce
     case alwaysLoadFromSender
     case alwaysLoadFromDomain
-    case darkBackground
-    case lightBackground
+    /// The per-message switch, named for what it does: an adaptive body in its dark drawing goes
+    /// back to the sender's own colours, any other goes dark.
+    case showOriginalColours
+    case showInDark
+    /// Not a control: stands where the switch would be for a mail that can only be shown as
+    /// written (`MVMessageSchemeContext.originalOnly`).
+    case originalColoursOnly
     case shareMessageFile
     /// Opens an assistant chat about the open mail.
     case askAboutMail
@@ -156,7 +173,11 @@ public enum MessageActionSet {
             if context.hasBlockedImages {
                 tools.append(contentsOf: [.loadImagesOnce, .alwaysLoadFromSender, .alwaysLoadFromDomain])
             }
-            tools.append(context.canvasIsDark ? .lightBackground : .darkBackground)
+            switch context.scheme {
+            case .none: break
+            case .adaptive(let scheme): tools.append(scheme == .dark ? .showOriginalColours : .showInDark)
+            case .originalOnly: tools.append(.originalColoursOnly)
+            }
             tools.append(.shareMessageFile)
             // The assistant reads the message from the mailbox, which a glaciered one is not in.
             if !context.isInGlacier {

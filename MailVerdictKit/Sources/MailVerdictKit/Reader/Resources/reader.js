@@ -120,6 +120,15 @@
     return true;
   }
 
+  // An adaptive body's scheme, in place: its colours are pairs resolved by `--mv-flow` on the host,
+  // so nothing is re-parsed, nothing moves, and find keeps its ranges.
+  function setFlow(id, scheme) {
+    const host = document.getElementById(id);
+    if (!host || (scheme !== "light" && scheme !== "dark")) return false;
+    host.style.setProperty("--mv-flow", scheme);
+    return true;
+  }
+
   // Document offsets of the message blocks in CSS pixels, independent of the current scroll —
   // what the app anchors a rebuilt page and positions the opened message by.
   function messageOffsets() {
@@ -157,7 +166,7 @@
     return painted;
   }
 
-  window.mvReader = { fit: fitAll, find, highlight, clearFind, replaceBlock, messageOffsets, openMessageIds, scrollToAnchor, isPainted };
+  window.mvReader = { fit: fitAll, find, highlight, clearFind, replaceBlock, setFlow, messageOffsets, openMessageIds, scrollToAnchor, isPainted };
 
   bodyHosts().forEach(watch);
   fitAll();
