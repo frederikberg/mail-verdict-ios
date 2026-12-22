@@ -41,7 +41,7 @@ public struct MVContactSearchIndex: Sendable {
         self.entries = entries
     }
 
-    static func digits(_ text: String) -> String {
+    public static func digits(_ text: String) -> String {
         String(text.unicodeScalars.filter { ("0"..."9").contains($0) }.map(Character.init))
     }
 

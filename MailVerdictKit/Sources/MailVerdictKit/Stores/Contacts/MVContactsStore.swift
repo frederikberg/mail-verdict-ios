@@ -459,6 +459,17 @@ public final class MVContactsStore {
         _ = try await update(id, ContactUpdateRequest(emails: kept))
     }
 
+    /// Undo of "Add to a contact…" for a number from a mail: it leaves that contact again, written
+    /// any way, every other number left as stored. A number the contact no longer has is nothing to
+    /// undo.
+    public func removePhone(_ number: String, from id: UUID) async throws {
+        guard let contact = byId[id] else { return }
+        let digits = MVContactSearchIndex.digits(number)
+        let kept = contact.phones.filter { MVContactSearchIndex.digits($0.number) != digits }
+        guard !digits.isEmpty, kept.count != contact.phones.count else { return }
+        _ = try await update(id, ContactUpdateRequest(phones: kept))
+    }
+
     /// Undo of putting contacts into a group: each leaves it again, the rest of its groups as they
     /// are. Those this phone could not take out are named in the answer.
     public func removeFromGroup(_ group: String, ids: [UUID]) async -> [String] {
@@ -808,10 +819,13 @@ public final class MVContactsStore {
         guard case .failed = lastFailure, !contacts.isEmpty else { return nil }
         guard let completedAt else { return "Could not refresh." }
         // The same day reads as its time alone; another day as that day and the time it was read.
-        let time = MVDateFormat.relativeDate(completedAt, now: completedAt, calendar: calendar)
+        // The time is the contacts screens' clock, the one the offline capsule above it reads.
+        let time = MVContactsClock.time(completedAt, calendar: calendar)
+        guard !calendar.isDate(completedAt, inSameDayAs: now()) else {
+            return "Could not refresh. Showing the list from \(time)."
+        }
         let day = MVDateFormat.relativeDate(completedAt, now: now(), calendar: calendar)
-        let when = day == time ? time : "\(day == "Yesterday" ? "yesterday" : day), \(time)"
-        return "Could not refresh. Showing the list from \(when)."
+        return "Could not refresh. Showing the list from \(day == "Yesterday" ? "yesterday" : day), \(time)."
     }
 
     /// What the empty address book says, naming the book when there is one to add to.

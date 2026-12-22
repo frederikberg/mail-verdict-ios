@@ -400,23 +400,31 @@ final class ContactsStoreTests: XCTestCase {
     }
 
     func testAFailedRefreshSaysHowOldTheListOnScreenIs() async {
-        let book = ContactsTestData.numbered(2)
-        let server = FakeContactsServer(book)
-        await server.setChangesAnswer(nil)
-        let savedAt = Date().addingTimeInterval(-10 * 60)
-        let store = makeStore(
-            server, storage: MVMemoryContactsCopy(MVContactsCopy(contacts: book, completedAt: savedAt)))
-        await server.refuseBooks(with: MVError.detail("Internal Server Error", statusCode: 500))
+        // The time the list was read, so the line stays true however long the phone sits there, on
+        // the region's clock: a 12-hour region reads it as the capsule and the draft line do.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.locale = Locale(identifier: "en_US")
+        let now = Date(timeIntervalSince1970: 1_798_538_400)  // Tue 29 Dec 2026, 10:00 UTC
+        let cases: [(savedAt: Date, words: [String])] = [
+            (now.addingTimeInterval(-10 * 60), ["9:50", "AM"]),
+            (now.addingTimeInterval(-13 * 3600), ["yesterday", "9:00", "PM"]),
+        ]
+        for (savedAt, words) in cases {
+            let book = ContactsTestData.numbered(2)
+            let server = FakeContactsServer(book)
+            await server.setChangesAnswer(nil)
+            let store = MVContactsStore(
+                backend: server, storage: MVMemoryContactsCopy(MVContactsCopy(contacts: book, completedAt: savedAt)),
+                now: { now }, calendar: calendar, recentDebounce: .milliseconds(1), saveDelay: .milliseconds(1))
+            await server.refuseBooks(with: MVError.detail("Internal Server Error", statusCode: 500))
 
-        await store.refresh()
+            await store.refresh()
 
-        // The time the list was read, so the line stays true however long the phone sits there.
-        let clock = DateFormatter()
-        clock.locale = Locale(identifier: "en_US_POSIX")
-        clock.dateFormat = "HH:mm"
-        let line = try? XCTUnwrap(store.refreshFailureLine)
-        XCTAssertTrue(line?.hasPrefix("Could not refresh. Showing the list from ") == true, line ?? "")
-        XCTAssertTrue(line?.hasSuffix("\(clock.string(from: savedAt)).") == true, line ?? "")
+            let line = store.refreshFailureLine ?? ""
+            XCTAssertTrue(line.hasPrefix("Could not refresh. Showing the list from "), line)
+            for word in words { XCTAssertTrue(line.contains(word), "\(word) in \(line)") }
+        }
     }
 
     /// "Add to a contact…" from a number in a mail: the number joins the contact's numbers, the
@@ -433,6 +441,21 @@ final class ContactsStoreTests: XCTestCase {
         let updates = await server.updates
         XCTAssertEqual(updates.count, 1, "the number she has already is not written again")
         XCTAssertEqual(updates.first?.request.phones?.map(\.number), ["+49 241 555 0100", "+49 171 555-0142"])
+    }
+
+    /// Undo of that: the number leaves again however the mail wrote it, and her own stays.
+    func testUndoingANumberFromAMailTakesOnlyThatNumberOut() async throws {
+        let lena = ContactsTestData.contact(1, "Lena Hofmann", phones: ["+49 241 555 0100"])
+        let server = FakeContactsServer([lena])
+        let store = makeStore(server)
+        await store.refresh()
+
+        _ = try await store.addPhone("+49 171 555-0142", to: lena.id)
+        try await store.removePhone("+491715550142", from: lena.id)
+
+        let updates = await server.updates
+        XCTAssertEqual(updates.count, 2)
+        XCTAssertEqual(updates.last?.request.phones?.map(\.number), ["+49 241 555 0100"])
     }
 
     func testANameStartingWithTheQueryComesBeforeOneThatOnlyContainsIt() async {
