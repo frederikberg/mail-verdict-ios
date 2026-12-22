@@ -98,7 +98,7 @@ public struct MVCalendarListGeometry: Equatable, Sendable {
     public func offsetY(jumpingTo day: MVCalendarDay, in rows: [MVCalendarRow]) -> Double? {
         let tops = tops(rows)
         let index =
-            rows.firstIndex { $0.id == .notLoaded(day.calendarMonth) }
+            rows.firstIndex { Self.stands(for: day.calendarMonth, $0) }
             ?? Self.firstIndex(atOrAfter: day, in: rows)
         guard let index else { return nil }
         return clamped(tops[index] - topInset, contentHeight: tops[rows.count])
@@ -107,7 +107,28 @@ public struct MVCalendarListGeometry: Equatable, Sendable {
     /// Whether the jump to `day` has landed for good: the day's month is known, so no row above it
     /// can still change height because it arrived.
     public static func jumpIsFinal(_ day: MVCalendarDay, in rows: [MVCalendarRow]) -> Bool {
-        !rows.contains { $0.id == .notLoaded(day.calendarMonth) }
+        !rows.contains { stands(for: day.calendarMonth, $0) }
+    }
+
+    /// A row of months not known that holds `month`.
+    static func stands(for month: MVCalendarMonth, _ row: MVCalendarRow) -> Bool {
+        if case .notLoaded(let notLoaded) = row { return notLoaded.covers(month) }
+        return false
+    }
+
+    /// The months a row stands for: every month of a run of months not known, else the month of
+    /// its day. What the List asks the store to read around the reader.
+    public static func months(of row: MVCalendarRow) -> [MVCalendarMonth] {
+        if case .notLoaded(let notLoaded) = row {
+            var months: [MVCalendarMonth] = []
+            var month = notLoaded.month
+            while month <= notLoaded.through {
+                months.append(month)
+                month = month.adding(months: 1)
+            }
+            return months
+        }
+        return ownPlace(of: row).map { [$0.calendarMonth] } ?? []
     }
 
     static func firstIndex(atOrAfter day: MVCalendarDay, in rows: [MVCalendarRow]) -> Int? {
@@ -134,7 +155,7 @@ public struct MVCalendarListGeometry: Equatable, Sendable {
     /// own rows, or the row of today's month while that month is not known (today's rows cannot
     /// exist yet, and that row is where the List shows today).
     public static func standsForToday(_ row: MVCalendarRow, today: MVCalendarDay) -> Bool {
-        if case .notLoaded(let notLoaded) = row { return notLoaded.month == today.calendarMonth }
+        if case .notLoaded(let notLoaded) = row { return notLoaded.covers(today.calendarMonth) }
         return ownPlace(of: row) == today
     }
 

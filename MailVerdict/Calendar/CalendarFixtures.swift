@@ -78,7 +78,8 @@ import MailVerdictKit
                 return (
                     MVCalendarFixtureBackend(
                         base: apiClient, behaviour: .answering, now: now, calendar: calendar,
-                        truncatedMonths: [thisMonth]),
+                        // The month of the day the screen opens on, so its line shows.
+                        truncatedMonths: [freeSunday(from: MVWallClock(now, in: calendar.timeZone).day).calendarMonth]),
                     MVMemoryCalendarStorage()
                 )
             default:

@@ -67,8 +67,9 @@ struct CalendarRowView: View {
             return [
                 .notLoaded(
                     MVCalendarNotLoadedRow(
-                        month: month, state: .notSaved, title: "September 2027 is not saved on this phone.",
-                        text: "It may hold events. They load when there is a connection.")),
+                        month: month, through: MVCalendarMonth(year: 2028, month: 12), state: .notSaved,
+                        title: "September 2027 to December 2028 are not saved on this phone.",
+                        text: "They may hold events. They load when there is a connection.")),
                 .notLoaded(
                     MVCalendarNotLoadedRow(
                         month: month, state: .failed, title: "September 2027 could not be loaded.",
