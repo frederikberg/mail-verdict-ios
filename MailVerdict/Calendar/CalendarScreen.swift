@@ -13,6 +13,8 @@ struct CalendarScreen: View {
     @State private var showsMonth = false
     @State private var todayVisible = true
     @State private var topMonth: MVCalendarMonth?
+    @State private var slotHeight: CGFloat = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
@@ -26,6 +28,7 @@ struct CalendarScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            CalendarMonthHeader(title: store.title, isOpen: showsMonth) { showsMonth.toggle() }
             CalendarStripView(store: store, showsMonth: $showsMonth)
             lines
             Divider()
@@ -48,6 +51,10 @@ struct CalendarScreen: View {
                 try? await Task.sleep(for: .seconds(15))
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            // Back in front after the night: the clock is read at once, not at the next tick.
+            if phase == .active { store.tick() }
+        }
     }
 
     private var titleText: String {
@@ -55,24 +62,15 @@ struct CalendarScreen: View {
         return [title.month, title.year].compactMap { $0 }.joined(separator: " ")
     }
 
+    /// The month in view: the List's top row, or the selected day's before the List reported one.
+    private var monthInView: MVCalendarMonth { topMonth ?? store.selectedDay.calendarMonth }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        // The month is drawn large under the bar (`CalendarMonthHeader`); the bar's own title stays
+        // empty so it is not said twice, and still names the screen for the page pushed above it.
         ToolbarItem(placement: .principal) {
-            Button {
-                showsMonth.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    Text(store.title.month).font(.headline)
-                    if let year = store.title.year {
-                        Text(year).font(.headline).foregroundStyle(.secondary)
-                    }
-                    Image(systemName: showsMonth ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(showsMonth ? "\(titleText), close the month" : "\(titleText), open the month")
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
@@ -85,7 +83,7 @@ struct CalendarScreen: View {
                 Button("Week") {}.disabled(true)
                 Button("Month") {}.disabled(true)
             } label: {
-                Image(systemName: "list.bullet.rectangle")
+                Image(systemName: "list.bullet")
             }
             .accessibilityLabel("View")
             Menu {
@@ -104,37 +102,44 @@ struct CalendarScreen: View {
         }
     }
 
-    /// The fixed lines between the strip and the List, each only while it has something to say.
+    /// The fixed lines between the strip and the List, each only while it has something to say,
+    /// each one line where it can be.
     @ViewBuilder
     private var lines: some View {
-        if store.isFirstSyncRunning {
-            CalendarLine(
-                symbol: "arrow.triangle.2.circlepath", tint: .secondary,
-                background: Color(uiColor: .secondarySystemFill),
-                bold: "Fetching your calendars.", text: "Events appear as they arrive; you can use what is here.")
-        }
         if let invitations = store.invitationsLine {
             // The invitations list is not built yet: the line counts and opens nothing.
             CalendarLine(
                 symbol: "envelope", tint: MVPalette.calendarWaits, background: MVPalette.calendarWaits.opacity(0.12),
                 bold: invitations, text: nil)
         }
-        let month = topMonth ?? store.selectedDay.calendarMonth
+        if store.isFirstSyncRunning {
+            CalendarLine(
+                symbol: "arrow.triangle.2.circlepath", tint: .secondary,
+                background: Color(uiColor: .secondarySystemFill),
+                bold: "Fetching your calendars.", text: "Events appear as they arrive.")
+        }
+        missingLine
+        failureLine
+    }
+
+    @ViewBuilder
+    private var missingLine: some View {
+        let month = monthInView
         if let missing = store.truncationLine(for: month) {
             CalendarLine(
                 symbol: "exclamationmark.triangle", tint: MVPalette.calendarWaits,
-                background: MVPalette.calendarWaits.opacity(0.12), bold: missing,
-                text: "The server ran out of time working out repeating events.",
-                action: ("Load again", { store.retry(month) }))
+                background: MVPalette.calendarWaits.opacity(0.12), bold: missing, text: nil,
+                action: ("Load again", { store.retry(month) }), actionTrails: true)
         }
-        if let failure = store.refreshFailureLine {
-            HStack(spacing: 6) {
-                Text(failure)
-                Button("Retry") { Task { await store.refresh() } }
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var failureLine: some View {
+        if let failure = store.refreshFailureLine(for: monthInView) {
+            CalendarLine(
+                symbol: "exclamationmark.arrow.triangle.2.circlepath", tint: .secondary,
+                background: Color(uiColor: .secondarySystemFill), bold: failure, text: nil,
+                action: ("Retry", { Task { await store.refresh() } }), actionTrails: true)
         }
     }
 
@@ -143,53 +148,118 @@ struct CalendarScreen: View {
         if let failure = store.blockingFailure {
             CalendarBlockingFailureView(failure: failure) { Task { await store.refresh() } }
         } else {
-            CalendarListView(
-                store: store,
-                callbacks: CalendarListController.Callbacks(
-                    open: { environment.navigationPath.append(.calendarEvent($0)) },
-                    retry: { store.retry($0) },
-                    position: { visible, month in
-                        todayVisible = visible
-                        topMonth = month
-                    }))
+            CalendarListView(store: store, callbacks: listCallbacks, bottomInset: slotHeight)
+                .ignoresSafeArea(.container, edges: .bottom)
         }
     }
 
-    /// The offline capsule and the Today pill side by side; with both, the capsule shortens to its
-    /// symbol and the saved time so Today stays.
+    private var listCallbacks: CalendarListController.Callbacks {
+        CalendarListController.Callbacks(
+            open: { environment.navigationPath.append(.calendarEvent($0)) },
+            retry: { store.retry($0) },
+            position: { visible, month in
+                todayVisible = visible
+                topMonth = month
+            })
+    }
+
+    private var showsToday: Bool { !todayVisible && store.blockingFailure == nil }
+
+    /// The offline capsule and the Today pill side by side; with both, the capsule shortens to the
+    /// saved time so Today stays. The slot keeps the pill's height while the pill is away, so the
+    /// List's bottom inset does not change as today scrolls in and out of view.
     private var slot: some View {
-        HStack(spacing: 8) {
-            if let capsule = capsuleText {
-                Label(capsule, systemImage: MVSymbols.offline)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .allowsHitTesting(false)
-            }
-            if !todayVisible, store.blockingFailure == nil {
-                Button {
-                    store.goToToday()
-                } label: {
-                    Label("Today", systemImage: "chevron.up")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(.regularMaterial, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(MVPalette.tint)
+        ZStack {
+            CalendarTodayPill {}.hidden()
+            HStack(spacing: 8) {
+                if let capsule = capsuleText { CalendarCapsule(text: capsule) }
+                if showsToday { CalendarTodayPill { store.goToToday() } }
             }
         }
+        .padding(.horizontal, 16)
         .padding(.bottom, 12)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            slotHeight = height
+        }
     }
 
     private var capsuleText: String? {
         MVCalendarCapsule.text(
-            notice: MVOfflineNotice.make(reachability: connection.reachability, savedAt: store.savedCopyAt),
-            savedAt: store.savedCopyAt, waiting: store.waitingCount,
-            besideToday: !todayVisible && store.blockingFailure == nil)
+            reachability: connection.reachability, savedAt: store.offlineSavedAt(monthInView),
+            waiting: store.waitingCount, besideToday: showsToday, now: store.now)
+    }
+}
+
+/// The month in view, large and on the left under the bar, the way the calendar is drawn: a tap
+/// opens or closes the month strip.
+struct CalendarMonthHeader: View {
+    let title: (month: String, year: String?)
+    let isOpen: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: toggle) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(title.month).font(.largeTitle.weight(.bold))
+                    if let year = title.year {
+                        Text(year).font(.title2).foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel([title.month, title.year].compactMap { $0 }.joined(separator: " "))
+            .accessibilityHint(isOpen ? "Closes the month" : "Opens the month")
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+}
+
+/// "Today", in the slot at the bottom whenever today is off screen.
+struct CalendarTodayPill: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("Today", systemImage: "chevron.up")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MVPalette.tint)
+    }
+}
+
+/// The offline capsule: dark and as wide as its words, so it reads as a state, not as a button.
+struct CalendarCapsule: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: MVSymbols.offline)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(2)
+            .foregroundStyle(Color(uiColor: .systemBackground))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(uiColor: .label).opacity(0.85), in: Capsule())
+            .allowsHitTesting(false)
     }
 }
 
@@ -202,6 +272,8 @@ struct CalendarLine: View {
     let bold: String
     let text: String?
     var action: (String, () -> Void)?
+    /// The action at the end of the line instead of under it, so a short line stays one line.
+    var actionTrails = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -209,17 +281,32 @@ struct CalendarLine: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(bold).fontWeight(.semibold).foregroundStyle(tint == .secondary ? .primary : tint)
                 if let text { Text(text).foregroundStyle(.primary) }
-                if let action {
-                    Button(action.0, action: action.1).fontWeight(.semibold)
-                }
+                if !actionTrails { actionButton }
             }
             Spacer(minLength: 0)
+            if actionTrails { actionButton }
         }
         .font(.subheadline)
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, action != nil && actionTrails ? 4 : 12)
         .background(background, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
+    }
+
+    /// Tinted and at least 44 points high, so it reads as something to press and is easy to hit.
+    @ViewBuilder
+    private var actionButton: some View {
+        if let action {
+            Button(action: action.1) {
+                Text(action.0)
+                    .fontWeight(.semibold)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(MVPalette.tint)
+        }
     }
 }
 

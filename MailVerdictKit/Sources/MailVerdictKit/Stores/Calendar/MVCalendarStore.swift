@@ -36,6 +36,9 @@ public final class MVCalendarStore {
     /// landed on it for good.
     public struct Jump: Equatable, Sendable {
         public let day: MVCalendarDay
+        /// The calendar day changed while the screen was open: a jump the List gives up when the
+        /// reader's finger is on it, rather than pulling the list from under them.
+        public let isNewDay: Bool
         let serial: Int
     }
 
@@ -87,6 +90,10 @@ public final class MVCalendarStore {
     private var wasConnected: Bool?
     private var jumpSerial = 0
     private var hasShownSelectedDay = false
+    /// Objects a live delete removed, each with the number of removals up to it: a read that left
+    /// before a removal never brings the removed object back (`readOnce`).
+    private var removals: [(serial: Int, objectId: String)] = []
+    private var removalSerial = 0
     /// The months the List last asked for: what a revalidation reads first.
     private var nearReader: Set<MVCalendarMonth> = []
 
@@ -201,6 +208,7 @@ public final class MVCalendarStore {
                 await self.readOnce(range)
             } while self.rangesAskedAgain.contains(range)
             self.rangeTasks[range] = nil
+            if self.rangeTasks.isEmpty { self.removals = [] }
             self.loadingMonths.subtract(months)
             self.rebuild()
         }
@@ -208,9 +216,16 @@ public final class MVCalendarStore {
 
     private func readOnce(_ range: ClosedRange<MVCalendarMonth>) async {
         let months = monthsIn(range)
+        let sentAfter = removalSerial
         do {
-            let answer = try await backend.events(
+            var answer = try await backend.events(
                 from: range.lowerBound, through: range.upperBound, timeZone: clock.timeZone)
+            // An answer that left the server before a live delete still holds the deleted event;
+            // applied, it would bring the row back until the confirming read lands.
+            let removedSince = Set(removals.filter { $0.serial > sentAfter }.map(\.objectId))
+            if !removedSince.isEmpty {
+                answer.events.removeAll { removedSince.contains(MVEventKey($0).objectId) }
+            }
             cache.apply(answer, for: range, at: clockSource(), timeZone: clock.timeZone)
             freshMonths.formUnion(months)
             for month in months { failedMonths[month] = nil }
@@ -338,7 +353,7 @@ public final class MVCalendarStore {
         go(to: today)
     }
 
-    private func go(to day: MVCalendarDay) {
+    private func go(to day: MVCalendarDay, isNewDay: Bool = false) {
         selectedDay = day
         if !span.contains(day) || (day == today && span.centre != today.calendarMonth) {
             span = MVCalendarListSpan(centre: day.calendarMonth)
@@ -346,7 +361,7 @@ public final class MVCalendarStore {
             unconfirmedMonths = []
         }
         jumpSerial += 1
-        jump = Jump(day: day, serial: jumpSerial)
+        jump = Jump(day: day, isNewDay: isNewDay, serial: jumpSerial)
         rebuild()
         if let range = span.range(containing: day.calendarMonth), !freshMonths.contains(day.calendarMonth) {
             read(range, force: false)
@@ -363,13 +378,20 @@ public final class MVCalendarStore {
         jump = nil
     }
 
-    /// The clock moved on: the now line, the pills and what is over today follow it.
+    /// The clock moved on: the now line, the pills and what is over today follow it. On a new
+    /// calendar day the List goes to today, the way it opens, instead of staying on the day left
+    /// yesterday; called while the screen shows and when the app comes back to the front.
     public func tick() {
         let current = clockSource()
-        let changed =
-            MVWallClock(current, in: clock.timeZone) != MVWallClock(now, in: clock.timeZone)
+        let before = MVWallClock(now, in: clock.timeZone)
+        let after = MVWallClock(current, in: clock.timeZone)
         now = current
-        if changed { rebuild() }
+        if after.day != before.day {
+            tappedDay = nil
+            go(to: after.day, isNewDay: true)
+        } else if after != before {
+            rebuild()
+        }
     }
 
     // MARK: - What the screen shows
@@ -395,14 +417,16 @@ public final class MVCalendarStore {
                 failedMonths: failedMonths, span: span, now: now, tappedDay: tappedDay, clock: clock))
         // Assigned only when different: an unchanged List is never redrawn.
         if built != rows { rows = built }
+        // In the order of the calendars, not of the day's events: a calendar's dot keeps its place
+        // from one day to the next.
+        let position = Dictionary(
+            calendars.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         let colors = days.mapValues { entries in
-            entries.compactMap { entry -> String? in
-                if let queued = queuedByKey[entry.occurrence.key] {
-                    return calendarsById[queued.calendarId].map(CalendarColor.resolve)
-                }
-                guard let event = cache.events[entry.occurrence.key] else { return nil }
-                return calendarsById[event.calendarId].map(CalendarColor.resolve)
+            entries.compactMap { entry -> UUID? in
+                queuedByKey[entry.occurrence.key]?.calendarId ?? cache.events[entry.occurrence.key]?.calendarId
             }
+            .sorted { (position[$0] ?? .max) < (position[$1] ?? .max) }
+            .compactMap { calendarsById[$0].map(CalendarColor.resolve) }
         }
         if colors != colorsByDay { colorsByDay = colors }
     }
@@ -456,16 +480,25 @@ public final class MVCalendarStore {
         return cache.months.filter { !freshMonths.contains($0.key) }.map(\.value.savedAt).max()
     }
 
+    /// When `month` was last read from the server, while the server cannot be reached: what the
+    /// offline capsule says about the month in view. `nil` online, and for a month not on the
+    /// phone, which says so itself.
+    public func offlineSavedAt(_ month: MVCalendarMonth) -> Date? {
+        guard lastFailure == .unreachable else { return nil }
+        return cache.months[month]?.savedAt
+    }
+
     /// How many events wait on this phone for the server (a refused one does not wait).
     public var waitingCount: Int {
         queue.filter { $0.state == .waiting }.count
     }
 
     /// A read failed for another reason than the server being unreachable, over a List that shows
-    /// what the phone has.
-    public var refreshFailureLine: String? {
+    /// what the phone has: that it failed, and how old the month in view is.
+    public func refreshFailureLine(for month: MVCalendarMonth) -> String? {
         guard case .failed = lastFailure, !cache.months.isEmpty else { return nil }
-        return "Could not refresh."
+        guard let savedAt = cache.months[month]?.savedAt else { return "Could not refresh." }
+        return "Could not refresh. Showing the copy from \(clock.savedTime(savedAt, today: today))."
     }
 
     public func event(_ key: MVEventKey) -> EventInstance? { cache.events[key] }
@@ -590,6 +623,8 @@ extension MVCalendarStore: LiveEventSubscriber {
             case .calendarObjectChanged(let change):
                 guard hasLoadedCopy else { continue }
                 if change.op == "delete", let objectId = change.objectId {
+                    removalSerial += 1
+                    removals.append((removalSerial, objectId.uuidString.lowercased()))
                     cache.removeObject(objectId)
                     rebuild()
                     saveSoon()

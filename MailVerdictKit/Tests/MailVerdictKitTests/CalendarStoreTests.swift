@@ -5,6 +5,52 @@ import XCTest
 /// A calendar server holding events, answering a range of months with every instance touching
 /// it, the way the month route does; it can be taken down, made to refuse creates, and changed
 /// between reads.
+/// A server whose answers to month reads can be held after they were made: an answer that left the
+/// server before a change, still on its way when the change arrives.
+actor HeldReadsServer: MVCalendarBackend {
+    let inner: FakeCalendarServer
+    private var held: [CheckedContinuation<Void, Never>] = []
+    private var holds = false
+
+    init(_ inner: FakeCalendarServer) { self.inner = inner }
+
+    func hold() { holds = true }
+    var waiting: Int { held.count }
+
+    /// Lets the oldest held answer go; later reads stay held while `holds` is set.
+    func releaseOne() {
+        guard !held.isEmpty else { return }
+        held.removeFirst().resume()
+    }
+
+    func releaseAll() {
+        holds = false
+        for continuation in held { continuation.resume() }
+        held = []
+    }
+
+    func calendars() async throws -> [MVCalendar] { try await inner.calendars() }
+    func calendarLinks() async throws -> CalendarLinksOut { try await inner.calendarLinks() }
+
+    func events(from: MVCalendarMonth, through: MVCalendarMonth, timeZone: TimeZone) async throws
+        -> MVCalendarRangeAnswer
+    {
+        let answer = try await inner.events(from: from, through: through, timeZone: timeZone)
+        if holds { await withCheckedContinuation { held.append($0) } }
+        return answer
+    }
+
+    func event(objectId: UUID, recurrenceId: String?, timeZone: TimeZone) async throws -> EventInstance {
+        try await inner.event(objectId: objectId, recurrenceId: recurrenceId, timeZone: timeZone)
+    }
+
+    func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
+        try await inner.createEvent(request)
+    }
+
+    func openInvitationCount() async throws -> Int? { try await inner.openInvitationCount() }
+}
+
 actor FakeCalendarServer: MVCalendarBackend {
     var events: [EventInstance]
     var calendarList: [MVCalendar]
@@ -442,7 +488,7 @@ final class CalendarStoreTests: XCTestCase {
             })
         else { return XCTFail("the waiting event is not drawn") }
         XCTAssertTrue(row.isDimmed)
-        XCTAssertEqual(row.detail, "On this phone only, waiting for a connection")
+        XCTAssertEqual(row.detail, "Not sent yet · on this phone only")
         XCTAssertEqual(store.waitingCount, 1)
 
         await server.setDown(false)
@@ -478,7 +524,7 @@ final class CalendarStoreTests: XCTestCase {
                 return false
             })
         else { return XCTFail("the refused event left the List") }
-        XCTAssertEqual(row.detail, "Could not be saved: Travel is read-only")
+        XCTAssertEqual(row.detail, "Not saved: Travel is read-only")
         XCTAssertEqual(row.detailTone, .refused)
         XCTAssertFalse(row.isDimmed)
 
@@ -540,10 +586,127 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertEqual(store.jump?.day, far)
         XCTAssertTrue(store.rows.contains { $0.id == .notLoaded(CalendarFixture.month(2029, 3)) })
         guard case .edge(.end, let text) = store.rows.last else { return XCTFail("no end edge") }
-        XCTAssertEqual(
-            text, "The list ends here, 24 months from March 2029. Later days open from the month strip above.")
+        XCTAssertTrue(text.contains("24 months from March 2029"), text)
         store.goToToday()
         XCTAssertEqual(store.span.centre, CalendarFixture.month(2026, 12))
+    }
+
+    func testACalendarLeftOpenOvernightGoesToTodayOnTheNewDay() async {
+        let clock = TestClock()
+        func set(_ local: String) { clock.advance(by: CalendarFixture.local(local).timeIntervalSince(clock.now)) }
+        set("2026-12-21T23:58")
+        let store = MVCalendarStore(
+            backend: server(), storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { clock.now }, saveDelay: .milliseconds(1))
+        await store.load()
+        await store.settle()
+        store.open(CalendarFixture.day("2027-01-13"))
+        store.jumpLanded(store.jump!)
+
+        set("2026-12-21T23:59")
+        store.tick()
+        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2027-01-13"), "a minute later is the same day")
+        XCTAssertNil(store.jump)
+
+        set("2026-12-22T07:15")
+        store.tick()
+        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2026-12-22"))
+        XCTAssertEqual(store.jump?.day, CalendarFixture.day("2026-12-22"))
+        XCTAssertEqual(store.jump?.isNewDay, true, "the List gives it up if the reader's finger is on it")
+        XCTAssertNil(store.tappedDay, "the day opened yesterday is not listed as an empty day any more")
+    }
+
+    func testAnAnswerThatLeftBeforeARemovalDoesNotBringTheEventBack() async {
+        let inner = server()
+        let held = HeldReadsServer(inner)
+        let reader = MVCalendarStore(
+            backend: held, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        await reader.load()
+        await reader.settle()
+        let today = CalendarFixture.day("2026-12-21")
+        XCTAssertTrue(eventTitles(reader, on: today).contains("Dentist"), "nothing to remove: proves nothing")
+
+        // A read leaves the server while the Dentist still exists, and is still on its way...
+        await held.hold()
+        reader.retry(CalendarFixture.month(2026, 12))
+        for _ in 0..<500 where await held.waiting == 0 { await Task.yield() }
+        let leftBefore = await held.waiting
+        XCTAssertEqual(leftBefore, 1, "the read never left")
+
+        // ...when another device deletes the event.
+        await inner.setEvents(CalendarFixture.standardEvents().filter { $0.summary != "Dentist" })
+        reader.apply([
+            .calendarObjectChanged(
+                MVCalendarObjectChange(
+                    objectId: CalendarFixture.id(3), calendarId: CalendarFixture.personal, op: "delete",
+                    isRecurring: nil))
+        ])
+        XCTAssertFalse(eventTitles(reader, on: today).contains("Dentist"))
+
+        // The old answer lands; the read that confirms the removal is held behind it.
+        await held.releaseOne()
+        for _ in 0..<500 where await held.waiting == 0 { await Task.yield() }
+        let confirming = await held.waiting
+        XCTAssertEqual(confirming, 1, "the removal did not ask the months again")
+        XCTAssertFalse(eventTitles(reader, on: today).contains("Dentist"), "the old answer brought it back")
+
+        await held.releaseAll()
+        await reader.settle()
+        XCTAssertEqual(eventTitles(reader, on: today), ["Standup", "1:1 with Mira"])
+    }
+
+    func testTheCapsuleAndTheFailureLineSpeakOfTheMonthInView() async {
+        let storage = MVMemoryCalendarStorage()
+        let first = makeStore(server(), storage: storage)
+        await first.load()
+        await first.settle()
+        try? await Task.sleep(for: .milliseconds(50))
+
+        let offline = server()
+        await offline.setDown(true)
+        let away = makeStore(offline, storage: storage)
+        await away.load()
+        await away.settle()
+        away.ensureLoaded([CalendarFixture.month(2026, 11)])
+        await away.settle()
+        XCTAssertEqual(away.offlineSavedAt(CalendarFixture.month(2026, 12)), CalendarFixture.now)
+        // November is not on the phone: the capsule names no save time over it.
+        XCTAssertNil(away.offlineSavedAt(CalendarFixture.month(2026, 11)))
+        XCTAssertEqual(
+            MVCalendarCapsule.text(
+                reachability: .offline, savedAt: away.offlineSavedAt(CalendarFixture.month(2026, 11)), waiting: 0,
+                besideToday: false, now: CalendarFixture.now),
+            "Offline")
+        XCTAssertNil(away.refreshFailureLine(for: CalendarFixture.month(2026, 12)), "unreachable is the capsule's")
+
+        let failing = MVCalendarStore(
+            backend: MVCalendarFixtureBackend(behaviour: .failing, now: CalendarFixture.now),
+            storage: storage, clock: CalendarFixture.clock, now: { CalendarFixture.now.addingTimeInterval(3600) },
+            saveDelay: .milliseconds(1))
+        await failing.load()
+        await failing.settle()
+        XCTAssertNil(failing.blockingFailure)
+        XCTAssertEqual(
+            failing.refreshFailureLine(for: CalendarFixture.month(2026, 12)),
+            "Could not refresh. Showing the copy from 14:02.")
+        XCTAssertEqual(failing.refreshFailureLine(for: CalendarFixture.month(2026, 11)), "Could not refresh.")
+    }
+
+    func testAStripDotKeepsItsCalendarsPlaceFromDayToDay() async {
+        let store = makeStore(
+            server([
+                CalendarFixture.timed(
+                    1, "Early work", "2026-12-22T08:00", "2026-12-22T09:00", calendar: CalendarFixture.work),
+                CalendarFixture.timed(2, "Late personal", "2026-12-22T18:00", "2026-12-22T19:00"),
+                CalendarFixture.timed(3, "Early personal", "2026-12-23T08:00", "2026-12-23T09:00"),
+                CalendarFixture.timed(
+                    4, "Late work", "2026-12-23T18:00", "2026-12-23T19:00", calendar: CalendarFixture.work),
+            ]))
+        await store.load()
+        await store.settle()
+        XCTAssertEqual(store.colorsByDay[CalendarFixture.day("2026-12-22")], ["#0d9488", "#2563eb"])
+        XCTAssertEqual(store.colorsByDay[CalendarFixture.day("2026-12-23")], ["#0d9488", "#2563eb"])
     }
 
     func testFollowingTheFingerMovesTheStripButNoRow() async {

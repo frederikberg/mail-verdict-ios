@@ -7,9 +7,20 @@ import MailVerdictKit
     /// table, plus the server states the table cannot express, chosen by the screenshot id this
     /// launch was asked for before the screen first reads anything.
     enum CalendarFixtures {
+        private static let launched = Date()
+        /// The run's "now" at launch: 14:02 today (`MVCalendarFixtureBackend.designNow`). Every
+        /// fixture event is placed relative to it, and the store's clock runs on from it.
+        static let now = MVCalendarFixtureBackend.designNow(onDayOf: launched, calendar: .current)
+
+        /// The clock a fixture run's calendar store and event pages read: `now`, moving on in real
+        /// time.
+        @Sendable static func clock() -> Date {
+            now.addingTimeInterval(Date().timeIntervalSince(launched))
+        }
+
         @MainActor
         static func backendAndStorage(apiClient: MVApiClient) -> (any MVCalendarBackend, any MVCalendarStorage) {
-            let now = Date()
+            let now = Self.now
             let calendar = Calendar.current
             let thisMonth = MVWallClock(now, in: calendar.timeZone).day.calendarMonth
             func copy(queue: [MVQueuedEvent] = [], pageEvents: Bool = false) -> any MVCalendarStorage {
@@ -19,7 +30,7 @@ import MailVerdictKit
                     queue: queue)
             }
             func answering(deleted: Set<UUID> = []) -> any MVCalendarBackend {
-                CalendarContactsFixtureCorpus.register()
+                CalendarContactsFixtureCorpus.register(now: now, calendar: calendar)
                 return MVCalendarFixtureBackend(
                     base: apiClient, behaviour: .answering, now: now, calendar: calendar, deletedObjectIds: deleted,
                     pageEvents: true)
@@ -63,7 +74,7 @@ import MailVerdictKit
             case "c6-failed":
                 return (scripted(.failing), MVMemoryCalendarStorage())
             case "c9-5":
-                CalendarContactsFixtureCorpus.register()
+                CalendarContactsFixtureCorpus.register(now: now, calendar: calendar)
                 return (
                     MVCalendarFixtureBackend(
                         base: apiClient, behaviour: .answering, now: now, calendar: calendar,
@@ -71,7 +82,7 @@ import MailVerdictKit
                     MVMemoryCalendarStorage()
                 )
             default:
-                CalendarContactsFixtureCorpus.register()
+                CalendarContactsFixtureCorpus.register(now: now, calendar: calendar)
                 return (
                     MVCalendarFixtureBackend(base: apiClient, behaviour: .answering, now: now, calendar: calendar),
                     MVMemoryCalendarStorage()

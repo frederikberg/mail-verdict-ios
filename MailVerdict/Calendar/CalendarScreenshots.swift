@@ -126,7 +126,7 @@ import MailVerdictKit
         /// The key of a fixture event as the run's store will read it: dates are relative to the
         /// run, and an occurrence's key carries its start.
         private static func event(_ objectId: UUID) -> MVEventKey {
-            let now = Date()
+            let now = CalendarFixtures.now
             let events =
                 CalendarContactsFixtureCorpus.make(now: now, calendar: .current).events
                 + MVCalendarFixtureBackend.pageEvents(now: now, calendar: .current)
@@ -135,7 +135,7 @@ import MailVerdictKit
         }
 
         private static func refusedQueuedEvent() -> MVEventKey {
-            let queued = MVCalendarFixtureBackend.queuedEvents(now: Date(), calendar: .current)
+            let queued = MVCalendarFixtureBackend.queuedEvents(now: CalendarFixtures.now, calendar: .current)
             return (queued.first { $0.state != .waiting } ?? queued[0]).key
         }
 

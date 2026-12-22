@@ -29,7 +29,7 @@ struct CalendarEventPage: View {
         _page = State(
             initialValue: MVEventPageStore(
                 key: key, calendarStore: store, backend: holder.backend ?? connection.apiClient,
-                reminderObstacle: obstacle))
+                reminderObstacle: obstacle, now: holder.clock))
     }
 
     var body: some View {
@@ -254,9 +254,19 @@ private struct EventStatusLineView: View {
     }
 
     var body: some View {
-        CalendarLine(
-            symbol: line.symbol, tint: tint, background: background, bold: line.lead, text: line.text,
-            action: action)
+        if line.kind == .readOnly {
+            // A fact about the calendar, not something that happened: a quiet line, not a box.
+            Label([line.lead, line.text].compactMap { $0 }.joined(separator: " "), systemImage: line.symbol)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            CalendarLine(
+                symbol: line.symbol, tint: tint, background: background, bold: line.lead, text: line.text,
+                action: action)
+        }
     }
 
     private var action: (String, () -> Void)? {
@@ -330,11 +340,10 @@ private struct EventActionButtons: View {
     let actions: [MVEventPage.Action]
     let open: (MVEventPage.Action) -> Void
 
+    /// As many buttons on a line as fit, the rest on the next, so three short ones share one row
+    /// and a long one at a large text size gets a row of its own.
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { buttons }
-            VStack(alignment: .leading, spacing: 8) { buttons }
-        }
+        CalendarFlowLayout(spacing: 8) { buttons }
     }
 
     @ViewBuilder
@@ -372,7 +381,7 @@ private struct EventDetailsCard: View {
                         open(.directions(mapsURL: place.mapsURL))
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Image(systemName: "mappin.and.ellipse").foregroundStyle(.secondary)
+                            Image(systemName: "mappin").foregroundStyle(.secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(place.title).foregroundStyle(.primary)
                                 if let detail = place.detail {
@@ -481,7 +490,8 @@ private struct EventPersonRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(person.name).lineLimit(1)
                 if let subtitle = person.subtitle {
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    // An address cut in the middle is no address: it may take a second line.
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 8)
@@ -568,21 +578,29 @@ private struct EventAnswerBar: View {
                     .fixedSize()
                 }
             }
-            HStack(spacing: 8) {
-                button(.accepted, "Accept", "checkmark", MVPalette.calendarAccepted)
-                button(.tentative, "Tentative", "questionmark.circle", MVPalette.calendarWaits)
-                button(.declined, "Decline", "xmark", MVPalette.destructive)
+            // Three across while every word fits, else one under the other: never "Tentati…".
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(spacing: 8) { buttons }
             }
             .disabled(true)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.bar)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        button(.accepted, "Accept", "checkmark", MVPalette.calendarAccepted)
+        button(.tentative, "Tentative", "questionmark.circle", MVPalette.calendarWaits)
+        button(.declined, "Decline", "xmark", MVPalette.destructive)
     }
 
     @ViewBuilder
     private func button(_ reply: RespondRequest.Reply, _ title: String, _ symbol: String, _ color: Color) -> some View {
-        let label = Label(title, systemImage: symbol).frame(maxWidth: .infinity).lineLimit(1)
+        let label = Label(title, systemImage: symbol).fixedSize().frame(maxWidth: .infinity)
         if bar.current == reply {
             Button {
             } label: {
@@ -594,5 +612,52 @@ private struct EventAnswerBar: View {
                 label
             }.buttonStyle(.bordered).tint(color)
         }
+    }
+}
+
+/// Lays its children out left to right and starts a new line when the next one does not fit.
+struct CalendarFlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    private struct Placed {
+        let index: Int
+        let origin: CGPoint
+        let size: CGSize
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let placed = arrange(width: width, subviews: subviews)
+        let height = placed.map { $0.origin.y + $0.size.height }.max() ?? 0
+        let used = placed.map { $0.origin.x + $0.size.width }.max() ?? 0
+        return CGSize(width: proposal.width ?? used, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for item in arrange(width: bounds.width, subviews: subviews) {
+            subviews[item.index].place(
+                at: CGPoint(x: bounds.minX + item.origin.x, y: bounds.minY + item.origin.y),
+                proposal: ProposedViewSize(item.size))
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Placed] {
+        var placed: [Placed] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        for index in subviews.indices {
+            var size = subviews[index].sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            placed.append(Placed(index: index, origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return placed
     }
 }

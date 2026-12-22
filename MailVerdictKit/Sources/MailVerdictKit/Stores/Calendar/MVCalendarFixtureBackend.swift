@@ -136,6 +136,14 @@ import Foundation
                 resolvedDefaultReminderMinutes: calendar.resolvedDefaultReminderMinutes)
         }
 
+        /// The minute a fixture run's calendar takes as its start: 14:02 on the run's own day, where
+        /// the phone is, the minute the design draws its screens at. Today's events are placed around
+        /// it, so every run shows the same day, whenever it runs: two events over, one running, the
+        /// next within the hour and an evening still to come.
+        public static func designNow(onDayOf real: Date, calendar: Calendar) -> Date {
+            calendar.date(bySettingHour: 14, minute: 2, second: 0, of: real)!
+        }
+
         // MARK: - Further out than the corpus
 
         public static let haircutObjectId = UUID(uuidString: "ca1e0000-0000-4000-8000-000000000401")!
@@ -143,7 +151,7 @@ import Foundation
         static let standupId = UUID(uuidString: "ca1e0000-0000-4000-8000-000000000403")!
         static let boulderingId = UUID(uuidString: "ca1e0000-0000-4000-8000-000000000404")!
 
-        /// The weekly series carried on past the corpus's three weeks to two months, a haircut in a
+        /// The two weekly series carried on past the corpus's three weeks to two months, a haircut in a
         /// little over three weeks, and two events near the List's far edge: an all-day reminder of
         /// a passport expiring 22 months out and a climbing evening on the edge's last weeks.
         static func extras(now: Date, calendar: Calendar) -> [EventInstance] {
@@ -175,12 +183,12 @@ import Foundation
                             start: at(offset, 9), end: at(offset, 9, 15), location: "https://meet.example.com/standup",
                             rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"))
                 }
-                if weekday == 6 {
+                if offset % 7 == 0 {
                     events.append(
                         event(
                             boulderingId, "Bouldering", calendar: CalendarContactsFixtureCorpus.climbingCalendarId,
                             start: at(offset, 18), end: at(offset, 20), location: "Kletterhalle Aachen",
-                            rrule: "FREQ=WEEKLY;BYDAY=FR"))
+                            rrule: "FREQ=WEEKLY"))
                 }
             }
             events.append(
@@ -326,7 +334,8 @@ import Foundation
             var refused = queued(
                 "5d0b8a1e-0000-4000-8000-000000000002", "Collect the parcel",
                 CalendarContactsFixtureCorpus.sharedCalendarId, at(21, 30), at(21, 45))
-            refused.state = .refused(reason: "Work (shared) is read-only")
+            // The server's own words for a write into a read-only calendar.
+            refused.state = .refused(reason: "This calendar is read-only")
             return [
                 queued(
                     "5d0b8a1e-0000-4000-8000-000000000001", "Call the landlord",

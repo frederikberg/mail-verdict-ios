@@ -130,6 +130,14 @@ public struct MVCalendarListGeometry: Equatable, Sendable {
         }
     }
 
+    /// Whether the row stands for `today` when it is on screen, for the Today pill: one of today's
+    /// own rows, or the row of today's month while that month is not known (today's rows cannot
+    /// exist yet, and that row is where the List shows today).
+    public static func standsForToday(_ row: MVCalendarRow, today: MVCalendarDay) -> Bool {
+        if case .notLoaded(let notLoaded) = row { return notLoaded.month == today.calendarMonth }
+        return ownPlace(of: row) == today
+    }
+
     static func place(of row: MVCalendarRow, in rows: [MVCalendarRow], at index: Int) -> MVCalendarDay {
         if let own = ownPlace(of: row) { return own }
         if let before = rows[..<index].reversed().lazy.compactMap(ownPlace).first { return before }

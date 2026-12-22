@@ -3,7 +3,8 @@ import SwiftUI
 
 /// One row of the calendar's List, drawn from its row model. Every kind reserves the same lines
 /// whatever it holds (`lineLimit(_:reservesSpace:)`), so one height per kind and text size is the
-/// truth for every row of that kind.
+/// truth for every row of that kind. At the accessibility text sizes the rows stack their parts
+/// instead of setting them side by side; that is still one layout per kind and size, measured once.
 struct CalendarRowView: View {
     let row: MVCalendarRow
     var showsDetail = true
@@ -21,7 +22,11 @@ struct CalendarRowView: View {
         case .emptyDay(_, let text):
             CalendarEmptyDayRow(text: text)
         case .notLoaded(let notLoaded):
-            CalendarNotLoadedRow(row: notLoaded)
+            if notLoaded.state == .loading {
+                CalendarLoadingMonthRow(row: notLoaded)
+            } else {
+                CalendarMissingMonthRow(row: notLoaded)
+            }
         case .edge(_, let text):
             CalendarEdgeRow(text: text)
         }
@@ -45,16 +50,7 @@ struct CalendarRowView: View {
                         day: day, title: "Tomorrow · Wednesday 23 September", relative: nil, isToday: false)),
             ]
         case .event:
-            return [
-                .event(
-                    MVCalendarEventRow(
-                        key: MVEventKey(objectId: "sample", recurrenceId: nil), day: day, timeTop: "12:30 PM",
-                        timeBottom: "until Tue 12:00 AM", colorHex: "#2563eb", bar: .solid,
-                        title: "Design review: navigation", isStruck: false, isDimmed: false,
-                        isRegularWeight: false, detailSymbol: "mappin.and.ellipse",
-                        detail: "Room Kopenhagen, 3rd floor", detailTone: .plain, pill: "Now, 2 h 30 min left",
-                        pillTone: .now, repeats: true))
-            ]
+            return [eventSample]
         case .nowLine:
             return [.nowLine(time: "12:02 PM")]
         case .emptyDay:
@@ -62,7 +58,10 @@ struct CalendarRowView: View {
         case .notLoaded:
             return [
                 .notLoaded(
-                    MVCalendarNotLoadedRow(month: month, state: .loading, title: "Loading September…", text: nil)),
+                    MVCalendarNotLoadedRow(month: month, state: .loading, title: "Loading September…", text: nil))
+            ]
+        case .missingMonth:
+            return [
                 .notLoaded(
                     MVCalendarNotLoadedRow(
                         month: month, state: .notSaved, title: "September 2027 is not saved on this phone.",
@@ -77,45 +76,96 @@ struct CalendarRowView: View {
                 .edge(
                     .end,
                     text:
-                        "The list ends here, 24 months from September 2027. Later days open from the month strip above."
+                        "The list ends here, 24 months from September 2027. For later days, open the month at the top and pick a day."
                 )
             ]
         }
     }
+
+    private static var eventSample: MVCalendarRow {
+        .event(
+            MVCalendarEventRow(
+                key: MVEventKey(objectId: "sample", recurrenceId: nil),
+                day: MVCalendarDay(year: 2026, month: 12, day: 23),
+                timeTop: "12:30 PM", timeBottom: "day 30/30", colorHex: "#2563eb", bar: .solid,
+                title: "Design review: navigation", isStruck: false, isDimmed: false, isRegularWeight: false,
+                detailSymbol: "mappin", detail: "until Tue 12:00 AM · Room Kopenhagen, 3rd floor, Büchel 12",
+                detailTone: .plain, pill: "Now, 2 h 30 min left", pillTone: .now, repeats: true,
+                timeLine: "12:30 PM – until Tue 12:00 AM"))
+    }
 }
 
-private let timeColumnWidth: CGFloat = 64
+/// The time column's width: as wide as the widest time this phone writes, at the current text
+/// size, measured by the List's controller. Every row reads the same value, so the titles line up.
+private struct CalendarTimeColumnWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 64
+}
+
+extension EnvironmentValues {
+    var calendarTimeColumnWidth: CGFloat {
+        get { self[CalendarTimeColumnWidthKey.self] }
+        set { self[CalendarTimeColumnWidthKey.self] = newValue }
+    }
+}
+
+/// Where the List's columns sit, shared by every kind so text that belongs under a title starts
+/// where the titles start.
+enum CalendarRowMetrics {
+    static let edge: CGFloat = 16
+    static let spacing: CGFloat = 10
+    static let barWidth: CGFloat = 4
+
+    /// The leading edge of an event's title: past the time column and the colour bar, or past the
+    /// bar alone in the stacked layout of the largest text sizes.
+    static func titleLeading(timeColumn: CGFloat, stacked: Bool) -> CGFloat {
+        stacked ? edge + barWidth + spacing : edge + timeColumn + spacing + barWidth + spacing
+    }
+
+    /// The time-column font of each line, which the controller measures the column with.
+    static var timeTopFont: Font { .subheadline.weight(.semibold).monospacedDigit() }
+    static var timeBottomFont: Font { .footnote.monospacedDigit() }
+}
 
 struct CalendarMonthRow: View {
     let title: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Text(title)
             .font(.title3.weight(.bold))
-            .lineLimit(1)
-            .padding(.horizontal, 16)
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1, reservesSpace: true)
+            .padding(.horizontal, CalendarRowMetrics.edge)
             .padding(.top, 18)
             .padding(.bottom, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
 struct CalendarDayHeaderRow: View {
     let header: MVCalendarDayHeaderRow
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var layout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+    }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        layout {
             Text(header.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(header.isToday ? MVPalette.calendarNow : .secondary)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1, reservesSpace: true)
             if let relative = header.relative {
                 Text(relative)
                     .font(.subheadline)
                     .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
         }
-        .lineLimit(1)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, CalendarRowMetrics.edge)
         .padding(.top, 14)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -127,68 +177,126 @@ struct CalendarDayHeaderRow: View {
 struct CalendarEventRowView: View {
     let row: MVCalendarEventRow
     var showsDetail = true
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.calendarTimeColumnWidth) private var timeColumnWidth
 
     private var color: Color { MVPalette.calendarColor(hex: row.colorHex) }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(row.timeTop)
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(row.isDimmed ? .secondary : .primary)
-                Text(row.timeBottom ?? " ")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(width: timeColumnWidth, alignment: .trailing)
-
-            CalendarBar(style: row.bar, color: color)
-                .frame(width: row.bar == .thin ? 2 : 4)
-                .frame(maxHeight: .infinity)
-                .padding(.vertical, 2)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.title)
-                    .font(.body.weight(row.isRegularWeight ? .regular : .semibold))
-                    .strikethrough(row.isStruck)
-                    .lineLimit(1, reservesSpace: true)
-                HStack(spacing: 4) {
-                    if showsDetail, let symbol = row.detailSymbol {
-                        Image(systemName: symbol).imageScale(.small)
-                    }
-                    Text(showsDetail ? (row.detail ?? " ") : " ")
-                }
-                .font(.subheadline)
-                .foregroundStyle(detailStyle)
-                .lineLimit(1, reservesSpace: true)
-            }
-            .foregroundStyle(row.isStruck ? .secondary : .primary)
-
-            Spacer(minLength: 4)
-
-            if let pill = row.pill, let tone = row.pillTone {
-                CalendarPill(text: pill, tone: tone)
-            } else if row.repeats {
-                Image(systemName: "repeat")
-                    .font(.footnote)
-                    .foregroundStyle(.tertiary)
-                    .accessibilityLabel("Repeats")
+        Group {
+            if typeSize.isAccessibilitySize {
+                stacked
+            } else {
+                sideBySide
             }
         }
         .opacity(row.isDimmed || row.isStruck ? 0.55 : 1)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, CalendarRowMetrics.edge)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
+    /// Time column, bar, then the title sharing its line only with the marks, and the second line
+    /// running to the edge.
+    private var sideBySide: some View {
+        HStack(alignment: .center, spacing: CalendarRowMetrics.spacing) {
+            timeColumn
+            bar
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    title.lineLimit(1, reservesSpace: true)
+                    Spacer(minLength: 4)
+                    CalendarRowMarks(row: row)
+                }
+                detailLine.lineLimit(1, reservesSpace: true)
+            }
+        }
+    }
+
+    /// The largest text sizes: the time above the title, both with room for two lines, then the
+    /// second line and the marks; nothing shares a line with anything wider than itself.
+    private var stacked: some View {
+        HStack(alignment: .top, spacing: CalendarRowMetrics.spacing) {
+            bar
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.timeLine)
+                    .font(CalendarRowMetrics.timeTopFont)
+                    .lineLimit(2, reservesSpace: true)
+                title.lineLimit(2, reservesSpace: true)
+                detailLine.lineLimit(2, reservesSpace: true)
+                CalendarRowMarks(row: row, reservesLine: true)
+            }
+        }
+    }
+
+    private var timeColumn: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(row.timeTop)
+                .font(CalendarRowMetrics.timeTopFont)
+                .foregroundStyle(row.isDimmed ? .secondary : .primary)
+            Text(row.timeBottom ?? " ")
+                .font(CalendarRowMetrics.timeBottomFont)
+                .foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .frame(width: timeColumnWidth, alignment: .trailing)
+    }
+
+    private var bar: some View {
+        CalendarBar(style: row.bar, color: color)
+            .frame(width: row.bar == .thin ? 2 : CalendarRowMetrics.barWidth)
+            .frame(width: CalendarRowMetrics.barWidth)
+            .frame(maxHeight: .infinity)
+            .padding(.vertical, 2)
+    }
+
+    private var title: some View {
+        Text(row.title)
+            .font(.body.weight(row.isRegularWeight ? .regular : .semibold))
+            .strikethrough(row.isStruck)
+            .foregroundStyle(row.isStruck ? .secondary : .primary)
+    }
+
+    private var detailLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if showsDetail, let symbol = row.detailSymbol {
+                Image(systemName: symbol).imageScale(.small)
+            }
+            Text(showsDetail ? (row.detail ?? " ") : " ")
+        }
+        .font(.subheadline)
+        .foregroundStyle(detailStyle)
+    }
+
     private var detailStyle: AnyShapeStyle {
         switch row.detailTone {
         case .plain, .waiting: AnyShapeStyle(.secondary)
         case .refused: AnyShapeStyle(MVPalette.destructive)
+        }
+    }
+}
+
+/// The marks at the end of a row's title: the repeat symbol, then the pill. With
+/// `reservesLine` the line keeps its height when a row has neither.
+struct CalendarRowMarks: View {
+    let row: MVCalendarEventRow
+    var reservesLine = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if row.repeats {
+                Image(systemName: "repeat")
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel("Repeats")
+            }
+            if let pill = row.pill, let tone = row.pillTone {
+                CalendarPill(text: pill, tone: tone)
+            } else if reservesLine {
+                CalendarPill(text: " ", tone: .soon).hidden()
+            }
         }
     }
 }
@@ -236,6 +344,7 @@ struct CalendarPill: View {
             .font(.footnote.weight(.semibold))
             .foregroundStyle(color)
             .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(color.opacity(0.15), in: Capsule())
@@ -244,76 +353,77 @@ struct CalendarPill: View {
 
 struct CalendarNowLineRow: View {
     let time: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.calendarTimeColumnWidth) private var timeColumnWidth
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(time)
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-                .frame(width: timeColumnWidth, alignment: .trailing)
+            if typeSize.isAccessibilitySize {
+                label.fixedSize()
+            } else {
+                label.frame(width: timeColumnWidth, alignment: .trailing)
+            }
             Rectangle().frame(height: 2)
         }
         .foregroundStyle(MVPalette.calendarNow)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, CalendarRowMetrics.edge)
         .padding(.vertical, 2)
         .frame(maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Now, \(time)")
     }
+
+    private var label: some View {
+        Text(time)
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .lineLimit(1)
+    }
 }
 
 struct CalendarEmptyDayRow: View {
     let text: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.calendarTimeColumnWidth) private var timeColumnWidth
 
     var body: some View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(1)
-            .padding(.leading, 16 + timeColumnWidth + 14)
+            .padding(
+                .leading,
+                CalendarRowMetrics.titleLeading(timeColumn: timeColumnWidth, stacked: typeSize.isAccessibilitySize)
+            )
+            .padding(.trailing, CalendarRowMetrics.edge)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 
-/// A month the phone does not know: "Loading March…" with placeholders, "not saved on this
-/// phone" while offline, or the server's refusal with a tap to try again.
-struct CalendarNotLoadedRow: View {
+/// A month being read: "Loading March…" with placeholders, which read as activity.
+struct CalendarLoadingMonthRow: View {
     let row: MVCalendarNotLoadedRow
+    @Environment(\.calendarTimeColumnWidth) private var timeColumnWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            switch row.state {
-            case .loading:
-                Label(row.title, systemImage: "arrow.triangle.2.circlepath")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                ForEach(0..<3, id: \.self) { _ in placeholder }
-            case .notSaved, .failed:
-                Text(row.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2, reservesSpace: true)
-                if let text = row.text {
-                    Text(text)
-                        .font(.subheadline)
-                        .foregroundStyle(
-                            row.state == .failed ? AnyShapeStyle(MVPalette.destructive) : AnyShapeStyle(.secondary)
-                        )
-                        .lineLimit(3, reservesSpace: true)
-                }
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(row.title).lineLimit(1)
             }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            ForEach(0..<3, id: \.self) { _ in placeholder }
         }
-        .padding(.leading, row.state == .loading ? 16 : 16 + timeColumnWidth + 14)
-        .padding(.trailing, 16)
+        .padding(.horizontal, CalendarRowMetrics.edge)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .combine)
     }
 
     private var placeholder: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 6).frame(width: timeColumnWidth - 8, height: 24)
+        HStack(spacing: CalendarRowMetrics.spacing) {
+            RoundedRectangle(cornerRadius: 6).frame(width: max(timeColumnWidth - 8, 24), height: 24)
             Capsule().frame(width: 3, height: 40)
             VStack(alignment: .leading, spacing: 8) {
                 RoundedRectangle(cornerRadius: 6).frame(width: 180, height: 14)
@@ -325,8 +435,38 @@ struct CalendarNotLoadedRow: View {
     }
 }
 
+/// A month the phone does not have: not saved while offline, or refused by the server with a tap
+/// to try again. One paragraph, starting where the titles start.
+struct CalendarMissingMonthRow: View {
+    let row: MVCalendarNotLoadedRow
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.calendarTimeColumnWidth) private var timeColumnWidth
+
+    private var tint: Color { row.state == .failed ? MVPalette.destructive : .secondary }
+
+    private var paragraph: Text {
+        let lead = Text(row.title).fontWeight(.semibold).foregroundStyle(.primary)
+        guard let text = row.text else { return lead }
+        return Text("\(lead) \(Text(text).foregroundStyle(tint))")
+    }
+
+    var body: some View {
+        paragraph
+            .font(.subheadline)
+            .lineLimit(typeSize.isAccessibilitySize ? 8 : 4, reservesSpace: true)
+            .padding(
+                .leading,
+                CalendarRowMetrics.titleLeading(timeColumn: timeColumnWidth, stacked: typeSize.isAccessibilitySize)
+            )
+            .padding(.trailing, CalendarRowMetrics.edge)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
 struct CalendarEdgeRow: View {
     let text: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 12) {
@@ -335,7 +475,7 @@ struct CalendarEdgeRow: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .lineLimit(4, reservesSpace: true)
+                .lineLimit(typeSize.isAccessibilitySize ? 8 : 4, reservesSpace: true)
                 .padding(.horizontal, 24)
         }
         .padding(.vertical, 16)

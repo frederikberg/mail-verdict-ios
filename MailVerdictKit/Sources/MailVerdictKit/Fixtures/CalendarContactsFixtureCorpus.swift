@@ -259,10 +259,11 @@ import Foundation
                     standupObjectId, "Standup", calendar: workCalendarId, days: -7...21, include: isWeekday,
                     hour: 9, lasting: 15, rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
                     location: "https://meet.example.com/standup")
+                // On today's weekday, so today always has an evening still to come, as drawn.
                 all += series(
                     id(0x10c), "Bouldering", calendar: climbingCalendarId, days: -7...21,
-                    include: { calendar.component(.weekday, from: day($0)) == 6 }, hour: 18, lasting: 120,
-                    rrule: "FREQ=WEEKLY;BYDAY=FR", location: "Kletterhalle Aachen")
+                    include: { $0 % 7 == 0 }, hour: 18, lasting: 120,
+                    rrule: "FREQ=WEEKLY;BYDAY=\(weekdayCode)", location: "Kletterhalle Aachen")
 
                 let designStart = at(0, 11)
                 let guests = [
@@ -337,10 +338,16 @@ import Foundation
                         end: at(5, 6), location: "Aachen Hbf"))
 
                 let cancelledStart = at(3, 16)
+                // Made in another zone than the phone's: Lisbon, or New York on a phone whose zone
+                // has Lisbon's offset (a test runner on UTC), so the page always has a second time.
+                let lisbon = TimeZone(identifier: "Europe/Lisbon")!
+                let otherZone =
+                    lisbon.secondsFromGMT(for: cancelledStart) == calendar.timeZone.secondsFromGMT(for: cancelledStart)
+                    ? "America/New_York" : "Europe/Lisbon"
                 all.append(
                     event(
                         cancelledObjectId, "Team wrap-up", calendar: sharedCalendarId, start: cancelledStart,
-                        end: cancelledStart.addingTimeInterval(30 * 60), tz: "Europe/Lisbon", status: .cancelled,
+                        end: cancelledStart.addingTimeInterval(30 * 60), tz: otherZone, status: .cancelled,
                         organizer: EventOrganizer(email: "ada@example.org", cn: "Ada Lovelace"),
                         attendees: [attendee("Ada Lovelace", "ada@example.org", .accepted)], readOnly: true))
 

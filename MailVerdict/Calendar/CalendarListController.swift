@@ -11,7 +11,9 @@ import UIKit
 /// the top of the screen where it was, by its identity, in the same frame. A jump (a strip tap,
 /// Today) is one immediate write, held until the day's month is known and released by the reader's
 /// first drag. The strip's selected day follows the List only while the reader's own finger moves
-/// it.
+/// it. The List runs to the bottom edge of the screen, and its last row scrolls clear of the slot
+/// the screen draws over it (`bottomInset`). A tap on the status bar goes to today, the start of a
+/// calendar, never to the far top of the List 24 months back.
 @MainActor
 final class CalendarListController: UIViewController, UITableViewDelegate {
     struct Callbacks {
@@ -31,7 +33,13 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
     private var appliedRows: [MVCalendarRow] = []
     private var rowsById: [MVCalendarRowID: MVCalendarRow] = [:]
     private var heights: [MVCalendarRowKind: Double] = [:]
+    private var timeColumnWidth: CGFloat = 64
     private var measuredFor: (UIContentSizeCategory, CGFloat)?
+    /// The height of what the screen draws over the List's bottom (the slot of the Today pill and
+    /// the offline capsule), above the home indicator.
+    var bottomInset: CGFloat = 0 {
+        didSet { if bottomInset != oldValue { applyInsets() } }
+    }
     private var isApplying = false
     /// The reader's finger is on the List, or the List is coasting from it.
     private var isReaderScrolling = false
@@ -57,6 +65,8 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         tableView.estimatedSectionHeaderHeight = 0
         tableView.estimatedSectionFooterHeight = 0
         tableView.sectionHeaderTopPadding = 0
+        // The insets are this controller's: the List runs under the home indicator and the slot.
+        tableView.contentInsetAdjustmentBehavior = .never
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellIdentifier)
         tableView.accessibilityIdentifier = "calendar-list"
         let refresh = UIRefreshControl()
@@ -69,8 +79,18 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        applyInsets()
         measureIfNeeded()
         apply()
+    }
+
+    /// The last row scrolls clear of the slot and the home indicator, with a little air above.
+    private func applyInsets() {
+        let homeIndicator = view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom
+        let bottom = bottomInset + homeIndicator + 8
+        guard tableView.contentInset.bottom != bottom else { return }
+        tableView.contentInset.bottom = bottom
+        tableView.verticalScrollIndicatorInsets.bottom = bottom
     }
 
     // MARK: - Store
@@ -127,9 +147,13 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
     /// One immediate write to the day the store owes; repeated with every new row array until the
     /// day's month is known, so nothing arriving above can move it after it landed.
     private func landJump() {
-        guard let jump = store.jump, !appliedRows.isEmpty,
-            let target = geometry().offsetY(jumpingTo: jump.day, in: appliedRows)
-        else { return }
+        guard let jump = store.jump, !appliedRows.isEmpty else { return }
+        // A new day arriving while the reader's finger is on the List leaves them where they are.
+        if jump.isNewDay, isReaderScrolling {
+            store.cancelJump()
+            return
+        }
+        guard let target = geometry().offsetY(jumpingTo: jump.day, in: appliedRows) else { return }
         UIView.performWithoutAnimation { write(target) }
         if MVCalendarListGeometry.jumpIsFinal(jump.day, in: appliedRows) { store.jumpLanded(jump) }
     }
@@ -153,11 +177,12 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         let anchor = appliedRows.isEmpty ? nil : geometry().anchor(offsetY: offsetY, in: appliedRows)
         measuredFor = (category, width)
         let dynamicType = DynamicTypeSize(category) ?? .large
+        timeColumnWidth = measureTimeColumn(dynamicType: dynamicType)
         var measured: [MVCalendarRowKind: Double] = [:]
         for kind in MVCalendarRowKind.allCases {
             measured[kind] =
                 CalendarRowView.measurementSamples(for: kind)
-                .map { Double(measure(CalendarRowView(row: $0), width: width, dynamicType: dynamicType)) }
+                .map { Double(measure(rowView($0), width: width, dynamicType: dynamicType)) }
                 .max() ?? 44
         }
         heights = measured
@@ -174,6 +199,29 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         let scale = max(traitCollection.displayScale, 1)
         return (size.height * scale).rounded(.up) / scale
+    }
+
+    /// The time column as wide as the widest time this phone writes at this text size, so no time
+    /// is shrunk and every title starts at the same place.
+    private func measureTimeColumn(dynamicType: DynamicTypeSize) -> CGFloat {
+        let samples = store.clock.timeColumnSamples
+        let lines =
+            samples.top.map { AnyView(Text($0).font(CalendarRowMetrics.timeTopFont)) }
+            + samples.bottom.map { AnyView(Text($0).font(CalendarRowMetrics.timeBottomFont)) }
+        let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        let widest =
+            lines.map { line -> CGFloat in
+                let host = UIHostingController(
+                    rootView: line.lineLimit(1).fixedSize().environment(\.dynamicTypeSize, dynamicType))
+                return host.sizeThatFits(in: unbounded).width
+            }.max() ?? 64
+        let scale = max(traitCollection.displayScale, 1)
+        return (widest * scale).rounded(.up) / scale
+    }
+
+    /// A row as the List draws it, with the column width every row shares.
+    private func rowView(_ row: MVCalendarRow) -> some View {
+        CalendarRowView(row: row).environment(\.calendarTimeColumnWidth, timeColumnWidth)
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
@@ -199,7 +247,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
 
     private func configure(_ cell: UITableViewCell, id: MVCalendarRowID) {
         guard let row = rowsById[id] else { return }
-        cell.contentConfiguration = UIHostingConfiguration { CalendarRowView(row: row) }.margins(.all, 0)
+        cell.contentConfiguration = UIHostingConfiguration { self.rowView(row) }.margins(.all, 0)
         cell.clipsToBounds = true
         cell.backgroundColor = .clear
         cell.selectionStyle = isTappable(row) ? .default : .none
@@ -246,14 +294,12 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         publishDebugState()
     }
 
+    /// The status bar's "back to the start" goes to today, the start of a calendar; the List's own
+    /// top is 24 months back.
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-        store.cancelJump()
-        isReaderScrolling = true
-        return true
-    }
-
-    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
         isReaderScrolling = false
+        store.goToToday()
+        return false
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -285,7 +331,9 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             if top > to { break }
             if let place = MVCalendarListGeometry.ownPlace(of: row) {
                 months.insert(place.calendarMonth)
-                if place == today, bottom > visibleTop, top < visibleBottom { todayVisible = true }
+            }
+            if MVCalendarListGeometry.standsForToday(row, today: today), bottom > visibleTop, top < visibleBottom {
+                todayVisible = true
             }
         }
         store.ensureLoaded(months)
@@ -319,7 +367,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             let width = tableView.bounds.width
             let dynamicType = DynamicTypeSize(traitCollection.preferredContentSizeCategory) ?? .large
             let worst = visible.map { row -> Double in
-                let wanted = Double(measure(CalendarRowView(row: row), width: width, dynamicType: dynamicType))
+                let wanted = Double(measure(rowView(row), width: width, dynamicType: dynamicType))
                 return abs(wanted - geometry.height(row.kind))
             }.max()
             CalendarDebugState.shared.record(
@@ -342,12 +390,17 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
 struct CalendarListView: UIViewControllerRepresentable {
     let store: MVCalendarStore
     let callbacks: CalendarListController.Callbacks
+    /// What the screen draws over the List's bottom edge, above the home indicator.
+    let bottomInset: CGFloat
 
     func makeUIViewController(context: Context) -> CalendarListController {
-        CalendarListController(store: store, callbacks: callbacks)
+        let controller = CalendarListController(store: store, callbacks: callbacks)
+        controller.bottomInset = bottomInset
+        return controller
     }
 
     func updateUIViewController(_ controller: CalendarListController, context: Context) {
         controller.callbacks = callbacks
+        controller.bottomInset = bottomInset
     }
 }
