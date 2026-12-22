@@ -12,6 +12,14 @@ import MailVerdictKit
     /// List while its first range loads (c1-loading) and after a refresh failed over the copy
     /// (c1-failed).
     ///
+    /// The event's page: an own meeting with guests (c6-1), an invitation waiting for an answer
+    /// (c6-2), the person's own event for its "..." menu (c6-3: a fixture cannot open a menu, so
+    /// the screen is the page under it and `/calendar/event/state` lists the menu), a cancelled event of a read-only calendar in another zone (c6-4), several status
+    /// lines at once over a copy saved offline (c6-5), reminders this phone will not show (c6-6),
+    /// an event made on the phone the server refused (c6-queued), and the states: opening with
+    /// nothing on the phone (c6-loading), deleted while open (c6-deleted), no connection and no
+    /// copy (c6-no-copy), the server failing with no copy (c6-failed).
+    ///
     /// Which server each state meets is chosen when the store is made
     /// (`CalendarFixtures.backendAndStorage`), before the screen's first read.
     enum CalendarScreenshots {
@@ -86,7 +94,50 @@ import MailVerdictKit
                     try? await Task.sleep(for: .milliseconds(400))
                 }),
             list("c1-failed"),
+            page("c6-1", event(CalendarContactsFixtureCorpus.designReviewObjectId)),
+            page("c6-2", event(MVCalendarFixtureBackend.budgetReviewObjectId)),
+            page("c6-3", event(MVCalendarFixtureBackend.trainObjectId)),
+            page("c6-4", event(CalendarContactsFixtureCorpus.cancelledObjectId)),
+            page("c6-5", event(MVCalendarFixtureBackend.familyDinnerObjectId)),
+            page("c6-6", event(MVCalendarFixtureBackend.trainObjectId)),
+            page("c6-queued", refusedQueuedEvent()),
+            page("c6-deleted", event(CalendarContactsFixtureCorpus.nextObjectId)),
+            MVScreenshotEntry(
+                id: "c6-loading",
+                destination: .route(.calendarEvent(event(CalendarContactsFixtureCorpus.nextObjectId))),
+                prepare: { _, _ in try? await Task.sleep(for: .milliseconds(400)) }),
+            page("c6-no-copy", event(CalendarContactsFixtureCorpus.nextObjectId)),
+            page("c6-failed", event(CalendarContactsFixtureCorpus.nextObjectId)),
         ]
+
+        /// An event's page, once its own read has ended (shown, deleted or unavailable).
+        private static func page(_ id: String, _ key: MVEventKey) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .route(.calendarEvent(key)),
+                prepare: { _, _ in
+                    _ = await poll {
+                        let phase = CalendarEventDebugState.shared.snapshot().phase
+                        return phase == "none" || phase == "loading" ? nil : true
+                    }
+                    try? await Task.sleep(for: .milliseconds(600))
+                })
+        }
+
+        /// The key of a fixture event as the run's store will read it: dates are relative to the
+        /// run, and an occurrence's key carries its start.
+        private static func event(_ objectId: UUID) -> MVEventKey {
+            let now = Date()
+            let events =
+                CalendarContactsFixtureCorpus.make(now: now, calendar: .current).events
+                + MVCalendarFixtureBackend.pageEvents(now: now, calendar: .current)
+            return events.first { $0.objectId == objectId }.map(MVEventKey.init)
+                ?? MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: nil)
+        }
+
+        private static func refusedQueuedEvent() -> MVEventKey {
+            let queued = MVCalendarFixtureBackend.queuedEvents(now: Date(), calendar: .current)
+            return (queued.first { $0.state != .waiting } ?? queued[0]).key
+        }
 
         /// The List as it opens, once every read it started has ended.
         private static func list(_ id: String) -> MVScreenshotEntry {

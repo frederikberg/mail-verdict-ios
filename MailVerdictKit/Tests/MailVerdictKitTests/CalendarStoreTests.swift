@@ -70,7 +70,7 @@ actor FakeCalendarServer: MVCalendarBackend {
         let start = CalendarFixture.parseLocal(request.dtstart)
         let end = CalendarFixture.parseLocal(request.dtend)
         let created = CalendarFixture.event(
-            900, request.summary, start: start, end: end, calendar: request.calendarId)
+            900, request.summary, start: start, end: end, calendar: request.calendarId, uid: request.uid)
         events.append(created)
         return created
     }
@@ -128,10 +128,10 @@ enum CalendarFixture {
         _ n: Int, _ summary: String, start: Date, end: Date, calendar: UUID = personal, allDay: Bool = false,
         recurrence: String? = nil, rrule: String? = nil, organizer: EventOrganizer? = nil,
         partstat: MVPartstat? = nil, status: MVEventStatus = .confirmed, location: String? = nil,
-        transparency: MVEventTransparency = .opaque
+        transparency: MVEventTransparency = .opaque, uid: String? = nil
     ) -> EventInstance {
         EventInstance(
-            objectId: id(n), recurrenceId: recurrence, calendarId: calendar, uid: "\(n)@example.com",
+            objectId: id(n), recurrenceId: recurrence, calendarId: calendar, uid: uid ?? "\(n)@example.com",
             summary: summary, dtstart: start, dtend: end, tz: allDay ? nil : "Europe/Berlin", allDay: allDay,
             location: location, description: nil, status: status, sequence: 0, rrule: rrule, organizer: organizer,
             partstat: partstat, isRecurring: rrule != nil, isException: false, pending: false, syncError: nil,

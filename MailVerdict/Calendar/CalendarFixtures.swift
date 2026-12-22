@@ -12,10 +12,17 @@ import MailVerdictKit
             let now = Date()
             let calendar = Calendar.current
             let thisMonth = MVWallClock(now, in: calendar.timeZone).day.calendarMonth
-            func copy(queue: [MVQueuedEvent] = []) -> any MVCalendarStorage {
+            func copy(queue: [MVQueuedEvent] = [], pageEvents: Bool = false) -> any MVCalendarStorage {
                 MVMemoryCalendarStorage(
-                    copy: MVCalendarFixtureBackend.savedCopy(now: now, calendar: calendar, savedAgo: 15 * 60),
+                    copy: MVCalendarFixtureBackend.savedCopy(
+                        now: now, calendar: calendar, savedAgo: 15 * 60, pageEvents: pageEvents),
                     queue: queue)
+            }
+            func answering(deleted: Set<UUID> = []) -> any MVCalendarBackend {
+                CalendarContactsFixtureCorpus.register()
+                return MVCalendarFixtureBackend(
+                    base: apiClient, behaviour: .answering, now: now, calendar: calendar, deletedObjectIds: deleted,
+                    pageEvents: true)
             }
             func scripted(_ behaviour: MVCalendarFixtureBackend.Behaviour) -> MVCalendarFixtureBackend {
                 MVCalendarFixtureBackend(behaviour: behaviour, now: now, calendar: calendar)
@@ -38,6 +45,23 @@ import MailVerdictKit
                 return (scripted(.holding(after: thisMonth.adding(months: -30))), MVMemoryCalendarStorage())
             case "c1-failed":
                 return (scripted(.failing), copy())
+            case "c6-1", "c6-2", "c6-3", "c6-4", "c6-6":
+                return (answering(), MVMemoryCalendarStorage())
+            case "c6-5":
+                return (scripted(.unreachable), copy(pageEvents: true))
+            case "c6-queued":
+                return (
+                    scripted(.unreachable),
+                    copy(queue: MVCalendarFixtureBackend.queuedEvents(now: now, calendar: calendar))
+                )
+            case "c6-deleted":
+                return (answering(deleted: [CalendarContactsFixtureCorpus.nextObjectId]), MVMemoryCalendarStorage())
+            case "c6-loading":
+                return (scripted(.holding(after: thisMonth.adding(months: -30))), MVMemoryCalendarStorage())
+            case "c6-no-copy":
+                return (scripted(.unreachable), MVMemoryCalendarStorage())
+            case "c6-failed":
+                return (scripted(.failing), MVMemoryCalendarStorage())
             case "c9-5":
                 CalendarContactsFixtureCorpus.register()
                 return (
@@ -53,6 +77,12 @@ import MailVerdictKit
                     MVMemoryCalendarStorage()
                 )
             }
+        }
+
+        /// What the phone's reminder check answers in a fixture run: notifications off for the screen
+        /// that shows the line, nothing for every other.
+        static var reminderObstacle: MVReminderObstacle? {
+            MVFixtureLaunch.targetScreenId() == "c6-6" ? .notificationsOff : nil
         }
 
         /// The first Sunday at least six days ahead: free in the corpus, for the empty day of c9-5.

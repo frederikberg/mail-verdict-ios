@@ -474,6 +474,24 @@ public final class MVCalendarStore {
 
     public func calendar(_ id: UUID) -> MVCalendar? { calendars.first { $0.id == id } }
 
+    /// The server's answer for one event, read by its page: it replaces the copy every known month
+    /// holds, so the List shows what the page shows.
+    public func take(_ event: EventInstance) {
+        guard cache.events[event.id] != event else { return }
+        cache.upsert(event, timeZone: clock.timeZone)
+        rebuild()
+        saveSoon()
+    }
+
+    /// The server says this event no longer exists: it leaves the List at once, before the months
+    /// are read again.
+    public func forget(_ key: MVEventKey) {
+        guard cache.events[key] != nil else { return }
+        cache.remove(key)
+        rebuild()
+        saveSoon()
+    }
+
     // MARK: - The queue
 
     /// Keeps an event made on the phone: written to the phone before anything is sent, then sent

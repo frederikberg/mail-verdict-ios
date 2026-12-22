@@ -14,6 +14,9 @@
             router.register("GET", "/calendar/state") { _ in
                 .encoding(CalendarDebugState.shared.snapshot() ?? CalendarDebugSnapshot.empty)
             }
+            router.register("GET", "/calendar/event/state") { _ in
+                .encoding(CalendarEventDebugState.shared.snapshot())
+            }
         }
     }
 
@@ -54,6 +57,67 @@
         }
 
         func snapshot() -> CalendarDebugSnapshot? {
+            lock.lock()
+            defer { lock.unlock() }
+            return latest
+        }
+    }
+
+    /// `/calendar/event/state`: the open event page's state, its status lines in order, the buttons
+    /// it offers, its menu with each entry's availability, and whether it has an answer bar: what
+    /// a screenshot of the page cannot show, the menu above all.
+    struct CalendarEventDebugSnapshot: Encodable, Sendable {
+        struct Entry: Encodable, Sendable {
+            let title: String
+            let enabled: Bool
+        }
+
+        let phase: String
+        let title: String?
+        let statusLines: [String]
+        let actions: [String]
+        let menu: [Entry]
+        let reminders: [String]
+        let reminderObstacle: String?
+        let guests: [String]
+        let answerBar: String?
+    }
+
+    final class CalendarEventDebugState: @unchecked Sendable {
+        static let shared = CalendarEventDebugState()
+
+        private let lock = NSLock()
+        private var latest = CalendarEventDebugSnapshot(
+            phase: "none", title: nil, statusLines: [], actions: [], menu: [], reminders: [], reminderObstacle: nil,
+            guests: [], answerBar: nil)
+
+        func record(_ phase: MVEventPageStore.Phase) {
+            let snapshot: CalendarEventDebugSnapshot
+            switch phase {
+            case .shown(let page):
+                snapshot = CalendarEventDebugSnapshot(
+                    phase: "shown", title: page.title,
+                    statusLines: page.statusLines.map { [$0.lead, $0.text].compactMap { $0 }.joined(separator: " ") },
+                    actions: page.actions.map(\.title),
+                    menu: page.menu.map { .init(title: $0.title, enabled: $0.isEnabled) },
+                    reminders: page.reminders?.lines ?? [],
+                    reminderObstacle: page.reminders?.obstacle.map {
+                        [$0.lead, $0.text].compactMap { $0 }.joined(separator: " ")
+                    },
+                    guests: (page.invitedBy.map { [$0] } ?? []).map { "\($0.name) (organizer)" }
+                        + page.guests.map { "\($0.name): \($0.answer?.title ?? "-")" },
+                    answerBar: page.answerBar.map { "\($0.address), current \($0.current?.rawValue ?? "none")" })
+            case .loading, .deleted, .unavailable:
+                snapshot = CalendarEventDebugSnapshot(
+                    phase: "\(phase)", title: nil, statusLines: [], actions: [], menu: [], reminders: [],
+                    reminderObstacle: nil, guests: [], answerBar: nil)
+            }
+            lock.lock()
+            defer { lock.unlock() }
+            latest = snapshot
+        }
+
+        func snapshot() -> CalendarEventDebugSnapshot {
             lock.lock()
             defer { lock.unlock() }
             return latest

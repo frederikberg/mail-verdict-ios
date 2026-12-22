@@ -28,17 +28,25 @@ import Foundation
         private let extras: [EventInstance]
         private let truncatedMonths: Set<MVCalendarMonth>
         private let invitations: Int?
+        /// Events the server answers 404 for when asked for them alone: deleted on another device
+        /// after the List read them.
+        private let deletedObjectIds: Set<UUID>
 
+        /// `pageEvents` adds the events the event page's screens are drawn for (`pageEvents(now:calendar:)`).
         public init(
             base: (any MVCalendarBackend)? = nil, behaviour: Behaviour, now: Date = Date(),
-            calendar: Calendar = .current, truncatedMonths: Set<MVCalendarMonth> = [], invitations: Int? = 4
+            calendar: Calendar = .current, truncatedMonths: Set<MVCalendarMonth> = [], invitations: Int? = 4,
+            deletedObjectIds: Set<UUID> = [], pageEvents: Bool = false
         ) {
             self.base = base
             self.behaviour = behaviour
             corpus = CalendarContactsFixtureCorpus.make(now: now, calendar: calendar)
-            extras = Self.extras(now: now, calendar: calendar)
+            extras =
+                Self.extras(now: now, calendar: calendar)
+                + (pageEvents ? Self.pageEvents(now: now, calendar: calendar) : [])
             self.truncatedMonths = truncatedMonths
             self.invitations = invitations
+            self.deletedObjectIds = deletedObjectIds
         }
 
         public func calendars() async throws -> [MVCalendar] {
@@ -97,7 +105,8 @@ import Foundation
             default: break
             }
             let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: recurrenceId)
-            guard let found = (extras + corpus.events).first(where: { $0.id == key })
+            guard !deletedObjectIds.contains(objectId),
+                let found = (extras + corpus.events).first(where: { $0.id == key })
             else { throw MVError.detail("Event not found", statusCode: 404) }
             return found
         }
@@ -202,6 +211,78 @@ import Foundation
             return events
         }
 
+        // MARK: - The event page's screens
+
+        public static let budgetReviewObjectId = UUID(uuidString: "ca1e0000-0000-4000-8000-000000000501")!
+        public static let trainObjectId = UUID(uuidString: "ca1e0000-0000-4000-8000-000000000502")!
+        public static let familyDinnerObjectId = UUID(uuidString: "ca1e0000-0000-4000-8000-000000000503")!
+
+        /// An invitation to a monthly series from Mira tomorrow, not answered yet, with a video
+        /// link and the mail it came in; a train journey of the person's own in two days with two
+        /// reminders, the booking's link and the mail it was made from; and a weekly dinner Ben
+        /// organizes, this one moved, declined, the answer not sent and the last change not kept.
+        public static func pageEvents(now: Date, calendar: Calendar) -> [EventInstance] {
+            let start = calendar.startOfDay(for: now)
+            func at(_ days: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+                let day = calendar.date(byAdding: .day, value: days, to: start)!
+                return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
+            }
+            func guest(_ name: String, _ email: String, _ partstat: MVPartstat) -> EventAttendee {
+                EventAttendee(email: email, cn: name, partstat: partstat, role: .reqParticipant)
+            }
+            let mira = EventOrganizer(email: "mira.klein@example.com", cn: "Mira Klein")
+            let ben = EventOrganizer(email: "ben@example.com", cn: "Ben Fischer")
+            let budgetStart = at(1, 15, 30)
+            let dinnerStart = at(5, 19)
+            return [
+                EventInstance(
+                    objectId: budgetReviewObjectId, recurrenceId: recurrenceId(budgetStart),
+                    calendarId: CalendarContactsFixtureCorpus.workCalendarId, uid: "budget-review@example.com",
+                    summary: "Budget review", dtstart: budgetStart, dtend: budgetStart.addingTimeInterval(3600),
+                    tz: calendar.timeZone.identifier, allDay: false, location: "Room Kopenhagen, 3rd floor",
+                    description: "Numbers for Q1 first, then hiring.\nJoin: https://meet.google.com/abc-defg-hij",
+                    status: .confirmed, sequence: 2,
+                    rrule: "FREQ=MONTHLY;BYMONTHDAY=\(calendar.component(.day, from: budgetStart))", organizer: mira,
+                    attendees: [
+                        guest("Mira Klein", "mira.klein@example.com", .accepted),
+                        guest("Sam Berger", "sam@example.com", .needsAction),
+                        guest("Ben Fischer", "ben@example.com", .needsAction),
+                        guest("Ada Lovelace", "ada@example.org", .needsAction),
+                    ], partstat: .needsAction, isRecurring: true, isException: false, pending: false, syncError: nil,
+                    ownReply: nil, sourceMessageId: UUID(uuidString: "ca1e0000-0000-4000-8000-000000000511")!,
+                    readOnly: false, transparency: .opaque),
+                EventInstance(
+                    objectId: trainObjectId, recurrenceId: nil,
+                    calendarId: CalendarContactsFixtureCorpus.personalCalendarId, uid: "train-utrecht@example.com",
+                    summary: "Aachen Hbf → Utrecht Centraal", dtstart: at(2, 8, 12), dtend: at(2, 10, 47),
+                    tz: calendar.timeZone.identifier, allDay: false,
+                    location: "Aachen Hbf\nBahnhofplatz 2a, 52064 Aachen",
+                    description: "Seat 54, coach 7. Change in Venlo, 9 minutes. Service: +49 30 2970",
+                    status: .confirmed,
+                    sequence: 0, rrule: nil, organizer: nil, partstat: nil, isRecurring: false, isException: false,
+                    pending: false, syncError: nil, ownReply: nil,
+                    sourceMessageId: UUID(uuidString: "ca1e0000-0000-4000-8000-000000000512")!, readOnly: false,
+                    reminders: [EventReminder(offsetMinutes: -60), EventReminder(offsetMinutes: -1440)],
+                    transparency: .opaque, url: "https://www.ns.nl/en/journeyplanner", reminds: true),
+                EventInstance(
+                    objectId: familyDinnerObjectId, recurrenceId: recurrenceId(at(5, 18)),
+                    calendarId: CalendarContactsFixtureCorpus.personalCalendarId, uid: "family-dinner@example.com",
+                    summary: "Family dinner", dtstart: dinnerStart, dtend: dinnerStart.addingTimeInterval(2 * 3600),
+                    tz: calendar.timeZone.identifier, allDay: false, location: "Pontstraße 40, Aachen",
+                    description: nil,
+                    status: .confirmed, sequence: 3, rrule: "FREQ=WEEKLY", organizer: ben,
+                    attendees: [
+                        guest("Ben Fischer", "ben@example.com", .accepted),
+                        guest("Sam Berger", "sam@example.com", .declined),
+                    ], partstat: .declined, isRecurring: true, isException: true, pending: false,
+                    syncError: "The calendar server kept its own version.",
+                    ownReply: OwnReply(
+                        partstat: .declined, outboxId: UUID(uuidString: "ca1e0000-0000-4000-8000-000000000513")!,
+                        outboxStatus: "dead", error: "Connection refused", updatedAt: now.addingTimeInterval(-3600)),
+                    sourceMessageId: nil, readOnly: false, transparency: .opaque),
+            ]
+        }
+
         static func recurrenceId(_ start: Date) -> String {
             let seconds = Int(start.timeIntervalSince1970)
             let day = MVCalendarDay(dayNumber: Int(floor(Double(seconds) / 86400)))
@@ -212,12 +293,15 @@ import Foundation
         }
 
         /// The copy a phone keeps after reading the three months from today `savedAgo` earlier.
-        public static func savedCopy(now: Date, calendar: Calendar, savedAgo: TimeInterval) -> MVCalendarCopy {
+        public static func savedCopy(now: Date, calendar: Calendar, savedAgo: TimeInterval, pageEvents: Bool = false)
+            -> MVCalendarCopy
+        {
             let corpus = CalendarContactsFixtureCorpus.make(now: now, calendar: calendar)
             let first = MVWallClock(now, in: calendar.timeZone).day.calendarMonth
             var cache = MVCalendarCache()
+            let page = pageEvents ? Self.pageEvents(now: now, calendar: calendar) : []
             cache.apply(
-                MVCalendarRangeAnswer(events: corpus.events + extras(now: now, calendar: calendar)),
+                MVCalendarRangeAnswer(events: corpus.events + extras(now: now, calendar: calendar) + page),
                 for: first...first.adding(months: 2), at: now.addingTimeInterval(-savedAgo),
                 timeZone: calendar.timeZone)
             return MVCalendarCopy(cache: cache, calendars: corpus.calendars, links: corpus.links, invitationCount: 4)
