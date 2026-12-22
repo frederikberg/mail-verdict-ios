@@ -222,6 +222,18 @@ public final class MVCalendarMoveStore {
         placed[key] = nil
     }
 
+    /// The drop's question answered: the guests are mailed only when the question showed its mail
+    /// switch and it was on (a question about the series alone mails nobody), and every event
+    /// moves when the change reaches them all.
+    public func move(
+        _ event: EventInstance, start: Date, end: Date, answering question: MVEventQuestion, mail: Bool,
+        wholeSeries: Bool
+    ) async -> MVCalendarMoveOutcome {
+        await move(
+            event, start: start, end: end, mail: question.notify(mail: mail),
+            wholeSeries: question.forcesWholeSeries || wholeSeries)
+    }
+
     /// Saves `event` at its new times; it is drawn there until the answer arrives. `mail` and
     /// `wholeSeries` are the question's answer; without a question a move mails nobody and moves
     /// the one event.

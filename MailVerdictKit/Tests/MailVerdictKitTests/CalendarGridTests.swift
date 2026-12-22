@@ -511,8 +511,11 @@ final class CalendarGridTests: XCTestCase {
         moves.withdraw(occurrence.id)
         XCTAssertTrue(moves.placed.isEmpty)
 
-        _ = await moves.move(occurrence, start: at, end: until, mail: false, wholeSeries: true)
+        // The sheet's switch state is on by default even where no switch was shown: the answer
+        // still mails nobody.
+        _ = await moves.move(occurrence, start: at, end: until, answering: question, mail: true, wholeSeries: true)
         let sent = await server.updates.last?.1
+        XCTAssertEqual(sent?.notify, false, "a question without a mail switch mails nobody")
         XCTAssertEqual(sent?.scope, .all)
         XCTAssertNil(sent?.recurrenceId)
         // The series' own first event moves by the same hour and a half.
