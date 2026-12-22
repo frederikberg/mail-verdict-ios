@@ -37,6 +37,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     static let gutterWidth: CGFloat = 44
     static let trailingMargin: CGFloat = 8
     private static let edgeHold: TimeInterval = 0.6
+    /// The block a long press on empty time places, before it is an event.
+    private static let newBlockKey = MVEventKey(objectId: "new", recurrenceId: nil)
 
     private let store: MVCalendarStore
     private let moves: MVCalendarMoveStore
@@ -447,6 +449,13 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
                 if newBlockMinute != nil { selection.selectionChanged() } else { impact.impactOccurred() }
                 newBlockDay = spot.day
                 newBlockMinute = minute
+                let start = MVWallClock(day: spot.day, minutes: minute).instant(in: store.clock.timeZone)
+                // The person's default length, as the quick sheet will use it.
+                let length =
+                    MVNewEventDefaults(writable: [], lastCalendarId: nil, settings: store.eventSettings).lengthMinutes
+                drag.preview = MVCalendarDragPreview(
+                    key: Self.newBlockKey, start: start, end: start.addingTimeInterval(TimeInterval(length * 60)),
+                    newTitle: "New event")
             }
         }
         holdAtEdge()

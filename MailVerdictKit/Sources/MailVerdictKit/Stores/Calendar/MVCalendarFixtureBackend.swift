@@ -138,8 +138,8 @@ import Foundation
                 mailed: EventMailOut(invited: request.notify == false ? [] : guests.map(\.email)))
         }
 
-        /// Answers a change with the event it was asked about, every guest told unless `notify` is
-        /// off.
+        /// Answers a change with the event it was asked about at the times it was sent, every guest
+        /// told unless `notify` is off.
         public func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
             try checkWrite()
             let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: request.recurrenceId)
@@ -152,7 +152,10 @@ import Foundation
             return EventInstance(
                 objectId: found.objectId, recurrenceId: found.recurrenceId,
                 calendarId: request.calendarId ?? found.calendarId,
-                uid: found.uid, summary: request.summary ?? found.summary, dtstart: found.dtstart, dtend: found.dtend,
+                uid: found.uid, summary: request.summary ?? found.summary,
+                dtstart: request.dtstart.flatMap { CalendarTimeRules.instant(wire: $0, timeZone: timeZone) }
+                    ?? found.dtstart,
+                dtend: request.dtend.flatMap { CalendarTimeRules.instant(wire: $0, timeZone: timeZone) } ?? found.dtend,
                 tz: found.tz, allDay: found.allDay, location: request.location ?? found.location,
                 description: request.description ?? found.description, status: found.status,
                 sequence: found.sequence + 1,

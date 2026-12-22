@@ -2,48 +2,26 @@ import XCTest
 
 @testable import MailVerdictKit
 
-/// A server answering moves: it records every time change and revert, answers with the event at
-/// its new times, can say it mailed guests, and can be taken down or made to refuse.
+/// A server answering the revert of a moved occurrence: it records each one and answers the
+/// occurrence at the time its recurrence id names.
 actor FakeMoveServer: MVCalendarMoveBackend {
-    var events: [MVEventKey: EventInstance]
-    private(set) var updates: [(UUID, EventUpdateRequest)] = []
     private(set) var reverts: [(UUID, String, Bool)] = []
-    var failure: Error?
-    var mailed: EventMailOut?
+    let events: [MVEventKey: EventInstance]
 
     init(_ events: [EventInstance]) {
         self.events = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
-    func setFailure(_ error: Error?) { failure = error }
-    func setMailed(_ mailed: EventMailOut?) { self.mailed = mailed }
-
-    func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
-        updates.append((objectId, request))
-        if let failure { throw failure }
-        let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: request.recurrenceId)
-        guard let event = events[key], let start = request.dtstart.map(CalendarFixture.instant),
-            let end = request.dtend.map(CalendarFixture.instant)
-        else { throw MVError.detail("Event not found", statusCode: 404) }
-        let moved = event.with(start: start, end: end, isException: event.recurrenceId != nil, mailed: mailed)
-        events[key] = moved
-        return moved
-    }
-
     func revertOccurrence(objectId: UUID, recurrenceId: String, notify: Bool) async throws -> EventInstance {
         reverts.append((objectId, recurrenceId, notify))
-        if let failure { throw failure }
         let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: recurrenceId)
         guard let event = events[key] else { throw MVError.detail("Event not found", statusCode: 404) }
-        // The series' own time for this occurrence is the one its recurrence id names.
         let start = CalendarFixture.instant(
             "\(recurrenceId.prefix(4))-\(recurrenceId.dropFirst(4).prefix(2))-\(recurrenceId.dropFirst(6).prefix(2))T"
                 + "\(recurrenceId.dropFirst(9).prefix(2)):\(recurrenceId.dropFirst(11).prefix(2)):00Z")
-        let reverted = event.with(
+        return event.with(
             start: start, end: start.addingTimeInterval(event.dtend.timeIntervalSince(event.dtstart)),
             isException: false, mailed: EventMailOut())
-        events[key] = reverted
-        return reverted
     }
 }
 
@@ -65,6 +43,12 @@ final class CalendarGridTests: XCTestCase {
     private let today = CalendarFixture.day("2026-12-21")
 
     private func makeStore(_ events: [EventInstance] = CalendarFixture.standardEvents()) async -> MVCalendarStore {
+        await makeStoreAndServer(events).store
+    }
+
+    private func makeStoreAndServer(_ events: [EventInstance] = CalendarFixture.standardEvents()) async -> (
+        store: MVCalendarStore, server: FakeCalendarServer
+    ) {
         let server = FakeCalendarServer(
             events: events, calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
         let store = MVCalendarStore(
@@ -72,7 +56,7 @@ final class CalendarGridTests: XCTestCase {
             now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
         await store.load()
         await store.settle()
-        return store
+        return (store, server)
     }
 
     private func page(
@@ -410,14 +394,9 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(
             decide(variant(organizer: EventOrganizer(email: "ada@example.com", cn: nil))),
             .refuse("Only the organizer can move this"))
-        XCTAssertEqual(
-            decide(variant(rrule: "FREQ=WEEKLY")), .refuse("Events of a series cannot be moved by dragging yet"))
-        XCTAssertEqual(
-            decide(variant(organizer: sam, attendees: [mira], calendar: CalendarFixture.work)),
-            .refuse("Events with guests cannot be moved by dragging yet"))
-        // The organizer on the guest list alone is no guest.
-        let selfOnly = EventAttendee(email: "sam@example.com", cn: nil, partstat: .accepted, role: .chair)
-        XCTAssertEqual(decide(variant(organizer: sam, attendees: [selfOnly], calendar: CalendarFixture.work)), .lift)
+        // A series and an own meeting with guests lift; the drop asks first.
+        XCTAssertEqual(decide(variant(rrule: "FREQ=WEEKLY")), .lift)
+        XCTAssertEqual(decide(variant(organizer: sam, attendees: [mira], calendar: CalendarFixture.work)), .lift)
     }
 
     // MARK: - Saving a move, and Undo
@@ -438,7 +417,7 @@ final class CalendarGridTests: XCTestCase {
             .patch(
                 objectId: dentist.objectId,
                 MVCalendarMovePlan.request(
-                    dentist, start: dentist.dtstart, end: dentist.dtend, timeZone: berlin)))
+                    dentist, start: dentist.dtstart, end: dentist.dtend, timeZone: berlin, notify: false)))
     }
 
     func testUndoOfAnOccurrenceRevertsOnlyWhenItFollowedItsSeriesBefore() async throws {
@@ -465,18 +444,20 @@ final class CalendarGridTests: XCTestCase {
     }
 
     func testADropDrawsWhereItWasDroppedSavesAndOffersUndoThatPutsItBack() async throws {
-        let store = await makeStore()
+        let (store, server) = await makeStoreAndServer()
         let key = MVEventKey(objectId: CalendarFixture.id(3).uuidString.lowercased(), recurrenceId: nil)
         let dentist = try XCTUnwrap(store.event(key))
-        let server = FakeMoveServer([dentist])
-        let moves = MVCalendarMoveStore(store: store, backend: server)
+        let moves = MVCalendarMoveStore(store: store, backend: FakeMoveServer([]))
+        let at = CalendarFixture.local("2026-12-21T16:45")
+        let until = CalendarFixture.local("2026-12-21T17:30")
+        // An own event without guests, not of a series: nothing to ask.
+        XCTAssertNil(moves.question(for: dentist, start: at, end: until))
 
-        let outcome = await moves.move(
-            dentist, start: CalendarFixture.local("2026-12-21T16:45"), end: CalendarFixture.local("2026-12-21T17:30"))
+        let outcome = await moves.move(dentist, start: at, end: until)
         XCTAssertEqual(
             outcome, MVCalendarMoveOutcome(message: "Dentist moved to 16:45", offersUndo: true, failed: false))
         XCTAssertTrue(moves.placed.isEmpty)
-        XCTAssertEqual(store.event(key)?.dtstart, CalendarFixture.local("2026-12-21T16:45"))
+        XCTAssertEqual(store.event(key)?.dtstart, at)
         let block = page(store, from: today, columns: 1).columns[0].blocks.first { $0.title == "Dentist" }
         XCTAssertEqual(block?.startMinute, 16 * 60 + 45)
 
@@ -485,14 +466,14 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(store.event(key)?.dtstart, CalendarFixture.local("2026-12-21T15:00"))
         let updates = await server.updates
         XCTAssertEqual(updates.map(\.1.dtstart), ["2026-12-21T15:45:00Z", "2026-12-21T14:00:00Z"])
+        XCTAssertEqual(updates.map(\.1.notify), [false, false])
         XCTAssertNil(moves.undoable)
     }
 
     func testAMoveOfAnOccurrenceIsUndoneThroughRevert() async throws {
         let occurrence = CalendarFixture.event(
             40, "Focus", start: CalendarFixture.local("2026-12-22T09:00"),
-            end: CalendarFixture.local("2026-12-22T10:00"),
-            recurrence: "20261222T080000Z", rrule: "FREQ=DAILY")
+            end: CalendarFixture.local("2026-12-22T10:00"), recurrence: "20261222T080000Z", rrule: "FREQ=DAILY")
         let store = await makeStore([occurrence])
         let server = FakeMoveServer([occurrence])
         let moves = MVCalendarMoveStore(store: store, backend: server)
@@ -501,6 +482,7 @@ final class CalendarGridTests: XCTestCase {
             occurrence, start: CalendarFixture.local("2026-12-23T11:00"), end: CalendarFixture.local("2026-12-23T12:00")
         )
         XCTAssertEqual(store.event(occurrence.id)?.isException, true)
+        await store.settle()
         let outcome = await moves.undo()
         XCTAssertEqual(outcome?.message, "Focus is back at Tue 22 Dec, 09:00")
         let reverts = await server.reverts
@@ -509,28 +491,63 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(store.event(occurrence.id)?.isException, false)
     }
 
+    func testADropOfASeriesAsksWhichEventsAndMovingThemAllShiftsTheSeriesOwnStart() async throws {
+        let master = CalendarFixture.event(
+            41, "Focus", start: CalendarFixture.local("2026-12-14T09:00"),
+            end: CalendarFixture.local("2026-12-14T10:00"), rrule: "FREQ=DAILY")
+        let occurrence = CalendarFixture.event(
+            41, "Focus", start: CalendarFixture.local("2026-12-22T09:00"),
+            end: CalendarFixture.local("2026-12-22T10:00"), recurrence: "20261222T080000Z", rrule: "FREQ=DAILY")
+        let (store, server) = await makeStoreAndServer([occurrence, master])
+        let moves = MVCalendarMoveStore(store: store, backend: FakeMoveServer([]))
+        let at = CalendarFixture.local("2026-12-22T10:30")
+        let until = CalendarFixture.local("2026-12-22T11:30")
+
+        let question = try XCTUnwrap(moves.question(for: occurrence, start: at, end: until))
+        XCTAssertNotNil(question.scope)
+        XCTAssertNil(question.mail)
+        // Drawn where it was dropped while the question is open; Cancel puts it back.
+        XCTAssertNotNil(moves.placed[occurrence.id])
+        moves.withdraw(occurrence.id)
+        XCTAssertTrue(moves.placed.isEmpty)
+
+        _ = await moves.move(occurrence, start: at, end: until, mail: false, wholeSeries: true)
+        let sent = await server.updates.last?.1
+        XCTAssertEqual(sent?.scope, .all)
+        XCTAssertNil(sent?.recurrenceId)
+        // The series' own first event moves by the same hour and a half.
+        XCTAssertEqual(sent?.dtstart, "2026-12-14T09:30:00Z")
+        XCTAssertEqual(sent?.dtend, "2026-12-14T10:30:00Z")
+        guard case .patch(_, let back) = moves.undoable?.undo else {
+            return XCTFail("a series is put back by its times")
+        }
+        XCTAssertEqual(back.dtstart, "2026-12-14T08:00:00Z")
+        XCTAssertEqual(back.scope, .all)
+    }
+
     func testAMoveThatMailedOffersNoUndoAndSaysWhoWasTold() async throws {
-        let store = await makeStore()
+        let (store, server) = await makeStoreAndServer()
         let dentist = try XCTUnwrap(
             store.event(MVEventKey(objectId: CalendarFixture.id(3).uuidString.lowercased(), recurrenceId: nil)))
-        let server = FakeMoveServer([dentist])
         await server.setMailed(EventMailOut(updated: ["a@example.com", "b@example.com", "c@example.com"]))
-        let moves = MVCalendarMoveStore(store: store, backend: server)
+        let moves = MVCalendarMoveStore(store: store, backend: FakeMoveServer([]))
         let outcome = await moves.move(
-            dentist, start: CalendarFixture.local("2026-12-21T16:45"), end: CalendarFixture.local("2026-12-21T17:30"))
+            dentist, start: CalendarFixture.local("2026-12-21T16:45"), end: CalendarFixture.local("2026-12-21T17:30"),
+            mail: true)
         XCTAssertEqual(outcome.message, "Dentist moved to 16:45, 3 guests told")
         XCTAssertFalse(outcome.offersUndo)
         XCTAssertNil(moves.undoable)
+        let notify = await server.updates.last?.1.notify
+        XCTAssertEqual(notify, true)
     }
 
     func testAFailedMovePutsTheEventBackAndSaysWhereItStays() async throws {
-        let store = await makeStore()
+        let (store, server) = await makeStoreAndServer()
         let key = MVEventKey(objectId: CalendarFixture.id(3).uuidString.lowercased(), recurrenceId: nil)
         let dentist = try XCTUnwrap(store.event(key))
-        let server = FakeMoveServer([dentist])
-        let moves = MVCalendarMoveStore(store: store, backend: server)
+        let moves = MVCalendarMoveStore(store: store, backend: FakeMoveServer([]))
 
-        await server.setFailure(URLError(.notConnectedToInternet))
+        await server.setWriteFailure(URLError(.notConnectedToInternet))
         let offline = await moves.move(
             dentist, start: CalendarFixture.local("2026-12-21T16:45"), end: CalendarFixture.local("2026-12-21T17:30"))
         XCTAssertEqual(offline.message, "Dentist was not moved: there is no connection. It stays at 15:00.")
@@ -538,7 +555,7 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertTrue(moves.placed.isEmpty)
         XCTAssertEqual(store.event(key)?.dtstart, dentist.dtstart)
 
-        await server.setFailure(MVError.detail("This calendar is read-only", statusCode: 400))
+        await server.setWriteFailure(MVError.detail("This calendar is read-only", statusCode: 400))
         let refused = await moves.move(
             dentist, start: CalendarFixture.local("2026-12-22T09:00"), end: CalendarFixture.local("2026-12-22T09:45"))
         XCTAssertEqual(refused.message, "Dentist was not moved: This calendar is read-only. It stays at 15:00.")

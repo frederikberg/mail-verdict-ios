@@ -176,11 +176,14 @@ public struct MVCalendarDragPreview: Equatable, Sendable {
     public let key: MVEventKey
     public let start: Date
     public let end: Date
+    /// A new block placed on empty time, not an event yet: drawn with this title.
+    public let newTitle: String?
 
-    public init(key: MVEventKey, start: Date, end: Date) {
+    public init(key: MVEventKey, start: Date, end: Date, newTitle: String? = nil) {
         self.key = key
         self.start = start
         self.end = end
+        self.newTitle = newTitle
     }
 }
 
@@ -370,7 +373,14 @@ public enum MVCalendarGridBuilder {
                 accessibilityLabel: label(
                     title, times: times, calendar: calendar, state: refused ? "not saved" : "not sent yet"))
         }
-        guard let event = input.events[key] else { return nil }
+        guard let event = input.events[key] else {
+            guard phase == .lifted, let title = input.drag?.newTitle else { return nil }
+            return MVCalendarGridBlock(
+                key: key, day: entry.day, startMinute: start, endMinute: end, column: 0, columns: 1, expandable: true,
+                title: title, detail: liftedTimes, colorHex: MVCalendarListBuilder.fallbackColor, style: .solid,
+                isStruck: false, isDimmed: false, isQueued: false, isRefused: false, phase: phase,
+                accessibilityLabel: label(title, times: liftedTimes ?? times, calendar: nil, state: nil))
+        }
         let look = MVEventLook(event)
         let calendar = input.calendars[event.calendarId]
         let title = MVCalendarListBuilder.title(event.summary)
