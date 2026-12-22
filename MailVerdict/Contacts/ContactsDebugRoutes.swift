@@ -1,0 +1,78 @@
+#if DEBUG
+
+    import Foundation
+    import MailVerdictKit
+
+    /// `/contacts/state`: what the contacts list holds and where it is scrolled to: how many contacts
+    /// the book has, whether a read is under way and what it says, the list's identity, its row and
+    /// header heights, and the row at the top of the viewport with how far past it the list sits.
+    /// The measurement behind "the list keeps its place by contact" without a screenshot.
+    enum ContactsDebugRoutes {
+        static func register(_ router: inout DebugRouter) {
+            router.register("GET", "/contacts/state") { _ in
+                .encoding(ContactsDebugState.shared.snapshot())
+            }
+        }
+    }
+
+    struct ContactsDebugSnapshot: Encodable, Sendable {
+        let contactCount: Int?
+        let isReading: Bool?
+        let progressLine: String?
+        let failure: String?
+        let identity: String?
+        let sectionCount: Int?
+        let rowCount: Int?
+        let rowHeight: Double?
+        let headerHeight: Double?
+        let offsetY: Double?
+        let anchorItem: String?
+        let anchorDelta: Double?
+    }
+
+    /// Written on the main thread, read by the debug bridge on its own queue.
+    final class ContactsDebugState: @unchecked Sendable {
+        static let shared = ContactsDebugState()
+
+        /// Asks the person page on screen to scroll to its end, for the screenshot of its lower half.
+        static let scrollPersonToEnd = Notification.Name("ContactsDebugScrollPersonToEnd")
+
+        func requestPersonScrollToEnd() {
+            NotificationCenter.default.post(name: Self.scrollPersonToEnd, object: nil)
+        }
+
+        private let lock = NSLock()
+        private var book: (count: Int, isReading: Bool, progress: String?, failure: String?)?
+        private var list:
+            (
+                identity: String?, sections: Int, rows: Int, rowHeight: Double, headerHeight: Double, offsetY: Double,
+                anchorItem: String?, anchorDelta: Double?
+            )?
+
+        func recordBook(count: Int, isReading: Bool, progress: String?, failure: String?) {
+            lock.lock()
+            defer { lock.unlock() }
+            book = (count, isReading, progress, failure)
+        }
+
+        func recordList(
+            identity: String?, sectionCount: Int, rowCount: Int, rowHeight: Double, headerHeight: Double,
+            offsetY: Double, anchorItem: String?, anchorDelta: Double?
+        ) {
+            lock.lock()
+            defer { lock.unlock() }
+            list = (identity, sectionCount, rowCount, rowHeight, headerHeight, offsetY, anchorItem, anchorDelta)
+        }
+
+        func snapshot() -> ContactsDebugSnapshot {
+            lock.lock()
+            defer { lock.unlock() }
+            return ContactsDebugSnapshot(
+                contactCount: book?.count, isReading: book?.isReading, progressLine: book?.progress,
+                failure: book?.failure, identity: list?.identity, sectionCount: list?.sections, rowCount: list?.rows,
+                rowHeight: list?.rowHeight, headerHeight: list?.headerHeight, offsetY: list?.offsetY,
+                anchorItem: list?.anchorItem, anchorDelta: list?.anchorDelta)
+        }
+    }
+
+#endif

@@ -202,6 +202,7 @@ final class AppEnvironment {
         // Signed out, no mail stays on the device; the instance ignores any save still on its way.
         if let offlineCache = connection?.offlineCache { Task { await offlineCache.discard() } }
         MVOfflineCache.removeAll(under: Self.offlineCacheBase)
+        ContactsStoreHolder.shared.signedOut()
         clearPushLocally()
         credentials.write(nil)
         credentials.writeBackendURL(nil)
