@@ -16,6 +16,9 @@ struct CalendarScreen: View {
     @State private var todayVisible = true
     @State private var topMonth: MVCalendarMonth?
     @State private var slotHeight: CGFloat = 0
+    /// What covers the List's bottom edge from the outside: the home indicator, and the bar's
+    /// row while the bar shows.
+    @State private var bottomSafeArea: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
@@ -56,6 +59,13 @@ struct CalendarScreen: View {
         .onChange(of: scenePhase) { _, phase in
             // Back in front after the night: the clock is read at once, not at the next tick.
             if phase == .active { store.tick() }
+        }
+        .onChange(of: environment.shell.request) { _, request in
+            // The Calendar tab tapped again: back to today. Search and create are not offered on
+            // the calendar yet (`MVRootArea.offersSearch`, `offersCreate`).
+            guard let request, request.area == .calendar else { return }
+            environment.shell.finish(request)
+            if request.kind == .returnToTop { store.goToToday() }
         }
     }
 
@@ -143,8 +153,16 @@ struct CalendarScreen: View {
         if let failure = store.blockingFailure {
             CalendarBlockingFailureView(failure: failure) { Task { await store.refresh() } }
         } else {
-            CalendarListView(store: store, callbacks: listCallbacks, bottomInset: slotHeight)
+            // The List runs to the screen's bottom edge, under the home indicator and the bar; its
+            // last row scrolls clear of both and of the slot drawn over it. The rows themselves
+            // are drawn without a safe area (`CalendarRowCell`), so none is cut down there.
+            CalendarListView(store: store, callbacks: listCallbacks, bottomInset: bottomSafeArea + slotHeight)
                 .ignoresSafeArea(.container, edges: .bottom)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.safeAreaInsets.bottom
+                } action: { inset in
+                    bottomSafeArea = inset
+                }
         }
     }
 
@@ -160,15 +178,16 @@ struct CalendarScreen: View {
 
     private var showsToday: Bool { !todayVisible && store.blockingFailure == nil }
 
-    /// The offline capsule and the Today pill side by side; with both, the capsule shortens to the
-    /// saved time so Today stays. The slot keeps the pill's height while the pill is away, so the
-    /// List's bottom inset does not change as today scrolls in and out of view.
+    /// The shared slot: the offline capsule and the Today pill side by side, the capsule in its
+    /// short form beside Today, both stepping aside for a toast. It keeps the pill's height while
+    /// the pill is away, so the List's bottom inset does not change as today scrolls in and out.
     private var slot: some View {
         ZStack {
             CalendarTodayPill {}.hidden()
-            HStack(spacing: 8) {
-                if let capsule = capsuleText { CalendarCapsule(text: capsule) }
-                if showsToday { CalendarTodayPill { store.goToToday() } }
+            ShellSlot(toasts: environment.toasts, todayWanted: showsToday) { besideToday in
+                if let capsule = capsuleText(besideToday: besideToday) { CalendarCapsule(text: capsule) }
+            } today: {
+                CalendarTodayPill { store.goToToday() }
             }
         }
         .padding(.horizontal, 16)
@@ -181,10 +200,10 @@ struct CalendarScreen: View {
         }
     }
 
-    private var capsuleText: String? {
+    private func capsuleText(besideToday: Bool) -> String? {
         MVCalendarCapsule.text(
             reachability: connection.reachability, serverUnreachable: store.isServerUnreachable,
-            savedAt: store.offlineSavedAt(monthInView), waiting: store.waitingCount, besideToday: showsToday,
+            savedAt: store.offlineSavedAt(monthInView), waiting: store.waitingCount, besideToday: besideToday,
             clock: store.clock, today: store.today)
     }
 }

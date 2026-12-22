@@ -40,8 +40,8 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
     private var heights: [MVCalendarRowKind: Double] = [:]
     private var timeColumnWidth: CGFloat = 64
     private var measuredFor: (UIContentSizeCategory, CGFloat)?
-    /// The height of what the screen draws over the List's bottom (the slot of the Today pill and
-    /// the offline capsule), above the home indicator.
+    /// The height of everything over the List's bottom edge: the home indicator, the bar's row
+    /// while it shows, and the slot of the Today pill and the offline capsule.
     var bottomInset: CGFloat = 0 {
         didSet { if bottomInset != oldValue { applyInsets() } }
     }
@@ -104,10 +104,9 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         tableView.contentOffset.y = CGFloat(target)
     }
 
-    /// The last row scrolls clear of the slot and the home indicator, with a little air above.
+    /// The last row scrolls clear of everything over the bottom edge, with a little air above.
     private func applyInsets() {
-        let homeIndicator = view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom
-        let bottom = bottomInset + homeIndicator + 8
+        let bottom = bottomInset + 8
         guard tableView.contentInset.bottom != bottom else { return }
         tableView.contentInset.bottom = bottom
         tableView.verticalScrollIndicatorInsets.bottom = bottom
@@ -407,7 +406,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
 struct CalendarListView: UIViewControllerRepresentable {
     let store: MVCalendarStore
     let callbacks: CalendarListController.Callbacks
-    /// What the screen draws over the List's bottom edge, above the home indicator.
+    /// Everything over the List's bottom edge: home indicator, bar row, slot.
     let bottomInset: CGFloat
 
     func makeUIViewController(context: Context) -> CalendarListController {
