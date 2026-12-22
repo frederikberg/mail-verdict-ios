@@ -1,19 +1,17 @@
 import Foundation
 import Observation
 
-/// The two server calls moving an event takes: the time change itself, and dropping the change
-/// stored for one occurrence, which is how Undo puts an occurrence back on its series.
+/// The one server call moving an event takes beyond the calendar store's own writes: dropping the
+/// change stored for one occurrence, which is how Undo puts an occurrence back on its series.
 public protocol MVCalendarMoveBackend: Sendable {
-    func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance
     func revertOccurrence(objectId: UUID, recurrenceId: String, notify: Bool) async throws -> EventInstance
 }
 
 extension MVApiClient: MVCalendarMoveBackend {}
 
 /// Whether a long press on an event in a time grid lifts it, and if not, the sentence that says
-/// why. An event of a series, or one the person organizes with guests, needs the one question
-/// about which events change and whether the guests are told before it can move; until that
-/// question can be asked here, such an event does not lift either.
+/// why. An event of a series, or one the person organizes with guests, lifts; the drop then asks
+/// the one question (`MVCalendarMoveStore.question`).
 public enum MVCalendarLift: Equatable, Sendable {
     case lift
     case refuse(String)
@@ -29,15 +27,7 @@ public enum MVCalendarLift: Equatable, Sendable {
         if event.allDay || entry.firstDay != entry.lastDay {
             return .refuse("Events over a whole day or several days cannot be moved by dragging")
         }
-        if event.isRecurring { return .refuse("Events of a series cannot be moved by dragging yet") }
-        if hasGuests(event) { return .refuse("Events with guests cannot be moved by dragging yet") }
         return .lift
-    }
-
-    /// Anyone invited other than the organizer.
-    static func hasGuests(_ event: EventInstance) -> Bool {
-        let organizer = event.organizer?.email.lowercased()
-        return event.attendees.contains { $0.email.lowercased() != organizer }
     }
 }
 
@@ -99,7 +89,7 @@ public struct MVCalendarDrag: Equatable, Sendable {
 /// How a move is put back. An occurrence that was not changed on its own before the move follows
 /// its series again (the server drops the change the move stored); anything else gets its
 /// previous times back, so an earlier change of that occurrence (a new title, an earlier move)
-/// survives the Undo. Neither mails anyone.
+/// survives the Undo. A move of a whole series puts the series' own times back. None mails anyone.
 public enum MVCalendarUndo: Equatable, Sendable {
     case revert(objectId: UUID, recurrenceId: String)
     case patch(objectId: UUID, EventUpdateRequest)
@@ -110,7 +100,8 @@ public enum MVCalendarUndo: Equatable, Sendable {
         } else {
             self = .patch(
                 objectId: event.objectId,
-                MVCalendarMovePlan.request(event, start: event.dtstart, end: event.dtend, timeZone: timeZone))
+                MVCalendarMovePlan.request(
+                    event, start: event.dtstart, end: event.dtend, timeZone: timeZone, notify: false))
         }
     }
 }
@@ -121,20 +112,43 @@ public struct MVCalendarMovePlan: Equatable, Sendable {
     public let request: EventUpdateRequest
     public let undo: MVCalendarUndo
 
-    public init(_ event: EventInstance, start: Date, end: Date, timeZone: TimeZone) {
+    /// `notify`: the answer to the one question when it was asked, else false: a move nobody was
+    /// asked about mails nobody.
+    public init(_ event: EventInstance, start: Date, end: Date, timeZone: TimeZone, notify: Bool = false) {
         objectId = event.objectId
-        request = Self.request(event, start: start, end: end, timeZone: timeZone)
+        request = Self.request(event, start: start, end: end, timeZone: timeZone, notify: notify)
         undo = MVCalendarUndo(before: event, timeZone: timeZone)
     }
 
+    /// The whole series moved by as much as this occurrence was: the series' own start (from
+    /// `master`, the series read as a whole) shifted by the same wall-clock time, its length kept.
+    public init(series event: EventInstance, master: EventInstance, start: Date, timeZone: TimeZone, notify: Bool) {
+        objectId = event.objectId
+        let from = MVWallClock(event.dtstart, in: timeZone)
+        let to = MVWallClock(start, in: timeZone)
+        let minutes = to.day.days(since: from.day) * 1440 + to.minuteOfDay - from.minuteOfDay
+        let length = Int(master.dtend.timeIntervalSince(master.dtstart) / 60)
+        let first = MVWallClock(master.dtstart, in: timeZone).adding(minutes: minutes)
+        let times = CalendarTimeRules.editTimed(start: first, end: first.adding(minutes: length), timeZone: timeZone)
+        request = EventUpdateRequest(dtstart: times.dtstart, dtend: times.dtend, scope: .all, notify: notify)
+        let back = CalendarTimeRules.editTimed(
+            start: MVWallClock(master.dtstart, in: timeZone), end: MVWallClock(master.dtend, in: timeZone),
+            timeZone: timeZone)
+        undo = .patch(
+            objectId: event.objectId,
+            EventUpdateRequest(dtstart: back.dtstart, dtend: back.dtend, scope: .all, notify: false))
+    }
+
     /// New times only, as instants (an edit keeps the event's own zone), for this occurrence
-    /// alone when it is one; `notify` false, since nothing here asked whether to mail anyone.
-    static func request(_ event: EventInstance, start: Date, end: Date, timeZone: TimeZone) -> EventUpdateRequest {
+    /// alone when it is one.
+    static func request(_ event: EventInstance, start: Date, end: Date, timeZone: TimeZone, notify: Bool)
+        -> EventUpdateRequest
+    {
         let times = CalendarTimeRules.editTimed(
             start: MVWallClock(start, in: timeZone), end: MVWallClock(end, in: timeZone), timeZone: timeZone)
         return EventUpdateRequest(
             dtstart: times.dtstart, dtend: times.dtend, scope: event.recurrenceId == nil ? nil : .this,
-            recurrenceId: event.recurrenceId, notify: false)
+            recurrenceId: event.recurrenceId, notify: notify)
     }
 }
 
@@ -152,10 +166,10 @@ public struct MVCalendarMoveOutcome: Equatable, Sendable {
 }
 
 /// Moving events by dragging them in a time grid. A dropped event is drawn at once where it was
-/// dropped (`placed`) and saved; the server's answer then takes its place in the calendar store
-/// in the same turn, so the block draws once. A refused or failed save puts it back where it was
-/// and says so. The last move can be undone as long as nothing was mailed; the server's `mailed`
-/// is what says whether anything was.
+/// dropped (`placed`), also while the one question is open, and saved through the calendar
+/// store, whose answer then takes its place in the same turn, so the block draws once. A refused
+/// or failed save puts it back where it was and says so. The last move can be undone as long as
+/// nothing was mailed; the server's `mailed` is what says whether anything was.
 @Observable
 @MainActor
 public final class MVCalendarMoveStore {
@@ -183,28 +197,62 @@ public final class MVCalendarMoveStore {
 
     public func isSaving(_ key: MVEventKey) -> Bool { placed[key] != nil }
 
-    /// Saves `event` at its new times; it is drawn there until the answer arrives.
-    public func move(_ event: EventInstance, start: Date, end: Date) async -> MVCalendarMoveOutcome {
+    /// The one question a drop of `event` at `start` asks before saving, by the rule every
+    /// change of an event follows: which events of a series, whether the guests are told; `nil`
+    /// when nothing needs asking. The event is drawn where it was dropped while it is open.
+    public func question(for event: EventInstance, start: Date, end: Date) -> MVEventQuestion? {
+        let clock = store.clock
+        let rules = store.drawRules
+        let own = rules.addressByCalendar[event.calendarId]
+        let base = MVEventForm(event: event, timeZone: clock.timeZone, ownAddress: own)
+        var form = base
+        let wall = MVWallClock(start, in: clock.timeZone)
+        form.setStart(day: wall.day, minute: wall.minuteOfDay)
+        let asked = MVEventQuestion.forChange(
+            event: event, form: form, base: base, organizedBySelf: rules.organizedBySelf(event), from: own,
+            clock: clock, now: store.now)
+        if asked != nil {
+            placed[event.id] = MVCalendarOccurrence(key: event.id, start: start, end: end, allDay: false)
+        }
+        return asked
+    }
+
+    /// Cancel on the question: the event goes back where it was, nothing is sent.
+    public func withdraw(_ key: MVEventKey) {
+        placed[key] = nil
+    }
+
+    /// Saves `event` at its new times; it is drawn there until the answer arrives. `mail` and
+    /// `wholeSeries` are the question's answer; without a question a move mails nobody and moves
+    /// the one event.
+    public func move(
+        _ event: EventInstance, start: Date, end: Date, mail: Bool = false, wholeSeries: Bool = false
+    ) async -> MVCalendarMoveOutcome {
         let key = event.id
         let clock = store.clock
         let title = MVCalendarListBuilder.title(event.summary)
-        let plan = MVCalendarMovePlan(event, start: start, end: end, timeZone: clock.timeZone)
         placed[key] = MVCalendarOccurrence(key: key, start: start, end: end, allDay: false)
         undoable = nil
         do {
-            let answer = try await backend.updateEvent(objectId: plan.objectId, plan.request)
-            if answer.id != key { store.forget(key) }
-            store.take(answer)
+            let plan: MVCalendarMovePlan
+            if wholeSeries, event.isRecurring, event.recurrenceId != nil {
+                let master = try await store.fetch(objectId: event.objectId, recurrenceId: nil)
+                plan = MVCalendarMovePlan(
+                    series: event, master: master, start: start, timeZone: clock.timeZone, notify: mail)
+            } else {
+                plan = MVCalendarMovePlan(event, start: start, end: end, timeZone: clock.timeZone, notify: mail)
+            }
+            let answer = try await store.update(key, objectId: plan.objectId, plan.request)
+            await show(answer, for: plan.request)
             placed[key] = nil
             let told = answer.mailed?.count ?? 0
-            let at = Self.when(answer.dtstart, from: event.dtstart, clock: clock)
+            let at = Self.when(start, from: event.dtstart, clock: clock)
             guard told == 0 else {
                 return MVCalendarMoveOutcome(
                     message: "\(title) moved to \(at), \(told == 1 ? "1 guest" : "\(told) guests") told",
                     offersUndo: false, failed: false)
             }
-            undoable = Record(
-                key: answer.id, title: title, undo: plan.undo, previousStart: event.dtstart, movedStart: answer.dtstart)
+            undoable = Record(key: key, title: title, undo: plan.undo, previousStart: event.dtstart, movedStart: start)
             return MVCalendarMoveOutcome(message: "\(title) moved to \(at)", offersUndo: true, failed: false)
         } catch {
             placed[key] = nil
@@ -222,24 +270,35 @@ public final class MVCalendarMoveStore {
         undoable = nil
         let clock = store.clock
         do {
-            let answer: EventInstance
             switch record.undo {
             case .revert(let objectId, let recurrenceId):
-                answer = try await backend.revertOccurrence(
+                let answer = try await backend.revertOccurrence(
                     objectId: objectId, recurrenceId: recurrenceId, notify: false)
+                store.take(answer)
             case .patch(let objectId, let request):
-                answer = try await backend.updateEvent(objectId: objectId, request)
+                let answer = try await store.update(record.key, objectId: objectId, request)
+                await show(answer, for: request)
             }
-            store.take(answer)
             return MVCalendarMoveOutcome(
                 message:
-                    "\(record.title) is back at \(Self.when(answer.dtstart, from: record.movedStart, clock: clock))",
+                    "\(record.title) is back at \(Self.when(record.previousStart, from: record.movedStart, clock: clock))",
                 offersUndo: false, failed: false)
         } catch {
             let stays = Self.when(record.movedStart, from: record.movedStart, clock: clock)
             return MVCalendarMoveOutcome(
                 message: "\(record.title) was not moved back: \(Self.reason(error)) It stays at \(stays).",
                 offersUndo: false, failed: true)
+        }
+    }
+
+    /// The store reads the months of a series again after a write; one occurrence's answer is
+    /// drawn at once instead, and for a whole series the reads are waited for, so the block never
+    /// shows its old place in between.
+    private func show(_ answer: EventInstance, for request: EventUpdateRequest) async {
+        if request.scope == .all {
+            await store.settle()
+        } else {
+            store.take(answer)
         }
     }
 

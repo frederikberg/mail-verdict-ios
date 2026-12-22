@@ -83,6 +83,10 @@ struct CalendarTimeViews<Lines: View>: View {
     /// What covers the bottom edge from the outside: the home indicator, and the bar's row while
     /// the bar shows; with the slot, the grid's and the month's bottom inset, as the List's.
     @State private var bottomSafeArea: CGFloat = 0
+    /// A drop waiting for the one question's answer.
+    @State private var asking: CalendarDropQuestion?
+    /// The event the open question is about, until it is answered.
+    @State private var unanswered: MVEventKey?
 
     init(
         environment: AppEnvironment, connection: AppEnvironment.Connection, store: MVCalendarStore,
@@ -117,6 +121,12 @@ struct CalendarTimeViews<Lines: View>: View {
                     bottomSafeArea = inset
                 }
         }
+        .sheet(item: $asking, onDismiss: withdrawUnanswered) { drop in
+            EventQuestionSheet(
+                question: drop.question,
+                onConfirm: { mail, whole in answer(drop, mail: mail, wholeSeries: whole) },
+                onCancel: { asking = nil })
+        }
     }
 
     @ViewBuilder
@@ -149,29 +159,66 @@ struct CalendarTimeViews<Lines: View>: View {
             openList: { choice.open($0, in: .list, store: store) },
             drop: { event, start, end in drop(event, start: start, end: end) },
             refuse: { reason in environment.toasts.show(MVToast(variant: .info, message: reason, duration: 4)) },
-            create: nil,
+            create: { day, minute in newEvent(MVQuickEventStore.Context(day: day, minute: minute)) },
             todayVisible: { todayVisible = $0 })
     }
 
     private var monthCallbacks: CalendarMonthController.Callbacks {
         CalendarMonthController.Callbacks(
             openDay: { choice.open($0, store: store) },
-            create: nil,
+            create: { day in newEvent(MVQuickEventStore.Context(day: day)) },
             position: { visible, month in
                 todayVisible = visible
                 monthInView = month
             })
     }
 
-    /// Saves the move and says what happened, with Undo for six seconds when nothing was mailed.
+    /// The quick sheet, at the day (and time) pressed; nothing exists until its Return.
+    private func newEvent(_ context: MVQuickEventStore.Context) {
+        CalendarEditing.shared.openQuick(context, connection: connection, serverURL: environment.backendURL)
+    }
+
+    /// A drop of an event of a series, or with guests, asks first; any other is saved at once.
     private func drop(_ event: EventInstance, start: Date, end: Date) {
+        if let question = moves.question(for: event, start: start, end: end) {
+            unanswered = event.id
+            asking = CalendarDropQuestion(event: event, start: start, end: end, question: question)
+        } else {
+            save(event, start: start, end: end, mail: false, wholeSeries: false)
+        }
+    }
+
+    private func answer(_ drop: CalendarDropQuestion, mail: Bool, wholeSeries: Bool) {
+        unanswered = nil
+        asking = nil
+        save(drop.event, start: drop.start, end: drop.end, mail: mail, wholeSeries: wholeSeries)
+    }
+
+    /// Closed without an answer (Cancel or a swipe down): the event goes back where it was.
+    private func withdrawUnanswered() {
+        if let key = unanswered { moves.withdraw(key) }
+        unanswered = nil
+    }
+
+    /// Saves the move and says what happened, with Undo for six seconds when nothing was mailed.
+    private func save(_ event: EventInstance, start: Date, end: Date, mail: Bool, wholeSeries: Bool) {
         let moves = moves
         let toasts = environment.toasts
         Task {
-            let outcome = await moves.move(event, start: start, end: end)
+            let outcome = await moves.move(event, start: start, end: end, mail: mail, wholeSeries: wholeSeries)
             CalendarMoveToast.show(outcome, moves: moves, toasts: toasts)
         }
     }
+}
+
+/// A dropped event and the question its drop asks.
+struct CalendarDropQuestion: Identifiable {
+    let event: EventInstance
+    let start: Date
+    let end: Date
+    let question: MVEventQuestion
+
+    var id: MVEventKey { event.id }
 }
 
 /// The toast after a drop: what happened, and Undo when the move can be taken back.
