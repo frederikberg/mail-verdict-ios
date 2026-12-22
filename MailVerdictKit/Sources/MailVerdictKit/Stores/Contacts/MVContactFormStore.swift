@@ -4,7 +4,8 @@ import Observation
 /// The contact form: a new contact or an edit, its draft kept while it is typed, the save rule,
 /// and what a save or a refusal leaves on screen. Nothing typed is lost: the draft is written
 /// shortly after every change and at once when the app leaves the screen, and removed only after
-/// the server accepted the save or the person confirmed Discard.
+/// the server accepted the save or the person confirmed Discard. A line taken out with the red
+/// minus, and a restored draft discarded, can be taken back until the form closes.
 @Observable
 @MainActor
 public final class MVContactFormStore {
@@ -33,6 +34,14 @@ public final class MVContactFormStore {
     public private(set) var openFailure: String?
     /// Group names created in this form that no contact carries yet.
     public private(set) var newGroups: [String] = []
+    /// "Discarded what you had typed.", with Undo, after the restored line's Discard; the draft
+    /// stays on the phone until the form closes.
+    public private(set) var discardedLine: String?
+    /// A new contact begun from someone else meets an unfinished one of the empty form: the name
+    /// that one carries, for "An unfinished contact is waiting: …".
+    public private(set) var waitingDraftName: String?
+    /// Lines taken out with the red minus, shown struck through with Undo until save or close.
+    public private(set) var removals: [MVContactFormRemoval] = []
 
     private let contacts: MVContactsStore
     private let drafts: any MVContactDraftStorage
@@ -44,6 +53,14 @@ public final class MVContactFormStore {
     private var draftStartedFingerprint: String?
     /// Discarded, deleted or saved: a late write (the screen going away) must not bring the draft back.
     private var isFinished = false
+    /// The form gone from the screen: a draft kept only for a pending Undo of Discard goes now.
+    private var isClosed = false
+    /// What the restored line's Discard took away, for its Undo.
+    private var discarded: (form: MVContactForm, line: String?, fingerprint: String?)?
+    /// Which draft this form writes; a new contact can switch to the waiting one of the empty form.
+    private var draftKey: MVContactDraftKey
+    /// The waiting draft of the empty form, while it is offered.
+    private var waitingDraft: MVContactDraft?
 
     public init(
         mode: Mode, contacts: MVContactsStore, drafts: any MVContactDraftStorage,
@@ -56,6 +73,10 @@ public final class MVContactFormStore {
         self.now = now
         self.calendar = calendar
         self.draftDelay = draftDelay
+        switch mode {
+        case .new(let prefill): draftKey = prefill.prefillSlot.map(MVContactDraftKey.prefilled) ?? .new
+        case .edit(let id): draftKey = .edit(id)
+        }
     }
 
     public var isNew: Bool {
@@ -71,11 +92,10 @@ public final class MVContactFormStore {
         return contact.photo?.avatarSource(contactId: contact.id)
     }
 
-    private var draftKey: MVContactDraftKey {
-        switch mode {
-        case .new: .new
-        case .edit(let id): .edit(id)
-        }
+    /// The tint and initials of the form's avatar follow this, so a person keeps the colour the
+    /// list and their page give them: the stored contact's for an edit, else the form's.
+    public var avatarIdentity: String {
+        contactAtOpen.map(MVContactNames.avatarIdentity) ?? form.avatarIdentity
     }
 
     // MARK: - Opening
@@ -94,16 +114,18 @@ public final class MVContactFormStore {
             }
             base = start
             form = start
-            if let draft = await drafts.load(.new), case .new(let saved) = draft.kind {
-                // The waiting draft wins over the prefill: it is what the person typed last time.
-                var restored = saved
-                if !writable.contains(where: { $0.id == restored.addressbookId }) {
-                    restored.addressbookId = start.addressbookId
-                }
-                if !restored.sameContent(as: start) {
-                    form = restored
-                    restoredLine = Self.restoredText(
-                        savedAt: draft.savedAt, changedSince: false, now: now(), calendar: calendar)
+            if let draft = await newDraft(draftKey, writable: writable, fallbackBook: start.addressbookId),
+                !draft.form.sameContent(as: start)
+            {
+                restore(draft.form, savedAt: draft.savedAt)
+            } else if draftKey != .new, let waiting = await newDraft(.new, writable: writable, fallbackBook: nil) {
+                if waiting.form.isAboutTheSamePerson(as: start) {
+                    // The unfinished contact is this person's: it is continued, not begun twice.
+                    draftKey = .new
+                    restore(waiting.form, savedAt: waiting.savedAt)
+                } else {
+                    waitingDraft = waiting.draft
+                    waitingDraftName = waiting.form.typedName.isEmpty ? "one without a name" : waiting.form.typedName
                 }
             }
         case .edit(let id):
@@ -128,6 +150,40 @@ public final class MVContactFormStore {
         isOpen = true
     }
 
+    /// A new contact's waiting draft with an address book this phone can still save to.
+    private func newDraft(_ key: MVContactDraftKey, writable: [AddressbookSummaryResponse], fallbackBook: UUID?)
+        async -> (draft: MVContactDraft, form: MVContactForm, savedAt: Date)?
+    {
+        guard let draft = await drafts.load(key), case .new(var saved) = draft.kind else { return nil }
+        if !writable.contains(where: { $0.id == saved.addressbookId }) {
+            saved.addressbookId = fallbackBook ?? writable.first?.id
+        }
+        return (draft, saved, draft.savedAt)
+    }
+
+    private func restore(_ saved: MVContactForm, savedAt: Date) {
+        form = saved
+        restoredLine = Self.restoredText(savedAt: savedAt, changedSince: false, now: now(), calendar: calendar)
+    }
+
+    /// "Open it" on the waiting line: this form gives way to the unfinished contact of the empty
+    /// form. What was typed here stays in its own draft, for the next Add on the same person.
+    public func openWaitingDraft() async {
+        guard let waiting = waitingDraft, case .new(var saved) = waiting.kind else { return }
+        await flushDraft()
+        if !contacts.writableAddressbooks.contains(where: { $0.id == saved.addressbookId }) {
+            saved.addressbookId = base.addressbookId
+        }
+        var blank = MVContactForm()
+        blank.addressbookId = saved.addressbookId
+        draftKey = .new
+        base = blank
+        removals = []
+        waitingDraft = nil
+        waitingDraftName = nil
+        restore(saved, savedAt: waiting.savedAt)
+    }
+
     private func currentContact(_ id: UUID) async -> ContactResponse? {
         if let known = contacts.contact(id: id) { return known }
         return try? await contacts.fetch(id)
@@ -136,21 +192,8 @@ public final class MVContactFormStore {
     /// "Restored what you had typed at 13:52." or "… on Tue 15 Dec, 13:52."; with "The contact
     /// changed since; your changes are laid over it." when it did.
     static func restoredText(savedAt: Date, changedSince: Bool, now: Date, calendar: Calendar) -> String {
-        let locale = calendar.locale ?? .current
-        let time = DateFormatter()
-        time.calendar = calendar
-        time.timeZone = calendar.timeZone
-        time.locale = locale
-        time.setLocalizedDateFormatFromTemplate("jmm")
-        var when = "at \(time.string(from: savedAt))"
-        if !calendar.isDate(savedAt, inSameDayAs: now) {
-            let day = DateFormatter()
-            day.calendar = calendar
-            day.timeZone = calendar.timeZone
-            day.locale = Locale(identifier: "en_GB")
-            day.dateFormat = "EEE d MMM"
-            when = "on \(day.string(from: savedAt)), \(time.string(from: savedAt))"
-        }
+        let moment = MVContactsClock.moment(savedAt, now: now, calendar: calendar)
+        let when = calendar.isDate(savedAt, inSameDayAs: now) ? "at \(moment)" : "on \(moment)"
         let line = "Restored what you had typed \(when)."
         return changedSince ? "\(line) The contact changed since; your changes are laid over it." : line
     }
@@ -167,6 +210,9 @@ public final class MVContactFormStore {
         guard next != form else { return }
         form = next
         saveFailure = nil
+        // Typing again after Discard: what is typed now is the draft, and Discard's Undo has gone.
+        discarded = nil
+        discardedLine = nil
         scheduleDraft()
     }
 
@@ -186,15 +232,24 @@ public final class MVContactFormStore {
         await writeDraft()
     }
 
+    /// The form left the screen (closed, swiped away). A draft kept only so Discard could be
+    /// undone goes with it; anything still typed is kept as always.
+    public func closed() async {
+        isClosed = true
+        await flushDraft()
+    }
+
     private func writeDraft() async {
         guard isOpen, openFailure == nil, !isFinished else { return }
         guard isDirty else {
-            await drafts.remove(draftKey)
+            if discarded == nil || isClosed { await drafts.remove(draftKey) }
             return
         }
         switch mode {
         case .new:
-            await drafts.save(MVContactDraft(kind: .new(form), savedAt: now()))
+            var slot: String?
+            if case .prefilled(let key) = draftKey { slot = key }
+            await drafts.save(MVContactDraft(kind: .new(form), savedAt: now(), slot: slot))
         case .edit(let id):
             let fingerprint = draftStartedFingerprint ?? contactAtOpen?.formFingerprint ?? ""
             draftStartedFingerprint = fingerprint
@@ -205,14 +260,126 @@ public final class MVContactFormStore {
         }
     }
 
-    /// "Discard" on the restored line: the form goes back to the contact (or the empty new form)
-    /// and the draft is gone.
-    public func discardRestored() async {
+    /// "Discard" on the restored line: the form goes back to the contact (or the empty new form).
+    /// The draft stays on the phone, and Undo brings it back, until the form closes.
+    public func discardRestored() {
         draftTask?.cancel()
+        discarded = (form, restoredLine, draftStartedFingerprint)
         form = base
+        removals = []
         restoredLine = nil
-        draftStartedFingerprint = nil
-        await drafts.remove(draftKey)
+        discardedLine = "Discarded what you had typed."
+    }
+
+    /// Undo on "Discarded what you had typed.": the restored text is back, as it was.
+    public func undoDiscard() {
+        guard let discarded else { return }
+        form = discarded.form
+        restoredLine = discarded.line
+        draftStartedFingerprint = discarded.fingerprint
+        self.discarded = nil
+        discardedLine = nil
+    }
+
+    // MARK: - Removing a line, and taking it back
+
+    /// The rows of one list as the form draws them: the lines, and the ones just removed in their
+    /// places.
+    public func entryRows(_ list: MVContactFormRemoval.List) -> [MVContactFormRow<MVContactForm.Entry>] {
+        MVContactFormRows.rows(entries(list), removals: removals, list: list)
+    }
+
+    public var addressRows: [MVContactFormRow<MVContactForm.Address>] {
+        MVContactFormRows.rows(form.addresses, removals: removals, list: .addresses)
+    }
+
+    /// The birthday or the photo taken out, while it can be taken back.
+    public var removedBirthday: MVContactFormRemoval? {
+        removals.first { if case .birthday = $0.removed { true } else { false } }
+    }
+
+    public var removedPhoto: MVContactFormRemoval? {
+        removals.first { if case .photo = $0.removed { true } else { false } }
+    }
+
+    private func entries(_ list: MVContactFormRemoval.List) -> [MVContactForm.Entry] {
+        switch list {
+        case .phones: form.phones
+        case .emails: form.emails
+        case .websites: form.websites
+        case .addresses: []
+        }
+    }
+
+    private func editEntries(_ list: MVContactFormRemoval.List, _ change: (inout [MVContactForm.Entry]) -> Void) {
+        update { form in
+            if list == .phones {
+                change(&form.phones)
+            } else if list == .emails {
+                change(&form.emails)
+            } else if list == .websites {
+                change(&form.websites)
+            }
+        }
+    }
+
+    /// The red minus on a phone, mail address or website. A line with nothing typed in it just
+    /// goes; one holding something stays struck through, with Undo.
+    public func removeEntry(_ id: UUID, from list: MVContactFormRemoval.List) {
+        guard let entry = entries(list).first(where: { $0.id == id }) else { return }
+        let position = entryRows(list).firstIndex { $0.id == id } ?? 0
+        editEntries(list) { $0.removeAll { $0.id == id } }
+        guard !entry.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        removals.append(MVContactFormRemoval(id: entry.id, removed: .entry(entry), list: list, position: position))
+    }
+
+    public func removeAddress(_ id: UUID) {
+        guard let address = form.addresses.first(where: { $0.id == id }) else { return }
+        let position = addressRows.firstIndex { $0.id == id } ?? 0
+        update { $0.addresses.removeAll { $0.id == id } }
+        guard !address.isEmpty else { return }
+        removals.append(
+            MVContactFormRemoval(id: address.id, removed: .address(address), list: .addresses, position: position))
+    }
+
+    public func removeBirthday() {
+        let birthday = form.birthday
+        let unread = form.unreadBirthday
+        guard birthday != nil || unread != nil else { return }
+        update {
+            $0.birthday = nil
+            $0.unreadBirthday = nil
+        }
+        removals.append(
+            MVContactFormRemoval(id: UUID(), removed: .birthday(birthday, unread: unread), list: nil, position: 0))
+    }
+
+    public func removePhoto() {
+        let photo = form.photo
+        update { $0.photo = .removed }
+        removals.append(MVContactFormRemoval(id: UUID(), removed: .photo(photo), list: nil, position: 0))
+    }
+
+    /// Undo on a removed line: it is back where it was, holding what it held.
+    public func undoRemoval(_ id: UUID) {
+        guard let removal = removals.first(where: { $0.id == id }) else { return }
+        switch removal.removed {
+        case .entry(let entry):
+            guard let list = removal.list else { return }
+            let at = MVContactFormRows.liveIndex(of: removal, in: entryRows(list))
+            editEntries(list) { $0.insert(entry, at: min(at, $0.count)) }
+        case .address(let address):
+            let at = MVContactFormRows.liveIndex(of: removal, in: addressRows)
+            update { $0.addresses.insert(address, at: min(at, $0.addresses.count)) }
+        case .birthday(let birthday, let unread):
+            update {
+                $0.birthday = birthday
+                $0.unreadBirthday = unread
+            }
+        case .photo(let photo):
+            update { $0.photo = photo }
+        }
+        removals.removeAll { $0.id == id }
     }
 
     /// The person confirmed Discard when closing: nothing of this form is kept.
@@ -263,7 +430,10 @@ public final class MVContactFormStore {
         return form.saveBlockReason(isNew: isNew)
     }
 
-    public var canSave: Bool { isOpen && openFailure == nil && saveBlockReason == nil && !isSaving }
+    /// An edit nothing was changed in has nothing to save, and says so by a grey Save.
+    public var canSave: Bool {
+        isOpen && openFailure == nil && saveBlockReason == nil && !isSaving && (isNew || isDirty)
+    }
 
     /// Sends the form. Returns the saved contact, or `nil` with `saveFailure` saying why and the
     /// form and its draft left exactly as typed.
@@ -295,6 +465,7 @@ public final class MVContactFormStore {
             await drafts.remove(draftKey)
             base = form
             restoredLine = nil
+            removals = []
             return saved
         } catch {
             saveFailure = Self.failureText(error, saving: true)

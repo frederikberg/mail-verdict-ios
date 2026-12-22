@@ -280,6 +280,8 @@ final class ContactsStoreTests: XCTestCase {
         XCTAssertEqual(store.savedCopyAt, savedAt)
         XCTAssertNil(store.refreshFailureLine, "unreachable is the capsule's to say, not a failure line")
         XCTAssertFalse(store.isEmptyBook)
+        let capsule = store.offlineCapsuleText(reachability: .online) ?? ""
+        XCTAssertTrue(capsule.hasPrefix("Server unreachable · saved "), "the path is up, the server is not: \(capsule)")
     }
 
     // MARK: Live changes
@@ -491,6 +493,8 @@ final class ContactsStoreTests: XCTestCase {
         let shown = store.sections.flatMap(\.items).count
         XCTAssertEqual(shown, 2)
         XCTAssertEqual(chip?.count, shown, "the number on the chip is what choosing it shows")
+        await store.setFilter(.all)
+        XCTAssertEqual(store.chips.first?.count, store.sections.flatMap(\.items).count, "All too")
     }
 
     /// While the first read is under way a chip shows the server's count of the group, never a count
@@ -508,6 +512,7 @@ final class ContactsStoreTests: XCTestCase {
 
         XCTAssertEqual(store.contacts.count, 200)
         XCTAssertEqual(store.chips.first { $0.filter == .group("category:Work") }?.count, 450)
+        XCTAssertEqual(store.chips.first?.count, 450, "All counts the book, not what has arrived")
 
         await server.releaseHeldPage()
         await store.settle()

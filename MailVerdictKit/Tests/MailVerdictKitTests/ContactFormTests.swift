@@ -191,7 +191,9 @@ final class ContactFormTests: XCTestCase {
         let store = form(.new(prefill: MVContactForm()), contacts, MVMemoryContactDrafts())
         await store.open()
         store.update { $0.phones = [MVContactForm.Entry(type: "cell", value: "+49 171 1")] }
-        XCTAssertNotNil(store.saveBlockReason, "a number alone is not enough")
+        XCTAssertEqual(
+            store.saveBlockReason, "Add a name to save this number.",
+            "a number alone, which the server does not keep yet, is told the way out")
         XCTAssertFalse(store.canSave)
         let refused = await store.save()
         XCTAssertNil(refused)
@@ -199,6 +201,75 @@ final class ContactFormTests: XCTestCase {
         store.update { $0.company = "Bikeshop" }
         XCTAssertNil(store.saveBlockReason)
         XCTAssertTrue(store.canSave)
+    }
+
+    func testAnEditNothingWasChangedInHasNothingToSave() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (_, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+        XCTAssertFalse(store.canSave)
+        store.update { $0.jobTitle = "Designer" }
+        XCTAssertTrue(store.canSave)
+    }
+
+    func testTheFormColoursAPersonAsTheListDoes() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (_, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+        store.update { $0.given = "Lena Maria" }
+        XCTAssertEqual(store.avatarIdentity, MVContactNames.avatarIdentity(contact))
+    }
+
+    // MARK: The red minus
+
+    func testARemovedLineStaysInItsPlaceAndUndoBringsItBackWithWhatItHeld() async {
+        let contact = lena(
+            phones: [
+                ContactPhoneIO(number: "+49 171 555 0142", type: "CELL"),
+                ContactPhoneIO(number: "0241 1", type: "WORK"),
+                ContactPhoneIO(number: "0241 2", type: "HOME"),
+            ],
+            name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (server, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+        let work = store.form.phones[1]
+
+        store.removeEntry(work.id, from: .phones)
+        XCTAssertEqual(store.form.phones.map(\.value), ["+49 171 555 0142", "0241 2"], "Save would not send it")
+        XCTAssertEqual(store.entryRows(.phones).map(\.id)[1], work.id, "drawn where it was, struck through")
+
+        store.removeEntry(store.form.phones[0].id, from: .phones)
+        store.undoRemoval(work.id)
+        XCTAssertEqual(store.form.phones.map(\.value), ["0241 1", "0241 2"], "back after what was above it")
+        XCTAssertEqual(store.form.phones.first?.type, "WORK")
+        XCTAssertFalse(store.removals.contains { $0.id == work.id })
+
+        store.update { $0.notes = "x" }
+        await store.save()
+        XCTAssertTrue(store.removals.isEmpty, "nothing to take back once saved")
+        let request = await server.updates.first?.request
+        XCTAssertEqual(request?.phones?.map(\.number), ["0241 1", "0241 2"])
+    }
+
+    func testAnEmptyLineGoesWithoutAnUndoAndTheBirthdayComesBackWhole() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (_, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+        let blank = MVContactForm.Entry(type: "home", value: " ")
+        store.update { $0.emails.append(blank) }
+        store.removeEntry(blank.id, from: .emails)
+        XCTAssertTrue(store.removals.isEmpty, "nothing typed, nothing to take back")
+
+        let birthday = store.form.birthday
+        store.removeBirthday()
+        XCTAssertNil(store.form.birthday)
+        guard let removed = store.removedBirthday else { return XCTFail("no Undo for the birthday") }
+        store.undoRemoval(removed.id)
+        XCTAssertEqual(store.form.birthday, birthday)
     }
 
     // MARK: Drafts
@@ -289,6 +360,79 @@ final class ContactFormTests: XCTestCase {
         let left = await drafts.load(.new)
         XCTAssertNil(left, "the draft leaves once the server accepted")
         XCTAssertNotNil(contacts.contact(id: accepted!.id), "the new contact is in the list at once")
+    }
+
+    func testDiscardOnTheRestoredLineCanBeUndoneUntilTheFormCloses() async {
+        let (_, contacts) = await stores([])
+        let drafts = MVMemoryContactDrafts()
+        let first = form(.new(prefill: MVContactForm()), contacts, drafts)
+        await first.open()
+        first.update { $0.notes = "Met at the climbing hall" }
+        await first.flushDraft()
+
+        let reopened = form(.new(prefill: MVContactForm()), contacts, drafts)
+        await reopened.open()
+        reopened.discardRestored()
+        XCTAssertEqual(reopened.form.notes, "")
+        await reopened.flushDraft()
+        let kept = await drafts.load(.new)
+        XCTAssertNotNil(kept, "one tap never throws the draft away while it can be undone")
+
+        reopened.undoDiscard()
+        XCTAssertEqual(reopened.form.notes, "Met at the climbing hall")
+        XCTAssertNotNil(reopened.restoredLine)
+
+        reopened.discardRestored()
+        await reopened.closed()
+        let left = await drafts.load(.new)
+        XCTAssertNil(left, "closed after Discard, the draft goes")
+    }
+
+    func testAddOnOnePersonNeverOpensOrReplacesAnothersUnfinishedContact() async {
+        let (server, contacts) = await stores([])
+        let drafts = MVMemoryContactDrafts()
+        let yesterday = form(.new(prefill: MVContactForm()), contacts, drafts)
+        await yesterday.open()
+        yesterday.update {
+            $0.given = "Anna"
+            $0.family = "Schmitz"
+        }
+        await yesterday.flushDraft()
+
+        let tom = form(
+            .new(prefill: .newContact(name: "Tom Webster", email: "tom@example.co.uk", addressbookId: nil)), contacts,
+            drafts)
+        await tom.open()
+        XCTAssertEqual(tom.form.typedName, "Tom Webster", "the person tapped")
+        XCTAssertEqual(tom.waitingDraftName, "Anna Schmitz")
+        tom.update { $0.notes = "Webwerk" }
+        await tom.save()
+
+        let anna = await drafts.load(.new)
+        guard case .new(let waiting) = anna?.kind else { return XCTFail("Anna's unfinished contact is gone") }
+        XCTAssertEqual(waiting.typedName, "Anna Schmitz")
+        let created = await server.created
+        XCTAssertEqual(created.first?.name?.given, "Tom")
+    }
+
+    func testAddOnTheSamePersonContinuesTheirUnfinishedContact() async {
+        let (_, contacts) = await stores([])
+        let drafts = MVMemoryContactDrafts()
+        let yesterday = form(.new(prefill: MVContactForm()), contacts, drafts)
+        await yesterday.open()
+        yesterday.update {
+            $0.emails = [MVContactForm.Entry(type: "home", value: "Tom@Example.co.uk")]
+            $0.notes = "Webwerk"
+        }
+        await yesterday.flushDraft()
+
+        let tom = form(
+            .new(prefill: .newContact(name: "Tom Webster", email: "tom@example.co.uk", addressbookId: nil)), contacts,
+            drafts)
+        await tom.open()
+        XCTAssertEqual(tom.form.notes, "Webwerk")
+        XCTAssertNil(tom.waitingDraftName)
+        XCTAssertNotNil(tom.restoredLine)
     }
 
     func testDiscardingRemovesTheDraft() async {

@@ -107,3 +107,19 @@ public enum MVContactNames {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
+
+/// A mail or web address made to wrap only where it can be read back unchanged: after "@", ".",
+/// "/" and "-", never inside a word, where the system would hyphenate it into an address it is
+/// not. The marks are zero-width; what is copied is the address itself, never this text.
+public enum MVAddressBreaks {
+    static let mark: Character = "\u{200B}"
+
+    public static func wrappable(_ value: String) -> String {
+        var result = ""
+        for character in value {
+            result.append(character)
+            if "@./-".contains(character) { result.append(mark) }
+        }
+        return result
+    }
+}

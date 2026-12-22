@@ -83,22 +83,32 @@ final class CalendarServersStoreTests: XCTestCase {
         ].map { MVCalendarServerRow($0, now: now) }
 
         XCTAssertEqual(rows[0].status, .healthy)
-        XCTAssertEqual(rows[0].action, .syncNow)
+        XCTAssertEqual(rows[0].actions, [.syncNow])
         XCTAssertTrue(rows[0].detail.contains("2 calendars, 1 address book"), rows[0].detail)
         XCTAssertTrue(rows[0].detail.contains("2m ago"), rows[0].detail)
 
         XCTAssertEqual(rows[1].status, .retrying)
-        XCTAssertEqual(rows[1].action, .changePassword)
-        XCTAssertTrue(rows[1].detail.contains("401 Unauthorized"), "the server's own words, no guessed cause")
+        XCTAssertEqual(rows[1].actions.first, .changePassword, "a refused sign-in is repaired by a password")
+        XCTAssertTrue(rows[1].detail.contains("401 Unauthorized"), "the server's own words are kept")
 
         XCTAssertEqual(rows[2].status, .failing)
-        XCTAssertEqual(rows[2].action, .changePassword)
+        XCTAssertEqual(
+            rows[2].actions.first, .tryAgain, "words that say nothing never send the person to a password first")
         XCTAssertFalse(rows[2].detail.trimmingCharacters(in: .whitespaces).isEmpty, "never a blank line")
 
         XCTAssertEqual(rows[3].status, .paused)
-        XCTAssertNil(rows[3].action)
+        XCTAssertEqual(rows[3].actions, [])
 
         XCTAssertEqual(rows[4].status, .syncing)
+    }
+
+    func testAServerThatCannotBeReachedIsNeverOfferedAPasswordChange() async {
+        let row = MVCalendarServerRow(
+            account("Office", state: "error", error: "getaddrinfo ENOTFOUND dav.office.example.net", synced: false),
+            now: Date())
+        XCTAssertEqual(row.actions, [.tryAgain])
+        XCTAssertTrue(row.detail.hasPrefix("Cannot reach the server"), row.detail)
+        XCTAssertTrue(row.detail.contains("dav.office.example.net"), "the server's own words follow")
     }
 
     func testChangePasswordSendsThePasswordAloneAndSaysWhyWhenRefused() async {

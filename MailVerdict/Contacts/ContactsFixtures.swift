@@ -32,7 +32,7 @@ import UIKit
                     MVContactsFixtureBackend(corpus: corpus, behaviour: .firstPageThenWaiting(pageSize: 7)),
                     MVMemoryContactsCopy()
                 )
-            case "k1-offline":
+            case "k1-offline", "s1-contacts-offline":
                 return (MVContactsFixtureBackend(corpus: corpus, behaviour: .unreachable), MVMemoryContactsCopy(saved))
             case "k1-failed":
                 return (MVContactsFixtureBackend(corpus: corpus, behaviour: .failing), MVMemoryContactsCopy(saved))
@@ -149,10 +149,11 @@ import UIKit
             return image.jpegData(compressionQuality: 0.85) ?? Data()
         }
 
-        /// The server refusing a new contact the way it refuses one with nothing to show.
+        /// The server refusing a new contact the way it can refuse one the form lets through: its
+        /// address book became read-only meanwhile.
         static func refuseNewContacts() {
-            MVFixtureURLProtocol.register(method: "POST", path: "/api/contacts", status: 422) {
-                Data(#"{"detail":"A contact needs a name, a company or an email address"}"#.utf8)
+            MVFixtureURLProtocol.register(method: "POST", path: "/api/contacts", status: 400) {
+                Data(#"{"detail":"Address book is read-only"}"#.utf8)
             }
         }
 

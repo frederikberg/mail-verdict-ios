@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The contacts of one group, opened from a group on a person's page. Pushed, so Back returns to
 /// that page; the main list's chip and search are left as they were. A group is a handful of
-/// people, so a plain list draws every row.
+/// people, so a plain list draws every row. "Mail 4" writes one mail to everyone in it who has an
+/// address, the reason people keep groups.
 struct ContactGroupScreen: View {
     let name: String
     let environment: AppEnvironment
@@ -24,6 +25,7 @@ struct ContactGroupScreen: View {
             .navigationTitle(name)
             .navigationSubtitle(countLine)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { mailToolbar }
             #if DEBUG
                 .screenshotReady(route: .contactGroup(name), environment: environment, connection: connection)
             #endif
@@ -31,6 +33,25 @@ struct ContactGroupScreen: View {
     }
 
     private var sections: [MVContactsSection] { store.groupSections(name) }
+
+    private var recipients: [String] { store.mailRecipients(group: name) }
+
+    @ToolbarContentBuilder
+    private var mailToolbar: some ToolbarContent {
+        if !recipients.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: mailGroup) {
+                    Label("Mail \(recipients.count)", systemImage: "envelope").labelStyle(.titleAndIcon)
+                }
+                .accessibilityLabel("Mail all \(recipients.count) in \(name)")
+            }
+        }
+    }
+
+    private func mailGroup() {
+        guard environment.presentedCompose == nil else { return }
+        environment.presentedCompose = ComposeIntent(kind: .mailto(MailtoLink(to: recipients)))
+    }
 
     private var countLine: String {
         let count = sections.reduce(0) { $0 + $1.items.count }

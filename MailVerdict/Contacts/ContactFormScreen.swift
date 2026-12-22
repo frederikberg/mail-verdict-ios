@@ -36,6 +36,9 @@ struct ContactFormScreen: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var photoFailure: String?
     @State private var pickedImage: UIImage?
+    /// The avatar's colour for a new contact, taken when a name or mail field is left, so it does
+    /// not change with every letter typed.
+    @State private var newAvatarIdentity = ""
     @FocusState private var focus: FormField?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -78,7 +81,7 @@ struct ContactFormScreen: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { Task { await store.flushDraft() } }
         }
-        .onDisappear { Task { await store.flushDraft() } }
+        .onDisappear { Task { await store.closed() } }
         .task {
             #if DEBUG
                 ContactsFixtures.activeFormStore = store
@@ -163,7 +166,7 @@ struct ContactFormScreen: View {
 
     private var form: some View {
         Form {
-            notices
+            draftLines
             photoSection.id("photo")
             nameSection.id("name")
             entrySection(.phones).id("phones")
@@ -179,6 +182,10 @@ struct ContactFormScreen: View {
         .scrollDismissesKeyboard(.interactively)
         // The photo starts right under the bar, not a screen's quarter below it.
         .contentMargins(.top, 4, for: .scrollContent)
+        // Why Save is off or did not go through, pinned under the bar wherever the form is scrolled.
+        .safeAreaInset(edge: .top, spacing: 0) { saveNotice }
+        .onChange(of: focus) { _, field in keepAvatarColour(leaving: field) }
+        .task(id: store.isOpen) { newAvatarIdentity = store.avatarIdentity }
         // Presentations hang on the form itself, never on a section whose rows come and go.
         .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in
@@ -198,32 +205,70 @@ struct ContactFormScreen: View {
         }
     }
 
-    /// The restored-draft line and why Save cannot be pressed or did not go through, above
-    /// everything else so it is read before the fields.
+    /// What became of an earlier draft, above the fields so it is read first: restored (with
+    /// Discard), discarded (with Undo), or another person's unfinished contact waiting.
     @ViewBuilder
-    private var notices: some View {
+    private var draftLines: some View {
         if let line = store.restoredLine {
             Section {
-                HStack(alignment: .firstTextBaseline) {
-                    Label(line, systemImage: "arrow.uturn.backward.circle")
-                        .font(.subheadline)
-                    Spacer(minLength: 8)
-                    Button("Discard") { Task { await store.discardRestored() } }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
+                draftLine(line, symbol: "arrow.uturn.backward.circle", button: "Discard") {
+                    store.discardRestored()
+                }
+            }
+        } else if let line = store.discardedLine {
+            Section {
+                draftLine(line, symbol: "trash", button: "Undo") { store.undoDiscard() }
+            }
+        }
+        if let name = store.waitingDraftName {
+            Section {
+                draftLine("An unfinished contact is waiting: \(name).", symbol: "doc.badge.clock", button: "Open it") {
+                    Task { await store.openWaitingDraft() }
                 }
             }
         }
+    }
+
+    private func draftLine(_ text: String, symbol: String, button: String, action: @escaping () -> Void)
+        -> some View
+    {
+        HStack(alignment: .firstTextBaseline) {
+            Label(text, systemImage: symbol).font(.subheadline)
+            Spacer(minLength: 8)
+            Button(button, action: action)
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
+        }
+    }
+
+    /// A refused or failed save or delete, or why Save is off, on a band under the bar.
+    @ViewBuilder
+    private var saveNotice: some View {
         if let failure = store.saveFailure ?? store.deleteFailure {
-            Section {
-                Label(failure, systemImage: "exclamationmark.triangle")
-                    .font(.subheadline)
-                    .foregroundStyle(MVPalette.destructive)
+            noticeBand {
+                Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(MVPalette.destructive)
             }
         } else if let reason = store.saveBlockReason, store.isDirty || !store.isNew {
-            Section {
-                Text(reason).font(.footnote).foregroundStyle(.secondary)
+            noticeBand {
+                Text(reason).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func noticeBand<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(.bar)
+    }
+
+    /// A new contact's avatar takes its colour once a name or mail field is left.
+    private func keepAvatarColour(leaving field: FormField?) {
+        switch field {
+        case .given?, .family?, .email(_)?: return
+        default: newAvatarIdentity = store.avatarIdentity
         }
     }
 
@@ -242,13 +287,21 @@ struct ContactFormScreen: View {
                     if hasPhoto {
                         Button(role: .destructive) {
                             pickedImage = nil
-                            store.update { $0.photo = .removed }
+                            store.removePhoto()
                         } label: {
                             Label("Remove Photo", systemImage: "trash")
                         }
                     }
                 } label: {
                     Text(hasPhoto ? "Change photo" : "Add photo").font(.subheadline.weight(.semibold))
+                }
+                if let removed = store.removedPhoto {
+                    HStack(spacing: 8) {
+                        Text("Photo removed").font(.footnote).foregroundStyle(.secondary)
+                        Button("Undo") { store.undoRemoval(removed.id) }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
                 }
                 if let photoFailure {
                     Text(photoFailure).font(.footnote).foregroundStyle(MVPalette.destructive)
@@ -274,8 +327,8 @@ struct ContactFormScreen: View {
         let name = [store.form.given, store.form.family].joined(separator: " ").trimmingCharacters(in: .whitespaces)
         if let image = pickedImage ?? restoredImage {
             Image(uiImage: image).resizable().scaledToFill().frame(width: 96, height: 96).clipShape(Circle())
-        } else if case .unchanged = store.form.photo, let stored = store.storedPhoto, case .edit(let id) = store.mode {
-            AvatarView(identity: id.uuidString, displayName: name, photo: stored, diameter: 96)
+        } else if case .unchanged = store.form.photo, let stored = store.storedPhoto {
+            AvatarView(identity: store.avatarIdentity, displayName: name, photo: stored, diameter: 96)
         } else if name.isEmpty {
             Image(systemName: "camera")
                 .font(.title)
@@ -283,8 +336,14 @@ struct ContactFormScreen: View {
                 .frame(width: 96, height: 96)
                 .background(Circle().fill(Color(uiColor: .tertiarySystemFill)))
         } else {
-            AvatarView(identity: name, displayName: name, photo: nil, diameter: 96)
+            AvatarView(identity: avatarIdentity, displayName: name, photo: nil, diameter: 96)
         }
+    }
+
+    /// The person's colour as the list and their page draw it; a new contact's settles as its
+    /// fields are left.
+    private var avatarIdentity: String {
+        store.isNew ? (newAvatarIdentity.isEmpty ? store.avatarIdentity : newAvatarIdentity) : store.avatarIdentity
     }
 
     /// A picture chosen before the app was closed, back from the draft.
@@ -350,10 +409,18 @@ struct ContactFormScreen: View {
         }
     }
 
+    private func removalList(_ list: EntryList) -> MVContactFormRemoval.List {
+        switch list {
+        case .phones: .phones
+        case .emails: .emails
+        case .websites: .websites
+        }
+    }
+
     private func entrySection(_ list: EntryList) -> some View {
         Section {
-            ForEach(entries(list)) { entry in
-                entryRow(list, entry: entry)
+            ForEach(store.entryRows(removalList(list))) { row in
+                entryRowOrRemoved(list, row: row)
             }
             AddRowButton(title: addTitle(list)) {
                 let entry = MVContactForm.Entry(type: defaultType(list), value: "")
@@ -363,23 +430,32 @@ struct ContactFormScreen: View {
         }
     }
 
+    @ViewBuilder
+    private func entryRowOrRemoved(_ list: EntryList, row: MVContactFormRow<MVContactForm.Entry>) -> some View {
+        switch row {
+        case .item(let entry): entryRow(list, entry: entry)
+        case .removed(let removal): RemovedRow(removal: removal) { store.undoRemoval(removal.id) }
+        }
+    }
+
     private func entryRow(_ list: EntryList, entry: MVContactForm.Entry) -> some View {
         let id = entry.id
+        let kind = removalList(list)
+        let layout = labelAndValue(stacked: list != .phones)
         return HStack(spacing: 10) {
-            RemoveRowButton(title: removeTitle(list)) {
-                editEntries(list) { rows in rows.removeAll { $0.id == id } }
-            }
-            labelAndValue {
+            RemoveRowButton(title: removeTitle(list)) { store.removeEntry(id, from: kind) }
+            layout {
                 entryLabel(list, entry: entry)
                 entryField(list, entry: entry)
             }
         }
     }
 
-    /// A row's label beside its value, or above it at the accessibility sizes, where a label
-    /// column leaves the value a few letters.
-    private var labelAndValue: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
+    /// A row's label beside its value, or above it where a label column would leave the value a
+    /// few letters: at the accessibility sizes, and always for mail addresses and websites, whose
+    /// values are long and must be read whole before Save.
+    private func labelAndValue(stacked: Bool = false) -> AnyLayout {
+        stacked || dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
     }
 
@@ -388,7 +464,7 @@ struct ContactFormScreen: View {
     @ViewBuilder
     private func entryLabel(_ list: EntryList, entry: MVContactForm.Entry) -> some View {
         if list == .websites {
-            Text("website").foregroundStyle(.secondary).frame(width: labelWidth, alignment: .leading)
+            Text("website").font(.caption).foregroundStyle(.secondary)
         } else {
             labelMenu(list, entry: entry)
         }
@@ -512,9 +588,9 @@ struct ContactFormScreen: View {
     // MARK: Addresses
 
     private var addressSection: some View {
-        Section("Addresses") {
-            ForEach(store.form.addresses) { address in
-                addressRow(address)
+        Section {
+            ForEach(store.addressRows) { row in
+                addressRowOrRemoved(row)
             }
             AddRowButton(title: "Add address") {
                 let address = MVContactForm.Address(label: MVContactLabels.defaultAddressType)
@@ -524,9 +600,17 @@ struct ContactFormScreen: View {
         }
     }
 
+    @ViewBuilder
+    private func addressRowOrRemoved(_ row: MVContactFormRow<MVContactForm.Address>) -> some View {
+        switch row {
+        case .item(let address): addressRow(address)
+        case .removed(let removal): RemovedRow(removal: removal) { store.undoRemoval(removal.id) }
+        }
+    }
+
     private func addressRow(_ address: MVContactForm.Address) -> some View {
         let id = address.id
-        let remove: () -> Void = { store.update { $0.addresses.removeAll { $0.id == id } } }
+        let remove: () -> Void = { store.removeAddress(id) }
         let change: (@escaping (inout MVContactForm.Address) -> Void) -> Void = { edit in
             store.update { form in
                 if let index = form.addresses.firstIndex(where: { $0.id == id }) { edit(&form.addresses[index]) }
@@ -568,6 +652,8 @@ struct ContactFormScreen: View {
                 if birthdayOpen { birthdayEditor(birthday) }
             } else if let unread = store.form.unreadBirthday {
                 unreadBirthdayRow(unread)
+            } else if let removed = store.removedBirthday {
+                RemovedRow(removal: removed) { store.undoRemoval(removed.id) }
             } else {
                 AddRowButton(title: "Add birthday", action: addBirthday)
             }
@@ -611,9 +697,7 @@ struct ContactFormScreen: View {
 
     private func unreadBirthdayRow(_ unread: String) -> some View {
         HStack(spacing: 10) {
-            RemoveRowButton(title: "Remove birthday") {
-                store.update { $0.unreadBirthday = nil }
-            }
+            RemoveRowButton(title: "Remove birthday") { store.removeBirthday() }
             Text("Birthday").frame(width: labelWidth, alignment: .leading)
             Text(unread).foregroundStyle(.secondary)
         }
@@ -621,10 +705,7 @@ struct ContactFormScreen: View {
 
     private func removeBirthday() {
         birthdayOpen = false
-        store.update {
-            $0.birthday = nil
-            $0.unreadBirthday = nil
-        }
+        store.removeBirthday()
     }
 
     private func addBirthday() {
@@ -842,6 +923,8 @@ struct LabelledField: View {
                 .focused(focus, equals: field)
                 .modifier(NextField(focus: focus, field: field, order: order))
         }
+        // Every line under a field starts where its label does.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         .accessibilityElement(children: .contain)
     }
 }
@@ -897,6 +980,31 @@ private struct AddressBlock<LabelMenu: View>: View {
             label: label,
             text: Binding(get: { address[keyPath: path] }, set: { value in change { $0[keyPath: path] = value } }),
             placeholder: placeholder, contentType: contentType, focus: focus, field: field, order: order)
+    }
+}
+
+/// A line the red minus took out: what it held, struck through, and Undo where its value was,
+/// until the form is saved or closed.
+private struct RemovedRow: View {
+    let removal: MVContactFormRemoval
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "minus.circle").foregroundStyle(.secondary).font(.title3)
+            Text(removal.text)
+                .strikethrough()
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Undo", action: undo)
+                .fontWeight(.semibold)
+                .buttonStyle(.borderless)
+                .frame(minHeight: 44)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Removed: \(removal.text)")
+        .accessibilityAction(named: "Undo", undo)
     }
 }
 

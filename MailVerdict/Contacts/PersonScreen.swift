@@ -209,27 +209,50 @@ struct PersonScreen: View {
         formRequest = ContactFormRequest(mode: .new(prefill: .copy(of: contact, into: nil)))
     }
 
+    /// Puts the contact into a group and says so, with Undo, in the slot.
     private func addToGroup(_ group: String) {
         guard let contact = store.contact, !contact.categories.contains(group) else { return }
         Task {
             do {
                 _ = try await contacts.update(
                     contact.id, ContactUpdateRequest(categories: contact.categories + [group]))
+                let contacts = contacts
+                let id = contact.id
+                announce(
+                    MVContactsSelection.addedMessage(1, to: group, name: MVContactNames.shownName(contact))
+                ) {
+                    _ = await contacts.removeFromGroup(group, ids: [id])
+                }
             } catch {
                 actionFailure = "Not added to \(group): \(error.mvUserMessage)"
             }
         }
     }
 
+    /// "Add to a contact…": the address goes to the contact picked, said with Undo, since a row
+    /// tapped one too high gives the address to the wrong person.
     private func addAddress(to contact: ContactResponse) {
         guard case .address(let email, _) = ref else { return }
+        let alreadyThere = contact.emails.contains { $0.email.lowercased() == email.lowercased() }
         Task {
             do {
                 _ = try await contacts.addEmail(email, to: contact.id)
+                guard !alreadyThere else { return }
+                let contacts = contacts
+                let id = contact.id
+                announce("Added \(email) to \(MVContactNames.shownName(contact))") {
+                    try? await contacts.removeEmail(email, from: id)
+                }
             } catch {
                 actionFailure = "\(email) was not added to \(MVContactNames.shownName(contact)): \(error.mvUserMessage)"
             }
         }
+    }
+
+    private func announce(_ message: String, undo: @escaping @MainActor @Sendable () async -> Void) {
+        let action: @Sendable () -> Void = { Task { @MainActor in await undo() } }
+        environment.toasts.show(
+            MVToast(variant: .success, message: message, duration: 6, actionTitle: "Undo", action: action))
     }
 
     private func deleteContact() {
@@ -303,8 +326,7 @@ struct PersonPageView: View {
                     Button(action: copyToMyBook) {
                         Label("Copy to my address book", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .buttonStyle(PersonSecondaryButtonStyle())
                 }
                 if let notes = page.notes { notesCard(notes) }
                 if !page.groups.isEmpty { groupsCard }
@@ -398,7 +420,7 @@ struct PersonPageView: View {
                 Button(action: addToAContact) {
                     Text("Add to a contact…").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PersonSecondaryButtonStyle())
             }
         }
         .controlSize(.large)
@@ -708,8 +730,9 @@ struct PersonCard: View {
     let symbol: String
     let lines: [MVPersonPage.Line]
     let trailingSymbol: String?
-    /// A mail address, a number or a web address is one line, shrunk a little and cut in the
-    /// middle if it must be: wrapped, the system would hyphenate it into a value it does not hold.
+    /// A mail address, a number or a web address wraps only after "@", ".", "/" or "-", onto a
+    /// second line before anything is cut: wrapped anywhere, the system would hyphenate it into a
+    /// value it does not hold.
     let valuesStayWhole: Bool
     let open: (URL) -> Void
     /// `nil` makes a mail line copy-only.
@@ -767,14 +790,31 @@ extension PersonCard {
     @ViewBuilder
     fileprivate func value(_ text: String) -> some View {
         if valuesStayWhole {
-            Text(text)
+            Text(MVAddressBreaks.wrappable(text))
                 .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
                 .truncationMode(.middle)
         } else {
             Text(text).foregroundStyle(.primary).multilineTextAlignment(.leading)
         }
+    }
+}
+
+/// A button that acts but is not the page's main one: the tint on the page's white card with a
+/// tinted edge, so it never reads as greyed beside the greyed action buttons above it.
+struct PersonSecondaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(MVPalette.tint)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(
+                RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .secondarySystemGroupedBackground))
+            )
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(MVPalette.tint.opacity(0.35), lineWidth: 1))
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 

@@ -9,7 +9,10 @@ import MailVerdictKit
     /// end (k2-2), someone who is not a contact (k2-4) and a contact of a read-only address book
     /// (k4-3); the contact form editing (k3-1), asking for a custom label (k3-2), at its addresses
     /// (k3-5) and its end with the birthday wheels open (k3-3), new from the mail (k3-4), with a
-    /// restored draft (k3-draft) and after the server refused a save (k3-refused); a group's contacts
+    /// restored draft (k3-draft), that draft discarded with its Undo (k3-discarded), after the server
+    /// refused a save (k3-refused), with a phone line just removed and its Undo (k3-removed), with a
+    /// number alone and the reason Save is off pinned under the bar (k3-saveoff), and a new contact
+    /// for one person while another's waits unfinished (k3-waiting); a group's contacts
     /// opened from a person's page (k1-group); the contact with a photo (in k1-1's first rows and
     /// row of faces, its page k2-photo), the one with a very long name (its row k1-long, its page
     /// k2-long) and the one with no name (the list's end k1-nameless, its page k2-nameless).
@@ -114,27 +117,68 @@ import MailVerdictKit
                         _ = await ContactsFixtures.activeFormStore?.save()
                         try? await Task.sleep(for: .milliseconds(300))
                     }),
+                editForm("k3-removed") {
+                    guard let store = ContactsFixtures.activeFormStore, store.form.phones.count > 1 else { return }
+                    store.removeEntry(store.form.phones[1].id, from: .phones)
+                },
+                MVScreenshotEntry(
+                    id: "k3-saveoff", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
+                    prepare: { _, _ in
+                        await settlePerson()
+                        await openForm(.new(prefill: MVContactForm()))
+                        ContactsFixtures.activeFormStore?.update {
+                            $0.phones = [
+                                MVContactForm.Entry(type: MVContactLabels.defaultPhoneType, value: "0171 555 0199")
+                            ]
+                            $0.notes = "Called about the flat on Monday."
+                        }
+                        ContactsDebugState.shared.requestFormScroll(to: "notes")
+                        try? await Task.sleep(for: .milliseconds(500))
+                    }),
+                MVScreenshotEntry(
+                    id: "k3-waiting",
+                    destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
+                    prepare: { _, _ in
+                        var anna = MVContactForm(given: "Anna", family: "Schmitz")
+                        anna.notes = "Met at the climbing hall"
+                        await ContactsStoreHolder.shared.drafts.save(
+                            MVContactDraft(kind: .new(anna), savedAt: Date().addingTimeInterval(-20 * 60 * 60)))
+                        await openNewContactForTom()
+                    }),
+                MVScreenshotEntry(
+                    id: "k3-discarded", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
+                    prepare: { _, _ in
+                        await settlePerson()
+                        await seedLenaDraft()
+                        await openForm(.edit(ContactsFixtures.lenaId))
+                        ContactsFixtures.activeFormStore?.discardRestored()
+                        try? await Task.sleep(for: .milliseconds(300))
+                    }),
                 MVScreenshotEntry(
                     id: "k3-draft", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
                     prepare: { _, _ in
                         await settlePerson()
-                        // A draft from yesterday: a new number and a changed note, begun on a version of
-                        // the contact that has changed since.
-                        var changes = MVContactForm.Changes()
-                        changes.notes =
-                            "Vegetarian. Has the key to the climbing hall locker (no. 214). Moving in March."
-                        changes.phones = [
-                            MVContactForm.Entry(type: "mobile", value: "+49 171 555 0142"),
-                            MVContactForm.Entry(type: "work", value: "+49 241 555 0100"),
-                            MVContactForm.Entry(type: "home", value: "+49 241 555 0199"),
-                        ]
-                        await ContactsStoreHolder.shared.drafts.save(
-                            MVContactDraft(
-                                kind: .edit(contactId: ContactsFixtures.lenaId, changes: changes, fingerprint: "older"),
-                                savedAt: Date().addingTimeInterval(-26 * 60 * 60)))
+                        await seedLenaDraft()
                         await openForm(.edit(ContactsFixtures.lenaId))
                     }),
             ] + ConnectionsScreenshots.entries
+
+        /// A draft from yesterday: a new number and a changed note, begun on a version of the contact
+        /// that has changed since.
+        @MainActor
+        private static func seedLenaDraft() async {
+            var changes = MVContactForm.Changes()
+            changes.notes = "Vegetarian. Has the key to the climbing hall locker (no. 214). Moving in March."
+            changes.phones = [
+                MVContactForm.Entry(type: "mobile", value: "+49 171 555 0142"),
+                MVContactForm.Entry(type: "work", value: "+49 241 555 0100"),
+                MVContactForm.Entry(type: "home", value: "+49 241 555 0199"),
+            ]
+            await ContactsStoreHolder.shared.drafts.save(
+                MVContactDraft(
+                    kind: .edit(contactId: ContactsFixtures.lenaId, changes: changes, fingerprint: "older"),
+                    savedAt: Date().addingTimeInterval(-26 * 60 * 60)))
+        }
 
         /// A contact's page at its top, its photo given time to arrive.
         private static func person(_ id: String, _ contactId: UUID) -> MVScreenshotEntry {

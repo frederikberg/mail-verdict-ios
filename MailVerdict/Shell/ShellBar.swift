@@ -4,6 +4,12 @@ import SwiftUI
 /// The bottom row of the three root screens: the tabs Mail, Calendar and Contacts in one glass
 /// capsule, then the round search and create buttons of the area on show. Shown only to a person
 /// with a calendar server (`MVShell.barShows`).
+///
+/// The capsule keeps one width on every area, the buttons' room kept empty where an area has
+/// none, so a tab is under the thumb where it was a moment ago. Behind the row the screen fades
+/// to its own background, so what scrolls under the bar ends softly instead of reading through
+/// the glass. Its text stops growing at the largest ordinary size; a long press on a tab shows
+/// its name large, as the system's tab bars do.
 struct ShellBar: View {
     let shell: MVShell
     /// Waiting invitation items, the Calendar tab's amber badge.
@@ -14,20 +20,34 @@ struct ShellBar: View {
     var body: some View {
         HStack(spacing: 10) {
             tabs
-            if shell.shownArea.offersSearch {
-                ShellRoundButton(
-                    symbol: "magnifyingglass", label: "Search \(shell.shownArea.title.lowercased())", filled: false,
-                    action: search)
-            }
-            if shell.shownArea.offersCreate {
-                ShellRoundButton(
-                    symbol: createSymbol, label: createLabel, filled: true, action: create)
-            }
+            searchButton
+            createButton
         }
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 4)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .background(alignment: .bottom) { ShellBarBackdrop(area: shell.shownArea) }
+    }
+
+    @ViewBuilder
+    private var searchButton: some View {
+        if shell.shownArea.offersSearch {
+            ShellRoundButton(
+                symbol: "magnifyingglass", label: "Search \(shell.shownArea.title.lowercased())", filled: false,
+                action: search)
+        } else {
+            ShellRoundButton.room
+        }
+    }
+
+    @ViewBuilder
+    private var createButton: some View {
+        if shell.shownArea.offersCreate {
+            ShellRoundButton(symbol: createSymbol, label: createLabel, filled: true, action: create)
+        } else {
+            ShellRoundButton.room
+        }
     }
 
     private var tabs: some View {
@@ -78,8 +98,9 @@ private struct ShellTab: View {
                 Text(area.title)
                     .font(.caption2.weight(.medium))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.7)
             }
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(selected ? MVPalette.tint : Color.primary)
             .background(Capsule().fill(selected ? MVPalette.tint.opacity(0.15) : Color.clear))
@@ -89,6 +110,17 @@ private struct ShellTab: View {
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityIdentifier("shell-tab-\(area.rawValue)")
+        .accessibilityShowsLargeContentViewer {
+            Label(area.title, systemImage: largeSymbol)
+        }
+    }
+
+    private var largeSymbol: String {
+        switch area {
+        case .mail: return "envelope"
+        case .calendar: return "calendar"
+        case .contacts: return "person.2"
+        }
     }
 
     @ViewBuilder
@@ -145,8 +177,38 @@ private struct CalendarDayIcon: View {
     }
 }
 
+/// What lies behind the bar row: the screen's own background, faded in from a little above the
+/// row down to the screen's bottom edge, so rows passing under the bar dissolve rather than show
+/// between and through the glass.
+private struct ShellBarBackdrop: View {
+    let area: MVRootArea
+
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: background.opacity(0), location: 0),
+                .init(color: background.opacity(0.92), location: 0.35),
+                .init(color: background, location: 1),
+            ], startPoint: .top, endPoint: .bottom
+        )
+        .padding(.top, -28)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
+    }
+
+    /// Mailboxes is a grouped list on its grey; the calendar and the contacts are plain lists.
+    private var background: Color {
+        area == .mail ? Color(uiColor: .systemGroupedBackground) : Color(uiColor: .systemBackground)
+    }
+}
+
 /// The round search and create buttons beside the tabs.
 private struct ShellRoundButton: View {
+    /// The room of a button an area does not have, kept so the tabs stay where they are.
+    static var room: some View {
+        Color.clear.frame(width: 56, height: 56).accessibilityHidden(true)
+    }
+
     let symbol: String
     let label: String
     let filled: Bool
