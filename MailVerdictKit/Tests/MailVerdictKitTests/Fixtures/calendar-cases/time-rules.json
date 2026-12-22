@@ -1,0 +1,74 @@
+{
+  "description": [
+    "The time rules every calendar write and read follows. Shared byte for byte by the iPhone and Android test suites; a change here is made in both repositories.",
+    "wallToInstant: a local wall-clock time in a zone as an instant. A time skipped when the clocks go forward is moved later by the length of the gap; a time that happens twice when they go back is the first of the two. instantToWall: the reverse.",
+    "create: a new timed event is sent as its wall-clock time without an offset plus the zone's name; an all-day event as UTC midnights, dtend the day after its last day, and no zone. edit: a timed event is sent as UTC instants, an all-day one exactly as on create.",
+    "allDayDays: the first and the inclusive last day of an all-day event as the server sends it, read in UTC."
+  ],
+  "wallToInstant": [
+    { "name": "winter in Berlin", "zone": "Europe/Berlin", "wall": "2026-12-22T12:30", "instant": "2026-12-22T11:30:00Z" },
+    { "name": "summer in Berlin", "zone": "Europe/Berlin", "wall": "2027-07-01T09:00", "instant": "2027-07-01T07:00:00Z" },
+    { "name": "a time Berlin skips", "zone": "Europe/Berlin", "wall": "2027-03-28T02:30", "instant": "2027-03-28T01:30:00Z" },
+    { "name": "a time Berlin has twice", "zone": "Europe/Berlin", "wall": "2026-10-25T02:30", "instant": "2026-10-25T00:30:00Z" },
+    { "name": "a time Los Angeles skips", "zone": "America/Los_Angeles", "wall": "2027-03-14T02:30", "instant": "2027-03-14T10:30:00Z" },
+    { "name": "a time Los Angeles has twice", "zone": "America/Los_Angeles", "wall": "2026-11-01T01:30", "instant": "2026-11-01T08:30:00Z" },
+    { "name": "a zone with half hours", "zone": "Asia/Kolkata", "wall": "2026-12-22T00:15", "instant": "2026-12-21T18:45:00Z" }
+  ],
+  "instantToWall": [
+    { "name": "the first 02:30 in Berlin", "zone": "Europe/Berlin", "instant": "2026-10-25T00:30:00Z", "wall": "2026-10-25T02:30" },
+    { "name": "the second 02:30 in Berlin", "zone": "Europe/Berlin", "instant": "2026-10-25T01:30:00Z", "wall": "2026-10-25T02:30" },
+    { "name": "just after the clocks go forward", "zone": "Europe/Berlin", "instant": "2027-03-28T01:30:00Z", "wall": "2027-03-28T03:30" },
+    { "name": "the second 01:30 in Los Angeles", "zone": "America/Los_Angeles", "instant": "2026-11-01T09:30:00Z", "wall": "2026-11-01T01:30" },
+    { "name": "a zone with half hours across midnight", "zone": "Asia/Kolkata", "instant": "2026-12-21T18:45:00Z", "wall": "2026-12-22T00:15" }
+  ],
+  "create": [
+    {
+      "name": "a timed event keeps its wall clock and names its zone",
+      "zone": "Europe/Berlin", "start": "2026-12-22T12:30", "end": "2026-12-22T13:30",
+      "expect": { "dtstart": "2026-12-22T12:30:00", "dtend": "2026-12-22T13:30:00", "tz": "Europe/Berlin" }
+    },
+    {
+      "name": "a time the clocks skip is sent as typed; the server's zone rule settles it",
+      "zone": "Europe/Berlin", "start": "2027-03-28T02:30", "end": "2027-03-28T03:30",
+      "expect": { "dtstart": "2027-03-28T02:30:00", "dtend": "2027-03-28T03:30:00", "tz": "Europe/Berlin" }
+    },
+    {
+      "name": "an all-day event over three days",
+      "first": "2026-12-24", "last": "2026-12-26",
+      "expect": { "dtstart": "2026-12-24T00:00:00Z", "dtend": "2026-12-27T00:00:00Z", "tz": null }
+    },
+    {
+      "name": "an all-day event on the last day of the year",
+      "first": "2026-12-31", "last": "2026-12-31",
+      "expect": { "dtstart": "2026-12-31T00:00:00Z", "dtend": "2027-01-01T00:00:00Z", "tz": null }
+    },
+    {
+      "name": "an all-day event ending on a leap day",
+      "first": "2028-02-28", "last": "2028-02-29",
+      "expect": { "dtstart": "2028-02-28T00:00:00Z", "dtend": "2028-03-01T00:00:00Z", "tz": null }
+    }
+  ],
+  "edit": [
+    {
+      "name": "a timed event as instants",
+      "zone": "Europe/Berlin", "start": "2026-12-22T12:30", "end": "2026-12-22T13:30",
+      "expect": { "dtstart": "2026-12-22T11:30:00Z", "dtend": "2026-12-22T12:30:00Z" }
+    },
+    {
+      "name": "an hour that happens twice: the first 01:30 to 02:30 standard time",
+      "zone": "America/Los_Angeles", "start": "2026-11-01T01:30", "end": "2026-11-01T02:30",
+      "expect": { "dtstart": "2026-11-01T08:30:00Z", "dtend": "2026-11-01T10:30:00Z" }
+    },
+    {
+      "name": "an all-day event as on create",
+      "first": "2026-12-24", "last": "2026-12-24",
+      "expect": { "dtstart": "2026-12-24T00:00:00Z", "dtend": "2026-12-25T00:00:00Z" }
+    }
+  ],
+  "allDayDays": [
+    { "name": "three days", "dtstart": "2026-12-24T00:00:00Z", "dtend": "2026-12-27T00:00:00Z", "first": "2026-12-24", "last": "2026-12-26" },
+    { "name": "one day written with a zero offset", "dtstart": "2026-12-24T00:00:00+00:00", "dtend": "2026-12-25T00:00:00+00:00", "first": "2026-12-24", "last": "2026-12-24" },
+    { "name": "over a leap day", "dtstart": "2028-02-28T00:00:00Z", "dtend": "2028-03-01T00:00:00Z", "first": "2028-02-28", "last": "2028-02-29" },
+    { "name": "an end not after the start is one day", "dtstart": "2026-12-24T00:00:00Z", "dtend": "2026-12-24T00:00:00Z", "first": "2026-12-24", "last": "2026-12-24" }
+  ]
+}

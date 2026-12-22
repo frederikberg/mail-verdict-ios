@@ -61,8 +61,9 @@ let package = Package(
             dependencies: ["MailVerdictKit"],
             // ContractTests reads these straight off the checked-out source tree via `#filePath`
             // — there is no built product to bundle them into, so SwiftPM's own resource handling
-            // would only warn about files it was never meant to copy anywhere.
-            exclude: ["Fixtures/api-contract"]
+            // would only warn about files it was never meant to copy anywhere. CalendarCasesTests
+            // reads its case files the same way.
+            exclude: ["Fixtures/api-contract", "Fixtures/calendar-cases"]
         ),
     ]
 )

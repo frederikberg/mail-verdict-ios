@@ -1,0 +1,156 @@
+{
+  "description": [
+    "Where events sit in the Day, 3 Days and Week grids and in the Month view. Shared byte for byte by the iPhone and Android test suites; a change here is made in both repositories.",
+    "columns: one day column's timed events as wall-clock 'HH:MM' from that day's midnight ('24:00' is its end), each placed '<key> <column>/<columns>' with ' expand' when nothing in a column to its right overlaps it. Events that only touch do not overlap; minimumMinutes is the shortest length an event is drawn with, and it counts for overlapping.",
+    "lanes: events over days (first and last day inclusive; start 'HH:MM' for a timed one) laid into rows over the visible days firstDay to lastDay. Each event gets a lane, or hidden when its lane is at maxRows or beyond; hidden counts, per day, the events not drawn that day."
+  ],
+  "columns": [
+    {
+      "name": "the Day grid's own day",
+      "minimumMinutes": 0,
+      "items": [
+        { "key": "standup", "start": "09:00", "end": "09:15" },
+        { "key": "design", "start": "11:00", "end": "12:30" },
+        { "key": "mira", "start": "13:30", "end": "14:30" },
+        { "key": "dentist", "start": "15:00", "end": "15:45" },
+        { "key": "quarterly", "start": "15:30", "end": "16:30" },
+        { "key": "boulder", "start": "18:00", "end": "20:00" }
+      ],
+      "expect": ["standup 0/1 expand", "design 0/1 expand", "mira 0/1 expand", "dentist 0/2", "quarterly 1/2 expand", "boulder 0/1 expand"]
+    },
+    {
+      "name": "events that touch share no width",
+      "minimumMinutes": 0,
+      "items": [{ "key": "a", "start": "10:00", "end": "11:00" }, { "key": "b", "start": "11:00", "end": "12:00" }],
+      "expect": ["a 0/1 expand", "b 0/1 expand"]
+    },
+    {
+      "name": "three at once",
+      "minimumMinutes": 0,
+      "items": [
+        { "key": "a", "start": "09:00", "end": "12:00" },
+        { "key": "b", "start": "09:30", "end": "10:30" },
+        { "key": "c", "start": "10:00", "end": "11:00" }
+      ],
+      "expect": ["a 0/3", "b 1/3", "c 2/3 expand"]
+    },
+    {
+      "name": "a column freed by an earlier end is reused",
+      "minimumMinutes": 0,
+      "items": [
+        { "key": "a", "start": "09:00", "end": "10:00" },
+        { "key": "b", "start": "09:30", "end": "11:00" },
+        { "key": "c", "start": "10:00", "end": "10:30" }
+      ],
+      "expect": ["a 0/2", "b 1/2 expand", "c 0/2"]
+    },
+    {
+      "name": "each group of overlapping events counts its own columns",
+      "minimumMinutes": 0,
+      "items": [
+        { "key": "a", "start": "09:00", "end": "10:00" },
+        { "key": "b", "start": "09:30", "end": "10:30" },
+        { "key": "c", "start": "11:00", "end": "12:00" }
+      ],
+      "expect": ["a 0/2", "b 1/2 expand", "c 0/1 expand"]
+    },
+    {
+      "name": "an event with no length overlaps nothing when drawn with no height",
+      "minimumMinutes": 0,
+      "items": [{ "key": "a", "start": "10:00", "end": "10:00" }, { "key": "b", "start": "10:00", "end": "11:00" }],
+      "expect": ["a 0/1 expand", "b 0/1 expand"]
+    },
+    {
+      "name": "an event with no length drawn with a minimum height overlaps what it covers",
+      "minimumMinutes": 15,
+      "items": [{ "key": "a", "start": "10:00", "end": "10:00" }, { "key": "b", "start": "10:00", "end": "11:00" }],
+      "expect": ["a 0/2", "b 1/2 expand"]
+    },
+    {
+      "name": "identical events are ordered by key",
+      "minimumMinutes": 0,
+      "items": [{ "key": "b", "start": "10:00", "end": "11:00" }, { "key": "a", "start": "10:00", "end": "11:00" }],
+      "expect": ["a 0/2", "b 1/2 expand"]
+    },
+    {
+      "name": "the part after midnight of an event from the day before",
+      "minimumMinutes": 0,
+      "items": [{ "key": "night", "start": "00:00", "end": "02:00" }, { "key": "a", "start": "01:00", "end": "03:00" }],
+      "expect": ["night 0/2", "a 1/2 expand"]
+    },
+    {
+      "name": "the part before midnight of an event into the next day",
+      "minimumMinutes": 0,
+      "items": [{ "key": "late", "start": "22:00", "end": "24:00" }, { "key": "z", "start": "23:00", "end": "23:30" }],
+      "expect": ["late 0/2", "z 1/2 expand"]
+    }
+  ],
+  "lanes": [
+    {
+      "name": "the Week grid's all-day row",
+      "firstDay": "2026-12-21", "lastDay": "2026-12-27", "maxRows": 2,
+      "items": [
+        { "key": "clara", "first": "2026-12-21", "last": "2026-12-21", "allDay": true },
+        { "key": "xmas", "first": "2026-12-24", "last": "2026-12-26", "allDay": true }
+      ],
+      "expect": { "lanes": { "clara": 0, "xmas": 0 }, "hidden": {} }
+    },
+    {
+      "name": "more rows than fit fold into a count per day",
+      "firstDay": "2026-12-21", "lastDay": "2026-12-27", "maxRows": 2,
+      "items": [
+        { "key": "d", "first": "2026-12-22", "last": "2026-12-22", "allDay": true },
+        { "key": "c", "first": "2026-12-22", "last": "2026-12-22", "allDay": true },
+        { "key": "b", "first": "2026-12-22", "last": "2026-12-22", "allDay": true },
+        { "key": "a", "first": "2026-12-22", "last": "2026-12-22", "allDay": true }
+      ],
+      "expect": { "lanes": { "a": 0, "b": 1, "c": "hidden", "d": "hidden" }, "hidden": { "2026-12-22": 2 } }
+    },
+    {
+      "name": "an event begun before the visible days is placed by its visible part",
+      "firstDay": "2026-12-21", "lastDay": "2026-12-27", "maxRows": 2,
+      "items": [
+        { "key": "short", "first": "2026-12-21", "last": "2026-12-21", "allDay": true },
+        { "key": "long", "first": "2026-12-19", "last": "2026-12-22", "allDay": true }
+      ],
+      "expect": { "lanes": { "long": 0, "short": 1 }, "hidden": {} }
+    },
+    {
+      "name": "the Month view's week with four titles a day",
+      "firstDay": "2026-12-21", "lastDay": "2026-12-27", "maxRows": 4,
+      "items": [
+        { "key": "boulder", "first": "2026-12-21", "last": "2026-12-21", "allDay": false, "start": "18:00" },
+        { "key": "quarterly", "first": "2026-12-21", "last": "2026-12-21", "allDay": false, "start": "15:30" },
+        { "key": "dentist", "first": "2026-12-21", "last": "2026-12-21", "allDay": false, "start": "15:00" },
+        { "key": "mira", "first": "2026-12-21", "last": "2026-12-21", "allDay": false, "start": "13:30" },
+        { "key": "design", "first": "2026-12-21", "last": "2026-12-21", "allDay": false, "start": "11:00" },
+        { "key": "standup", "first": "2026-12-21", "last": "2026-12-21", "allDay": false, "start": "09:00" },
+        { "key": "clara", "first": "2026-12-21", "last": "2026-12-21", "allDay": true },
+        { "key": "book", "first": "2026-12-22", "last": "2026-12-22", "allDay": false, "start": "19:00" },
+        { "key": "lunch", "first": "2026-12-22", "last": "2026-12-22", "allDay": false, "start": "12:30" },
+        { "key": "standup2", "first": "2026-12-22", "last": "2026-12-22", "allDay": false, "start": "09:00" },
+        { "key": "aachen", "first": "2026-12-23", "last": "2026-12-23", "allDay": false, "start": "08:30" },
+        { "key": "team", "first": "2026-12-24", "last": "2026-12-24", "allDay": false, "start": "16:00" },
+        { "key": "xmas", "first": "2026-12-24", "last": "2026-12-26", "allDay": true },
+        { "key": "climbing", "first": "2026-12-26", "last": "2026-12-26", "allDay": false, "start": "10:00" }
+      ],
+      "expect": {
+        "lanes": {
+          "clara": 0, "standup": 1, "design": 2, "mira": 3, "dentist": "hidden", "quarterly": "hidden",
+          "boulder": "hidden", "standup2": 0, "lunch": 1, "book": 2, "aachen": 0, "xmas": 0, "team": 1, "climbing": 1
+        },
+        "hidden": { "2026-12-21": 3 }
+      }
+    },
+    {
+      "name": "a long event pushed down by one busy day is hidden on all its days",
+      "firstDay": "2026-12-21", "lastDay": "2026-12-27", "maxRows": 2,
+      "items": [
+        { "key": "a", "first": "2026-12-22", "last": "2026-12-22", "allDay": true },
+        { "key": "b", "first": "2026-12-22", "last": "2026-12-22", "allDay": true },
+        { "key": "span", "first": "2026-12-22", "last": "2026-12-24", "allDay": false, "start": "09:00" }
+      ],
+      "expect": { "lanes": { "span": 0, "a": 1, "b": "hidden" }, "hidden": { "2026-12-22": 1 } }
+    }
+  ]
+}
