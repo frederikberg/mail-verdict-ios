@@ -115,6 +115,14 @@ public struct MVContactBirthday: Equatable, Sendable {
         return "turns \(age) \(when)"
     }
 
+    /// "January" to "December", in the words the page's date uses, for the form's month wheel. A
+    /// calendar without a locale names them "M01" to "M12".
+    public static var monthNames: [String] {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.standaloneMonthSymbols
+    }
+
     private static func formatter(_ format: String, calendar: Calendar) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

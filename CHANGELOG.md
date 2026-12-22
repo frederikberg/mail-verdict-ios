@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   carried over. A mail that can only be shown in its original colours says so there instead.
 - In the dark theme the reader's page is the same near-black as the canvas under a mail, so a mail no
   longer shows as a lighter band on a black page.
+- A sender's initials skip a title before the name ("Dr. Petra Weber" is PW), and a sender whose name
+  is only a number shows a person's outline instead of two digits.
 
 ### Added
 

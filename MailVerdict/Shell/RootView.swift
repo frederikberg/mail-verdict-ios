@@ -171,6 +171,8 @@ private struct ConnectedShell: View {
             ContactsScreen(environment: environment, connection: connection)
         case .person(let ref) where Self.allows(route):
             PersonScreen(ref: ref, environment: environment, connection: connection)
+        case .contactGroup(let name) where Self.allows(route):
+            ContactGroupScreen(name: name, environment: environment, connection: connection)
         case .calendar where Self.allows(route):
             CalendarScreen(environment: environment, connection: connection)
         case .calendarEvent(let key) where Self.allows(route):
@@ -178,7 +180,7 @@ private struct ConnectedShell: View {
         case .calendarSetup where Self.allows(route):
             CalendarSetupScreen(environment: environment, connection: connection)
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
-            .calendarPage, .calendarSetup, .contacts, .person, .addressBooks:
+            .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks:
             // `MVCalendarContactsGate` keeps these unreachable until each area's screens exist; a
             // screen replaces its case here.
             EmptyView()

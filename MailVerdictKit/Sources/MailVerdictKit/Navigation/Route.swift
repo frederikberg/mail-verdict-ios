@@ -115,6 +115,8 @@ public enum Route: Hashable, Codable, Sendable {
     case calendarSetup
     case contacts
     case person(MVPersonRef)
+    /// The contacts of one group, opened from a group on a person's page.
+    case contactGroup(String)
     case addressBooks
 }
 
@@ -123,7 +125,7 @@ extension Route {
     public var isCalendarOrContacts: Bool {
         switch self {
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
-            .calendarPage, .calendarSetup, .contacts, .person, .addressBooks:
+            .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks:
             return true
         case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
             .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,

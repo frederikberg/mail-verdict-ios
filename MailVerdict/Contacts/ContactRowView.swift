@@ -2,24 +2,29 @@ import MailVerdictKit
 import SwiftUI
 
 /// One row of the contacts list: photo or initials, the shown name, one line under it, and a
-/// birthday pill or (for someone from the mail) Add. Every row reserves the same two lines, so the
-/// list can give every row one measured height.
+/// birthday pill or (for someone from the mail) Add. Every row reserves the same lines, so the list
+/// can give every row one measured height: two at the usual text sizes, and at the accessibility
+/// sizes a name may take two lines of its own.
 struct ContactRowView: View {
     let data: MVContactRowData
     /// Whether the photo may load now; during a fast scroll rows draw initials and fill in on settle.
     var loadsPhoto = true
-    /// Add for a recent correspondent; `nil` until the contact form exists, which greys the button.
+    /// Add for a recent correspondent.
     var onAdd: (() -> Void)?
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var avatarDiameter: CGFloat = 44
 
     var body: some View {
         HStack(spacing: 12) {
             AvatarView(
                 identity: data.avatarIdentity, displayName: data.title, photo: loadsPhoto ? data.photo : nil,
-                diameter: 44)
+                diameter: min(avatarDiameter, 64))
             VStack(alignment: .leading, spacing: 2) {
                 ContactMatchText(segments: data.titleSegments, fallback: data.title)
                     .font(.body)
                     .foregroundStyle(.primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 HStack(spacing: 4) {
                     if let symbol = data.subtitleSymbol {
                         Image(systemName: symbol).font(.caption)
@@ -28,8 +33,8 @@ struct ContactRowView: View {
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
-            .lineLimit(1)
             Spacer(minLength: 8)
             trailing
         }
@@ -42,25 +47,29 @@ struct ContactRowView: View {
 
     @ViewBuilder
     private var trailing: some View {
-        if data.isRecent {
-            Button {
-                onAdd?()
-            } label: {
-                Label("Add", systemImage: "plus")
-                    .font(.subheadline.weight(.medium))
+        if data.isRecent, let onAdd {
+            Button(action: onAdd) {
+                // At the accessibility sizes the plus alone; the word would be cut to "A…".
+                HStack(spacing: 4) {
+                    Image(systemName: "plus")
+                    if !dynamicTypeSize.isAccessibilitySize { Text("Add") }
+                }
+                .font(.subheadline.weight(.medium))
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
-            .disabled(onAdd == nil)
+            .accessibilityLabel("Add to contacts")
         } else if let pill = data.birthdayPill {
             BirthdayPill(text: pill, isToday: data.birthdayIsToday)
         }
     }
 
-    /// The row the height is measured from: every line it reserves filled, a pill beside it.
+    /// The row the height is measured from: every line it reserves filled (a name long enough to
+    /// take the two lines the accessibility sizes allow), a pill beside it.
     static let measurementSample = MVContactRowData(
-        item: .recent("measure"), avatarIdentity: "measure", title: "Measured Name",
-        titleSegments: [MVTextSegment(text: "Measured Name", isBold: false)],
+        item: .recent("measure"), avatarIdentity: "measure",
+        title: "Measured Name With Enough Words To Fill Two Lines",
+        titleSegments: [MVTextSegment(text: "Measured Name With Enough Words To Fill Two Lines", isBold: false)],
         subtitleSegments: [MVTextSegment(text: "measured.address@example.com", isBold: false)],
         subtitleSymbol: "building.2", birthdayPill: "today", birthdayIsToday: true, photo: nil, isRecent: false)
 }
@@ -93,12 +102,20 @@ struct BirthdayPill: View {
 
     var body: some View {
         let tint = isToday ? MVPalette.birthdayToday : MVPalette.birthdaySoon
-        Label(text, systemImage: "birthday.cake")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .foregroundStyle(tint)
-            .background(Capsule().fill(tint.opacity(0.15)))
-            .accessibilityLabel(isToday ? "Birthday today" : "Birthday \(text)")
+        // An HStack, not a Label: inside a list cell a Label keeps a column for its icon and leaves
+        // a hole between the cake and the word.
+        HStack(spacing: 4) {
+            Image(systemName: "birthday.cake")
+            Text(text)
+        }
+        .font(.caption.weight(.semibold))
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .foregroundStyle(tint)
+        .background(Capsule().fill(tint.opacity(0.15)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isToday ? "Birthday today" : "Birthday \(text)")
     }
 }

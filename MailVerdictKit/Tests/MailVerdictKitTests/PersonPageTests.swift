@@ -54,6 +54,49 @@ final class PersonPageTests: XCTestCase {
         XCTAssertNil(full.actions.first { $0.kind == .mail }?.primary?.url, "mail opens the app's own composer")
     }
 
+    func testAFaxNumberIsCalledButNeverTexted() {
+        let contact = ContactResponse(
+            id: UUID(), addressbookId: ContactsTestData.bookId, addressbookName: "Personal", readOnly: false,
+            summary: "Praxis",
+            phones: [
+                ContactPhoneIO(number: "+49 241 1", type: "work,FAX"),
+                ContactPhoneIO(number: "+49 171 2", type: "cell"),
+            ])
+        let page = page(contact)
+        XCTAssertEqual(page.phones.map { $0.trailing != nil }, [false, true])
+        XCTAssertEqual(page.actions.first { $0.kind == .message }?.targets.map(\.value), ["+49 171 2"])
+        XCTAssertEqual(page.actions.first { $0.kind == .call }?.targets.count, 2)
+    }
+
+    /// "Mail with Lena" for a card with a given name; a card stored as one name is never cut to its
+    /// first word, which would make "Studio front desk" a person called Studio.
+    func testThePageAddressesAPersonByGivenNameAndAnythingElseWhole() {
+        let desk = page(ContactsTestData.contact(1, "Studio front desk", emails: ["desk@example.org"]))
+        XCTAssertEqual(desk.shortName, "Studio front desk")
+        let doctor = page(ContactsTestData.contact(2, "Dr. Petra Weber", phones: ["+49 241 555"]))
+        XCTAssertEqual(doctor.shortName, "Dr. Petra Weber")
+    }
+
+    /// One person, one colour: the avatar follows the first mail address, as the mail list's does.
+    func testTheAvatarFollowsTheFirstMailAddressWhereThereIsOne() {
+        let lena = ContactsTestData.contact(1, "Lena", emails: ["lena@example.com", "lena@work.example"])
+        XCTAssertEqual(page(lena).avatarIdentity, "lena@example.com")
+        let opa = ContactsTestData.contact(2, "Opa", phones: ["+49 2402 555 011"])
+        XCTAssertEqual(page(opa).avatarIdentity, opa.id.uuidString)
+    }
+
+    func testTheAlphabetEdgeHasEveryLetterAndALetterWithoutContactsJumpsOn() {
+        XCTAssertEqual(MVContactNames.indexTitles.count, 27)
+        XCTAssertEqual(MVContactNames.indexTitles.first, "A")
+        XCTAssertEqual(MVContactNames.indexTitles.last, "#")
+        let keys = ["A", "B", "D", "M", "#"]
+        XCTAssertEqual(MVContactNames.section(forIndexTitle: "B", in: keys), 1)
+        XCTAssertEqual(MVContactNames.section(forIndexTitle: "C", in: keys), 2, "C has no one: D is next")
+        XCTAssertEqual(MVContactNames.section(forIndexTitle: "Z", in: keys), 4, "nothing after Z but #")
+        XCTAssertEqual(MVContactNames.section(forIndexTitle: "Z", in: ["A", "B"]), 1, "past the end: the last")
+        XCTAssertNil(MVContactNames.section(forIndexTitle: "A", in: []))
+    }
+
     func testAReadOnlyContactSaysWhereItIsAndCannotBeEdited() {
         let contact = ContactsTestData.contact(1, "Grace Hopper", emails: ["grace@example.mil"], readOnly: true)
         let books = [
@@ -91,6 +134,8 @@ final class PersonPageTests: XCTestCase {
         let leap = try XCTUnwrap(MVContactBirthday("2004-02-29"))
         XCTAssertEqual(leap.daysUntilNext(now: day(2027, 2, 28), calendar: calendar), 0)
         XCTAssertNil(MVContactBirthday("2004-04-31"))
+        XCTAssertEqual(MVContactBirthday.monthNames.first, "January", "the form's wheel names months in words")
+        XCTAssertEqual(MVContactBirthday.monthNames.count, 12)
     }
 
     // MARK: Notes
@@ -122,16 +167,32 @@ final class PersonStoreTests: XCTestCase {
         XCTAssertNil(person.page)
     }
 
-    func testMailWithAPersonListsTheNewestThreeAndTheTotal() async {
-        let lena = ContactsTestData.contact(1, "Lena Hofmann", emails: ["lena@example.com", "lena@work.example"])
+    private func mail(_ subject: String, thread: Int, hoursAgo: Double, from: String) -> SearchResult {
+        SearchResult(
+            id: UUID(), accountId: UUID(), folderId: UUID(),
+            threadId: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", thread))!, subject: subject,
+            fromAddr: from, toAddrs: nil, receivedAt: Date(timeIntervalSince1970: 1_800_000_000 - hoursAgo * 3600),
+            snippet: "Hi **Sam**, see you", mirroredAt: Date())
+    }
+
+    /// A person with two addresses: mail to either is listed, newest first and one row per
+    /// conversation, and no total is claimed that would count a mail to both twice.
+    func testMailWithAPersonCoversEveryAddressAndCountsOnlyWhatItCan() async {
+        let lena = ContactsTestData.contact(1, "Lena Hofmann", emails: ["lena@example.com", "Lena@Work.example"])
         let server = FakeContactsServer([lena])
-        let results = (0..<3).map { n in
-            SearchResult(
-                id: UUID(), accountId: UUID(), folderId: UUID(), threadId: UUID(), subject: "Subject \(n)",
-                fromAddr: "lena@example.com", toAddrs: nil, receivedAt: Date(), snippet: "Hi **Sam**, see you",
-                mirroredAt: Date())
-        }
-        await server.setMail(SearchResponse(results: results, hasMore: true, nextCursor: "x", query: "", total: 47))
+        await server.setMail(
+            SearchResponse(
+                results: [
+                    mail("Climbing", thread: 1, hoursAgo: 1, from: "lena@example.com"),
+                    mail("Re: Climbing", thread: 1, hoursAgo: 5, from: "lena@example.com"),
+                    mail("Book club", thread: 2, hoursAgo: 30, from: "lena@example.com"),
+                ], hasMore: true, nextCursor: "x", query: "", total: 47),
+            for: "lena@example.com")
+        await server.setMail(
+            SearchResponse(
+                results: [mail("Design review", thread: 3, hoursAgo: 3, from: "lena@work.example")], hasMore: false,
+                nextCursor: nil, query: "", total: 1),
+            for: "lena@work.example")
         let contacts = MVContactsStore(backend: server, storage: MVMemoryContactsCopy(), saveDelay: .milliseconds(1))
         await contacts.refresh()
         let person = MVPersonStore(ref: .contact(lena.id), contacts: contacts, backend: server)
@@ -139,10 +200,27 @@ final class PersonStoreTests: XCTestCase {
         await person.load()
 
         let asked = await server.mailAddressesAsked
-        XCTAssertEqual(asked, ["lena@example.com"])
+        XCTAssertEqual(Set(asked), ["lena@example.com", "lena@work.example"])
         guard case .loaded(let rows, _) = person.mail else { return XCTFail("mail never loaded") }
+        XCTAssertEqual(rows.map(\.subject), ["Climbing", "Design review", "Book club"])
         XCTAssertEqual(rows.first?.snippet, "Hi Sam, see you", "search marks are not shown as asterisks")
-        XCTAssertEqual(person.allMail?.title, "All mail with Lena")
+        XCTAssertEqual(person.allMail?.title, "All mail with Lena Hofmann")
+        XCTAssertNil(person.allMail?.count, "two addresses are two counts; their sum could count a mail twice")
+    }
+
+    func testMailWithAPersonOfOneAddressCarriesTheServersTotal() async {
+        let ada = ContactsTestData.contact(2, "Ada Lovelace", emails: ["ada@example.org"])
+        let server = FakeContactsServer([ada])
+        await server.setMail(
+            SearchResponse(
+                results: [mail("Engines", thread: 1, hoursAgo: 1, from: "ada@example.org")], hasMore: true,
+                nextCursor: "x", query: "", total: 47))
+        let contacts = MVContactsStore(backend: server, storage: MVMemoryContactsCopy(), saveDelay: .milliseconds(1))
+        await contacts.refresh()
+        let person = MVPersonStore(ref: .contact(ada.id), contacts: contacts, backend: server)
+
+        await person.load()
+
         XCTAssertEqual(person.allMail?.count, 47)
     }
 
@@ -228,7 +306,9 @@ final class ContactsGeometryAndCopyTests: XCTestCase {
     /// which has none, cannot reach them however a route arrives.
     func testNoContactsDestinationIsReachableWithTheSwitchOffOutsideFixtureMode() {
         let areaRoutes: [Route] = [
-            .contacts, .person(.contact(UUID())), .person(.address(email: "a@example.org", name: nil)), .addressBooks,
+            .contacts, .person(.contact(UUID())), .person(.address(email: "a@example.org", name: nil)),
+            .contactGroup("Family"),
+            .addressBooks,
             .calendar,
         ]
         for route in areaRoutes {

@@ -46,11 +46,13 @@ public struct MVContactSearchIndex: Sendable {
     }
 
     /// A query is read as a phone number when it is made of digits and the punctuation numbers are
-    /// written with, and holds at least three digits: "0142", "+49 171", "(0241) 555".
+    /// written with, and holds at least three digits: "0142", "+49 171", "(0241) 555". Its leading
+    /// zeros go, so a number typed the way it is dialled at home ("0171 555 0142", "0049 171 …")
+    /// finds the one stored with its country code ("+49 171 555 0142").
     static func phoneDigits(ofQuery query: String) -> String? {
         let allowed = CharacterSet(charactersIn: "0123456789+-()/. ")
         guard query.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
-        let digits = digits(query)
+        let digits = String(digits(query).drop { $0 == "0" })
         return digits.count >= 3 ? digits : nil
     }
 

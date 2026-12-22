@@ -9,7 +9,10 @@ import MailVerdictKit
     /// end (k2-2), someone who is not a contact (k2-4) and a contact of a read-only address book
     /// (k4-3); the contact form editing (k3-1), asking for a custom label (k3-2), at its addresses
     /// (k3-5) and its end with the birthday wheels open (k3-3), new from the mail (k3-4), with a
-    /// restored draft (k3-draft) and after the server refused a save (k3-refused).
+    /// restored draft (k3-draft) and after the server refused a save (k3-refused); a group's contacts
+    /// opened from a person's page (k1-group); the contact with a photo (in k1-1's first rows and
+    /// row of faces, its page k2-photo), the one with a very long name (its row k1-long, its page
+    /// k2-long) and the one with no name (the list's end k1-nameless, its page k2-nameless).
     ///
     /// Which server each state meets is chosen when the address book store is made
     /// (`ContactsFixtures.backendAndStorage`), before the screen's first read, so no request of
@@ -67,6 +70,26 @@ import MailVerdictKit
                     for id in chosen.dropFirst() { selection.toggle(id) }
                     try? await Task.sleep(for: .milliseconds(400))
                 }),
+            MVScreenshotEntry(
+                id: "k1-group", destination: .route(.contactGroup("Family")),
+                prepare: { env, conn in await settleList(env, conn) }),
+            MVScreenshotEntry(
+                id: "k1-long", destination: .route(.contacts),
+                prepare: { env, conn in
+                    await settleList(env, conn)
+                    ContactsDebugState.shared.requestListScroll(to: CalendarContactsFixtureCorpus.longNameContactId)
+                    try? await Task.sleep(for: .milliseconds(300))
+                }),
+            MVScreenshotEntry(
+                id: "k1-nameless", destination: .route(.contacts),
+                prepare: { env, conn in
+                    await settleList(env, conn)
+                    ContactsDebugState.shared.requestListScroll(to: nil)
+                    try? await Task.sleep(for: .milliseconds(300))
+                }),
+            person("k2-photo", CalendarContactsFixtureCorpus.photoContactId),
+            person("k2-long", CalendarContactsFixtureCorpus.longNameContactId),
+            person("k2-nameless", CalendarContactsFixtureCorpus.namelessContactId),
             editForm("k3-1"),
             editForm("k3-2") { ContactsDebugState.shared.requestFormCustomLabel() },
             editForm("k3-5") { ContactsDebugState.shared.requestFormScroll(to: "addresses") },
@@ -108,6 +131,16 @@ import MailVerdictKit
                     await openForm(.edit(ContactsFixtures.lenaId))
                 }),
         ]
+
+        /// A contact's page at its top, its photo given time to arrive.
+        private static func person(_ id: String, _ contactId: UUID) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .route(.person(.contact(contactId))),
+                prepare: { _, _ in
+                    await settlePerson()
+                    try? await Task.sleep(for: .milliseconds(400))
+                })
+        }
 
         /// The edit form over Lena's page, then whatever the screen id still needs.
         private static func editForm(_ id: String, then: (@MainActor @Sendable () async -> Void)? = nil)

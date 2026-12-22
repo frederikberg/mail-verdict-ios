@@ -5,7 +5,9 @@ import UIKit
 /// The contacts list's scrolling surface: a plain `UITableView` whose rows share one height and
 /// whose letter headers share another, both measured from the real views once per text size, so
 /// every position is arithmetic (`MVContactsListGeometry`) and nothing is ever estimated. The
-/// alphabet on the right edge is the table's own section index.
+/// alphabet on the right edge is the table's own section index. The group chips and the row of
+/// faces are the table's header, so they scroll away with the list; the table runs under the bars
+/// and the home indicator, and the system's insets keep its first and last rows clear of them.
 ///
 /// The store owns the rows; this controller owns the viewport. A change to the same list keeps the
 /// row at the top of the screen where it was, by its identity; a different list (another chip, a
@@ -19,6 +21,7 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         /// A long press on a contact starts selecting, with that contact selected.
         var beginSelection: ((UUID) -> Void)?
         var openContact: ((UUID) -> Void)?
+        var chooseFilter: ((MVContactsFilter) -> Void)?
     }
 
     private static let cellIdentifier = "ContactRow"
@@ -42,9 +45,17 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
     private var isFlinging = false
     /// Rows that have drawn their photo keep it at any speed.
     private var photoShown: Set<MVContactsItem> = []
-    /// The row of faces above the list, while the book offers one.
-    private var recentHost: UIHostingController<RecentlyMailedRow>?
-    private var appliedRecent: [UUID] = []
+    /// The chips and the row of faces above the list.
+    private var headerHost: UIHostingController<ContactsListHeader>?
+    private var appliedHeader: ContactsListHeader.Content?
+    /// Room kept below the last row for what the screen lays over the list's bottom edge.
+    var extraBottomInset: CGFloat = 0 {
+        didSet {
+            guard extraBottomInset != oldValue, isViewLoaded else { return }
+            tableView.contentInset.bottom = extraBottomInset
+            tableView.verticalScrollIndicatorInsets.bottom = extraBottomInset
+        }
+    }
 
     init(store: MVContactsStore, selection: MVContactsSelection? = nil, actions: Actions) {
         self.store = store
@@ -67,7 +78,12 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         tableView.estimatedSectionFooterHeight = 0
         tableView.sectionFooterHeight = 0
         tableView.sectionHeaderTopPadding = 0
-        tableView.separatorInset = UIEdgeInsets(top: 0, left: 72, bottom: 0, right: 0)
+        // The letter headers structure the list; lines between rows would only add noise.
+        tableView.separatorStyle = .none
+        tableView.sectionIndexColor = .tintColor
+        tableView.sectionIndexBackgroundColor = .clear
+        tableView.contentInset.bottom = extraBottomInset
+        tableView.verticalScrollIndicatorInsets.bottom = extraBottomInset
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellIdentifier)
         tableView.accessibilityIdentifier = "contacts-table"
@@ -80,6 +96,10 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         view.addSubview(tableView)
         dataSource = makeDataSource()
         observeStore()
+        #if DEBUG
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(debugScrollRequested(_:)), name: ContactsDebugState.scrollList, object: nil)
+        #endif
     }
 
     override func viewDidLayoutSubviews() {
@@ -109,6 +129,8 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
             _ = store.recentHits
             _ = store.contacts
             _ = store.recentlyMailed
+            _ = store.chips
+            _ = store.filter
             _ = selection?.isActive
             _ = selection?.selected
         } onChange: { [weak self] in
@@ -142,10 +164,10 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         let rows = Dictionary(
             items.compactMap { item in store.rowData(for: item).map { (item, $0) } },
             uniquingKeysWith: { first, _ in first })
-        let recent = store.recentlyMailed
+        let header = headerContent()
         guard
             identity != appliedIdentity || sections != appliedSections || rows != renderedRows
-                || recent.map(\.id) != appliedRecent
+                || header != appliedHeader
         else {
             syncSelection()
             return
@@ -154,9 +176,9 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         let before = geometry()
         let offset = Double(tableView.contentOffset.y)
         let anchor = before.anchor(offsetY: offset, in: appliedSections)
-        // The row of faces changes the space above the first section, so positions are worked out
+        // The header changes the space above the first section, so positions are worked out
         // against the list as it will be.
-        updateRecentRow(recent)
+        updateHeader(header)
         let after = geometry()
         var target: Double
         if identity != appliedIdentity {
@@ -194,27 +216,35 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         publishDebugState()
     }
 
-    /// Puts the row of faces above the list, takes it away, or refills it; its height is fixed.
-    private func updateRecentRow(_ recent: [ContactResponse]) {
-        guard recent.map(\.id) != appliedRecent || (recent.isEmpty != (tableView.tableHeaderView == nil)) else {
-            return
-        }
-        appliedRecent = recent.map(\.id)
-        guard !recent.isEmpty else {
+    /// What the header shows: the chips (not while searching, and only with a group to choose),
+    /// and the row of faces.
+    private func headerContent() -> ContactsListHeader.Content {
+        let chips = !store.isSearching && store.chips.count > 1 ? store.chips : []
+        return ContactsListHeader.Content(
+            chips: chips, selected: store.filter,
+            faces: store.recentlyMailed.map { RecentlyMailedRow.Face(contact: $0) })
+    }
+
+    /// Puts the header above the list, takes it away, or refills it, measured at the table's width.
+    private func updateHeader(_ content: ContactsListHeader.Content) {
+        guard content != appliedHeader || (content.isEmpty != (tableView.tableHeaderView == nil)) else { return }
+        appliedHeader = content
+        guard !content.isEmpty else {
             tableView.tableHeaderView = nil
-            recentHost = nil
+            headerHost = nil
             return
         }
-        let faces = recent.map { RecentlyMailedRow.Face(contact: $0) }
+        let choose: (MVContactsFilter) -> Void = { [weak self] filter in self?.actions.chooseFilter?(filter) }
         let open: (UUID) -> Void = { [weak self] id in self?.actions.openContact?(id) }
-        let row = RecentlyMailedRow(faces: faces, open: open)
-        let host = recentHost ?? UIHostingController(rootView: row)
-        host.rootView = row
+        let header = ContactsListHeader(content: content, choose: choose, open: open)
+        let host = headerHost ?? UIHostingController(rootView: header)
+        host.rootView = header
         host.view.backgroundColor = .clear
+        host.safeAreaRegions = []
         let height = host.sizeThatFits(in: CGSize(width: tableView.bounds.width, height: .greatestFiniteMagnitude))
             .height
         host.view.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: ceil(height))
-        recentHost = host
+        headerHost = host
         tableView.tableHeaderView = host.view
     }
 
@@ -284,18 +314,24 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         measuredSizeCategory = category
         let dynamicType = DynamicTypeSize(category) ?? .large
         let width = view.bounds.width
-        var recentSample = ContactRowView.measurementSample
-        recentSample = MVContactRowData(
-            item: recentSample.item, avatarIdentity: recentSample.avatarIdentity, title: recentSample.title,
-            titleSegments: recentSample.titleSegments, subtitleSegments: recentSample.subtitleSegments,
-            subtitleSymbol: nil, birthdayPill: nil, birthdayIsToday: false, photo: nil, isRecent: true)
+        let recentSample = MVContactRowData(
+            item: ContactRowView.measurementSample.item, avatarIdentity: "measure",
+            title: ContactRowView.measurementSample.title,
+            titleSegments: ContactRowView.measurementSample.titleSegments,
+            subtitleSegments: ContactRowView.measurementSample.subtitleSegments, subtitleSymbol: nil,
+            birthdayPill: nil, birthdayIsToday: false, photo: nil, isRecent: true)
         let rowHeight = max(
             measure(ContactRowView(data: ContactRowView.measurementSample), width: width, dynamicType: dynamicType),
-            measure(ContactRowView(data: recentSample), width: width, dynamicType: dynamicType), 56)
+            measure(ContactRowView(data: recentSample, onAdd: {}), width: width, dynamicType: dynamicType), 56)
         let headerHeight = max(
-            measure(ContactsSectionHeader(title: "Contacts · 3"), width: width, dynamicType: dynamicType), 24)
+            measure(
+                ContactsSectionHeader(title: ContactsSectionHeader.measurementSample), width: width,
+                dynamicType: dynamicType), 24)
         tableView.rowHeight = rowHeight
         tableView.sectionHeaderHeight = headerHeight
+        // The header is measured again at the new text size, on the next apply.
+        appliedHeader = nil
+        hasQueuedApply = true
         guard let dataSource, !appliedSections.isEmpty else { return }
         dataSource.applySnapshotUsingReloadData(dataSource.snapshot())
         tableView.layoutIfNeeded()
@@ -401,6 +437,25 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         }
     }
 
+    #if DEBUG
+        /// Puts a contact's row at the top of the list (`object` is its id), or the list's end
+        /// (`object` is `nil`), for a screenshot of a row far down.
+        @objc private func debugScrollRequested(_ note: Notification) {
+            let target: Double
+            if let id = note.object as? UUID {
+                guard
+                    let section = appliedSections.firstIndex(where: { $0.items.contains(.contact(id)) }),
+                    let row = appliedSections[section].items.firstIndex(of: .contact(id))
+                else { return }
+                target = geometry().rowY(section: section, row: row, in: appliedSections) - geometry().topInset
+            } else {
+                target = geometry().maxOffsetY(appliedSections)
+            }
+            tableView.setContentOffset(
+                CGPoint(x: 0, y: CGFloat(geometry().clamped(target, appliedSections))), animated: false)
+        }
+    #endif
+
     private func publishDebugState() {
         #if DEBUG
             let anchor = currentAnchor()
@@ -420,14 +475,14 @@ final class ContactsDataSource: UITableViewDiffableDataSource<String, MVContacts
     var sections: [MVContactsSection] = []
     var showsIndex = true
 
+    /// The whole alphabet, whatever the book holds; a letter without contacts goes to the next one.
     override func sectionIndexTitles(for tableView: UITableView) -> [String]? {
-        guard showsIndex else { return nil }
-        let titles = sections.compactMap(\.indexTitle)
-        return titles.isEmpty ? nil : titles
+        guard showsIndex, !sections.isEmpty else { return nil }
+        return MVContactNames.indexTitles
     }
 
     override func tableView(_ tableView: UITableView, sectionForSectionIndexTitle title: String, at index: Int) -> Int {
-        sections.firstIndex { $0.indexTitle == title } ?? index
+        MVContactNames.section(forIndexTitle: title, in: sections.compactMap(\.indexTitle)) ?? 0
     }
 }
 
@@ -439,24 +494,53 @@ struct ContactsSectionHeader: View {
         Text(title)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
-            .lineLimit(1)
+            .lineLimit(2)
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             .background(Color(uiColor: .systemBackground))
     }
+
+    /// The longest title a header carries, so its measured height holds it at every text size.
+    static let measurementSample = "From your mail, not in Contacts · 12"
+}
+
+/// Above the list, scrolling with it: the group chips and the contacts last mailed with.
+struct ContactsListHeader: View {
+    struct Content: Equatable {
+        let chips: [MVContactsChip]
+        let selected: MVContactsFilter
+        let faces: [RecentlyMailedRow.Face]
+        var isEmpty: Bool { chips.isEmpty && faces.isEmpty }
+    }
+
+    let content: Content
+    let choose: (MVContactsFilter) -> Void
+    let open: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !content.chips.isEmpty {
+                ContactsChipsBar(chips: content.chips, selected: content.selected, choose: choose)
+            }
+            if !content.faces.isEmpty { RecentlyMailedRow(faces: content.faces, open: open) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 /// The contacts last mailed with, as a row of faces above the list; a face opens the person.
 struct RecentlyMailedRow: View {
-    struct Face: Identifiable {
+    struct Face: Identifiable, Equatable {
         let id: UUID
+        let identity: String
         let name: String
         let shortName: String
         let photo: MVAvatarPhotoSource?
 
         init(contact: ContactResponse) {
             id = contact.id
+            identity = MVContactNames.avatarIdentity(contact)
             name = MVContactNames.shownName(contact)
             shortName = MVContactNames.shortName(contact)
             photo = contact.photo?.avatarSource(contactId: contact.id)
@@ -480,7 +564,7 @@ struct RecentlyMailedRow: View {
                         } label: {
                             VStack(spacing: 4) {
                                 AvatarView(
-                                    identity: face.id.uuidString, displayName: face.name, photo: face.photo,
+                                    identity: face.identity, displayName: face.name, photo: face.photo,
                                     diameter: 52)
                                 Text(face.shortName).font(.caption).lineLimit(1).frame(width: 64)
                             }
@@ -502,12 +586,17 @@ struct ContactsListView: UIViewControllerRepresentable {
     let store: MVContactsStore
     var selection: MVContactsSelection?
     let actions: ContactsListController.Actions
+    /// Room below the last row for what lies over the list's bottom edge.
+    var bottomInset: CGFloat = 0
 
     func makeUIViewController(context: Context) -> ContactsListController {
-        ContactsListController(store: store, selection: selection, actions: actions)
+        let controller = ContactsListController(store: store, selection: selection, actions: actions)
+        controller.extraBottomInset = bottomInset
+        return controller
     }
 
     func updateUIViewController(_ controller: ContactsListController, context: Context) {
         controller.actions = actions
+        controller.extraBottomInset = bottomInset
     }
 }

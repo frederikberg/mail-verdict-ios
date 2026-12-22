@@ -33,14 +33,20 @@ public func distinctEnvelopeSender(_ envelopeSender: String?, from: String?) -> 
     return envelopeSender.lowercased() == extractEmail(from).lowercased() ? nil : envelopeSender
 }
 
+/// Words that stand before a name without being part of it: "Dr. Petra Weber" is Petra Weber.
+public let nameTitleWords: Set<String> = ["dr.", "dr", "prof.", "prof", "mr.", "mr", "mrs.", "mrs", "ms.", "ms"]
+
 /// 1-2 letter initials from a name — the first and last word's first letter for a multi-word
-/// name, or the first two characters otherwise.
+/// name, or the first two characters otherwise. A title before the name is skipped, and only
+/// words that start with a letter count: a name that is a phone number has no initials (`""`).
 public func getInitials(_ name: String) -> String {
-    let parts = name.trimmingCharacters(in: .whitespaces).split(separator: " ").filter { !$0.isEmpty }
+    let words = name.trimmingCharacters(in: .whitespaces).split(separator: " ").filter { $0.first?.isLetter == true }
+    let named = words.filter { !nameTitleWords.contains($0.lowercased()) }
+    let parts = named.isEmpty ? words : named
     if parts.count >= 2, let first = parts.first?.first, let last = parts.last?.first {
         return String([first, last]).uppercased()
     }
-    return String(name.trimmingCharacters(in: .whitespaces).prefix(2)).uppercased()
+    return parts.first.map { String($0.prefix(2)).uppercased() } ?? ""
 }
 
 /// A recipient line for a search result row: full addresses (never just display names, which

@@ -41,6 +41,14 @@
             NotificationCenter.default.post(name: Self.scrollPersonToEnd, object: nil)
         }
 
+        /// Asks the contacts list on screen to put a contact's row at its top (`object` is its id),
+        /// or to scroll to its end (`object` is `nil`).
+        static let scrollList = Notification.Name("ContactsDebugScrollList")
+
+        func requestListScroll(to id: UUID?) {
+            NotificationCenter.default.post(name: Self.scrollList, object: id)
+        }
+
         /// Asks the contacts list or the person page on screen to open a contact form.
         static let openForm = Notification.Name("ContactsDebugOpenForm")
         /// Asks the contact form on screen to scroll to a section (`object` is its id: `addresses`,

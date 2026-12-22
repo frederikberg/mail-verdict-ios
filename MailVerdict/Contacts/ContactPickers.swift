@@ -95,7 +95,7 @@ struct ContactPicker: View {
         let line: String? = contact.emails.first?.email ?? contact.organization
         return HStack(spacing: 12) {
             AvatarView(
-                identity: contact.id.uuidString, displayName: name,
+                identity: MVContactNames.avatarIdentity(contact), displayName: name,
                 photo: contact.photo?.avatarSource(contactId: contact.id), diameter: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).foregroundStyle(.primary)
