@@ -1,0 +1,239 @@
+import MailVerdictKit
+import SwiftUI
+
+/// The view choice and the moves of the signed-in connection, kept while the app runs so the
+/// screen finds them again: the chosen view is remembered on this phone (a fixture run starts
+/// from the List every launch), and a move still being saved survives the screen being rebuilt.
+@MainActor
+final class CalendarViewsHolder {
+    static let shared = CalendarViewsHolder()
+
+    private(set) lazy var choice = MVCalendarViewChoice(defaults: Self.defaults)
+    private var moves: MVCalendarMoveStore?
+    private weak var movesFor: MVCalendarStore?
+
+    private static var defaults: UserDefaults {
+        #if DEBUG
+            if MVFixtureLaunch.isEnabled(), let fixture = UserDefaults(suiteName: "fixture-calendar-view") {
+                fixture.removePersistentDomain(forName: "fixture-calendar-view")
+                return fixture
+            }
+        #endif
+        return .standard
+    }
+
+    func moves(for store: MVCalendarStore, connection: AppEnvironment.Connection) -> MVCalendarMoveStore {
+        if let moves, movesFor === store { return moves }
+        var backend: any MVCalendarMoveBackend = connection.apiClient
+        #if DEBUG
+            if MVFixtureLaunch.isEnabled() { backend = CalendarGridFixtures.MoveBackend(store: store) }
+        #endif
+        let made = MVCalendarMoveStore(store: store, backend: backend)
+        moves = made
+        movesFor = store
+        return made
+    }
+}
+
+/// The view menu: List, Day, 3 Days, Week, Month, the one shown ticked; its button shows the
+/// view's symbol.
+struct CalendarViewMenu: View {
+    let choice: MVCalendarViewChoice
+    let store: MVCalendarStore
+
+    var body: some View {
+        Menu {
+            Picker("View", selection: selection) {
+                ForEach(MVCalendarView.allCases) { view in
+                    Label(view.title, systemImage: view.symbol).tag(view)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: choice.current.symbol)
+        }
+        .accessibilityLabel("View")
+        .accessibilityValue(choice.current.title)
+        #if DEBUG
+            .task(id: choice.current) { CalendarGridDebugState.shared.recordChoice(choice.current) }
+        #endif
+    }
+
+    private var selection: Binding<MVCalendarView> {
+        Binding(get: { choice.current }, set: { choice.select($0, store: store) })
+    }
+}
+
+/// Day, 3 Days, Week and Month under the calendar's top: the month (in Month the month in view,
+/// with no strip to open), the week strip in Day (the month strip in every grid while open), the
+/// lines that say what waits, then the grid or the month. The List is the screen's own.
+struct CalendarTimeViews<Lines: View>: View {
+    let environment: AppEnvironment
+    let connection: AppEnvironment.Connection
+    let store: MVCalendarStore
+    let choice: MVCalendarViewChoice
+    /// The height of the slot the screen draws over the bottom.
+    let slotHeight: CGFloat
+    @Binding var todayVisible: Bool
+    let lines: Lines
+
+    @State private var moves: MVCalendarMoveStore
+    @State private var showsMonth = false
+    @State private var monthInView: MVCalendarMonth?
+    /// What covers the bottom edge from the outside: the home indicator, and the bar's row while
+    /// the bar shows; with the slot, the grid's and the month's bottom inset, as the List's.
+    @State private var bottomSafeArea: CGFloat = 0
+
+    init(
+        environment: AppEnvironment, connection: AppEnvironment.Connection, store: MVCalendarStore,
+        choice: MVCalendarViewChoice, slotHeight: CGFloat, todayVisible: Binding<Bool>, @ViewBuilder lines: () -> Lines
+    ) {
+        self.environment = environment
+        self.connection = connection
+        self.store = store
+        self.choice = choice
+        self.slotHeight = slotHeight
+        _todayVisible = todayVisible
+        self.lines = lines()
+        _moves = State(initialValue: CalendarViewsHolder.shared.moves(for: store, connection: connection))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if choice.current == .day || (showsMonth && choice.current != .month) {
+                CalendarStripView(store: store, showsMonth: $showsMonth)
+            }
+            lines
+            if choice.current == .month {
+                CalendarWeekdayHeader(store: store)
+            }
+            Divider()
+            content(bottomInset: bottomSafeArea + slotHeight)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.safeAreaInsets.bottom
+                } action: { inset in
+                    bottomSafeArea = inset
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if choice.current == .month {
+            CalendarMonthTitle(title: store.title(of: monthInView ?? store.selectedDay.calendarMonth))
+        } else {
+            CalendarMonthHeader(title: store.title, isOpen: showsMonth) {
+                showsMonth.toggle()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func content(bottomInset: CGFloat) -> some View {
+        if choice.current == .month {
+            CalendarMonthView(store: store, callbacks: monthCallbacks, bottomInset: bottomInset)
+        } else {
+            CalendarGridView(
+                store: store, moves: moves, view: choice.current, callbacks: gridCallbacks, bottomInset: bottomInset
+            )
+            .id(choice.current)
+        }
+    }
+
+    private var gridCallbacks: CalendarGridController.Callbacks {
+        CalendarGridController.Callbacks(
+            open: { environment.navigationPath.append(.calendarEvent($0)) },
+            openDay: { choice.open($0, in: .day, store: store) },
+            openList: { choice.open($0, in: .list, store: store) },
+            drop: { event, start, end in drop(event, start: start, end: end) },
+            refuse: { reason in environment.toasts.show(MVToast(variant: .info, message: reason, duration: 4)) },
+            create: nil,
+            todayVisible: { todayVisible = $0 })
+    }
+
+    private var monthCallbacks: CalendarMonthController.Callbacks {
+        CalendarMonthController.Callbacks(
+            openDay: { choice.open($0, store: store) },
+            create: nil,
+            position: { visible, month in
+                todayVisible = visible
+                monthInView = month
+            })
+    }
+
+    /// Saves the move and says what happened, with Undo for six seconds when nothing was mailed.
+    private func drop(_ event: EventInstance, start: Date, end: Date) {
+        let moves = moves
+        let toasts = environment.toasts
+        Task {
+            let outcome = await moves.move(event, start: start, end: end)
+            CalendarMoveToast.show(outcome, moves: moves, toasts: toasts)
+        }
+    }
+}
+
+/// The toast after a drop: what happened, and Undo when the move can be taken back.
+@MainActor
+enum CalendarMoveToast {
+    static func show(_ outcome: MVCalendarMoveOutcome, moves: MVCalendarMoveStore, toasts: MVToastStore) {
+        var undo: (@Sendable () -> Void)?
+        if outcome.offersUndo {
+            undo = {
+                Task { @MainActor in
+                    if let back = await moves.undo() {
+                        toasts.show(MVToast(variant: back.failed ? .error : .info, message: back.message, duration: 4))
+                    }
+                }
+            }
+        }
+        toasts.show(
+            MVToast(
+                variant: outcome.failed ? .error : .info, message: outcome.message, duration: 6,
+                actionTitle: undo == nil ? nil : "Undo", action: undo))
+    }
+}
+
+/// The month view's month, large and on the left: in Month the name has no strip to open.
+struct CalendarMonthTitle: View {
+    let title: (month: String, year: String?)
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title.month).font(.largeTitle.weight(.bold))
+            if let year = title.year {
+                Text(year).font(.title2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .frame(minHeight: 44)
+        .padding(.horizontal, 16)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The weekday names over the month view's columns, from the phone's week start.
+struct CalendarWeekdayHeader: View {
+    let store: MVCalendarStore
+
+    var body: some View {
+        let start = MVCalendarMonthIndex.weekStart(of: store.today, firstWeekday: store.clock.firstWeekday)
+        HStack(spacing: 0) {
+            Color.clear.frame(width: CalendarMonthWeekRow.numberColumn, height: 1)
+            ForEach(0..<7, id: \.self) { offset in
+                Text(String(start.adding(days: offset).weekday.name.prefix(3)))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 6)
+        .dynamicTypeSize(...DynamicTypeSize.large)
+        .accessibilityHidden(true)
+    }
+}

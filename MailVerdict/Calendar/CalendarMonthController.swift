@@ -1,0 +1,268 @@
+import MailVerdictKit
+import SwiftUI
+import UIKit
+
+/// The month view: a plain `UITableView` of week rows over a fixed range of two hundred years of
+/// weeks, every row one height, measured once per text size from the real row, so a week's
+/// position is its index times that height and nothing is ever inserted above the reader. It
+/// opens with the selected day's week a third down, follows a jump (Today) with one write, reads
+/// the months near the reader as they come, and names the month in view for the title.
+@MainActor
+final class CalendarMonthController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    struct Callbacks {
+        var openDay: (MVCalendarDay) -> Void
+        /// A long press on a day: a new event that day; `nil` until the quick sheet can take it.
+        var create: ((MVCalendarDay) -> Void)?
+        var position: (_ todayVisible: Bool, _ month: MVCalendarMonth) -> Void
+    }
+
+    private static let cellIdentifier = "CalendarWeek"
+
+    private let store: MVCalendarStore
+    var callbacks: Callbacks
+    var bottomInset: CGFloat = 0 {
+        didSet { if bottomInset != oldValue { applyInsets() } }
+    }
+
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let index: MVCalendarMonthIndex
+    private var rowHeight: CGFloat = 116
+    private var measuredFor: (UIContentSizeCategory, CGFloat)?
+    private var hasOpened = false
+    /// The month the rows grey everything else against: the month in view.
+    private(set) var focus: MVCalendarMonth
+    private var lastReported: (Bool, MVCalendarMonth)?
+    private var lastJump: MVCalendarStore.Jump?
+
+    init(store: MVCalendarStore, callbacks: Callbacks) {
+        self.store = store
+        self.callbacks = callbacks
+        index = MVCalendarMonthIndex(around: store.today, firstWeekday: store.clock.firstWeekday)
+        focus = store.selectedDay.calendarMonth
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        tableView.frame = view.bounds
+        tableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 0
+        tableView.estimatedSectionHeaderHeight = 0
+        tableView.estimatedSectionFooterHeight = 0
+        tableView.sectionHeaderTopPadding = 0
+        tableView.contentInsetAdjustmentBehavior = .never
+        tableView.allowsSelection = false
+        tableView.scrollsToTop = false
+        tableView.register(CalendarWeekCell.self, forCellReuseIdentifier: Self.cellIdentifier)
+        tableView.accessibilityIdentifier = "calendar-month"
+        view.addSubview(tableView)
+        observeJumps()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyInsets()
+        measureIfNeeded()
+        openOnce()
+    }
+
+    private func applyInsets() {
+        let bottom = bottomInset + 8
+        guard tableView.contentInset.bottom != bottom else { return }
+        tableView.contentInset.bottom = bottom
+        tableView.verticalScrollIndicatorInsets.bottom = bottom
+    }
+
+    /// One height for every week row, from the fullest sample: four lanes and a "+3".
+    private func measureIfNeeded() {
+        let category = traitCollection.preferredContentSizeCategory
+        let width = tableView.bounds.width
+        guard width > 0, measuredFor.map({ $0.0 != category || $0.1 != width }) ?? true else { return }
+        let top = topWeek
+        measuredFor = (category, width)
+        let dynamicType = DynamicTypeSize(category) ?? .large
+        let host = UIHostingController(
+            rootView: CalendarMonthWeekRow.sample(store: store).environment(\.dynamicTypeSize, dynamicType))
+        host.safeAreaRegions = []
+        let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        let scale = max(traitCollection.displayScale, 1)
+        rowHeight = (size.height * scale).rounded(.up) / scale
+        tableView.rowHeight = rowHeight
+        tableView.reloadData()
+        if hasOpened { scroll(toWeek: top, fraction: 0) }
+    }
+
+    private func openOnce() {
+        guard !hasOpened, tableView.bounds.height > 0 else { return }
+        hasOpened = true
+        scroll(toWeek: index.week(of: store.selectedDay), fraction: 1.0 / 3)
+        report()
+    }
+
+    /// One immediate write: the week's row `fraction` of the way down what is visible.
+    private func scroll(toWeek week: Int, fraction: CGFloat) {
+        let visible = tableView.bounds.height - tableView.contentInset.bottom
+        let wanted = CGFloat(week) * rowHeight - (visible - rowHeight) * fraction
+        let highest = max(tableView.contentSize.height + tableView.contentInset.bottom - tableView.bounds.height, 0)
+        tableView.setContentOffset(CGPoint(x: 0, y: min(max(wanted, 0), highest)), animated: false)
+    }
+
+    private var topWeek: Int { Int(tableView.contentOffset.y / max(rowHeight, 1)) }
+
+    /// Today (or any jump) moves the view onto its day's week, unless that week is in view already.
+    private func observeJumps() {
+        withObservationTracking {
+            _ = store.jump
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.followJump()
+                self.observeJumps()
+            }
+        }
+    }
+
+    private func followJump() {
+        guard let jump = store.jump, jump != lastJump, hasOpened else { return }
+        lastJump = jump
+        let day = jump.day
+        let week = index.week(of: day)
+        let first = topWeek
+        let last = Int(
+            (tableView.contentOffset.y + tableView.bounds.height - tableView.contentInset.bottom) / rowHeight)
+        guard week <= first || week >= last else { return }
+        scroll(toWeek: week, fraction: 1.0 / 3)
+        report()
+    }
+
+    // MARK: - Rows
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { index.weekCount }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellIdentifier, for: indexPath)
+        (cell as? CalendarWeekCell)?.show(row(indexPath.row), in: self)
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat { rowHeight }
+
+    private func row(_ week: Int) -> CalendarMonthWeekRow {
+        CalendarMonthWeekRow(
+            store: store, week: week, index: index, focus: focus,
+            openDay: { [weak self] day in self?.callbacks.openDay(day) },
+            create: callbacks.create)
+    }
+
+    // MARK: - Scrolling
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        report()
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        store.goToToday()
+        return false
+    }
+
+    /// Reads the months two screens either way, and names the month in view: the month of the
+    /// row's last day at the top of what is visible, after its first third.
+    private func report() {
+        guard hasOpened, rowHeight > 0 else { return }
+        let visible = tableView.bounds.height - tableView.contentInset.bottom
+        let first = max(topWeek, 0)
+        let rows = Int(visible / rowHeight) + 1
+        let last = min(first + rows, index.weekCount - 1)
+        let near = max(first - 2 * rows, 0)...min(last + 2 * rows, index.weekCount - 1)
+        store.show(months: MVCalendarMonthBuilder.months(weeks: near, in: index))
+
+        let middle = min(first + max(rows / 3, 1), index.weekCount - 1)
+        let month = MVCalendarMonthBuilder.month(ofWeek: middle, in: index)
+        let today = index.week(of: store.today)
+        let todayVisible = today >= first && today <= last
+        if month != focus {
+            focus = month
+            for path in tableView.indexPathsForVisibleRows ?? [] {
+                (tableView.cellForRow(at: path) as? CalendarWeekCell)?.show(row(path.row), in: self)
+            }
+        }
+        if lastReported.map({ $0.0 != todayVisible || $0.1 != month }) ?? true {
+            lastReported = (todayVisible, month)
+            // On the next turn: this can run inside a SwiftUI update.
+            Task { @MainActor [weak self] in self?.callbacks.position(todayVisible, month) }
+        }
+        publishDebugState(first: first, last: last)
+    }
+
+    private func publishDebugState(first: Int, last: Int) {
+        #if DEBUG
+            CalendarGridDebugState.shared.recordMonth(
+                CalendarMonthDebugSnapshot(
+                    rowHeight: Double(rowHeight), focus: "\(focus)", firstVisibleWeek: "\(index.weekStart(first))",
+                    lastVisibleWeek: "\(index.weekStart(last))", offsetY: Double(tableView.contentOffset.y),
+                    bottomInset: Double(tableView.contentInset.bottom)))
+        #endif
+    }
+}
+
+/// A week row's cell, hosted with no safe area of its own (as the List's rows are), so a row
+/// under the home indicator is drawn where its cell is.
+final class CalendarWeekCell: UITableViewCell {
+    private var host: UIHostingController<CalendarMonthWeekRow>?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        clipsToBounds = true
+        backgroundColor = .clear
+        selectionStyle = .none
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ row: CalendarMonthWeekRow, in parent: UIViewController) {
+        if let host {
+            host.rootView = row
+            return
+        }
+        let host = UIHostingController(rootView: row)
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        parent.addChild(host)
+        contentView.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: contentView.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            host.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+        host.didMove(toParent: parent)
+        self.host = host
+    }
+}
+
+/// Hosts the month view in the SwiftUI screen.
+struct CalendarMonthView: UIViewControllerRepresentable {
+    let store: MVCalendarStore
+    let callbacks: CalendarMonthController.Callbacks
+    let bottomInset: CGFloat
+
+    func makeUIViewController(context: Context) -> CalendarMonthController {
+        let controller = CalendarMonthController(store: store, callbacks: callbacks)
+        controller.bottomInset = bottomInset
+        return controller
+    }
+
+    func updateUIViewController(_ controller: CalendarMonthController, context: Context) {
+        controller.callbacks = callbacks
+        controller.bottomInset = bottomInset
+    }
+}

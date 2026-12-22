@@ -65,6 +65,7 @@ import SwiftUI
             + AssistantScreenshots.entries
             + ContactsScreenshots.entries
             + CalendarScreenshots.entries
+            + CalendarGridScreenshots.entries
             + ShellScreenshots.entries
             + CalendarEditingScreenshots.entries
 
