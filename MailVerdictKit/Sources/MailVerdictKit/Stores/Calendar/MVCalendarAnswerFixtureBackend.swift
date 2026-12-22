@@ -14,6 +14,8 @@ import Foundation
             /// Budget review accepted, its reply in the outbox in this state ("sent", "pending",
             /// "dead").
             case accepted(outboxStatus: String)
+            /// Budget review accepted without telling the organizer: no reply on record.
+            case acceptedSilently
         }
 
         public static let offsiteObjectId = UUID(uuidString: "ca1e0000-0000-4000-8000-000000000601")!
@@ -26,11 +28,16 @@ import Foundation
         private let story: Story
         private let extras: [EventInstance]
         private let memory = Memory()
+        /// An answer the server refuses, in its words.
+        private let respondRefusal: String?
 
-        public init(base: MVCalendarFixtureBackend, story: Story, now: Date, calendar: Calendar) {
+        public init(
+            base: MVCalendarFixtureBackend, story: Story, now: Date, calendar: Calendar, respondRefusal: String? = nil
+        ) {
             self.base = base
             self.story = story
             self.now = now
+            self.respondRefusal = respondRefusal
             corpus = CalendarContactsFixtureCorpus.make(now: now, calendar: calendar)
             extras = [Self.offsite(now: now, calendar: calendar)]
         }
@@ -53,6 +60,9 @@ import Foundation
                         ]
                     } ?? [])
             case MVCalendarFixtureBackend.budgetReviewObjectId:
+                if case .acceptedSilently = story {
+                    return Self.rebuilt(event, partstat: .accepted, reminders: [EventReminder(offsetMinutes: -15)])
+                }
                 guard case .accepted(let status) = story else { return Self.rebuilt(event, overlaps: []) }
                 return Self.rebuilt(
                     event, partstat: .accepted,
@@ -170,6 +180,7 @@ import Foundation
         // MARK: Writing
 
         public func respondToEvent(objectId: UUID, _ request: RespondRequest) async throws -> EventInstance {
+            if let respondRefusal { throw MVError.detail(respondRefusal, statusCode: 400) }
             let partstat = MVPartstat(rawValue: request.partstat.rawValue) ?? .accepted
             await memory.patch(objectId) { patch in
                 patch.partstat = partstat

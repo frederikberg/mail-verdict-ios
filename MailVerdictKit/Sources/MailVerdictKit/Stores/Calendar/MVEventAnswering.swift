@@ -58,10 +58,10 @@ public struct MVInvitationMail: Sendable {
     }
 }
 
-/// The reply confirmation for answering an invitation from its page: to whom and from which
-/// address, which events it applies to, what it overlaps, the reminder the person will get, a note,
-/// and whether the invitation mail is marked read. Built once from the event; the sheet only draws
-/// it and hands the person's choices back to `request`.
+/// The reply confirmation for answering an invitation from its page: the event it answers, to
+/// whom and from which address, which events it applies to, what it overlaps, the reminder the
+/// person will get, a note, and whether the invitation mail is marked read. Built once from the
+/// event; the sheet only draws it and hands the person's choices back to `request`.
 public struct MVReplyConfirmationModel: Equatable, Sendable {
     /// The reminder the answer writes to the person's copy.
     public enum ReminderChoice: Equatable, Sendable {
@@ -77,70 +77,96 @@ public struct MVReplyConfirmationModel: Equatable, Sendable {
         public let title: String
     }
 
+    /// A first answer, or the answer already recorded sent once more after its reply was not
+    /// delivered.
+    public enum Purpose: Equatable, Sendable {
+        case answer
+        case sendAgain
+    }
+
     public let reply: RespondRequest.Reply
+    public let purpose: Purpose
     /// "Accept this invitation?"
     public let title: String
     public let lead: String
+    /// The event answered, as its page names it: "Quarterly planning Q1".
+    public let eventTitle: String
+    /// "Today · 15:30 – 16:30".
+    public let eventWhen: String
+    /// "Every 3 months on the 21st", for a series.
+    public let repeatSentence: String?
     /// "Overlaps Dentist, 15:00 – 15:45 in Personal."
     public let overlap: String?
-    /// The organizer's name, else their address.
+    /// The overlapping events' titles, which the sentence sets in bold.
+    public let overlapTitles: [String]
+    /// The organizer's name, else their address: "Reply to".
     public let recipient: String
+    /// "From".
     public let fromAddress: String
-    /// "Whole series", "This event, Wed 23 Dec"; `nil` for an event that does not repeat.
-    public let appliesTo: String?
+    /// An occurrence of a series: "Applies to" is a switch between this event and the whole series.
+    public let offersSeriesChoice: Bool
     /// The reminder row: `nil` when declining, which reminds of nothing.
     public let reminder: ReminderChoice?
     public let reminderOptions: [ReminderOption]
     public let notePlaceholder: String
     public let sendTitle: String
-    /// "Accept without telling the organizer".
-    public let silentTitle: String
+    /// "Accept without telling the organizer"; `nil` when the answer is only sent again.
+    public let silentTitle: String?
+    /// Under the silent button while a note is typed: the note goes only with the reply.
+    public let silentNoteLine: String
     /// Whether the switch "Mark the invitation mail as read" shows: the mail is known and unread.
     public let offersMarkRead: Bool
 
     fileprivate let objectId: UUID
     fileprivate let occurrence: String?
-    fileprivate let wholeSeries: Bool
     fileprivate let hadReminders: Bool
 
     public init(
         event: EventInstance, calendar: MVCalendar?, calendars: [MVCalendar], fromAddress: String,
-        reply: RespondRequest.Reply, wholeSeries: Bool, mail: MVInvitationMail.MailState?, now: Date,
-        clock: MVCalendarClock
+        reply: RespondRequest.Reply, mail: MVInvitationMail.MailState?, now: Date, clock: MVCalendarClock,
+        purpose: Purpose = .answer
     ) {
         self.reply = reply
+        self.purpose = purpose
         objectId = event.objectId
         occurrence = event.recurrenceId
-        self.wholeSeries = event.recurrenceId == nil || wholeSeries
         hadReminders = !event.reminders.isEmpty
-        switch reply {
-        case .accepted: title = "Accept this invitation?"
-        case .tentative: title = "Answer Tentative?"
-        case .declined: title = "Decline this invitation?"
+        switch (purpose, reply) {
+        case (.sendAgain, _): title = "Send your answer again?"
+        case (.answer, .accepted): title = "Accept this invitation?"
+        case (.answer, .tentative): title = "Answer Tentative?"
+        case (.answer, .declined): title = "Decline this invitation?"
         }
         lead = "The reply is mailed only when you choose “Send reply”."
+        eventTitle = MVCalendarListBuilder.title(event.summary)
+        eventWhen = MVEventPage.when(
+            start: event.dtstart, end: event.dtend, allDay: event.allDay, now: now, clock: clock)
+        repeatSentence =
+            event.isRecurring
+            ? RecurrenceSentence.describe(rrule: event.rrule, start: event.dtstart, timeZone: clock.timeZone) : nil
         overlap = MVOverlapSentence.text(event.overlaps ?? [], calendars: calendars, now: now, clock: clock)
+        overlapTitles = (event.overlaps ?? []).map { MVCalendarListBuilder.title($0.summary) }
         recipient = event.organizer.map { Self.name($0) } ?? ""
         self.fromAddress = fromAddress
+        offersSeriesChoice = event.isRecurring && event.recurrenceId != nil
         let today = MVWallClock(now, in: clock.timeZone).day
-        if event.isRecurring, event.recurrenceId != nil {
-            let day = MVEventPage.firstDay(start: event.dtstart, allDay: event.allDay, timeZone: clock.timeZone)
-            appliesTo = self.wholeSeries ? "Whole series" : "This event, \(MVEventPage.shortDay(day, today: today))"
-        } else {
-            appliesTo = nil
-        }
+        let answered = event.partstat != nil && event.partstat != .needsAction
         let initial = Self.initialReminder(event: event, calendar: calendar, reply: reply)
         reminder = initial
         reminderOptions =
-            initial == nil ? [] : Self.reminderOptions(event: event, including: initial, clock: clock, today: today)
+            initial == nil
+            ? []
+            : Self.reminderOptions(event: event, including: initial, answered: answered, clock: clock, today: today)
         let first = event.organizer.flatMap { $0.cn?.split(separator: " ").first.map(String.init) }
         notePlaceholder = "Add a note for \(first ?? recipient) (optional)"
         sendTitle = "Send reply"
-        switch reply {
-        case .accepted: silentTitle = "Accept without telling the organizer"
-        case .tentative: silentTitle = "Answer Tentative without telling the organizer"
-        case .declined: silentTitle = "Decline without telling the organizer"
+        switch (purpose, reply) {
+        case (.sendAgain, _): silentTitle = nil
+        case (.answer, .accepted): silentTitle = "Accept without telling the organizer"
+        case (.answer, .tentative): silentTitle = "Answer Tentative without telling the organizer"
+        case (.answer, .declined): silentTitle = "Decline without telling the organizer"
         }
+        silentNoteLine = "Your note goes only with “Send reply”."
         offersMarkRead = mail.map { !$0.isSeen } ?? false
     }
 
@@ -157,10 +183,11 @@ public struct MVReplyConfirmationModel: Equatable, Sendable {
         return ReminderChoice.none
     }
 
-    /// The presets that fit the event, the invitation's own reminders first when it has some, the
+    /// The presets that fit the event, the event's own reminders first when it has some, the
     /// prefilled one wherever it is not a preset, and None last.
     static func reminderOptions(
-        event: EventInstance, including initial: ReminderChoice?, clock: MVCalendarClock, today: MVCalendarDay
+        event: EventInstance, including initial: ReminderChoice?, answered: Bool, clock: MVCalendarClock,
+        today: MVCalendarDay
     ) -> [ReminderOption] {
         var choices: [ReminderChoice] = []
         if !event.reminders.isEmpty { choices.append(.asInvitation(event.reminders)) }
@@ -173,15 +200,17 @@ public struct MVReplyConfirmationModel: Equatable, Sendable {
         choices += offsets.map(ReminderChoice.offset)
         choices.append(.none)
         return choices.map {
-            ReminderOption(choice: $0, title: text($0, allDay: event.allDay, clock: clock, today: today))
+            ReminderOption(
+                choice: $0, title: text($0, allDay: event.allDay, answered: answered, clock: clock, today: today))
         }
     }
 
-    /// "15 min before", "On the day at 09:00", "None"; the invitation's own as "As in the
-    /// invitation: 15 min before".
-    public static func text(_ choice: ReminderChoice, allDay: Bool, clock: MVCalendarClock, today: MVCalendarDay)
-        -> String
-    {
+    /// "15 min before", "On the day at 09:00", "None". The event's own reminders are "As in the
+    /// invitation: 15 min before" before the person answered, "Keep: 15 min before" once they have:
+    /// by then the reminders may be ones they chose themselves.
+    public static func text(
+        _ choice: ReminderChoice, allDay: Bool, answered: Bool = false, clock: MVCalendarClock, today: MVCalendarDay
+    ) -> String {
         switch choice {
         case .none:
             return "None"
@@ -190,15 +219,16 @@ public struct MVReplyConfirmationModel: Equatable, Sendable {
                 EventReminder(offsetMinutes: offset), allDay: allDay, clock: clock, today: today)
         case .asInvitation(let reminders):
             let words = reminders.map { MVReminderPresets.text($0, allDay: allDay, clock: clock, today: today) }
-            return "As in the invitation: \(words.joined(separator: ", "))"
+            return "\(answered ? "Keep" : "As in the invitation"): \(words.joined(separator: ", "))"
         }
     }
 
-    /// The answer as sent: to the occurrence or the series, with the note, the reminder choice
-    /// (left alone when it is the invitation's own, cleared for None only where there is something to
-    /// clear) and whether the organizer is told.
+    /// The answer as sent: to the occurrence or the series, with the reminder choice (left alone
+    /// when it is the event's own, cleared for None only where there is something to clear) and
+    /// whether the organizer is told. The note travels only in a reply that is mailed: an answer
+    /// that tells nobody would carry it to nobody.
     public func request(
-        identityId: UUID, note: String, reminder: ReminderChoice?, sendReply: Bool
+        identityId: UUID, note: String, reminder: ReminderChoice?, sendReply: Bool, wholeSeries: Bool
     ) -> RespondRequest {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let reminders: [EventReminder]? = {
@@ -208,13 +238,26 @@ public struct MVReplyConfirmationModel: Equatable, Sendable {
             case .some(.none): return hadReminders ? [] : nil
             }
         }()
+        let whole = occurrence == nil || wholeSeries
         return RespondRequest(
-            identityId: identityId, partstat: reply, comment: trimmed.isEmpty ? nil : trimmed,
-            recurrenceId: wholeSeries ? nil : occurrence, sendReply: sendReply, reminders: reminders)
+            identityId: identityId, partstat: reply, comment: sendReply && !trimmed.isEmpty ? trimmed : nil,
+            recurrenceId: whole ? nil : occurrence, sendReply: sendReply, reminders: reminders)
     }
 
     /// The object the answer is posted to.
     public var eventObjectId: UUID { objectId }
+
+    /// What the sheet says under Send reply when the server did not take the answer: nothing was
+    /// sent, and what the person entered is still in the sheet.
+    public static func failureText(_ error: Error) -> String {
+        if error.mvIsServerUnreachable {
+            return "Not sent: the server cannot be reached. Your answer and note are still here."
+        }
+        return "Not sent: \(error.mvUserMessage). Your answer and note are still here."
+    }
+
+    /// Offline, nothing can be answered: the buttons wait and this line says why.
+    public static let needsConnection = "Answering needs a connection. Your note stays here."
 
     static func name(_ organizer: EventOrganizer) -> String {
         let name = organizer.cn?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -247,30 +290,46 @@ public enum MVOverlapSentence {
     }
 }
 
-/// The line under the answer bar: what became of the reply to the organizer, from the server's
-/// outbox state.
+/// What became of the person's reply to the organizer, from the server's outbox state: the line
+/// under the answer bar, and the word their own row in the guest list carries beside the answer.
 public struct MVAnswerStatus: Equatable, Sendable {
     public enum Tone: Equatable, Sendable {
         case plain
-        /// Waits for the person: amber, with Send again.
+        /// Waits for the person: amber.
         case waits
     }
 
     public let text: String
     public let tone: Tone
+    /// Send again, offered only while the server can be reached.
     public let offersSendAgain: Bool
+    /// Beside the answer on the person's own row: "sending", "not sent", "not mailed".
+    public let rowNote: String?
+
+    init(text: String, tone: Tone = .plain, offersSendAgain: Bool = false, rowNote: String? = nil) {
+        self.text = text
+        self.tone = tone
+        self.offersSendAgain = offersSendAgain
+        self.rowNote = rowNote
+    }
 
     /// `sending` while the answer is on its way from this phone; `silent` when the person's last
-    /// answer here told nobody.
-    public static func make(event: EventInstance, sending: Bool, silent: Bool, now: Date, clock: MVCalendarClock)
-        -> MVAnswerStatus?
-    {
-        if sending { return MVAnswerStatus(text: "Sending…", tone: .plain, offersSendAgain: false) }
+    /// answer here told nobody; `offline` while the server cannot be reached. Says nothing for an
+    /// event without someone else organizing it, which has nobody to tell.
+    public static func make(
+        event: EventInstance, sending: Bool, silent: Bool, offline: Bool, ownAddress: String?, now: Date,
+        clock: MVCalendarClock
+    ) -> MVAnswerStatus? {
+        guard let organizer = event.organizer, organizer.email.lowercased() != ownAddress?.lowercased() else {
+            return nil
+        }
+        let name = MVReplyConfirmationModel.name(organizer)
+        if sending { return MVAnswerStatus(text: "Sending to \(name)…", rowNote: "sending") }
         guard let partstat = event.partstat, partstat != .needsAction else { return nil }
         if let reply = event.ownReply, reply.partstat == partstat, !silent {
             switch reply.outboxStatus {
             case "pending", "processing", "failed":
-                return MVAnswerStatus(text: "Sending…", tone: .plain, offersSendAgain: false)
+                return MVAnswerStatus(text: "Sending to \(name)…", rowNote: "sending")
             case "sent":
                 let today = MVWallClock(now, in: clock.timeZone).day
                 let day = MVWallClock(reply.updatedAt, in: clock.timeZone).day
@@ -278,17 +337,29 @@ public struct MVAnswerStatus: Equatable, Sendable {
                     day == today
                     ? clock.time(reply.updatedAt)
                     : "\(MVEventPage.shortDay(day, today: today)), \(clock.time(reply.updatedAt))"
-                return MVAnswerStatus(text: "Reply sent \(at)", tone: .plain, offersSendAgain: false)
+                return MVAnswerStatus(text: "Reply sent to \(name) \(at)")
             case "dead":
-                return MVAnswerStatus(text: "Reply not sent", tone: .waits, offersSendAgain: true)
+                return offline
+                    ? MVAnswerStatus(
+                        text: "Your answer was not sent to \(name). Send it again once you are online.", tone: .waits,
+                        rowNote: "not sent")
+                    : MVAnswerStatus(
+                        text: "Your answer was not sent to \(name).", tone: .waits, offersSendAgain: true,
+                        rowNote: "not sent")
             default:
-                return MVAnswerStatus(text: "Reply status unknown", tone: .plain, offersSendAgain: false)
+                return MVAnswerStatus(text: "Reply status unknown")
             }
         }
-        if silent || event.ownReply != nil {
-            return MVAnswerStatus(text: "The organizer was not told", tone: .plain, offersSendAgain: false)
+        if silent {
+            return MVAnswerStatus(text: "\(name) was not told: no reply was mailed.", rowNote: "not mailed")
         }
-        return nil
+        // Answered, and the reply on record is for another answer, or there is none: whether
+        // another app mailed one is not known here, so only MailVerdict's own part is said.
+        if let reply = event.ownReply, reply.partstat != .needsAction {
+            let told = MVEventPage.Person.Answer(reply.partstat).title
+            return MVAnswerStatus(text: "No reply was mailed for this answer: \(name) was last told “\(told)”.")
+        }
+        return MVAnswerStatus(text: "No reply to \(name) was mailed from MailVerdict.")
     }
 }
 

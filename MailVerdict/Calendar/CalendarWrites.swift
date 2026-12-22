@@ -28,8 +28,8 @@ enum CalendarWrites {
     enum CalendarAnswerFixtures {
         /// The screens drawn from this server.
         static let screenIds: Set<String> = [
-            "c6-2", "c7-1", "c7-1-all-day", "c7-sent", "c7-sending", "c7-not-sent", "c6-6-change", "c8-1", "c8-2",
-            "c1-birthdays",
+            "c6-2", "c7-1", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend", "c7-sent", "c7-sending",
+            "c7-not-sent", "c7-silent", "c6-6-change", "c8-1", "c8-2", "c1-birthdays",
         ]
 
         /// Set when a sheet a screenshot waits for has appeared.
@@ -47,10 +47,14 @@ enum CalendarWrites {
             switch MVFixtureLaunch.targetScreenId() {
             case "c7-sent": story = .accepted(outboxStatus: "sent")
             case "c7-sending": story = .accepted(outboxStatus: "pending")
-            case "c7-not-sent": story = .accepted(outboxStatus: "dead")
+            case "c7-not-sent", "c7-resend": story = .accepted(outboxStatus: "dead")
+            case "c7-silent": story = .acceptedSilently
             default: story = .unanswered
             }
-            let backend = MVCalendarAnswerFixtureBackend(base: base, story: story, now: now, calendar: .current)
+            // The refusal a read-only calendar answers with, for the confirmation that keeps the note.
+            let refusal = MVFixtureLaunch.targetScreenId() == "c7-1-failed" ? "This calendar is read-only" : nil
+            let backend = MVCalendarAnswerFixtureBackend(
+                base: base, story: story, now: now, calendar: .current, respondRefusal: refusal)
             made = backend
             return backend
         }

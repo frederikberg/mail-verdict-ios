@@ -6,7 +6,7 @@ public struct MVBirthdayEntry: Equatable, Sendable {
     public let key: MVEventKey
     public let contactId: UUID
     public let day: MVCalendarDay
-    /// "Clara’s birthday".
+    /// "Clara Neumann’s birthday": the whole name, so two Claras in the address book stay apart.
     public let title: String
     /// "turns 34", only when the year of birth is known.
     public let age: String?
@@ -34,7 +34,7 @@ public enum MVBirthdayCalendar {
         for contact in contacts {
             guard let birthday = MVContactBirthday(contact.birthday) else { continue }
             let born = birthday.year.flatMap { $0 == 1604 ? nil : $0 }
-            let name = MVContactNames.shortName(contact)
+            let name = MVContactNames.withoutTitle(MVContactNames.shownName(contact))
             let title = name.isEmpty ? "Birthday" : "\(name)’s birthday"
             for year in years {
                 if let born, year < born { continue }

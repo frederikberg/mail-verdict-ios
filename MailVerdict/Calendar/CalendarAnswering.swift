@@ -1,9 +1,9 @@
 import MailVerdictKit
 import SwiftUI
 
-/// The answer bar at the bottom of an invitation: whom the answer goes out as, This event or the
-/// whole series for an occurrence, the three answers with the current one filled, and under them
-/// what became of the reply.
+/// The answer bar at the bottom of an invitation: whom a tap tells and as whom, for this event or
+/// the whole series on an occurrence, the three answers with the current one filled, and under
+/// them what became of the reply.
 struct EventAnswerBar: View {
     let bar: MVEventPage.AnswerBar
     let status: MVAnswerStatus?
@@ -26,31 +26,45 @@ struct EventAnswerBar: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 
-    /// The address and the series switch side by side while both fit, else one above the other.
+    /// "Answer Mira Klein as sam@example.com, for [This event | Whole series]": the switch beside
+    /// the words while both fit, else under them, never without its "for".
+    @ViewBuilder
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack {
-                addressLine
-                Spacer(minLength: 8)
-                seriesSwitch
+        if bar.offersSeriesChoice {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    headerText(bar.header + ", for")
+                    Spacer(minLength: 0)
+                    seriesSwitch
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    headerText(bar.header + ", for")
+                    seriesSwitch
+                }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                addressLine
-                seriesSwitch
-            }
+        } else {
+            headerText(bar.header)
         }
     }
 
-    private var addressLine: some View {
-        Text("Answer as \(bar.address)")
+    private func headerText(_ text: String) -> some View {
+        Text(text)
             .font(.footnote)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// Segments while the text is small enough for them to grow with it; a menu that grows with
+    /// the text at the accessibility sizes, where segments stay small.
     @ViewBuilder
     private var seriesSwitch: some View {
-        if bar.offersSeriesChoice {
+        if typeSize.isAccessibilitySize {
+            Picker("Answer for", selection: $wholeSeries) {
+                Text("This event").tag(false)
+                Text("Whole series").tag(true)
+            }
+            .pickerStyle(.menu)
+        } else {
             Picker("Answer for", selection: $wholeSeries) {
                 Text("This event").tag(false)
                 Text("Whole series").tag(true)
@@ -61,8 +75,8 @@ struct EventAnswerBar: View {
     }
 
     /// Three across while every word fits, else one under the other: never "Tentati…". At the
-    /// accessibility text sizes one Answer button that opens the three, so the bar leaves the
-    /// page its room.
+    /// accessibility text sizes one button that opens the three, in the colour of the answer it
+    /// shows, so the reader who needs the help keeps the colour that says it.
     @ViewBuilder
     private var answers: some View {
         if typeSize.isAccessibilitySize {
@@ -74,6 +88,7 @@ struct EventAnswerBar: View {
                 Label(currentTitle, systemImage: "chevron.up.chevron.down").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .tint(currentColor)
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons }
@@ -88,6 +103,15 @@ struct EventAnswerBar: View {
         case .tentative: return "Tentative"
         case .declined: return "Declined"
         case nil: return "Answer…"
+        }
+    }
+
+    private var currentColor: Color {
+        switch bar.current {
+        case .accepted: return MVPalette.calendarAccepted
+        case .tentative: return MVPalette.calendarWaits
+        case .declined: return MVPalette.destructive
+        case nil: return MVPalette.tint
         }
     }
 
@@ -129,52 +153,54 @@ struct EventAnswerBar: View {
     }
 }
 
-/// "Reply sent 14:03", "Sending…", or the amber "Reply not sent" with Send again.
+/// "Reply sent to Mira Klein 14:03", "Sending to Mira Klein…", or the amber "Your answer was not
+/// sent to Mira Klein." with Send again while the server can be reached.
 private struct EventAnswerStatusLine: View {
     let status: MVAnswerStatus
     let sendAgain: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             if status.tone == .waits {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(MVPalette.calendarWaits)
             }
             Text(status.text)
                 .font(.footnote.weight(status.tone == .waits ? .semibold : .regular))
                 .foregroundStyle(status.tone == .waits ? MVPalette.calendarWaits : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if status.offersSendAgain {
-                Button(action: sendAgain) {
-                    Text("Send again").font(.footnote.weight(.semibold)).frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(MVPalette.tint)
+                sendAgainButton
             }
         }
         .accessibilityElement(children: .combine)
     }
+
+    private var sendAgainButton: some View {
+        Button(action: sendAgain) {
+            Text("Send again").font(.footnote.weight(.semibold)).frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MVPalette.tint)
+    }
 }
 
-/// The reply confirmation for an answer given on the event's page: what the reply does before it
-/// goes out. The mail card's confirmation shows the mail itself; this one adds what an answer
-/// from the calendar decides: which events, what it overlaps, the reminder, and the invitation
-/// mail.
+/// The reply confirmation for an answer given on the event's page: which event, whom it tells
+/// and from which address, which events it applies to, what it overlaps, the reminder, a note,
+/// and the invitation mail. It stays until the server took the answer: a refusal, or no
+/// connection, is said under Send reply with everything still in place, and the note survives
+/// Cancel and the sheet swiped away (it is the store's, kept per event).
 struct EventReplyConfirmationSheet: View {
+    let ownSide: MVEventOwnSideStore
     let model: MVReplyConfirmationModel
-    /// The note, the reminder chosen, whether the organizer is told, whether the mail is marked read.
-    let onAnswer: (String, MVReplyConfirmationModel.ReminderChoice?, Bool, Bool) -> Void
 
-    @State private var note = ""
     @State private var reminderIndex: Int
     @State private var markRead = true
-    @Environment(\.dismiss) private var dismiss
+    @FocusState private var writingNote: Bool
 
-    init(
-        model: MVReplyConfirmationModel,
-        onAnswer: @escaping (String, MVReplyConfirmationModel.ReminderChoice?, Bool, Bool) -> Void
-    ) {
+    init(ownSide: MVEventOwnSideStore, model: MVReplyConfirmationModel) {
+        self.ownSide = ownSide
         self.model = model
-        self.onAnswer = onAnswer
         let initial = model.reminderOptions.firstIndex { $0.choice == model.reminder } ?? 0
         _reminderIndex = State(initialValue: initial)
     }
@@ -182,48 +208,46 @@ struct EventReplyConfirmationSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                leadSection
+                EventReplyEventSection(model: model)
                 detailsSection
                 if model.offersMarkRead {
                     Section {
                         Toggle("Mark the invitation mail as read", isOn: $markRead)
                     }
                 }
-                actionsSection
+                EventReplyActions(
+                    model: model, isBusy: ownSide.isAnswering, isOffline: ownSide.isOffline,
+                    failure: ownSide.confirmationFailure, hasNote: !ownSide.note.isEmpty, send: finish)
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
+            .toolbar { toolbar }
         }
         .presentationDetents([.large])
+        .interactiveDismissDisabled(ownSide.isAnswering)
         #if DEBUG
             .onAppear { CalendarAnswerFixtures.sheetShown = true }
         #endif
     }
 
-    private var leadSection: some View {
-        Section {
-            Text(model.lead).font(.subheadline).foregroundStyle(.secondary)
-            if let overlap = model.overlap {
-                Label(overlap, systemImage: "exclamationmark.triangle")
-                    .font(.subheadline)
-                    .foregroundStyle(MVPalette.calendarWaits)
-                    .listRowBackground(MVPalette.calendarWaits.opacity(0.12))
-            }
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") { ownSide.cancelConfirmation() }.disabled(ownSide.isAnswering)
+        }
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { writingNote = false }
         }
     }
 
     private var detailsSection: some View {
         Section {
-            LabeledContent("To · from") {
-                Text("\(model.recipient) · \(model.fromAddress)").multilineTextAlignment(.trailing)
-            }
-            if let appliesTo = model.appliesTo {
-                LabeledContent("Applies to", value: appliesTo)
+            LabeledContent("Reply to", value: model.recipient)
+            LabeledContent("From", value: model.fromAddress)
+            if model.offersSeriesChoice {
+                EventReplyScope(wholeSeries: wholeSeries)
             }
             if !model.reminderOptions.isEmpty {
                 Picker("Reminder for you", selection: $reminderIndex) {
@@ -233,27 +257,20 @@ struct EventReplyConfirmationSheet: View {
                 }
                 .pickerStyle(.menu)
             }
-            TextField(model.notePlaceholder, text: $note, axis: .vertical).lineLimit(1...6)
+            TextField(model.notePlaceholder, text: note, axis: .vertical)
+                .lineLimit(1...6)
+                .focused($writingNote)
         }
     }
 
-    private var actionsSection: some View {
-        Section {
-            Button {
-                finish(sendReply: true)
-            } label: {
-                Label(model.sendTitle, systemImage: "paperplane").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .listRowBackground(Color.clear)
-            Button {
-                finish(sendReply: false)
-            } label: {
-                Text(model.silentTitle).frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .listRowBackground(Color.clear)
-        }
+    private var note: Binding<String> {
+        Binding(get: { ownSide.note }, set: { ownSide.note = $0 })
+    }
+
+    private var wholeSeries: Binding<Bool> {
+        Binding(
+            get: { ownSide.asking?.wholeSeries ?? true },
+            set: { ownSide.asking?.wholeSeries = $0 })
     }
 
     private var chosenReminder: MVReplyConfirmationModel.ReminderChoice? {
@@ -261,9 +278,140 @@ struct EventReplyConfirmationSheet: View {
         return model.reminderOptions[reminderIndex].choice
     }
 
+    /// The store closes the sheet once the server took the answer; until then it stays.
     private func finish(sendReply: Bool) {
-        onAnswer(note, chosenReminder, sendReply, model.offersMarkRead && markRead)
-        dismiss()
+        writingNote = false
+        let reminder = chosenReminder
+        let marksRead = model.offersMarkRead && markRead
+        Task { await ownSide.confirm(reminder: reminder, sendReply: sendReply, markRead: marksRead) }
+    }
+}
+
+/// The event being answered, at the top of the confirmation: its name, when, how it repeats, what
+/// it overlaps, and when the reply is mailed.
+private struct EventReplyEventSection: View {
+    let model: MVReplyConfirmationModel
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.eventTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
+                Text(model.eventWhen).font(.subheadline)
+                if let sentence = model.repeatSentence {
+                    Label(sentence, systemImage: "repeat").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Text(model.lead).font(.subheadline).foregroundStyle(.secondary)
+            if let overlap = model.overlap {
+                overlapRow(overlap)
+            }
+        }
+    }
+
+    private func overlapRow(_ overlap: String) -> some View {
+        Label {
+            Text(EventEmphasis.paragraph(overlap, bold: model.overlapTitles))
+        } icon: {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(MVPalette.calendarWaits)
+        }
+        .font(.subheadline)
+        .listRowBackground(MVPalette.calendarWaits.opacity(0.12))
+    }
+}
+
+/// "Applies to": the switch itself, so a wrong scope is set right where it is noticed.
+private struct EventReplyScope: View {
+    @Binding var wholeSeries: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Applies to")
+            Picker("Applies to", selection: $wholeSeries) {
+                Text("This event").tag(false)
+                Text("Whole series").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+}
+
+/// Send reply and the silent answer, with what keeps them from going: a refusal in the server's
+/// words, or no connection.
+private struct EventReplyActions: View {
+    let model: MVReplyConfirmationModel
+    let isBusy: Bool
+    let isOffline: Bool
+    let failure: String?
+    let hasNote: Bool
+    let send: (Bool) -> Void
+
+    var body: some View {
+        Section {
+            if let line = blockingLine {
+                Label(line, systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(isOffline ? MVPalette.calendarWaits : MVPalette.destructive)
+            }
+            sendButton
+            if let silentTitle = model.silentTitle {
+                silentButton(silentTitle)
+            }
+        }
+    }
+
+    private var blockingLine: String? {
+        isOffline ? MVReplyConfirmationModel.needsConnection : failure
+    }
+
+    private var sendButton: some View {
+        Button {
+            send(true)
+        } label: {
+            HStack(spacing: 8) {
+                if isBusy {
+                    ProgressView()
+                } else {
+                    Image(systemName: "paperplane")
+                }
+                Text(model.sendTitle)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(isBusy || isOffline)
+        .listRowBackground(Color.clear)
+    }
+
+    private func silentButton(_ title: String) -> some View {
+        VStack(spacing: 6) {
+            Button {
+                send(false)
+            } label: {
+                Text(title).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isBusy || isOffline)
+            if hasNote {
+                Text(model.silentNoteLine).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .listRowBackground(Color.clear)
+    }
+}
+
+/// A sentence with some of its words set in bold: the names of the events an invitation
+/// overlaps, which read faster than the sentence around them.
+enum EventEmphasis {
+    static func paragraph(_ text: String, bold words: [String]) -> AttributedString {
+        var result = AttributedString(text)
+        for word in words where !word.isEmpty {
+            if let range = result.range(of: word) {
+                result[range].font = .subheadline.weight(.semibold)
+            }
+        }
+        return result
     }
 }
 
@@ -331,6 +479,8 @@ struct EventRemindersSheet: View {
             : "Only your reminders change. Nobody is mailed."
     }
 
+    /// The minus removes it; the rest of the row opens the times, and the one picked takes its
+    /// place: "1 h before" becomes "30 min before" in one step.
     private func row(_ reminder: EventReminder, at index: Int) -> some View {
         HStack(spacing: 12) {
             Button {
@@ -343,19 +493,43 @@ struct EventRemindersSheet: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Remove \(words(reminder))")
-            Text(words(reminder))
+            Menu {
+                ForEach(Array(available.enumerated()), id: \.offset) { _, preset in
+                    Button(words(preset)) { replace(at: index, with: preset) }
+                }
+            } label: {
+                HStack {
+                    Text(words(reminder)).foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("Picks another time for this reminder")
         }
     }
 
     private var addMenu: some View {
         Menu {
             ForEach(Array(available.enumerated()), id: \.offset) { _, preset in
-                Button(words(preset)) { reminders.append(preset) }
+                Button(words(preset)) { insert(preset) }
             }
         } label: {
             Label("Add reminder", systemImage: "plus.circle.fill")
         }
         .disabled(available.isEmpty)
+    }
+
+    private func replace(at index: Int, with preset: EventReminder) {
+        guard reminders.indices.contains(index) else { return }
+        reminders.remove(at: index)
+        insert(preset)
+    }
+
+    /// In the order the page lists them: the nearest reminder first.
+    private func insert(_ preset: EventReminder) {
+        reminders.append(preset)
+        reminders.sort { ($0.offsetMinutes ?? Int.min) > ($1.offsetMinutes ?? Int.min) }
     }
 
     /// The presets not already in the list.
@@ -439,31 +613,20 @@ struct EventOwnSideSheets: ViewModifier {
         }
         await ownSide.readMailState()
         #if DEBUG
-            switch MVFixtureLaunch.targetScreenId() {
-            case "c7-1", "c7-1-all-day":
-                _ = await ownSide.answer(.accepted, wholeSeries: true)
-            case "c6-6-change":
-                showsReminders = true
-            default:
-                break
-            }
+            await CalendarAnsweringScreenshots.open(ownSide: ownSide, showsReminders: $showsReminders)
         #endif
     }
 
+    /// Shown while a confirmation waits; closed by the store once the answer was taken, or by
+    /// Cancel. A swipe down while the answer is on its way is held back.
     private var confirmationShown: Binding<Bool> {
-        Binding(get: { ownSide.asking != nil }, set: { if !$0 { ownSide.asking = nil } })
+        Binding(get: { ownSide.asking != nil }, set: { if !$0 { ownSide.cancelConfirmation() } })
     }
 
     @ViewBuilder
     private var confirmation: some View {
         if let asking = ownSide.asking {
-            EventReplyConfirmationSheet(model: asking.model) { note, reminder, sendReply, markRead in
-                Task {
-                    report(
-                        await ownSide.confirm(
-                            asking, note: note, reminder: reminder, sendReply: sendReply, markRead: markRead))
-                }
-            }
+            EventReplyConfirmationSheet(ownSide: ownSide, model: asking.model)
         }
     }
 

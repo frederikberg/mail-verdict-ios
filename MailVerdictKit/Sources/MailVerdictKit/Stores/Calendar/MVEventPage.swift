@@ -26,6 +26,8 @@ public struct MVEventPage: Equatable, Sendable {
             case couldNotBeSaved
             case changeNotKept
             case answerNotSent
+            /// An invitation in a calendar no address is linked to: nothing here can answer it.
+            case cannotAnswer
             case overlap
             case declined
             case exception
@@ -43,6 +45,9 @@ public struct MVEventPage: Equatable, Sendable {
         public enum Action: Equatable, Sendable {
             /// Let a refused event made on this phone go.
             case discardQueued(uid: String)
+            /// Open a refused event made on this phone in the form, as it was entered, to put it
+            /// in another calendar.
+            case editQueued(uid: String)
             case showDeclined
             case hideDeclined
         }
@@ -54,6 +59,12 @@ public struct MVEventPage: Equatable, Sendable {
         public let tone: Tone
         public let action: Action?
         public let actionTitle: String?
+        /// A second action after the first, as its own link: "Edit · Discard".
+        public var secondAction: Action? = nil
+        public var secondActionTitle: String? = nil
+        /// The words of `lead` set in bold, where the lead is a sentence rather than a heading: the
+        /// names of the events an invitation overlaps.
+        public var emphasized: [String] = []
 
         init(
             _ kind: Kind, symbol: String, lead: String, text: String? = nil, tone: Tone = .plain,
@@ -123,9 +134,10 @@ public struct MVEventPage: Equatable, Sendable {
         public let detail: String?
         /// The place looked up in the maps app.
         public let mapsURL: String
-        /// A route to it, offered only for something that reads as an address (a second line, or a
-        /// house number such as "12" or "2a"): a room name alone ("Room Kopenhagen, 3rd floor")
-        /// has nowhere to route to.
+        /// A route to it, offered only for something that reads as somewhere to go: a second line, a
+        /// house number such as "12" or "2a", or a part after a comma that names no room ("Haus
+        /// Overbach, Jülich"). A room alone ("Room Oslo", "Room Kopenhagen, 3rd floor") has
+        /// nowhere to route to, so its row opens nothing either.
         public var directionsURL: String? = nil
     }
 
@@ -166,6 +178,15 @@ public struct MVEventPage: Equatable, Sendable {
                 case .none: return "No answer"
                 }
             }
+
+            public init(_ partstat: MVPartstat) {
+                switch partstat {
+                case .accepted: self = .accepted
+                case .tentative: self = .tentative
+                case .declined: self = .declined
+                case .needsAction: self = .none
+                }
+            }
         }
 
         public let name: String
@@ -173,6 +194,12 @@ public struct MVEventPage: Equatable, Sendable {
         public let email: String
         /// `nil` for an organizer the guest list does not name.
         public let answer: Answer?
+        /// The person reading the page.
+        public var isSelf = false
+        /// Beside the person's own answer: what became of their reply ("not sent", "sending").
+        public var replyNote: String? = nil
+        /// The note waits for the person: amber.
+        public var replyNoteWarns = false
 
         /// The person's page.
         public var route: Route { .person(.address(email: email, name: name == email ? nil : name)) }
@@ -199,12 +226,19 @@ public struct MVEventPage: Equatable, Sendable {
     }
 
     public struct AnswerBar: Equatable, Sendable {
-        /// "Answer as sam@example.com".
+        /// The address the answer goes out as.
         public let address: String
+        /// Who the answer tells: the organizer's name, else their address.
+        public var organizer: String? = nil
         /// The answer given so far; `nil` while none is.
         public let current: RespondRequest.Reply?
         /// An occurrence of a series: answer this event or the whole series.
         public let offersSeriesChoice: Bool
+
+        /// "Answer Mira Klein as sam@example.com": whom a tap tells, and as whom.
+        public var header: String {
+            organizer.map { "Answer \($0) as \(address)" } ?? "Answer as \(address)"
+        }
     }
 
     public let statusLines: [StatusLine]
@@ -224,7 +258,7 @@ public struct MVEventPage: Equatable, Sendable {
     public let invitedBy: Person?
     /// "4 guests · 2 accepted, 1 tentative, 1 no answer".
     public let guestsLine: String?
-    public let guests: [Person]
+    public var guests: [Person]
     public let notes: [MVEventNotes.Part]
     public let showsAsFree: Bool
     public let menu: [MenuEntry]
@@ -240,6 +274,24 @@ public struct MVEventPage: Equatable, Sendable {
     /// This event or the whole series, before the person picks: the series an invitation came
     /// for, this one when the page shows an occurrence that differs from it.
     public var answersWholeSeriesFirst = true
+}
+
+extension MVEventPage {
+    /// The page with the person's own row saying what became of their reply, as the line under
+    /// the answer bar does: "Accepted · not sent" rather than a bare "Accepted" while the
+    /// organizer has not been told.
+    public func withReply(_ status: MVAnswerStatus?) -> MVEventPage {
+        guard let note = status?.rowNote else { return self }
+        var page = self
+        page.guests = guests.map { guest in
+            guard guest.isSelf, guest.answer != nil, guest.answer != Person.Answer.none else { return guest }
+            var marked = guest
+            marked.replyNote = note
+            marked.replyNoteWarns = status?.tone == .waits
+            return marked
+        }
+        return page
+    }
 }
 
 /// What the page is about: an event the server has, or one made on this phone still waiting.
@@ -334,21 +386,34 @@ extension MVEventPage {
                     lead: "Your answer was not sent to the organizer.", text: "It is recorded here as \(answer).",
                     tone: .warning))
         }
+        // Someone else's invitation the server holds an answer state for, in a calendar no address
+        // answers for: the bar cannot be offered, and the page says why instead of leaving it out.
+        if bar == nil, address == nil, writable, !look.cancelled, event.partstat != nil, event.organizer != nil {
+            lines.append(
+                StatusLine(
+                    .cannotAnswer, symbol: "envelope.badge",
+                    lead: "No address is linked to this calendar:",
+                    text: "invitations in it cannot be answered here. Links are set on the web, in Settings, Calendar.")
+            )
+        }
         if !look.cancelled,
             let overlap = MVOverlapSentence.text(
                 event.overlaps ?? [], calendars: input.calendars, now: input.now, clock: clock)
         {
-            lines.append(StatusLine(.overlap, symbol: "exclamationmark.triangle", lead: overlap, tone: .warning))
+            var line = StatusLine(.overlap, symbol: "exclamationmark.triangle", lead: overlap, tone: .warning)
+            line.emphasized = (event.overlaps ?? []).map { MVCalendarListBuilder.title($0.summary) }
+            lines.append(line)
         }
         if look.presence == .declined {
+            // A cross in a circle: a bare cross at a card's edge reads as its close button.
             lines.append(
                 input.showsDeclined
                     ? StatusLine(
-                        .declined, symbol: "xmark", lead: "You declined.",
+                        .declined, symbol: "xmark.circle", lead: "You declined.",
                         text: "Declined events are shown in the calendar.", action: .hideDeclined,
                         actionTitle: "Hide declined events")
                     : StatusLine(
-                        .declined, symbol: "xmark", lead: "You declined.",
+                        .declined, symbol: "xmark.circle", lead: "You declined.",
                         text: "Declined events are hidden in the calendar.", action: .showDeclined,
                         actionTitle: "Show declined events"))
         }
@@ -369,7 +434,12 @@ extension MVEventPage {
         let meeting = look.cancelled ? nil : EventLinks.meetingLink(in: [event.location, event.description, event.url])
         let place = place(event.location)
         var actions: [MVEventPage.Action] = []
-        if let meeting { actions.append(.join(url: meeting.url, label: meeting.label)) }
+        if let meeting {
+            actions.append(.join(url: meeting.url, label: meeting.label))
+        } else if !look.cancelled, let link = linkOnlyPlace(event.location) {
+            // A place that is only a link of a service nobody names is still the way in.
+            actions.append(.join(url: link, label: "Join video call"))
+        }
         if let route = place?.directionsURL, !look.cancelled { actions.append(.directions(mapsURL: route)) }
         let others = event.attendees.map(\.email).filter { $0.lowercased() != address }
         if organizedBySelf, !others.isEmpty {
@@ -382,7 +452,8 @@ extension MVEventPage {
         if let link = openLink(event.url) { actions.append(link) }
 
         let (invitedBy, guests) = people(event, address: address, organizedBySelf: organizedBySelf)
-        let isInvitation = !organizedBySelf && event.partstat == .needsAction
+        // Waiting for the person's answer, which the bar can give.
+        let isInvitation = bar != nil && event.partstat == .needsAction
 
         var page = MVEventPage(
             statusLines: lines.sorted { $0.kind < $1.kind },
@@ -428,11 +499,16 @@ extension MVEventPage {
                     .onThisPhoneOnly, symbol: "hourglass", lead: "On this phone only.",
                     text: "It is sent as soon as there is a connection."))
         case .refused(let reason):
-            lines.append(
-                StatusLine(
-                    .couldNotBeSaved, symbol: "exclamationmark.triangle", lead: "Could not be saved: \(reason).",
-                    text: "It stays on this phone, as you entered it, until you discard it.", tone: .failure,
-                    action: .discardQueued(uid: queued.uid), actionTitle: "Discard"))
+            // The server's reason as its own sentence: it may start with a calendar's name, which
+            // must keep its capital.
+            var line = StatusLine(
+                .couldNotBeSaved, symbol: "exclamationmark.triangle", lead: "Could not be saved.",
+                text:
+                    "\(sentence(reason)) It stays on this phone, as you entered it. Edit it to pick another calendar, or discard it.",
+                tone: .failure, action: .editQueued(uid: queued.uid), actionTitle: "Edit")
+            line.secondAction = .discardQueued(uid: queued.uid)
+            line.secondActionTitle = "Discard"
+            lines.append(line)
         }
         let place = place(queued.location)
         let reminderLines = queued.reminderOffsets.sorted(by: >).map {
@@ -486,6 +562,12 @@ extension MVEventPage {
         return StatusLine(
             .offline, symbol: "exclamationmark.arrow.triangle.2.circlepath",
             lead: MVCalendarCapsule.refreshFailed(savedAt: saved, clock: input.clock, today: today))
+    }
+
+    /// "This calendar is read-only." from the server's words, with or without their full stop.
+    static func sentence(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.hasSuffix(".") ? trimmed : "\(trimmed)."
     }
 
     static func firstDay(start: Date, allDay: Bool, timeZone: TimeZone) -> MVCalendarDay {
@@ -577,12 +659,39 @@ extension MVEventPage {
         components.queryItems = [URLQueryItem(name: "q", value: query)]
         let rest = lines.dropFirst().joined(separator: ", ")
         var place = Place(title: first, detail: rest.isEmpty ? nil : rest, mapsURL: components.url!.absoluteString)
-        if lines.count > 1 || first.range(of: #"\b\d+[A-Za-z]?\b"#, options: .regularExpression) != nil {
+        if lines.count > 1 || readsAsSomewhereToGo(first) {
             var route = URLComponents(string: "https://maps.apple.com/")!
             route.queryItems = [URLQueryItem(name: "daddr", value: query)]
             place.directionsURL = route.url!.absoluteString
         }
         return place
+    }
+
+    /// Words that make a part of a place a spot inside a building rather than somewhere to go.
+    private static let roomWords =
+        #"\b(room|rooms|floor|level|suite|wing|building|desk|raum|etage|stock|stockwerk|geb(ä|ae)ude|og|eg|ug)\b"#
+
+    /// One line of a place: a house number outside a room name ("Theaterstr. 12"), or a part after a
+    /// comma that names no room ("Haus Overbach, Jülich"). "Room 4", "Room Oslo" and "Room
+    /// Kopenhagen, 3rd floor" are rooms.
+    static func readsAsSomewhereToGo(_ line: String) -> Bool {
+        func isRoom(_ part: String) -> Bool {
+            part.range(of: roomWords, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        let parts = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let head = parts.first else { return false }
+        if !isRoom(head), head.range(of: #"\b\d+[A-Za-z]?\b"#, options: .regularExpression) != nil { return true }
+        return parts.dropFirst().contains { !isRoom($0) }
+    }
+
+    /// The link a place consists of and nothing else: a meeting of a service the page does not name.
+    static func linkOnlyPlace(_ location: String?) -> String? {
+        guard let location, place(location) == nil else { return nil }
+        for case .url(let url) in EventLinks.split(location) {
+            let scheme = URLComponents(string: url)?.scheme?.lowercased()
+            if scheme == "http" || scheme == "https" { return url }
+        }
+        return nil
     }
 
     /// "Open in ns.nl"; only an http or https link.
@@ -601,14 +710,19 @@ extension MVEventPage {
         -> Reminders?
     {
         let today = MVWallClock(input.now, in: input.clock.timeZone).day
-        let changeable = writable && event.status != .cancelled
+        // An invitation not answered yet gets its reminder in the reply confirmation, which is
+        // where the page says it is chosen: no Add or Change beside that sentence.
+        let changeable = writable && event.status != .cancelled && !isInvitation
         var result: Reminders
         if event.reminders.isEmpty {
-            guard changeable else { return nil }
-            result =
-                isInvitation
-                ? Reminders(lines: ["No reminder yet"], note: "You choose one when you answer", obstacle: nil)
-                : Reminders(lines: ["No reminder"], note: nil, obstacle: nil)
+            if isInvitation {
+                result = Reminders(lines: ["No reminder yet"], note: "You choose one when you answer", obstacle: nil)
+                result.changesWholeSeries = event.isRecurring
+                return result
+            }
+            // A declined event reminds of nothing: an Add there offers what cannot happen.
+            guard changeable, event.partstat != .declined else { return nil }
+            result = Reminders(lines: ["No reminder"], note: nil, obstacle: nil)
             result.changeTitle = "Add"
         } else {
             let lines = event.reminders.map { reminderText($0, allDay: event.allDay, clock: input.clock, today: today) }
@@ -676,14 +790,6 @@ extension MVEventPage {
     {
         let answers = Dictionary(
             event.attendees.map { ($0.email.lowercased(), $0.partstat) }, uniquingKeysWith: { first, _ in first })
-        func answer(_ partstat: MVPartstat) -> Person.Answer {
-            switch partstat {
-            case .accepted: return .accepted
-            case .tentative: return .tentative
-            case .declined: return .declined
-            case .needsAction: return .none
-            }
-        }
         // The organizer attends by definition: their row carries no answer, so the first answer on
         // an invitation is never theirs, and they are not counted among the guests.
         func person(_ email: String, _ cn: String?, isOrganizer: Bool) -> Person {
@@ -697,9 +803,11 @@ extension MVEventPage {
             } else if shown != email {
                 subtitle.append(email)
             }
-            return Person(
+            var person = Person(
                 name: shown, subtitle: subtitle.isEmpty ? nil : subtitle.joined(separator: " · "),
-                email: email, answer: isOrganizer ? nil : answers[email.lowercased()].map(answer))
+                email: email, answer: isOrganizer ? nil : answers[email.lowercased()].map(Person.Answer.init))
+            person.isSelf = isSelf
+            return person
         }
         let organizerEmail = event.organizer?.email.lowercased()
         let organizer = event.organizer.map { person($0.email, $0.cn, isOrganizer: true) }
@@ -767,8 +875,10 @@ extension MVEventPage {
             case .declined: .declined
             case .needsAction: nil
             }
-        return AnswerBar(
+        var bar = AnswerBar(
             address: address, current: current, offersSeriesChoice: event.isRecurring && event.recurrenceId != nil)
+        bar.organizer = event.organizer.map { name($0.cn, $0.email) }
+        return bar
     }
 
     static func shareText(title: String, when: String, place: String?, link: String?) -> String {

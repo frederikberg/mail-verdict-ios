@@ -27,6 +27,31 @@ extension MVEventPageStore {
         return form
     }
 
+    /// Edit on an event made on this phone that the server refused: a new event filled with what
+    /// was entered, in its calendar only when that one can still be written, so the form asks for
+    /// another. Saving it replaces the refused one, which the page then lets go.
+    public func refusedQueuedPrefill(uid: String) -> MVEventForm? {
+        guard let queued = calendarStore.queue.first(where: { $0.uid == uid }) else { return nil }
+        let zone = calendarStore.clock.timeZone
+        let start = MVWallClock(queued.start, in: zone)
+        let end = MVWallClock(max(queued.start, queued.end), in: zone)
+        var form = MVEventForm(
+            title: queued.summary, allDay: queued.allDay, startDay: start.day, startMinute: start.minuteOfDay,
+            endDay: end.day, endMinute: end.minuteOfDay, rrule: queued.rrule, calendarId: queued.calendarId,
+            place: queued.location ?? "",
+            reminders: queued.reminderOffsets.map { MVEventForm.Reminder(offsetMinutes: $0) },
+            free: queued.free, notes: queued.notes ?? "")
+        if queued.allDay {
+            let days = CalendarTimeRules.allDayDays(dtstart: queued.start, dtend: queued.end)
+            form.startDay = days.first
+            form.endDay = days.last
+            form.startMinute = 9 * 60
+            form.endMinute = 10 * 60
+        }
+        if !calendarStore.writableCalendars.contains(where: { $0.id == queued.calendarId }) { form.calendarId = nil }
+        return form
+    }
+
     /// The question Delete asks; always one, since nothing brings an event back.
     public var deleteQuestion: MVEventQuestion? {
         guard let event = shownEvent else { return nil }

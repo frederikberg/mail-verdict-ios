@@ -13,6 +13,8 @@ struct QuickEventRequest: Identifiable {
 struct EventFormRequest: Identifiable {
     let id = UUID()
     let mode: MVEventFormStore.Mode
+    /// A refused event made on this phone that a save of this form replaces.
+    var replacesQueued: String? = nil
 }
 
 /// The quick sheet the calendar presents: one place that opens it, so the +, a long press in a

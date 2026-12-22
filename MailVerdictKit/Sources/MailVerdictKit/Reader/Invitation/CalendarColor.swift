@@ -24,6 +24,18 @@ public enum CalendarColor {
         return paletteColor(forCalendarId: calendar.id)
     }
 
+    /// The colour the calendar has without a colour picked on top of the server's: the server's
+    /// own, else the palette's pick for its id.
+    public static func serverColor(_ calendar: MVCalendar) -> String {
+        calendar.color.range(of: hexColorPattern, options: .regularExpression) != nil
+            ? calendar.color : paletteColor(forCalendarId: calendar.id)
+    }
+
+    /// A colour picked over the server's is what the calendar shows.
+    public static func hasOverride(_ calendar: MVCalendar) -> Bool {
+        calendar.colorOverride?.range(of: hexColorPattern, options: .regularExpression) != nil
+    }
+
     /// `paletteColorForCalendarId`: djb2 over the id as the API serves it (lower-case), wrapped
     /// to 32 bits exactly as the web's `| 0` does, so both clients pick the same colour.
     static func paletteColor(forCalendarId id: UUID) -> String {

@@ -204,7 +204,11 @@ final class CalendarEventPageTests: XCTestCase {
         XCTAssertNil(queued(.waiting).statusLines.first?.action)
         let refused = queued(.refused(reason: "Work (shared) is read-only"))
         XCTAssertEqual(refused.statusLines.map(\.kind), [.couldNotBeSaved])
-        XCTAssertEqual(refused.statusLines.first?.action, .discardQueued(uid: "u1"))
+        // Not only destruction: the form with what was entered, to pick another calendar.
+        XCTAssertEqual(refused.statusLines.first?.action, .editQueued(uid: "u1"))
+        XCTAssertEqual(refused.statusLines.first?.secondAction, .discardQueued(uid: "u1"))
+        // The reason stands as its own sentence, so a calendar's name keeps its capital.
+        XCTAssertEqual(refused.statusLines.first?.text?.hasPrefix("Work (shared) is read-only. "), true)
         XCTAssertNil(refused.answerBar)
     }
 

@@ -102,7 +102,7 @@ struct CalendarEventPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .shown(let model):
             EventPageBody(
-                model: model, open: open,
+                model: model.withReply(ownSide.status), open: open,
                 openGuest: { environment.navigationPath.append($0.route) },
                 statusAction: perform, changeReminders: { showsReminders = true })
         case .deleted:
@@ -192,7 +192,7 @@ struct CalendarEventPage: View {
         if let bar = model?.answerBar {
             EventAnswerBar(
                 bar: bar, status: ownSide.status, isBusy: ownSide.isAnswering, wholeSeries: wholeSeries,
-                answer: answer, sendAgain: { Task { report(await ownSide.sendAgain()) } })
+                answer: answer, sendAgain: { ownSide.sendAgain() })
         }
     }
 
@@ -235,6 +235,10 @@ struct CalendarEventPage: View {
     private func perform(_ action: MVEventPage.StatusLine.Action) {
         switch action {
         case .discardQueued(let uid): discarding = uid
+        case .editQueued(let uid):
+            if let prefill = page.refusedQueuedPrefill(uid: uid) {
+                editing = .form(EventFormRequest(mode: .new(prefill: prefill), replacesQueued: uid))
+            }
         case .showDeclined: page.showDeclined()
         case .hideDeclined: page.hideDeclined()
         }
@@ -328,22 +332,66 @@ private struct EventStatusLineView: View {
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            card
+            EventParagraphCard(symbol: line.symbol, tint: tint, background: background, paragraph: paragraph) { url in
+                act(url)
+            }
         }
     }
 
-    /// One paragraph: the lead in bold, the rest after it, and the action as a link at its end,
-    /// so a card is as tall as its words.
-    private var card: some View {
+    private func act(_ url: URL) {
+        if url.absoluteString == EventParagraphCard.secondLink, let second = line.secondAction {
+            perform(second)
+        } else if let action = line.action {
+            perform(action)
+        }
+    }
+
+    /// One paragraph: the lead in bold, the rest after it, and the actions as links at its end,
+    /// so a card is as tall as its words. A lead that is a sentence (the overlap) reads in the
+    /// text's own colour with only the events it names in bold.
+    private var paragraph: AttributedString {
+        var text: AttributedString
+        if line.emphasized.isEmpty {
+            text = AttributedString(line.lead)
+            text.font = .subheadline.weight(.semibold)
+            if tint != .secondary { text.foregroundColor = tint }
+        } else {
+            text = EventEmphasis.paragraph(line.lead, bold: line.emphasized)
+        }
+        if let rest = line.text { text += AttributedString(" \(rest)") }
+        if let title = line.actionTitle, line.action != nil {
+            text += EventParagraphCard.link(title, url: EventParagraphCard.firstLink)
+        }
+        if let title = line.secondActionTitle, line.secondAction != nil {
+            text += AttributedString(" ·")
+            text += EventParagraphCard.link(title, url: EventParagraphCard.secondLink)
+        }
+        return text
+    }
+}
+
+/// A status card: its symbol, one paragraph, and any action as a link inside it, handed back by
+/// the link's address.
+struct EventParagraphCard: View {
+    static let firstLink = "mailverdict-action:first"
+    static let secondLink = "mailverdict-action:second"
+
+    let symbol: String
+    let tint: Color
+    let background: Color
+    let paragraph: AttributedString
+    let act: (URL) -> Void
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: line.symbol).foregroundStyle(tint).accessibilityHidden(true)
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
             Text(paragraph)
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .environment(
                     \.openURL,
-                    OpenURLAction { _ in
-                        if let action = line.action { perform(action) }
+                    OpenURLAction { url in
+                        act(url)
                         return .handled
                     })
         }
@@ -351,20 +399,12 @@ private struct EventStatusLineView: View {
         .background(background, in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private var paragraph: AttributedString {
-        var lead = AttributedString(line.lead)
-        lead.font = .subheadline.weight(.semibold)
-        if tint != .secondary { lead.foregroundColor = tint }
-        var text = lead
-        if let rest = line.text { text += AttributedString(" \(rest)") }
-        if let title = line.actionTitle, line.action != nil {
-            var link = AttributedString(" \(title)")
-            link.link = URL(string: "mailverdict-action:status")
-            link.font = .subheadline.weight(.semibold)
-            link.foregroundColor = MVPalette.tint
-            text += link
-        }
-        return text
+    static func link(_ title: String, url: String) -> AttributedString {
+        var link = AttributedString(" \(title)")
+        link.link = URL(string: url)
+        link.font = .subheadline.weight(.semibold)
+        link.foregroundColor = MVPalette.tint
+        return link
     }
 }
 
@@ -480,30 +520,14 @@ private struct EventDetailsCard: View {
         if model.place != nil || model.reminders != nil {
             VStack(alignment: .leading, spacing: 0) {
                 if let place = model.place {
-                    Button {
-                        open(.directions(mapsURL: place.mapsURL))
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Image(systemName: "mappin").foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(place.title).foregroundStyle(.primary)
-                                if let detail = place.detail {
-                                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                                }
+                    placeRow(place)
+                        .contextMenu {
+                            Button("Copy", systemImage: "doc.on.doc") {
+                                UIPasteboard.general.string = [place.title, place.detail].compactMap { $0 }.joined(
+                                    separator: ", ")
                             }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
                         }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button("Copy", systemImage: "doc.on.doc") {
-                            UIPasteboard.general.string = [place.title, place.detail].compactMap { $0 }.joined(
-                                separator: ", ")
-                        }
-                    }
-                    .padding(12)
+                        .padding(12)
                 }
                 if let reminders = model.reminders {
                     if model.place != nil { Divider().padding(.leading, 44) }
@@ -513,6 +537,39 @@ private struct EventDetailsCard: View {
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
             if let obstacle = model.reminders?.obstacle { obstacleLine(obstacle) }
         }
+    }
+
+    /// Somewhere to go opens in the maps app, with a chevron that says so; a room has nowhere to
+    /// go, so its row is only text (a long press still copies it).
+    @ViewBuilder
+    private func placeRow(_ place: MVEventPage.Place) -> some View {
+        if place.directionsURL != nil {
+            Button {
+                open(.directions(mapsURL: place.mapsURL))
+            } label: {
+                placeLabel(place, opens: true)
+            }
+            .buttonStyle(.plain)
+        } else {
+            placeLabel(place, opens: false)
+        }
+    }
+
+    private func placeLabel(_ place: MVEventPage.Place, opens: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: "mappin").foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(place.title).foregroundStyle(.primary)
+                if let detail = place.detail {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if opens {
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     private func reminderRows(_ reminders: MVEventPage.Reminders) -> some View {
@@ -545,21 +602,24 @@ private struct EventDetailsCard: View {
         .accessibilityLabel(title == "Add" ? "Add a reminder" : "Change the reminders")
     }
 
+    /// The same one-paragraph card as the status lines, "Turn on" inside its last line.
     private func obstacleLine(_ obstacle: MVEventPage.ObstacleLine) -> some View {
-        CalendarLine(
-            symbol: "bell.slash", tint: obstacle.isWarning ? MVPalette.calendarWaits : .secondary,
+        let tint: Color = obstacle.isWarning ? MVPalette.calendarWaits : .secondary
+        var paragraph = AttributedString(obstacle.lead)
+        paragraph.font = .subheadline.weight(.semibold)
+        if obstacle.isWarning { paragraph.foregroundColor = tint }
+        if let text = obstacle.text { paragraph += AttributedString(" \(text)") }
+        if obstacle.opensSystemSettings {
+            paragraph += EventParagraphCard.link("Turn on", url: EventParagraphCard.firstLink)
+        }
+        return EventParagraphCard(
+            symbol: "bell.slash", tint: tint,
             background: obstacle.isWarning
                 ? MVPalette.calendarWaits.opacity(0.12) : Color(uiColor: .secondarySystemFill),
-            bold: obstacle.lead, text: obstacle.text,
-            action: obstacle.opensSystemSettings
-                ? (
-                    "Turn on",
-                    {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }
-                ) : nil
-        )
-        .padding(.horizontal, -12)
+            paragraph: paragraph
+        ) { _ in
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        }
     }
 }
 
@@ -611,7 +671,16 @@ private struct EventPersonRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if let answer = person.answer { EventAnswerLabel(answer: answer) }
+            if let answer = person.answer {
+                VStack(alignment: .trailing, spacing: 2) {
+                    EventAnswerLabel(answer: answer)
+                    if let note = person.replyNote {
+                        Text(note)
+                            .font(.footnote.weight(person.replyNoteWarns ? .semibold : .regular))
+                            .foregroundStyle(person.replyNoteWarns ? MVPalette.calendarWaits : .secondary)
+                    }
+                }
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

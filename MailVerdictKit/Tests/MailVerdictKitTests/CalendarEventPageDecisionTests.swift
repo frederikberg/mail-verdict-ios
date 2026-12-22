@@ -12,7 +12,7 @@ final class CalendarEventPageDecisionTests: XCTestCase {
         location: String? = nil, end: String = "2026-12-21T16:30", organizer: EventOrganizer? = nil,
         attendees: [EventAttendee] = [], partstat: MVPartstat? = nil, rrule: String? = nil,
         recurrence: String? = nil, isException: Bool = false, status: MVEventStatus = .confirmed,
-        readOnly: Bool = false, description: String? = nil
+        readOnly: Bool = false, description: String? = nil, ownReply: OwnReply? = nil
     ) -> EventInstance {
         EventInstance(
             objectId: CalendarFixture.id(88), recurrenceId: recurrence, calendarId: CalendarFixture.work,
@@ -20,7 +20,7 @@ final class CalendarEventPageDecisionTests: XCTestCase {
             dtend: CalendarFixture.local(end), tz: "Europe/Berlin", allDay: false, location: location,
             description: description, status: status, sequence: 0, rrule: rrule, organizer: organizer,
             attendees: attendees, partstat: partstat, isRecurring: rrule != nil, isException: isException,
-            pending: false, syncError: nil, ownReply: nil, sourceMessageId: nil, readOnly: readOnly,
+            pending: false, syncError: nil, ownReply: ownReply, sourceMessageId: nil, readOnly: readOnly,
             transparency: .opaque)
     }
 
@@ -77,16 +77,111 @@ final class CalendarEventPageDecisionTests: XCTestCase {
 
     // MARK: - What the buttons promise
 
-    func testDirectionsOnlyForAPlaceThatReadsAsAnAddress() async {
-        XCTAssertFalse(
-            page(event(location: "Room Kopenhagen, 3rd floor")).actions.contains { $0.title == "Directions" })
-        XCTAssertTrue(
-            page(event(location: "Praxis Dr. Weber\nTheaterstr. 12, Aachen")).actions.contains {
-                $0.title == "Directions"
-            })
-        XCTAssertTrue(page(event(location: "Theaterstr. 12, Aachen")).actions.contains { $0.title == "Directions" })
-        // The room alone still opens in the maps app from its row.
-        XCTAssertNotNil(page(event(location: "Room Kopenhagen, 3rd floor")).place?.mapsURL)
+    func testDirectionsAndATappablePlaceOnlyWhereThereIsSomewhereToGo() async {
+        func routes(_ location: String) -> Bool {
+            let built = page(event(location: location))
+            // The button and the row agree: both, or neither.
+            XCTAssertEqual(
+                built.actions.contains { $0.title == "Directions" }, built.place?.directionsURL != nil, location)
+            return built.place?.directionsURL != nil
+        }
+        XCTAssertTrue(routes("Praxis Dr. Weber\nTheaterstr. 12, Aachen"))
+        XCTAssertTrue(routes("Theaterstr. 12, Aachen"))
+        // A venue: one line, no house number, a town after the comma.
+        XCTAssertTrue(routes("Haus Overbach, Jülich"))
+        // Rooms, however written, have nowhere to route to: no button, and the row opens nothing.
+        XCTAssertFalse(routes("Room Kopenhagen, 3rd floor"))
+        XCTAssertFalse(routes("Room Oslo"))
+        XCTAssertFalse(routes("Meeting room 4"))
+        XCTAssertFalse(routes("Raum 2.14, 2. OG"))
+        // The place itself is still shown, and copied on a long press.
+        XCTAssertEqual(page(event(location: "Room Oslo")).place?.title, "Room Oslo")
+    }
+
+    func testAPlaceThatIsOnlyTheLinkOfAnUnnamedServiceIsJoined() async {
+        let built = page(event(location: "https://talk.example.org/room/7f3a"))
+        XCTAssertNil(built.place)
+        XCTAssertEqual(built.actions.first, .join(url: "https://talk.example.org/room/7f3a", label: "Join video call"))
+        // A service it knows keeps its own name.
+        XCTAssertEqual(page(event(location: "https://zoom.us/j/1")).actions.first?.title, "Join Zoom meeting")
+    }
+
+    // MARK: - Reminders before answering
+
+    /// The reminder of an invitation is chosen in the reply confirmation, as the line says: no Add
+    /// or Change beside it, so nothing the person adds is later called "from the invitation".
+    /// A declined event offers no reminder to add.
+    func testAnInvitationOffersNoReminderButtonUntilItIsAnswered() async {
+        let unanswered = page(event(organizer: mira, attendees: [guest(sam, .needsAction)], partstat: .needsAction))
+        XCTAssertEqual(unanswered.reminders?.lines, ["No reminder yet"])
+        XCTAssertEqual(unanswered.reminders?.note, "You choose one when you answer")
+        XCTAssertNil(unanswered.reminders?.changeTitle)
+
+        let accepted = page(event(organizer: mira, attendees: [guest(sam, .accepted)], partstat: .accepted))
+        XCTAssertEqual(accepted.reminders?.changeTitle, "Add")
+
+        let declined = page(event(organizer: mira, attendees: [guest(sam, .declined)], partstat: .declined))
+        XCTAssertNil(declined.reminders)
+    }
+
+    // MARK: - Who an answer tells
+
+    func testTheAnswerBarNamesWhoIsToldAndAsWhom() async {
+        let bar = page(event(organizer: mira, attendees: [guest(sam, .needsAction)], partstat: .needsAction))
+            .answerBar
+        XCTAssertEqual(bar?.header, "Answer Mira Klein as sam@example.com")
+    }
+
+    /// The person's own row says what became of their reply, as the line under the bar does.
+    func testTheOwnRowCarriesTheReplysState() async {
+        let built = page(
+            event(
+                organizer: mira, attendees: [guest("ben@example.com", .accepted), guest(sam, .accepted)],
+                partstat: .accepted))
+        let notSent = MVAnswerStatus.make(
+            event: event(
+                organizer: mira, partstat: .accepted,
+                ownReply: OwnReply(
+                    partstat: .accepted, outboxId: UUID(), outboxStatus: "dead", error: nil,
+                    updatedAt: CalendarFixture.now)),
+            sending: false, silent: false, offline: false, ownAddress: sam, now: CalendarFixture.now,
+            clock: CalendarFixture.clock)
+        let marked = built.withReply(notSent).guests
+        XCTAssertEqual(marked.first?.email, sam)
+        XCTAssertEqual(marked.first?.replyNote, "not sent")
+        XCTAssertEqual(marked.first?.replyNoteWarns, true)
+        XCTAssertNil(marked.last?.replyNote, "only the person's own row")
+    }
+
+    func testAnInvitationNoAddressAnswersForSaysWhyItCannotBeAnswered() async {
+        let unlinked = MVEventPage.build(
+            MVEventPageInput(
+                subject: .event(event(organizer: mira, attendees: [guest(sam, .needsAction)], partstat: .needsAction)),
+                calendar: CalendarFixture.calendars()[1], ownAddress: nil, now: CalendarFixture.now,
+                clock: CalendarFixture.clock))
+        XCTAssertNil(unlinked.answerBar)
+        XCTAssertTrue(unlinked.statusLines.contains { $0.kind == .cannotAnswer })
+        XCTAssertNil(unlinked.reminders?.note, "no \"you choose one when you answer\" where nobody can")
+    }
+
+    func testTheOverlapSetsTheOverlappedEventsNamesApart() async {
+        var overlapping = event(organizer: mira, attendees: [guest(sam, .needsAction)], partstat: .needsAction)
+        overlapping = EventInstance(
+            objectId: overlapping.objectId, recurrenceId: nil, calendarId: overlapping.calendarId,
+            uid: overlapping.uid, summary: overlapping.summary, dtstart: overlapping.dtstart,
+            dtend: overlapping.dtend, tz: overlapping.tz, allDay: false, location: nil, description: nil,
+            status: .confirmed, sequence: 0, rrule: nil, organizer: mira, attendees: overlapping.attendees,
+            partstat: .needsAction, isRecurring: false, isException: false, pending: false, syncError: nil,
+            ownReply: nil, sourceMessageId: nil, readOnly: false, transparency: .opaque,
+            overlaps: [
+                EventOverlap(
+                    objectId: CalendarFixture.id(3), recurrenceId: nil, summary: "Dentist",
+                    start: CalendarFixture.local("2026-12-21T15:00"), end: CalendarFixture.local("2026-12-21T15:45"),
+                    calendarId: CalendarFixture.personal)
+            ])
+        let line = page(overlapping).statusLines.first { $0.kind == .overlap }
+        XCTAssertEqual(line?.emphasized, ["Dentist"])
+        XCTAssertEqual(line?.lead.contains("Dentist"), true)
     }
 
     func testJoinIsTheFilledButtonOnlyUntilTheMeetingIsOver() async {
