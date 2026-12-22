@@ -33,6 +33,7 @@ final class CalendarStoreHolder {
             }
         #endif
         let made = MVCalendarStore(backend: backend, storage: storage, clock: .current(), now: clock)
+        if !Self.isFixtureRun { made.phonePreferences = MVCalendarPhonePreferences(defaults: .standard) }
         self.clock = clock
         made.subscribeToLive(connection.liveEventHub)
         store = made
@@ -40,6 +41,15 @@ final class CalendarStoreHolder {
         self.drafts = drafts
         hub = connection.liveEventHub
         return made
+    }
+
+    /// A fixture run draws every screen from the same choices, never from what an earlier run left.
+    private static var isFixtureRun: Bool {
+        #if DEBUG
+            return MVFixtureLaunch.isEnabled()
+        #else
+            return false
+        #endif
     }
 
     /// Application Support, which the system never clears the way it clears Caches: the calendar

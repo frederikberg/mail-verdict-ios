@@ -234,12 +234,15 @@ public struct MVCalendarListInput: Sendable {
     public var now: Date
     public var tappedDay: MVCalendarDay?
     public var clock: MVCalendarClock
+    /// The phone's own Birthdays calendar, when it is shown.
+    public var birthdays: [MVEventKey: MVBirthdayEntry]
 
     public init(
         days: [MVCalendarDay: [MVCalendarDayEntry]], events: [MVEventKey: EventInstance],
         queued: [MVEventKey: MVQueuedEvent], calendars: [UUID: MVCalendar], knownMonths: Set<MVCalendarMonth>,
         failedMonths: [MVCalendarMonth: MVCalendarStore.Failure], span: MVCalendarListSpan, now: Date,
-        tappedDay: MVCalendarDay?, clock: MVCalendarClock, truncatedMonths: Set<MVCalendarMonth> = []
+        tappedDay: MVCalendarDay?, clock: MVCalendarClock, truncatedMonths: Set<MVCalendarMonth> = [],
+        birthdays: [MVEventKey: MVBirthdayEntry] = [:]
     ) {
         self.days = days
         self.truncatedMonths = truncatedMonths
@@ -252,6 +255,7 @@ public struct MVCalendarListInput: Sendable {
         self.now = now
         self.tappedDay = tappedDay
         self.clock = clock
+        self.birthdays = birthdays
     }
 
     public var today: MVCalendarDay { MVWallClock(now, in: clock.timeZone).day }
@@ -406,6 +410,14 @@ public enum MVCalendarListBuilder {
         let (top, bottom) = times(entry, clock: input.clock)
         let line = timeLine(entry, clock: input.clock)
         let until = untilText(entry, clock: input.clock)
+        if let birthday = input.birthdays[key] {
+            // Marked Free, so drawn with the Free event's look: a thin bar and a regular title.
+            return MVCalendarEventRow(
+                key: key, day: entry.day, timeTop: top, timeBottom: bottom, colorHex: MVBirthdayCalendar.colorHex,
+                bar: .thin, title: birthday.title, isStruck: false, isDimmed: false, isRegularWeight: true,
+                detailSymbol: birthday.age == nil ? nil : "gift", detail: birthday.age, detailTone: .plain, pill: nil,
+                pillTone: nil, repeats: false, timeLine: line)
+        }
         if let queued = input.queued[key] {
             let calendar = input.calendars[queued.calendarId]
             let refusedReason: String? = {

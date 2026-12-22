@@ -93,7 +93,8 @@ import MailVerdictKit
                 }),
             list("c1-failed"),
             page("c6-1", event(CalendarContactsFixtureCorpus.designReviewObjectId)),
-            page("c6-2", event(MVCalendarFixtureBackend.budgetReviewObjectId)),
+            // The invitation that overlaps the Dentist, one occurrence of its series, as drawn.
+            page("c6-2", MVCalendarAnswerFixtureBackend.planningKey(now: CalendarFixtures.now, calendar: .current)),
             page("c6-3", event(MVCalendarFixtureBackend.trainObjectId)),
             page("c6-4", event(CalendarContactsFixtureCorpus.cancelledObjectId)),
             page("c6-5", event(MVCalendarFixtureBackend.familyDinnerObjectId)),
@@ -106,7 +107,7 @@ import MailVerdictKit
                 prepare: { _, _ in try? await Task.sleep(for: .milliseconds(400)) }),
             page("c6-no-copy", event(CalendarContactsFixtureCorpus.nextObjectId)),
             page("c6-failed", event(CalendarContactsFixtureCorpus.nextObjectId)),
-        ]
+        ] + CalendarAnsweringScreenshots.entries
 
         /// An event's page, once its own read has ended (shown, deleted or unavailable).
         private static func page(_ id: String, _ key: MVEventKey) -> MVScreenshotEntry {

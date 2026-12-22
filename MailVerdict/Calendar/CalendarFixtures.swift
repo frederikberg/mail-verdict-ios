@@ -38,6 +38,9 @@ import MailVerdictKit
             func scripted(_ behaviour: MVCalendarFixtureBackend.Behaviour) -> MVCalendarFixtureBackend {
                 MVCalendarFixtureBackend(behaviour: behaviour, now: now, calendar: calendar)
             }
+            if let id = MVFixtureLaunch.targetScreenId(), CalendarAnswerFixtures.screenIds.contains(id) {
+                return (CalendarAnswerFixtures.backend(apiClient: apiClient), MVMemoryCalendarStorage())
+            }
             switch MVFixtureLaunch.targetScreenId() {
             case "c9-2":
                 return (scripted(.firstSync), MVMemoryCalendarStorage())
