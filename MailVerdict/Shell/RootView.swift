@@ -197,6 +197,8 @@ private struct ConnectedShell: View {
             AreasSetupScreen(environment: environment, connection: connection)
         case .calendarServers where allows(route):
             CalendarServersScreen(environment: environment, connection: connection)
+        case .calendarPage(let id) where allows(route):
+            CalendarPageScreen(calendarId: id, environment: environment, connection: connection)
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
             .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks, .calendarServers:
             // `MVCalendarContactsGate` keeps these unreachable until each area's screens exist; a

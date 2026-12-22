@@ -59,22 +59,28 @@ public struct MVEventLook: Equatable, Sendable {
 /// contribute. Of those, a cancelled occurrence the person organizes (or of an event without an
 /// organizer) is left out, since it is what "delete this event" leaves behind and reads as a bug;
 /// one cancelled by someone else stays, struck through. A declined event is hidden unless the
-/// person asked to see declined events.
+/// person asked to see declined events, or declined it while the calendar is open (`keptObjectIds`).
 public struct MVCalendarDrawRules: Sendable {
     /// The calendars whose events are drawn.
     public let drawnCalendarIds: Set<UUID>
     /// The address each calendar answers invitations as, lower-cased, when it has one.
     public let addressByCalendar: [UUID: String]
     public let showsDeclined: Bool
+    /// Objects (lower-cased ids) declined while the calendar is open, still drawn.
+    public let keptObjectIds: Set<String>
 
-    public init(drawnCalendarIds: Set<UUID>, addressByCalendar: [UUID: String], showsDeclined: Bool) {
+    public init(
+        drawnCalendarIds: Set<UUID>, addressByCalendar: [UUID: String], showsDeclined: Bool,
+        keptObjectIds: Set<String> = []
+    ) {
         self.drawnCalendarIds = drawnCalendarIds
         self.addressByCalendar = addressByCalendar
         self.showsDeclined = showsDeclined
+        self.keptObjectIds = keptObjectIds
     }
 
     /// From the calendars and the address-to-calendar links as the server lists them.
-    public init(calendars: [MVCalendar], links: CalendarLinksOut?, showsDeclined: Bool) {
+    public init(calendars: [MVCalendar], links: CalendarLinksOut?, showsDeclined: Bool, kept: Set<String> = []) {
         let addressByIdentity = Dictionary(
             (links?.rows ?? []).map { ($0.identityId, $0.identityAddress.lowercased()) },
             uniquingKeysWith: { first, _ in first })
@@ -89,13 +95,15 @@ public struct MVCalendarDrawRules: Sendable {
         }
         self.init(
             drawnCalendarIds: Set(calendars.filter { $0.isVisible && $0.isEnabled && $0.holdsEvents }.map(\.id)),
-            addressByCalendar: addresses, showsDeclined: showsDeclined)
+            addressByCalendar: addresses, showsDeclined: showsDeclined, keptObjectIds: kept)
     }
 
     public func draws(_ event: EventInstance) -> Bool {
         guard drawnCalendarIds.contains(event.calendarId) else { return false }
         if event.status == .cancelled, organizedBySelf(event) { return false }
-        if event.partstat == .declined, !showsDeclined { return false }
+        if event.partstat == .declined, !showsDeclined, !keptObjectIds.contains(MVEventKey(event).objectId) {
+            return false
+        }
         return true
     }
 

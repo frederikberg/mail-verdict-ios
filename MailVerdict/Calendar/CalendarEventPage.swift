@@ -11,8 +11,13 @@ struct CalendarEventPage: View {
 
     @State private var store: MVCalendarStore
     @State private var page: MVEventPageStore
+    @State private var ownSide: MVEventOwnSideStore
     @State private var discarding: String?
-    @State private var answersWholeSeries = false
+    /// The person's pick of This event or Whole series; `nil` until they pick, when the page's
+    /// default holds.
+    @State private var answersWholeSeries: Bool?
+    @State private var showsReminders = false
+    @State private var showsMovePicker = false
     @State private var editing: EventPageEditing?
     @Environment(\.openURL) private var openURL
 
@@ -27,10 +32,13 @@ struct CalendarEventPage: View {
             obstacle = CalendarFixtures.reminderObstacle
         #endif
         _store = State(initialValue: store)
-        _page = State(
-            initialValue: MVEventPageStore(
-                key: key, calendarStore: store, backend: holder.backend ?? connection.apiClient,
-                reminderObstacle: obstacle, now: holder.clock))
+        let page = MVEventPageStore(
+            key: key, calendarStore: store, backend: holder.backend ?? connection.apiClient,
+            reminderObstacle: obstacle, now: holder.clock)
+        _page = State(initialValue: page)
+        _ownSide = State(
+            initialValue: MVEventOwnSideStore(
+                page: page, backend: CalendarWrites.backend(connection), mail: CalendarWrites.mail(connection)))
     }
 
     var body: some View {
@@ -38,6 +46,11 @@ struct CalendarEventPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) { answerBar }
+            .modifier(
+                EventOwnSideSheets(
+                    ownSide: ownSide, clock: store.clock, report: report, showsReminders: $showsReminders,
+                    showsMovePicker: $showsMovePicker)
+            )
             .confirmationDialog(
                 "Discard this event?", isPresented: discardIsAsked, titleVisibility: .visible,
                 presenting: discarding
@@ -73,8 +86,16 @@ struct CalendarEventPage: View {
         Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } })
     }
 
-    @ViewBuilder
+    /// Every state on the page's own grouped grey, so opening an event not on the phone does not
+    /// flash white first.
     private var content: some View {
+        phaseView
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    @ViewBuilder
+    private var phaseView: some View {
         switch page.phase {
         case .loading:
             ProgressView()
@@ -83,12 +104,16 @@ struct CalendarEventPage: View {
             EventPageBody(
                 model: model, open: open,
                 openGuest: { environment.navigationPath.append($0.route) },
-                statusAction: perform)
+                statusAction: perform, changeReminders: { showsReminders = true })
         case .deleted:
+            // A 404 also follows a calendar unshared or switched off: "no longer in your calendars"
+            // is true in every case, and names the event the person was reading.
             ContentUnavailableView {
-                Label("This event was deleted", systemImage: "calendar.badge.minus")
+                Label(
+                    "\(page.deletedTitle ?? "This event") is no longer in your calendars",
+                    systemImage: "calendar.badge.minus")
             } actions: {
-                Button("Back") { leave() }
+                Button("Back to the calendar") { leave() }
             }
         case .unavailable(let failure):
             ContentUnavailableView {
@@ -138,7 +163,7 @@ struct CalendarEventPage: View {
             ShareLink(item: model.shareText) { Label(entry.title, systemImage: entry.symbol) }
         } else {
             Button(role: entry.isDestructive ? .destructive : nil) {
-                perform(entry.kind, model: model)
+                menuAction(entry.kind, model: model)
             } label: {
                 Label(entry.title, systemImage: entry.symbol)
             }
@@ -146,26 +171,45 @@ struct CalendarEventPage: View {
         }
     }
 
-    @ViewBuilder
-    private var answerBar: some View {
-        if let bar = model?.answerBar {
-            EventAnswerBar(bar: bar, wholeSeries: $answersWholeSeries)
-        }
-    }
-
-    private func perform(_ kind: MVEventPage.MenuEntry.Kind, model: MVEventPage) {
+    private func menuAction(_ kind: MVEventPage.MenuEntry.Kind, model: MVEventPage) {
         switch kind {
-        case .showInCalendar:
-            showInCalendar(model.firstDay)
+        case .showInCalendar: showInCalendar(model.firstDay)
+        case .moveToCalendar: showsMovePicker = true
+        case .showAsFree: Task { report(await ownSide.setFree(true)) }
+        case .showAsBusy: Task { report(await ownSide.setFree(false)) }
         case .duplicate:
             if let prefill = page.duplicatePrefill {
                 editing = .form(EventFormRequest(mode: .new(prefill: prefill)))
             }
         case .delete:
             if let question = page.deleteQuestion { editing = .delete(question) }
-        default:
-            break
+        case .shareAsText, .removeFromCalendar: break
         }
+    }
+
+    @ViewBuilder
+    private var answerBar: some View {
+        if let bar = model?.answerBar {
+            EventAnswerBar(
+                bar: bar, status: ownSide.status, isBusy: ownSide.isAnswering, wholeSeries: wholeSeries,
+                answer: answer, sendAgain: { Task { report(await ownSide.sendAgain()) } })
+        }
+    }
+
+    private var wholeSeries: Binding<Bool> {
+        Binding(
+            get: { answersWholeSeries ?? model?.answersWholeSeriesFirst ?? true },
+            set: { answersWholeSeries = $0 })
+    }
+
+    private func answer(_ reply: RespondRequest.Reply) {
+        Task { report(await ownSide.answer(reply, wholeSeries: wholeSeries.wrappedValue)) }
+    }
+
+    /// A write the server refused, said where the person is.
+    private func report(_ failure: String?) {
+        guard let failure else { return }
+        environment.toasts.show(.init(variant: .warning, message: failure))
     }
 
     // MARK: - Hand-offs
@@ -192,14 +236,14 @@ struct CalendarEventPage: View {
         switch action {
         case .discardQueued(let uid): discarding = uid
         case .showDeclined: page.showDeclined()
+        case .hideDeclined: page.hideDeclined()
         }
     }
 
+    /// Leaves first, then lets the event go, so the page never says it was deleted.
     private func discard(_ uid: String) {
-        Task {
-            await page.discardQueued(uid: uid)
-            leave()
-        }
+        leave()
+        Task { await page.discardQueued(uid: uid) }
     }
 
     /// Back to the List, on the event's day.
@@ -227,21 +271,24 @@ private struct EventPageBody: View {
     let open: (MVEventPage.Action) -> Void
     let openGuest: (MVEventPage.Person) -> Void
     let statusAction: (MVEventPage.StatusLine.Action) -> Void
+    let changeReminders: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                // What and when first; what is special about it after.
+                EventHeader(model: model)
                 if !model.statusLines.isEmpty {
-                    VStack(spacing: 0) {
+                    VStack(spacing: 8) {
                         ForEach(model.statusLines, id: \.kind) { line in
                             EventStatusLineView(line: line, perform: statusAction)
                         }
                     }
-                    .padding(.horizontal, -12)
                 }
-                EventHeader(model: model)
-                if !model.actions.isEmpty { EventActionButtons(actions: model.actions, open: open) }
-                EventDetailsCard(model: model, open: open)
+                if !model.actions.isEmpty {
+                    EventActionButtons(actions: model.actions, joinIsProminent: model.joinIsProminent, open: open)
+                }
+                EventDetailsCard(model: model, open: open, changeReminders: changeReminders)
                 EventPeople(model: model, openGuest: openGuest)
                 if !model.notes.isEmpty { EventNotesView(parts: model.notes) }
                 if model.showsAsFree {
@@ -288,15 +335,43 @@ private struct EventStatusLineView: View {
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            CalendarLine(
-                symbol: line.symbol, tint: tint, background: background, bold: line.lead, text: line.text,
-                action: action)
+            card
         }
     }
 
-    private var action: (String, () -> Void)? {
-        guard let title = line.actionTitle, let action = line.action else { return nil }
-        return (title, { perform(action) })
+    /// One paragraph: the lead in bold, the rest after it, and the action as a link at its end,
+    /// so a card is as tall as its words.
+    private var card: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: line.symbol).foregroundStyle(tint).accessibilityHidden(true)
+            Text(paragraph)
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(
+                    \.openURL,
+                    OpenURLAction { _ in
+                        if let action = line.action { perform(action) }
+                        return .handled
+                    })
+        }
+        .padding(12)
+        .background(background, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var paragraph: AttributedString {
+        var lead = AttributedString(line.lead)
+        lead.font = .subheadline.weight(.semibold)
+        if tint != .secondary { lead.foregroundColor = tint }
+        var text = lead
+        if let rest = line.text { text += AttributedString(" \(rest)") }
+        if let title = line.actionTitle, line.action != nil {
+            var link = AttributedString(" \(title)")
+            link.link = URL(string: "mailverdict-action:status")
+            link.font = .subheadline.weight(.semibold)
+            link.foregroundColor = MVPalette.tint
+            text += link
+        }
+        return text
     }
 }
 
@@ -325,9 +400,16 @@ private struct EventHeader: View {
                 .strikethrough(model.isStruck)
                 .foregroundStyle(model.isStruck ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(model.when).font(.headline)
-                if let pill = model.pill { EventPill(pill: pill) }
+            // The time on one line, the pill beside it while both fit, else under it.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(model.when).font(.headline).fixedSize()
+                    if let pill = model.pill { EventPill(pill: pill) }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.when).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    if let pill = model.pill { EventPill(pill: pill) }
+                }
             }
             if let zone = model.otherZone {
                 Label(zone, systemImage: "globe").font(.subheadline).foregroundStyle(.secondary)
@@ -363,6 +445,8 @@ private struct EventPill: View {
 
 private struct EventActionButtons: View {
     let actions: [MVEventPage.Action]
+    /// Filled while the meeting is ahead or running, plain once it is over.
+    let joinIsProminent: Bool
     let open: (MVEventPage.Action) -> Void
 
     /// As many buttons on a line as fit, the rest on the next, so three short ones share one row
@@ -375,7 +459,7 @@ private struct EventActionButtons: View {
     private var buttons: some View {
         ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
             let label = Label(action.title, systemImage: action.symbol).lineLimit(1)
-            if index == 0, case .join = action {
+            if index == 0, joinIsProminent, case .join = action {
                 Button {
                     open(action)
                 } label: {
@@ -396,6 +480,7 @@ private struct EventActionButtons: View {
 private struct EventDetailsCard: View {
     let model: MVEventPage
     let open: (MVEventPage.Action) -> Void
+    let changeReminders: () -> Void
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -444,6 +529,10 @@ private struct EventDetailsCard: View {
                     Image(systemName: "bell").foregroundStyle(.secondary).opacity(index == 0 ? 1 : 0)
                         .accessibilityHidden(true)
                     Text(line)
+                    if index == 0, let title = reminders.changeTitle {
+                        Spacer(minLength: 8)
+                        changeButton(title)
+                    }
                 }
             }
             if let note = reminders.note {
@@ -451,7 +540,16 @@ private struct EventDetailsCard: View {
             }
         }
         .padding(12)
-        .accessibilityElement(children: .combine)
+    }
+
+    /// One Change for the group: it opens the list of this event's reminders.
+    private func changeButton(_ title: String) -> some View {
+        Button(action: changeReminders) {
+            Text(title).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MVPalette.tint)
+        .accessibilityLabel(title == "Add" ? "Add a reminder" : "Change the reminders")
     }
 
     private func obstacleLine(_ obstacle: MVEventPage.ObstacleLine) -> some View {
@@ -575,67 +673,6 @@ private struct EventNotesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
-        }
-    }
-}
-
-/// The answer bar at the bottom of an invitation: whom the answer goes out as, This event or the
-/// whole series for an occurrence, and the current answer filled. Sending an answer comes with the
-/// reply confirmation; until then the three buttons are drawn disabled.
-private struct EventAnswerBar: View {
-    let bar: MVEventPage.AnswerBar
-    @Binding var wholeSeries: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Answer as \(bar.address)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                if bar.offersSeriesChoice {
-                    Picker("Answer for", selection: $wholeSeries) {
-                        Text("This event").tag(false)
-                        Text("Whole series").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                }
-            }
-            // Three across while every word fits, else one under the other: never "Tentati…".
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { buttons }
-                VStack(spacing: 8) { buttons }
-            }
-            .disabled(true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-    }
-
-    @ViewBuilder
-    private var buttons: some View {
-        button(.accepted, "Accept", "checkmark", MVPalette.calendarAccepted)
-        button(.tentative, "Tentative", "questionmark.circle", MVPalette.calendarWaits)
-        button(.declined, "Decline", "xmark", MVPalette.destructive)
-    }
-
-    @ViewBuilder
-    private func button(_ reply: RespondRequest.Reply, _ title: String, _ symbol: String, _ color: Color) -> some View {
-        let label = Label(title, systemImage: symbol).fixedSize().frame(maxWidth: .infinity)
-        if bar.current == reply {
-            Button {
-            } label: {
-                label
-            }.buttonStyle(.borderedProminent).tint(color)
-        } else {
-            Button {
-            } label: {
-                label
-            }.buttonStyle(.bordered).tint(color)
         }
     }
 }

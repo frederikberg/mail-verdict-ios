@@ -74,9 +74,10 @@ final class CalendarEventPageTests: XCTestCase {
                 .mailGuests(addresses: ["mira@example.com", "ben@example.com", "ada@example.org"], subject: "Planning"))
         )
         XCTAssertEqual(mine.guests.first?.subtitle, "Organizer · you")
-        // The count line counts exactly the rows under it.
+        // The organizer heads the rows without an answer; the count line counts the invited.
         XCTAssertEqual(mine.guests.count, 4)
-        XCTAssertEqual(mine.guestsLine, "4 guests · 2 accepted, 1 tentative, 1 no answer")
+        XCTAssertNil(mine.guests.first?.answer)
+        XCTAssertEqual(mine.guestsLine, "3 guests · 1 accepted, 1 tentative, 1 no answer")
         XCTAssertEqual(enabledMenu(mine), [.duplicate, .showInCalendar, .shareAsText, .delete])
         XCTAssertTrue(mine.canEdit, "the person's own meeting in a writable calendar")
     }
@@ -105,9 +106,8 @@ final class CalendarEventPageTests: XCTestCase {
                 if case .sourceMail(_, "Invitation mail") = $0 { return true } else { return false }
             })
         XCTAssertEqual(invitation.reminders?.lines, ["No reminder yet"])
-        // A guest's own side waits for its own pieces; nothing that writes is offered yet.
-        XCTAssertTrue(invitation.menu.contains { $0.kind == .moveToCalendar && !$0.isEnabled })
-        XCTAssertEqual(enabledMenu(invitation), [.showInCalendar, .shareAsText])
+        // A guest's own side: which calendar, Busy or Free.
+        XCTAssertEqual(enabledMenu(invitation), [.moveToCalendar, .showAsFree, .showInCalendar, .shareAsText])
         XCTAssertFalse(invitation.canEdit, "a guest has no Edit for the organizer's event")
     }
 
@@ -119,8 +119,8 @@ final class CalendarEventPageTests: XCTestCase {
                 ownReply: OwnReply(
                     partstat: .tentative, outboxId: UUID(), outboxStatus: "dead", error: "refused", updatedAt: Date())))
         XCTAssertEqual(answered.answerBar?.current, .tentative)
-        XCTAssertEqual(answered.statusLines.map(\.kind), [.answerNotSent])
-        XCTAssertEqual(answered.statusLines.first?.text, "It is recorded here as Tentative.")
+        // Under the answer bar its own line says the reply was not sent, with Send again.
+        XCTAssertEqual(answered.statusLines.map(\.kind), [])
     }
 
     func testACancelledEventInAReadOnlyCalendarOffersNothingThatChangesIt() {
@@ -131,7 +131,7 @@ final class CalendarEventPageTests: XCTestCase {
                 organizer: EventOrganizer(email: "ada@example.org", cn: "Ada Lovelace"),
                 attendees: [guest("ada@example.org", .accepted)], partstat: .accepted, readOnly: true))
 
-        XCTAssertEqual(cancelled.statusLines.map(\.kind), [.cancelled, .readOnly])
+        XCTAssertEqual(cancelled.statusLines.map(\.kind), [.cancelled], "the card says read-only; once is enough")
         XCTAssertEqual(cancelled.statusLines.first?.lead, "Cancelled by Ada Lovelace.")
         XCTAssertEqual(cancelled.statusLines.first?.text, "It stays in this read-only calendar, crossed out.")
         XCTAssertNil(cancelled.answerBar)
@@ -169,14 +169,14 @@ final class CalendarEventPageTests: XCTestCase {
 
         XCTAssertEqual(
             troubled.statusLines.map(\.kind),
-            [.offline, .cancelled, .changeNotKept, .answerNotSent, .declined, .exception, .readOnly])
+            [.offline, .cancelled, .changeNotKept, .answerNotSent, .declined])
         XCTAssertEqual(troubled.statusLines.first?.text, "Showing the copy saved at 13:48.")
     }
 
     func testDecliningSaysTheEventIsHiddenOnlyWhileDeclinedEventsAre() {
         let declined = event(organizer: EventOrganizer(email: "ben@example.com", cn: nil), partstat: .declined)
         XCTAssertEqual(page(declined).statusLines.first?.action, .showDeclined)
-        XCTAssertNil(page(declined, showsDeclined: true).statusLines.first?.action)
+        XCTAssertEqual(page(declined, showsDeclined: true).statusLines.first?.action, .hideDeclined)
     }
 
     func testAnEventWaitingOnThePhoneAndOneTheServerRefused() {

@@ -20,15 +20,20 @@ struct CalendarScreen: View {
     /// row while the bar shows.
     @State private var bottomSafeArea: CGFloat = 0
     @State private var editing = CalendarEditing.shared
+    @State private var manage: MVCalendarManageStore
+    @State private var showsCalendars = false
     @Environment(\.scenePhase) private var scenePhase
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
         self.connection = connection
-        _store = State(
-            initialValue: CalendarStoreHolder.shared.store(for: connection, serverURL: environment.backendURL))
+        let store = CalendarStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
+        _store = State(initialValue: store)
+        _manage = State(
+            initialValue: MVCalendarManageStore(calendarStore: store, backend: CalendarWrites.backend(connection)))
         #if DEBUG
             _showsMonth = State(initialValue: MVFixtureLaunch.targetScreenId() == "c2-1")
+            _showsCalendars = State(initialValue: MVFixtureLaunch.targetScreenId() == "c8-1")
         #endif
     }
 
@@ -49,6 +54,11 @@ struct CalendarScreen: View {
                 store: request.store, connection: connection, serverURL: environment.backendURL,
                 toasts: environment.toasts)
         }
+        .modifier(
+            CalendarScreenExtras(
+                store: store, manage: manage, environment: environment, connection: connection,
+                showsCalendars: $showsCalendars)
+        )
         #if DEBUG
             .screenshotReady(route: .calendar, environment: environment, connection: connection)
         #endif
@@ -115,7 +125,11 @@ struct CalendarScreen: View {
             }
             .accessibilityLabel("View")
             Menu {
-                Button("Calendars") {}.disabled(true)
+                Button {
+                    showsCalendars = true
+                } label: {
+                    Label("Calendars", systemImage: "circle.grid.2x1")
+                }
                 Button("Invitations") {}.disabled(true)
                 Button("Calendar settings") {}.disabled(true)
                 Button {
@@ -182,7 +196,7 @@ struct CalendarScreen: View {
 
     private var listCallbacks: CalendarListController.Callbacks {
         CalendarListController.Callbacks(
-            open: { environment.navigationPath.append(.calendarEvent($0)) },
+            open: { environment.navigationPath.append(store.destination(for: $0)) },
             retry: { store.retry($0) },
             position: { visible, month in
                 todayVisible = visible

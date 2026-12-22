@@ -28,6 +28,8 @@ public final class MVEventPageStore {
     private var fetched: EventInstance?
     private var fetchedAt: Date?
     private var isDeleted = false
+    /// The title of the event as last shown, for the page that says it was deleted.
+    public private(set) var deletedTitle: String?
     private var lastFailure: MVCalendarStore.Failure?
     private var hasAsked = false
     private var refreshTask: Task<Void, Never>?
@@ -81,13 +83,15 @@ public final class MVEventPageStore {
                 subject: subject, calendar: calendarStore.calendar(calendarId),
                 ownAddress: calendarStore.drawRules.addressByCalendar[calendarId], now: calendarStore.now,
                 clock: calendarStore.clock, showsDeclined: calendarStore.showsDeclined,
-                offlineCopySavedAt: offlineCopySavedAt(subject), reminderObstacle: reminderObstacle))
+                offlineCopySavedAt: lastFailure == .unreachable ? copySavedAt(subject) : nil,
+                reminderObstacle: reminderObstacle, calendars: calendarStore.calendars,
+                refreshFailedOverCopyAt: lastFailure != nil && lastFailure != .unreachable ? copySavedAt(subject) : nil)
+        )
     }
 
-    /// While the server cannot be reached, when the copy on screen was saved: the month it was read
-    /// with, or this page's own read.
-    private func offlineCopySavedAt(_ subject: MVEventPageSubject) -> Date? {
-        guard lastFailure == .unreachable, case .event(let event) = subject else { return nil }
+    /// When the copy on screen was saved: the month it was read with, or this page's own read.
+    private func copySavedAt(_ subject: MVEventPageSubject) -> Date? {
+        guard case .event(let event) = subject else { return nil }
         if calendarStore.event(key) != nil {
             let month = MVEventPage.firstDay(
                 start: event.dtstart, allDay: event.allDay, timeZone: calendarStore.clock.timeZone
@@ -115,6 +119,9 @@ public final class MVEventPageStore {
             } catch {
                 if !error.mvIsCancellation {
                     if (error as? MVError)?.statusCode == 404 {
+                        if case .event(let shown) = self.subject {
+                            self.deletedTitle = MVCalendarListBuilder.title(shown.summary)
+                        }
                         self.isDeleted = true
                         self.calendarStore.forget(self.key)
                     } else {
@@ -141,5 +148,10 @@ public final class MVEventPageStore {
 
     public func showDeclined() {
         calendarStore.showsDeclined = true
+    }
+
+    /// The way back from Show declined events, on the same line.
+    public func hideDeclined() {
+        calendarStore.showsDeclined = false
     }
 }

@@ -1,0 +1,310 @@
+import Foundation
+import Observation
+
+/// The calendars sheet: every calendar grouped by its server, a circle for shown or hidden, a
+/// second line only where a calendar is special, then the phone's own Birthdays, and at the end
+/// New calendar, the calendars taken out of the list (the way back to them) and the to-do lists
+/// that hold no events.
+public struct MVCalendarsSheet: Equatable, Sendable {
+    public struct Row: Equatable, Sendable, Identifiable {
+        public let id: UUID
+        public let name: String
+        public let colorHex: String
+        /// Filled circle: its events are drawn.
+        public let isShown: Bool
+        /// "New events go here · Answers as sam@example.com", "Hidden"; `nil` for an ordinary one.
+        public let detail: String?
+        public let readOnly: Bool
+    }
+
+    public struct Group: Equatable, Sendable, Identifiable {
+        public let id: UUID
+        /// "Home server · sam".
+        public let title: String
+        public let rows: [Row]
+    }
+
+    public let groups: [Group]
+    /// A calendar server that cannot sync, in the server's words: "Home server: <error>".
+    public let serverErrors: [String]
+    public let birthdaysShown: Bool
+    /// The calendars taken out of the list ("Show in Calendars" off), each with its switch.
+    public let notShown: [Row]
+    /// "2 calendars not shown in this list"; `nil` when there are none.
+    public let notShownLine: String?
+    /// "3 to-do lists hold no events"; `nil` when there are none.
+    public let todoLine: String?
+
+    public init(
+        calendars: [MVCalendar], links: CalendarLinksOut?, settings: MVCalendarSettings?,
+        servers: [DavAccountResponse], birthdaysShown: Bool
+    ) {
+        let addresses = MVCalendarDrawRules(calendars: calendars, links: links, showsDeclined: false)
+            .addressByCalendar
+        func row(_ calendar: MVCalendar) -> Row {
+            var parts: [String] = []
+            if calendar.id == settings?.defaultCalendarId { parts.append("New events go here") }
+            if let address = addresses[calendar.id] { parts.append("Answers as \(address)") }
+            if !calendar.isVisible { parts.append("Hidden") }
+            return Row(
+                id: calendar.id, name: calendar.displayName, colorHex: CalendarColor.resolve(calendar),
+                isShown: calendar.isVisible, detail: parts.isEmpty ? nil : parts.joined(separator: " · "),
+                readOnly: calendar.readOnly)
+        }
+        let serversById = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let listed = calendars.filter { $0.holdsEvents && $0.isEnabled }
+        var order: [UUID] = []
+        var byServer: [UUID: [Row]] = [:]
+        var names: [UUID: String] = [:]
+        for calendar in listed {
+            if byServer[calendar.davAccountId] == nil { order.append(calendar.davAccountId) }
+            byServer[calendar.davAccountId, default: []].append(row(calendar))
+            names[calendar.davAccountId] = calendar.davAccountName
+        }
+        groups = order.map { id in
+            let name = names[id] ?? ""
+            let user = serversById[id]?.username ?? ""
+            return Group(id: id, title: user.isEmpty ? name : "\(name) · \(user)", rows: byServer[id] ?? [])
+        }
+        serverErrors = servers.filter { $0.state == "error" }.map { server in
+            server.stateError.map { "\(server.name): \($0)" } ?? "\(server.name) cannot sync."
+        }
+        self.birthdaysShown = birthdaysShown
+        notShown = calendars.filter { $0.holdsEvents && !$0.isEnabled }.map(row)
+        notShownLine =
+            notShown.isEmpty
+            ? nil
+            : notShown.count == 1
+                ? "1 calendar not shown in this list" : "\(notShown.count) calendars not shown in this list"
+        let todos = calendars.filter { !$0.holdsEvents }.count
+        todoLine =
+            todos == 0 ? nil : todos == 1 ? "1 to-do list holds no events" : "\(todos) to-do lists hold no events"
+    }
+}
+
+/// A calendar's own page: its name, its colour, the two reminder rows that read apart, which
+/// address answers its invitations, and whether it is in the list at all.
+public struct MVCalendarPageModel: Equatable, Sendable {
+    /// What a new event in this calendar starts with.
+    public enum DefaultReminder: Hashable, Sendable {
+        /// The general setting, whatever it is.
+        case general
+        case none
+        case minutes(Int)
+    }
+
+    public struct DefaultReminderOption: Hashable, Sendable {
+        public let value: DefaultReminder
+        public let title: String
+    }
+
+    public let id: UUID
+    public let name: String
+    /// A read-only calendar cannot be renamed on its server.
+    public let canRename: Bool
+    public let colorHex: String
+    /// The twelve colours, the web's palette.
+    public let palette: [String]
+    public let defaultReminder: DefaultReminder
+    /// "10 min", "None", "15 min".
+    public let defaultReminderValue: String
+    /// "Overrides the general setting (15 min) for this calendar".
+    public let defaultReminderLine: String
+    public let defaultReminderOptions: [DefaultReminderOption]
+    /// "Reminders from this calendar"; `nil` from a server that does not say, so no switch shows.
+    public let notifies: Bool?
+    public let notifyLine = "Off: its events never remind you, on any device"
+    /// The address replies go out from; `nil` when none is linked.
+    public let answersAs: String?
+    public let answersLine: String
+    /// Whether new invitations to that address land in this calendar; `nil` without an address.
+    public let receivesInvitations: Bool?
+    public let isEnabled: Bool
+    public let enabledLine =
+        "Off removes it from the list on every device. It comes back from “calendars not shown” at the end of that list."
+    public let readOnly: Bool
+
+    static let defaultMinutes = [0, 5, 10, 15, 30, 60, 120, 1440]
+    /// The twelve calendar colours, the web's palette.
+    public static let paletteColors = CalendarColor.palette
+
+    public init(calendar: MVCalendar, links: CalendarLinksOut?, settings: MVCalendarSettings?) {
+        id = calendar.id
+        name = calendar.displayName
+        canRename = !calendar.readOnly
+        colorHex = CalendarColor.resolve(calendar)
+        palette = Self.paletteColors
+        let general = settings?.defaultReminderMinutes
+        let generalText = general.map(Self.minutesText) ?? "none"
+        if calendar.remindersEnabled == false {
+            defaultReminder = .none
+            defaultReminderValue = "None"
+            defaultReminderLine = "New events in this calendar start without a reminder"
+        } else if let minutes = calendar.defaultReminderMinutes {
+            defaultReminder = .minutes(minutes)
+            defaultReminderValue = Self.minutesText(minutes)
+            defaultReminderLine = "Overrides the general setting (\(generalText)) for this calendar"
+        } else {
+            defaultReminder = .general
+            defaultReminderValue = general.map(Self.minutesText) ?? "None"
+            defaultReminderLine = "The general setting"
+        }
+        var options = [DefaultReminderOption(value: .general, title: "General setting (\(generalText))")]
+        options += Self.defaultMinutes.map { DefaultReminderOption(value: .minutes($0), title: Self.minutesText($0)) }
+        if case .minutes(let minutes) = defaultReminder, !Self.defaultMinutes.contains(minutes) {
+            options.append(DefaultReminderOption(value: .minutes(minutes), title: Self.minutesText(minutes)))
+        }
+        options.append(DefaultReminderOption(value: .none, title: "None"))
+        defaultReminderOptions = options
+        notifies = calendar.notifyReminders
+        let address = MVCalendarDrawRules(calendars: [calendar], links: links, showsDeclined: false)
+            .addressByCalendar[calendar.id]
+        answersAs = address
+        answersLine =
+            address == nil
+            ? "No address is linked: invitations in this calendar cannot be answered here."
+            : "Linked on the web, in Settings, Calendar"
+        receivesInvitations =
+            address == nil
+            ? nil
+            : links?.rows.contains { $0.receivesInvitationsCalendarId == calendar.id } ?? false
+        isEnabled = calendar.isEnabled
+        readOnly = calendar.readOnly
+    }
+
+    /// "At the start", "10 min", "1 h", "1 day".
+    static func minutesText(_ minutes: Int) -> String {
+        if minutes == 0 { return "At the start" }
+        if minutes % 1440 == 0 { return minutes == 1440 ? "1 day" : "\(minutes / 1440) days" }
+        return MVCalendarRelativeText.duration(minutes: minutes)
+    }
+
+    /// The change that sets the default reminder: the general setting clears both of the
+    /// calendar's own values, None switches its default off, minutes set them.
+    public static func request(for value: DefaultReminder) -> CalendarUpdateRequest {
+        switch value {
+        case .general: return CalendarUpdateRequest(defaultReminderMinutes: .some(nil), remindersEnabled: .some(nil))
+        case .none: return CalendarUpdateRequest(remindersEnabled: .some(false))
+        case .minutes(let minutes):
+            return CalendarUpdateRequest(defaultReminderMinutes: .some(minutes), remindersEnabled: .some(nil))
+        }
+    }
+}
+
+/// The calendars sheet's and a calendar's page's writes, each one request to the server whose
+/// answer replaces the calendar in the calendar store, so the List, the strips and the sheet show
+/// it at once. Nothing here mails anyone.
+@Observable
+@MainActor
+public final class MVCalendarManageStore {
+    public let calendarStore: MVCalendarStore
+    public private(set) var settings: MVCalendarSettings?
+    public private(set) var servers: [DavAccountResponse] = []
+    /// Calendars with a change on its way.
+    public private(set) var saving: Set<UUID> = []
+
+    private let backend: any MVCalendarWriteBackend
+
+    public init(calendarStore: MVCalendarStore, backend: any MVCalendarWriteBackend) {
+        self.calendarStore = calendarStore
+        self.backend = backend
+    }
+
+    public var sheet: MVCalendarsSheet {
+        MVCalendarsSheet(
+            calendars: calendarStore.calendars, links: calendarStore.links, settings: settings, servers: servers,
+            birthdaysShown: calendarStore.showsBirthdays)
+    }
+
+    public func page(_ id: UUID) -> MVCalendarPageModel? {
+        calendarStore.calendar(id).map {
+            MVCalendarPageModel(calendar: $0, links: calendarStore.links, settings: settings)
+        }
+    }
+
+    /// Reads what the sheet names beyond the calendars: the general settings (the default
+    /// calendar and reminder) and the servers (their names and errors). A failure leaves the
+    /// sheet without those lines.
+    public func load() async {
+        async let settings = try? backend.getCalendarSettings()
+        async let servers = try? backend.listDavAccounts()
+        let (readSettings, readServers) = await (settings, servers)
+        if let readSettings { self.settings = readSettings }
+        if let readServers { self.servers = readServers }
+    }
+
+    /// The circle: shown or hidden, on every device.
+    public func toggleShown(_ id: UUID) async -> String? {
+        guard let calendar = calendarStore.calendar(id) else { return nil }
+        return await update(id, CalendarUpdateRequest(isVisible: !calendar.isVisible))
+    }
+
+    /// "Show in Calendars": in the list, or taken out of it.
+    public func setEnabled(_ id: UUID, _ enabled: Bool) async -> String? {
+        await update(id, CalendarUpdateRequest(isEnabled: enabled))
+    }
+
+    /// Renames the calendar on its server. An empty name changes nothing.
+    public func rename(_ id: UUID, to name: String) async -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != calendarStore.calendar(id)?.displayName else { return nil }
+        return await update(id, CalendarUpdateRequest(displayName: trimmed))
+    }
+
+    /// One of the palette's colours, over the server's own.
+    public func setColor(_ id: UUID, _ hex: String) async -> String? {
+        await update(id, CalendarUpdateRequest(colorOverride: .some(hex)))
+    }
+
+    public func setDefaultReminder(_ id: UUID, _ value: MVCalendarPageModel.DefaultReminder) async -> String? {
+        await update(id, MVCalendarPageModel.request(for: value))
+    }
+
+    /// "Reminders from this calendar", for the person on every device.
+    public func setNotifies(_ id: UUID, _ on: Bool) async -> String? {
+        await update(id, CalendarUpdateRequest(notifyReminders: .some(on)))
+    }
+
+    public func setBirthdaysShown(_ shown: Bool) {
+        calendarStore.showsBirthdays = shown
+    }
+
+    public struct Server: Equatable, Sendable, Identifiable {
+        public let id: UUID
+        public let name: String
+    }
+
+    /// The servers a new calendar can be made on: those holding the person's writable calendars.
+    public var serversForNew: [Server] {
+        var seen: Set<UUID> = []
+        return calendarStore.calendars.filter { !$0.readOnly }.compactMap { calendar in
+            seen.insert(calendar.davAccountId).inserted
+                ? Server(id: calendar.davAccountId, name: calendar.davAccountName) : nil
+        }
+    }
+
+    /// New calendar: name, server, colour. Returns the server's refusal, if any.
+    public func create(name: String, serverId: UUID, colorHex: String?) async -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "A calendar needs a name." }
+        do {
+            let made = try await backend.createCalendar(
+                CalendarCreateRequest(davAccountId: serverId, displayName: trimmed, color: colorHex))
+            calendarStore.take(made)
+            return nil
+        } catch {
+            return error.mvIsCancellation ? nil : error.mvUserMessage
+        }
+    }
+
+    private func update(_ id: UUID, _ request: CalendarUpdateRequest) async -> String? {
+        saving.insert(id)
+        defer { saving.remove(id) }
+        do {
+            calendarStore.take(try await backend.updateCalendar(id: id, request))
+            return nil
+        } catch {
+            return error.mvIsCancellation ? nil : error.mvUserMessage
+        }
+    }
+}

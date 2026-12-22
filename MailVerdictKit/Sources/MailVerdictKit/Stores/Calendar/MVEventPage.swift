@@ -26,6 +26,7 @@ public struct MVEventPage: Equatable, Sendable {
             case couldNotBeSaved
             case changeNotKept
             case answerNotSent
+            case overlap
             case declined
             case exception
             case readOnly
@@ -43,6 +44,7 @@ public struct MVEventPage: Equatable, Sendable {
             /// Let a refused event made on this phone go.
             case discardQueued(uid: String)
             case showDeclined
+            case hideDeclined
         }
 
         public let kind: Kind
@@ -119,7 +121,11 @@ public struct MVEventPage: Equatable, Sendable {
     public struct Place: Equatable, Sendable {
         public let title: String
         public let detail: String?
+        /// The place looked up in the maps app.
         public let mapsURL: String
+        /// A route to it, offered only for something that reads as an address: a room name alone
+        /// ("Room Kopenhagen, 3rd floor") has nowhere to route to.
+        public var directionsURL: String? = nil
     }
 
     /// The reminders, one line each, and what keeps them from showing on this phone.
@@ -128,6 +134,11 @@ public struct MVEventPage: Equatable, Sendable {
         /// Under the lines: "You choose one when you answer", "from the invitation".
         public let note: String?
         public let obstacle: ObstacleLine?
+        /// "Change", or "Add" while there is none: the one button for the group, on an event the
+        /// person may write. `nil` where nothing can be changed.
+        public var changeTitle: String? = nil
+        /// A series' reminders are changed for the whole series, and the list says so.
+        public var changesWholeSeries = false
     }
 
     public struct ObstacleLine: Equatable, Sendable {
@@ -223,6 +234,11 @@ public struct MVEventPage: Equatable, Sendable {
     public let firstDay: MVCalendarDay
     /// Edit in the top bar: an event the person owns or organizes, in a calendar they can write.
     public let canEdit: Bool
+    /// Join is the filled button while the meeting is ahead or running, a plain one once it is over.
+    public var joinIsProminent = true
+    /// This event or the whole series, before the person picks: the series an invitation came
+    /// for, this one when the page shows an occurrence that differs from it.
+    public var answersWholeSeriesFirst = true
 }
 
 /// What the page is about: an event the server has, or one made on this phone still waiting.
@@ -243,10 +259,16 @@ public struct MVEventPageInput: Sendable {
     /// When the copy shown was saved, set while the server cannot be reached.
     public var offlineCopySavedAt: Date?
     public var reminderObstacle: MVReminderObstacle?
+    /// Every calendar, to name the one an overlapping event sits in.
+    public var calendars: [MVCalendar]
+    /// When the copy shown was saved, set while a read of the event failed for another reason than
+    /// the server being unreachable.
+    public var refreshFailedOverCopyAt: Date?
 
     public init(
         subject: MVEventPageSubject, calendar: MVCalendar?, ownAddress: String?, now: Date, clock: MVCalendarClock,
-        showsDeclined: Bool = false, offlineCopySavedAt: Date? = nil, reminderObstacle: MVReminderObstacle? = nil
+        showsDeclined: Bool = false, offlineCopySavedAt: Date? = nil, reminderObstacle: MVReminderObstacle? = nil,
+        calendars: [MVCalendar] = [], refreshFailedOverCopyAt: Date? = nil
     ) {
         self.subject = subject
         self.calendar = calendar
@@ -256,6 +278,8 @@ public struct MVEventPageInput: Sendable {
         self.showsDeclined = showsDeclined
         self.offlineCopySavedAt = offlineCopySavedAt
         self.reminderObstacle = reminderObstacle
+        self.calendars = calendars
+        self.refreshFailedOverCopyAt = refreshFailedOverCopyAt
     }
 }
 
@@ -283,6 +307,7 @@ extension MVEventPage {
 
         var lines: [StatusLine] = []
         if let saved = input.offlineCopySavedAt { lines.append(offlineLine(saved, input: input)) }
+        if let saved = input.refreshFailedOverCopyAt { lines.append(refreshFailedLine(saved, input: input)) }
         if look.cancelled {
             let by = event.organizer.map { "Cancelled by \(name($0.cn, $0.email))." } ?? "Cancelled."
             let rest =
@@ -295,29 +320,45 @@ extension MVEventPage {
             lines.append(
                 StatusLine(
                     .changeNotKept, symbol: "exclamationmark.triangle", lead: "Your last change was not kept.",
-                    text: "The calendar server stored a different version, shown here.", tone: .failure))
+                    text:
+                        "The calendar server kept another version, shown here; the change itself is not kept anywhere.",
+                    tone: .failure))
         }
-        if look.replyNotSent, let answer = event.partstat.flatMap(answerWord) {
+        let bar = answerBar(event, organizedBySelf: organizedBySelf, writable: writable, address: address)
+        // Under an answer bar, the line beneath it says that the reply was not sent, with Send again.
+        if look.replyNotSent, bar == nil, let answer = event.partstat.flatMap(answerWord) {
             lines.append(
                 StatusLine(
                     .answerNotSent, symbol: "exclamationmark.triangle",
                     lead: "Your answer was not sent to the organizer.", text: "It is recorded here as \(answer).",
                     tone: .warning))
         }
+        if !look.cancelled,
+            let overlap = MVOverlapSentence.text(
+                event.overlaps ?? [], calendars: input.calendars, now: input.now, clock: clock)
+        {
+            lines.append(StatusLine(.overlap, symbol: "exclamationmark.triangle", lead: overlap, tone: .warning))
+        }
         if look.presence == .declined {
             lines.append(
                 input.showsDeclined
-                    ? StatusLine(.declined, symbol: "xmark", lead: "You declined.")
+                    ? StatusLine(
+                        .declined, symbol: "xmark", lead: "You declined.",
+                        text: "Declined events are shown in the calendar.", action: .hideDeclined,
+                        actionTitle: "Hide declined events")
                     : StatusLine(
                         .declined, symbol: "xmark", lead: "You declined.",
                         text: "Declined events are hidden in the calendar.", action: .showDeclined,
                         actionTitle: "Show declined events"))
         }
-        if event.isException {
+        // The phone cannot say how one occurrence differs; for a guest that is the organizer's
+        // business, so only the person's own series says it.
+        if event.isException, organizedBySelf {
             lines.append(
                 StatusLine(.exception, symbol: "repeat", lead: "This one differs from the rest of the series."))
         }
-        if !writable {
+        // A cancelled event's card already says the calendar is read-only, and the chip has the lock.
+        if !writable, !look.cancelled {
             lines.append(
                 StatusLine(
                     .readOnly, symbol: "lock",
@@ -328,7 +369,7 @@ extension MVEventPage {
         let place = place(event.location)
         var actions: [MVEventPage.Action] = []
         if let meeting { actions.append(.join(url: meeting.url, label: meeting.label)) }
-        if let place, !look.cancelled { actions.append(.directions(mapsURL: place.mapsURL)) }
+        if let route = place?.directionsURL, !look.cancelled { actions.append(.directions(mapsURL: route)) }
         let others = event.attendees.map(\.email).filter { $0.lowercased() != address }
         if organizedBySelf, !others.isEmpty {
             actions.append(.mailGuests(addresses: others, subject: title))
@@ -342,7 +383,7 @@ extension MVEventPage {
         let (invitedBy, guests) = people(event, address: address, organizedBySelf: organizedBySelf)
         let isInvitation = !organizedBySelf && event.partstat == .needsAction
 
-        return MVEventPage(
+        var page = MVEventPage(
             statusLines: lines.sorted { $0.kind < $1.kind },
             calendar: input.calendar.map {
                 CalendarChip(name: $0.displayName, colorHex: CalendarColor.resolve($0), readOnly: !writable)
@@ -356,18 +397,21 @@ extension MVEventPage {
             repeatSentence: event.isRecurring
                 ? RecurrenceSentence.describe(rrule: event.rrule, start: event.dtstart, timeZone: clock.timeZone) : nil,
             actions: actions, place: place,
-            reminders: reminders(event, isInvitation: isInvitation, input: input),
+            reminders: reminders(event, isInvitation: isInvitation, writable: writable, input: input),
             invitedBy: invitedBy, guestsLine: guestsLine(guests), guests: guests,
             notes: MVEventNotes.parts(event.description),
             showsAsFree: look.free,
             menu: menu(
                 organizedBySelf: organizedBySelf, writable: writable, free: look.free, cancelled: look.cancelled),
-            answerBar: answerBar(event, organizedBySelf: organizedBySelf, writable: writable, address: address),
+            answerBar: bar,
             shareText: shareText(
                 title: title,
                 when: when(start: event.dtstart, end: event.dtend, allDay: event.allDay, now: input.now, clock: clock),
                 place: event.location, link: event.url),
             firstDay: firstDay, canEdit: organizedBySelf && writable)
+        page.joinIsProminent = event.dtend > input.now
+        page.answersWholeSeriesFirst = !event.isException
+        return page
     }
 
     // MARK: - An event made on this phone
@@ -386,13 +430,14 @@ extension MVEventPage {
             lines.append(
                 StatusLine(
                     .couldNotBeSaved, symbol: "exclamationmark.triangle", lead: "Could not be saved: \(reason).",
-                    text: "What you entered is kept on this phone.", tone: .failure,
+                    text: "It stays on this phone, as you entered it, until you discard it.", tone: .failure,
                     action: .discardQueued(uid: queued.uid), actionTitle: "Discard"))
         }
         let place = place(queued.location)
         let reminderLines = queued.reminderOffsets.sorted(by: >).map {
             reminderText(
-                EventReminder(offsetMinutes: $0), clock: clock, today: MVWallClock(input.now, in: clock.timeZone).day)
+                EventReminder(offsetMinutes: $0), allDay: queued.allDay, clock: clock,
+                today: MVWallClock(input.now, in: clock.timeZone).day)
         }
         let when = when(start: queued.start, end: queued.end, allDay: queued.allDay, now: input.now, clock: clock)
         return MVEventPage(
@@ -405,7 +450,7 @@ extension MVEventPage {
             otherZone: nil,
             repeatSentence: RecurrenceSentence.describe(
                 rrule: queued.rrule, start: queued.start, timeZone: clock.timeZone),
-            actions: place.map { [.directions(mapsURL: $0.mapsURL)] } ?? [], place: place,
+            actions: place?.directionsURL.map { [.directions(mapsURL: $0)] } ?? [], place: place,
             reminders: reminderLines.isEmpty ? nil : Reminders(lines: reminderLines, note: nil, obstacle: nil),
             invitedBy: nil, guestsLine: nil, guests: [], notes: MVEventNotes.parts(queued.notes),
             showsAsFree: queued.free,
@@ -430,6 +475,16 @@ extension MVEventPage {
         let today = MVWallClock(input.now, in: clock.timeZone).day
         let at = savedDay == today ? clock.time(saved) : "\(shortDay(savedDay, today: today)), \(clock.time(saved))"
         return StatusLine(.offline, symbol: "wifi.slash", lead: "Offline.", text: "Showing the copy saved at \(at).")
+    }
+
+    private static func refreshFailedLine(_ saved: Date, input: MVEventPageInput) -> StatusLine {
+        let clock = input.clock
+        let savedDay = MVWallClock(saved, in: clock.timeZone).day
+        let today = MVWallClock(input.now, in: clock.timeZone).day
+        let at = savedDay == today ? clock.time(saved) : "\(shortDay(savedDay, today: today)), \(clock.time(saved))"
+        return StatusLine(
+            .offline, symbol: "exclamationmark.arrow.triangle.2.circlepath", lead: "Could not refresh.",
+            text: "Showing the copy from \(at).")
     }
 
     static func firstDay(start: Date, allDay: Bool, timeZone: TimeZone) -> MVCalendarDay {
@@ -520,7 +575,13 @@ extension MVEventPage {
         var components = URLComponents(string: "https://maps.apple.com/")!
         components.queryItems = [URLQueryItem(name: "q", value: query)]
         let rest = lines.dropFirst().joined(separator: ", ")
-        return Place(title: first, detail: rest.isEmpty ? nil : rest, mapsURL: components.url!.absoluteString)
+        var place = Place(title: first, detail: rest.isEmpty ? nil : rest, mapsURL: components.url!.absoluteString)
+        if lines.count > 1 || first.contains(where: \.isNumber) {
+            var route = URLComponents(string: "https://maps.apple.com/")!
+            route.queryItems = [URLQueryItem(name: "daddr", value: query)]
+            place.directionsURL = route.url!.absoluteString
+        }
+        return place
     }
 
     /// "Open in ns.nl"; only an http or https link.
@@ -533,28 +594,38 @@ extension MVEventPage {
         return .openLink(url: url, label: "Open in \(host)")
     }
 
-    private static func reminders(_ event: EventInstance, isInvitation: Bool, input: MVEventPageInput) -> Reminders? {
+    /// One line each; on an event the person may write, one Change for the group (Add while there
+    /// is none), so even an event without a reminder can get one.
+    private static func reminders(_ event: EventInstance, isInvitation: Bool, writable: Bool, input: MVEventPageInput)
+        -> Reminders?
+    {
         let today = MVWallClock(input.now, in: input.clock.timeZone).day
+        let changeable = writable && event.status != .cancelled
+        var result: Reminders
         if event.reminders.isEmpty {
-            guard isInvitation, event.status != .cancelled else { return nil }
-            return Reminders(lines: ["No reminder yet"], note: "You choose one when you answer", obstacle: nil)
+            guard changeable else { return nil }
+            result =
+                isInvitation
+                ? Reminders(lines: ["No reminder yet"], note: "You choose one when you answer", obstacle: nil)
+                : Reminders(lines: ["No reminder"], note: nil, obstacle: nil)
+            result.changeTitle = "Add"
+        } else {
+            let lines = event.reminders.map { reminderText($0, allDay: event.allDay, clock: input.clock, today: today) }
+            result = Reminders(
+                lines: lines, note: isInvitation ? "From the invitation" : nil,
+                obstacle: obstacle(event, count: lines.count, input: input))
+            result.changeTitle = changeable ? "Change" : nil
         }
-        let lines = event.reminders.map { reminderText($0, clock: input.clock, today: today) }
-        return Reminders(
-            lines: lines, note: isInvitation ? "From the invitation" : nil,
-            obstacle: obstacle(event, count: lines.count, input: input))
+        result.changesWholeSeries = event.isRecurring
+        return result
     }
 
-    /// "15 min before", "1 day before", "10 min after the start", "At 20 Dec, 18:00".
-    static func reminderText(_ reminder: EventReminder, clock: MVCalendarClock, today: MVCalendarDay) -> String {
-        if let at = reminder.at {
-            let day = MVWallClock(at, in: clock.timeZone).day
-            let date = "\(day.day) \(MVCalendarClock.monthNames[day.month - 1].prefix(3))"
-            return "At \(day.year == today.year ? date : "\(date) \(day.year)"), \(clock.time(at))"
-        }
-        let offset = reminder.offsetMinutes ?? 0
-        if let text = MVCalendarClock.reminderText(offsetMinutes: offset) { return text }
-        return "\(MVCalendarRelativeText.duration(minutes: offset)) after the start"
+    /// "15 min before", "1 day before", "10 min after the start", "At 20 Dec, 18:00"; on an all-day
+    /// event a day and a time, "On the day at 09:00" (`MVReminderPresets.text`).
+    static func reminderText(
+        _ reminder: EventReminder, allDay: Bool = false, clock: MVCalendarClock, today: MVCalendarDay
+    ) -> String {
+        MVReminderPresets.text(reminder, allDay: allDay, clock: clock, today: today)
     }
 
     /// What the phone's own check says first, else the calendar's switch. Only for an occurrence
@@ -612,6 +683,8 @@ extension MVEventPage {
             case .needsAction: return .none
             }
         }
+        // The organizer attends by definition: their row carries no answer, so the first answer on
+        // an invitation is never theirs, and they are not counted among the guests.
         func person(_ email: String, _ cn: String?, isOrganizer: Bool) -> Person {
             let isSelf = email.lowercased() == address
             let shown = name(cn, email)
@@ -625,12 +698,15 @@ extension MVEventPage {
             }
             return Person(
                 name: shown, subtitle: subtitle.isEmpty ? nil : subtitle.joined(separator: " · "),
-                email: email, answer: answers[email.lowercased()].map(answer))
+                email: email, answer: isOrganizer ? nil : answers[email.lowercased()].map(answer))
         }
         let organizerEmail = event.organizer?.email.lowercased()
         let organizer = event.organizer.map { person($0.email, $0.cn, isOrganizer: true) }
-        let others = event.attendees.filter { $0.email.lowercased() != organizerEmail }
-            .map { person($0.email, $0.cn, isOrganizer: false) }
+        // The person themself first among the guests, where they look for their own answer.
+        let invited = event.attendees.filter { $0.email.lowercased() != organizerEmail }
+        let ordered =
+            invited.filter { $0.email.lowercased() == address } + invited.filter { $0.email.lowercased() != address }
+        let others = ordered.map { person($0.email, $0.cn, isOrganizer: false) }
         guard !event.attendees.isEmpty || !organizedBySelf else { return (nil, []) }
         if organizedBySelf {
             return (nil, (organizer.map { [$0] } ?? []) + others)
@@ -653,7 +729,10 @@ extension MVEventPage {
 
     private static func menu(organizedBySelf: Bool, writable: Bool, free: Bool, cancelled: Bool) -> [MenuEntry] {
         func entry(_ kind: MenuEntry.Kind, _ title: String, _ symbol: String, destructive: Bool = false) -> MenuEntry {
-            let available: Bool = [.showInCalendar, .shareAsText, .duplicate, .delete].contains(kind)
+            let available: Bool = [
+                .showInCalendar, .shareAsText, .duplicate, .delete, .moveToCalendar, .showAsFree, .showAsBusy,
+            ]
+            .contains(kind)
             return MenuEntry(kind: kind, title: title, symbol: symbol, isDestructive: destructive, isEnabled: available)
         }
         let common = [

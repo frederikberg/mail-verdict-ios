@@ -13,8 +13,6 @@ import Observation
 /// that changes when it arrives:
 /// - changes since the last sync, removals included: `revalidate()`, which reads the months near
 ///   the reader again and leaves the rest to be read when the reader comes back to them;
-/// - the open invitations and their count: `MVCalendarBackend.openInvitationCount()`, `nil` from
-///   `MVApiClient` until the server lists them.
 ///
 /// An event made on the phone has no reminder ids of the server's until the server accepts it:
 /// `MVQueuedEvent` keeps the reminder offsets and the `uid` the phone's own reminder names are made
@@ -72,8 +70,38 @@ public final class MVCalendarStore {
     /// The colours of the calendars with an event on each day, for the strips.
     public private(set) var colorsByDay: [MVCalendarDay: [String]] = [:]
     public var showsDeclined = false {
-        didSet { if showsDeclined != oldValue { rebuild() } }
+        didSet {
+            guard showsDeclined != oldValue else { return }
+            phonePreferences?.set(showsDeclined, for: .showsDeclined)
+            rebuild()
+        }
     }
+    /// Where this phone's own calendar choices are kept (Show declined events, Birthdays shown);
+    /// set once, after which the store starts from what it holds.
+    public var phonePreferences: MVCalendarPhonePreferences? {
+        didSet {
+            guard let phonePreferences else { return }
+            if let declined = phonePreferences.value(for: .showsDeclined) { showsDeclined = declined }
+            if let birthdays = phonePreferences.value(for: .showsBirthdays) { showsBirthdays = birthdays }
+        }
+    }
+    /// Events the person declined while the calendar was open: drawn, struck through, until they
+    /// leave the calendar, so a row does not vanish under the answer that hid it.
+    public private(set) var keptDeclined: Set<String> = []
+    /// The phone's own Birthdays calendar, drawn from the contacts on the phone.
+    public private(set) var birthdays: [MVEventKey: MVBirthdayEntry] = [:]
+    /// Whether Birthdays is drawn; a choice remembered on this phone, not on the server.
+    public var showsBirthdays = true {
+        didSet {
+            guard showsBirthdays != oldValue else { return }
+            phonePreferences?.set(showsBirthdays, for: .showsBirthdays)
+            rebuild()
+        }
+    }
+    /// Counts the replies to invitations whose outbox row changed, so an open event page reads
+    /// what became of its answer.
+    public private(set) var replyRevision = 0
+    private var birthdayContacts: [ContactResponse] = []
 
     public let clock: MVCalendarClock
 
@@ -365,6 +393,7 @@ public final class MVCalendarStore {
             span = MVCalendarListSpan(centre: day.calendarMonth)
             failedMonths = [:]
             unconfirmedMonths = []
+            _ = placeBirthdays()
         }
         jumpSerial += 1
         jump = Jump(day: day, isNewDay: isNewDay, serial: jumpSerial)
@@ -404,7 +433,7 @@ public final class MVCalendarStore {
 
     /// The calendars the List draws, and which address each answers invitations as.
     public var drawRules: MVCalendarDrawRules {
-        MVCalendarDrawRules(calendars: calendars, links: links, showsDeclined: showsDeclined)
+        MVCalendarDrawRules(calendars: calendars, links: links, showsDeclined: showsDeclined, kept: keptDeclined)
     }
 
     /// Rebuilt after every change: the rows and the strips' dots come from one bucketing of the
@@ -413,7 +442,9 @@ public final class MVCalendarStore {
         let rules = drawRules
         let drawn = cache.events.values.filter(rules.draws)
         let queuedByKey = Dictionary(queue.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        let occurrences = drawn.map(MVCalendarOccurrence.init) + queue.map(\.occurrence)
+        let shownBirthdays = showsBirthdays ? birthdays : [:]
+        let occurrences =
+            drawn.map(MVCalendarOccurrence.init) + queue.map(\.occurrence) + shownBirthdays.values.map(\.occurrence)
         let days = MVCalendarDays.bucket(occurrences, timeZone: clock.timeZone)
         let calendarsById = Dictionary(calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let built = MVCalendarListBuilder.rows(
@@ -421,7 +452,7 @@ public final class MVCalendarStore {
                 days: days, events: cache.events, queued: queuedByKey, calendars: calendarsById,
                 knownMonths: Set(cache.months.keys),
                 failedMonths: failedMonths, span: span, now: now, tappedDay: tappedDay, clock: clock,
-                truncatedMonths: Set(cache.months.filter(\.value.truncated).keys)))
+                truncatedMonths: Set(cache.months.filter(\.value.truncated).keys), birthdays: shownBirthdays))
         // Assigned only when different: an unchanged List is never redrawn.
         if built != rows { rows = built }
         // In the order of the calendars, not of the day's events: a calendar's dot keeps its place
@@ -434,6 +465,8 @@ public final class MVCalendarStore {
             }
             .sorted { (position[$0] ?? .max) < (position[$1] ?? .max) }
             .compactMap { calendarsById[$0].map(CalendarColor.resolve) }
+                // Birthdays is a calendar of its own, after the server's.
+                + (entries.contains { shownBirthdays[$0.occurrence.key] != nil } ? [MVBirthdayCalendar.colorHex] : [])
         }
         if colors != colorsByDay { colorsByDay = colors }
     }
@@ -511,6 +544,12 @@ public final class MVCalendarStore {
 
     public func event(_ key: MVEventKey) -> EventInstance? { cache.events[key] }
 
+    /// Where a tap on a List row goes: a birthday opens the person's page, anything else the
+    /// event's.
+    public func destination(for key: MVEventKey) -> Route {
+        MVBirthdayCalendar.contactId(of: key).map { .person(.contact($0)) } ?? .calendarEvent(key)
+    }
+
     public func queued(_ key: MVEventKey) -> MVQueuedEvent? { queue.first { $0.key == key } }
 
     public func calendar(_ id: UUID) -> MVCalendar? { calendars.first { $0.id == id } }
@@ -531,6 +570,61 @@ public final class MVCalendarStore {
         cache.remove(key)
         rebuild()
         saveSoon()
+    }
+
+    // MARK: - The person's own side
+
+    /// A calendar as the server answered a change of it, or a new one: in place, so the sheet,
+    /// the List and the strips show it at once.
+    public func take(_ calendar: MVCalendar) {
+        if let index = calendars.firstIndex(where: { $0.id == calendar.id }) {
+            guard calendars[index] != calendar else { return }
+            calendars[index] = calendar
+        } else {
+            calendars.append(calendar)
+        }
+        rebuild()
+        saveSoon()
+    }
+
+    /// The person declined this event here: it stays drawn, struck through, until they leave the
+    /// calendar.
+    public func keepDeclined(objectId: UUID) {
+        guard keptDeclined.insert(objectId.uuidString.lowercased()).inserted else { return }
+        rebuild()
+    }
+
+    /// Whether the calendar is still where the person is when `top` is the screen above it: a page
+    /// opened from the calendar (an event, a person, a calendar's page, its lists) keeps them in it.
+    public static func staysInCalendar(top: Route?) -> Bool {
+        switch top {
+        case .calendarEvent, .calendarPage, .calendarInvitations, .calendarSearch, .calendarSettings, .person:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The person left the calendar: what they declined meanwhile is hidden like any declined event.
+    public func leftCalendar() {
+        guard !keptDeclined.isEmpty else { return }
+        keptDeclined = []
+        rebuild()
+    }
+
+    /// Draws Birthdays from the contacts on the phone, for the years the List can reach.
+    public func setBirthdays(from contacts: [ContactResponse]) {
+        birthdayContacts = contacts
+        if placeBirthdays() { rebuild() }
+    }
+
+    /// Places the birthdays in the years of the List's span; whether anything changed.
+    private func placeBirthdays() -> Bool {
+        let entries = MVBirthdayCalendar.entries(birthdayContacts, years: span.first.year...span.last.year)
+        let byKey = Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        guard byKey != birthdays else { return false }
+        birthdays = byKey
+        return true
     }
 
     // MARK: - The queue
@@ -578,11 +672,13 @@ public final class MVCalendarStore {
         for entry in queue where entry.state == .waiting {
             do {
                 let created = try await backend.createEvent(entry.request)
-                queue.removeAll { $0.uid == entry.uid }
-                await storage.saveQueue(queue)
+                // The server's copy first, so a page following the event never finds it in neither
+                // place while the queue is written.
                 cache.upsert(created, timeZone: clock.timeZone)
-                saveSoon()
+                queue.removeAll { $0.uid == entry.uid }
                 rebuild()
+                await storage.saveQueue(queue)
+                saveSoon()
             } catch {
                 if error.mvIsCancellation || error.mvIsServerUnreachable { return }
                 let mvError = error as? MVError
@@ -666,7 +762,7 @@ public final class MVCalendarStore {
 
     /// One read at a time: a burst of changed events (a sync bringing hundreds) asks once more
     /// after the read under way, not once per event.
-    private func refreshInvitationCount() {
+    public func refreshInvitationCount() {
         if countTask != nil {
             countAskedAgain = true
             return
@@ -736,6 +832,8 @@ extension MVCalendarStore: LiveEventSubscriber {
                 } else {
                     refreshInvitationCount()
                 }
+            case .invitationOrEventChanged:
+                replyRevision += 1
             case .calendarCollectionChanged, .calendarLinksChanged:
                 guard hasLoadedCopy else { continue }
                 refreshCalendars()
