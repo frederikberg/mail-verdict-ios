@@ -14,6 +14,11 @@ import UIKit
 /// it. The List runs to the bottom edge of the screen, and its last row scrolls clear of the slot
 /// the screen draws over it (`bottomInset`). A tap on the status bar goes to today, the start of a
 /// calendar, never to the far top of the List 24 months back.
+///
+/// Each row is hosted with no safe area of its own (`CalendarRowCell`), so a row passing under the
+/// home indicator is drawn where its cell is. When something above the List appears or leaves
+/// while the reader's finger is on it, the List scrolls by the same amount, so the rows stay under
+/// the finger; otherwise the rows move with the List's top, the top row staying the top row.
 @MainActor
 final class CalendarListController: UIViewController, UITableViewDelegate {
     struct Callbacks {
@@ -44,6 +49,8 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
     /// The reader's finger is on the List, or the List is coasting from it.
     private var isReaderScrolling = false
     private var lastReported: (Bool, MVCalendarMonth?)?
+    /// Where the List's top edge was on screen at the last layout.
+    private var lastTopOnScreen: CGFloat?
 
     init(store: MVCalendarStore, callbacks: Callbacks) {
         self.store = store
@@ -67,7 +74,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         tableView.sectionHeaderTopPadding = 0
         // The insets are this controller's: the List runs under the home indicator and the slot.
         tableView.contentInsetAdjustmentBehavior = .never
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellIdentifier)
+        tableView.register(CalendarRowCell.self, forCellReuseIdentifier: Self.cellIdentifier)
         tableView.accessibilityIdentifier = "calendar-list"
         view.addSubview(tableView)
         dataSource = makeDataSource()
@@ -76,9 +83,25 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        holdRowsUnderTheFinger()
         applyInsets()
         measureIfNeeded()
         apply()
+    }
+
+    /// A line above the List appearing or leaving moves the List's top edge. Under the reader's
+    /// finger the rows must not move with it: the offset takes the same number of points, in the
+    /// layout pass that moved the edge, so no frame shows them moved.
+    private func holdRowsUnderTheFinger() {
+        guard view.window != nil else { return }
+        let top = view.convert(CGPoint.zero, to: nil).y
+        defer { lastTopOnScreen = top }
+        guard let last = lastTopOnScreen, isReaderScrolling, !appliedRows.isEmpty else { return }
+        let moved = top - last
+        guard abs(moved) > 0.5 else { return }
+        let target = geometry().clamped(offsetY + Double(moved), contentHeight: geometry().tops(appliedRows).last ?? 0)
+        // A plain assignment: the reader's drag or coast goes on from the new offset.
+        tableView.contentOffset.y = CGFloat(target)
     }
 
     /// The last row scrolls clear of the slot and the home indicator, with a little air above.
@@ -125,7 +148,12 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             snapshot.appendItems(rows.map(\.id))
             let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let changed = rows.map(\.id).filter { id in rowsById[id].map { $0 != byId[id] } ?? false }
-            if !changed.isEmpty { snapshot.reconfigureItems(changed) }
+            // A row that changed kind (a pill came, a loading month became not saved) changed
+            // height: only a reload asks the table for it again.
+            let resized = changed.filter { rowsById[$0]?.kind != byId[$0]?.kind }
+            let redrawn = changed.filter { rowsById[$0]?.kind == byId[$0]?.kind }
+            if !resized.isEmpty { snapshot.reloadItems(resized) }
+            if !redrawn.isEmpty { snapshot.reconfigureItems(redrawn) }
             appliedRows = rows
             rowsById = byId
             UIView.performWithoutAnimation {
@@ -193,6 +221,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
 
     private func measure<Content: View>(_ content: Content, width: CGFloat, dynamicType: DynamicTypeSize) -> CGFloat {
         let host = UIHostingController(rootView: content.environment(\.dynamicTypeSize, dynamicType))
+        host.safeAreaRegions = []
         let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         let scale = max(traitCollection.displayScale, 1)
         return (size.height * scale).rounded(.up) / scale
@@ -217,8 +246,8 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
     }
 
     /// A row as the List draws it, with the column width every row shares.
-    private func rowView(_ row: MVCalendarRow) -> some View {
-        CalendarRowView(row: row).environment(\.calendarTimeColumnWidth, timeColumnWidth)
+    private func rowView(_ row: MVCalendarRow) -> CalendarHostedRow {
+        CalendarHostedRow(row: row, timeColumnWidth: timeColumnWidth)
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
@@ -243,17 +272,15 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
     }
 
     private func configure(_ cell: UITableViewCell, id: MVCalendarRowID) {
-        guard let row = rowsById[id] else { return }
-        cell.contentConfiguration = UIHostingConfiguration { self.rowView(row) }.margins(.all, 0)
-        cell.clipsToBounds = true
-        cell.backgroundColor = .clear
+        guard let row = rowsById[id], let cell = cell as? CalendarRowCell else { return }
+        cell.show(CalendarHostedRow(row: row, timeColumnWidth: timeColumnWidth), in: self)
         cell.selectionStyle = isTappable(row) ? .default : .none
         cell.accessibilityIdentifier = "calendar-row-\(id)"
     }
 
     private func isTappable(_ row: MVCalendarRow) -> Bool {
         switch row {
-        case .event: return true
+        case .event, .truncated: return true
         case .notLoaded(let notLoaded): return notLoaded.state == .failed
         default: return false
         }
@@ -271,6 +298,8 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             callbacks.open(event.key)
         } else if case .notLoaded(let notLoaded) = row, notLoaded.state == .failed {
             callbacks.retry(notLoaded.month)
+        } else if case .truncated(let month, _) = row {
+            callbacks.retry(month)
         }
     }
 
@@ -390,5 +419,57 @@ struct CalendarListView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: CalendarListController, context: Context) {
         controller.callbacks = callbacks
         controller.bottomInset = bottomInset
+    }
+}
+
+/// A List row with the column width every row shares: what a cell hosts and what each kind's
+/// height is measured from, so the two cannot differ.
+struct CalendarHostedRow: View {
+    let row: MVCalendarRow
+    let timeColumnWidth: CGFloat
+
+    var body: some View {
+        CalendarRowView(row: row).environment(\.calendarTimeColumnWidth, timeColumnWidth)
+    }
+}
+
+/// A List row's cell. The row is hosted by a `UIHostingController` with no safe area regions,
+/// never by a `UIHostingConfiguration`: a hosted SwiftUI view keeps its content out of the safe
+/// area on its own, so a row passing under the home indicator would lay out in the shortened
+/// space and draw shifted up inside its clipped cell, cut through its letters. The table alone
+/// decides where a row is.
+final class CalendarRowCell: UITableViewCell {
+    private var host: UIHostingController<CalendarHostedRow>?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        // Measured heights are trusted; a row that disagrees shows as a cut edge on itself rather
+        // than painting over its neighbour.
+        clipsToBounds = true
+        backgroundColor = .clear
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ row: CalendarHostedRow, in parent: UIViewController) {
+        if let host {
+            host.rootView = row
+            return
+        }
+        let host = UIHostingController(rootView: row)
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        parent.addChild(host)
+        contentView.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: contentView.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            host.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+        host.didMove(toParent: parent)
+        self.host = host
     }
 }

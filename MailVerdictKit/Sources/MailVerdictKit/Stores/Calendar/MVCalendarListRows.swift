@@ -15,6 +15,7 @@ public enum MVCalendarRowID: Hashable, Sendable, CustomStringConvertible {
     case nowLine
     case empty(MVCalendarDay)
     case notLoaded(MVCalendarMonth)
+    case truncated(MVCalendarMonth)
     case edge(MVCalendarListEdge)
 
     public var description: String {
@@ -25,6 +26,7 @@ public enum MVCalendarRowID: Hashable, Sendable, CustomStringConvertible {
         case .nowLine: return "now"
         case .empty(let day): return "empty \(day)"
         case .notLoaded(let month): return "notLoaded \(month)"
+        case .truncated(let month): return "truncated \(month)"
         case .edge(let edge): return "edge \(edge)"
         }
     }
@@ -36,6 +38,9 @@ public enum MVCalendarRowKind: String, CaseIterable, Hashable, Sendable {
     case month
     case dayHeader
     case event
+    /// An event with a pill ("Now", "in 58 min", "Answer"): the same height as `event` where the
+    /// pill shares the title's line, one line more where the largest text sizes give it its own.
+    case eventWithPill
     case nowLine
     case emptyDay
     /// A month being read: its name and placeholders.
@@ -43,6 +48,8 @@ public enum MVCalendarRowKind: String, CaseIterable, Hashable, Sendable {
     /// A month not saved on this phone while offline, or one the server refused: what is missing
     /// and why, in words.
     case missingMonth
+    /// "Some events may be missing in January": the server could not finish a month.
+    case truncated
     case edge
 }
 
@@ -88,7 +95,7 @@ public struct MVCalendarEventRow: Equatable, Sendable {
     public let bar: Bar
     public let title: String
     public let isStruck: Bool
-    /// Over already today, or on this phone only.
+    /// Over already today.
     public let isDimmed: Bool
     /// Marked Free: the title in regular weight.
     public let isRegularWeight: Bool
@@ -179,6 +186,9 @@ public enum MVCalendarRow: Equatable, Sendable {
     case nowLine(time: String)
     case emptyDay(MVCalendarDay, text: String)
     case notLoaded(MVCalendarNotLoadedRow)
+    /// Under the month's name: the server could not finish this month, so a day of it that looks
+    /// free may not be. Tapping it reads the month again.
+    case truncated(MVCalendarMonth, text: String)
     case edge(MVCalendarListEdge, text: String)
 
     public var id: MVCalendarRowID {
@@ -189,6 +199,7 @@ public enum MVCalendarRow: Equatable, Sendable {
         case .nowLine: return .nowLine
         case .emptyDay(let day, _): return .empty(day)
         case .notLoaded(let row): return .notLoaded(row.month)
+        case .truncated(let month, _): return .truncated(month)
         case .edge(let edge, _): return .edge(edge)
         }
     }
@@ -197,10 +208,11 @@ public enum MVCalendarRow: Equatable, Sendable {
         switch self {
         case .month: return .month
         case .dayHeader: return .dayHeader
-        case .event: return .event
+        case .event(let row): return row.pill == nil ? .event : .eventWithPill
         case .nowLine: return .nowLine
         case .emptyDay: return .emptyDay
         case .notLoaded(let row): return row.state == .loading ? .notLoaded : .missingMonth
+        case .truncated: return .truncated
         case .edge: return .edge
         }
     }
@@ -214,6 +226,8 @@ public struct MVCalendarListInput: Sendable {
     public var queued: [MVEventKey: MVQueuedEvent]
     public var calendars: [UUID: MVCalendar]
     public var knownMonths: Set<MVCalendarMonth>
+    /// Known months the server could not finish (`truncated`).
+    public var truncatedMonths: Set<MVCalendarMonth>
     /// Months whose last read failed, and how.
     public var failedMonths: [MVCalendarMonth: MVCalendarStore.Failure]
     public var span: MVCalendarListSpan
@@ -225,9 +239,10 @@ public struct MVCalendarListInput: Sendable {
         days: [MVCalendarDay: [MVCalendarDayEntry]], events: [MVEventKey: EventInstance],
         queued: [MVEventKey: MVQueuedEvent], calendars: [UUID: MVCalendar], knownMonths: Set<MVCalendarMonth>,
         failedMonths: [MVCalendarMonth: MVCalendarStore.Failure], span: MVCalendarListSpan, now: Date,
-        tappedDay: MVCalendarDay?, clock: MVCalendarClock
+        tappedDay: MVCalendarDay?, clock: MVCalendarClock, truncatedMonths: Set<MVCalendarMonth> = []
     ) {
         self.days = days
+        self.truncatedMonths = truncatedMonths
         self.events = events
         self.queued = queued
         self.calendars = calendars
@@ -244,7 +259,9 @@ public struct MVCalendarListInput: Sendable {
 
 /// The List's rows: an edge at each end, a month name where the month changes, each day with its
 /// events, today always (with the now line among its rows), a day tapped in a strip even when
-/// free, and one row for each month that is not known, saying why.
+/// free, one row for each month that is not known, saying why, and under the name of a month the
+/// server could not finish, a row that says so: it belongs to that month, so it scrolls with it
+/// and nothing above the List changes height as the reader passes.
 public enum MVCalendarListBuilder {
     static let fallbackColor = "#8e8e93"
 
@@ -260,14 +277,29 @@ public enum MVCalendarListBuilder {
 
         var rows: [MVCalendarRow] = [.edge(.start, text: edgeText(.start, input: input))]
         var todayIndex = 0
+        // A month the server could not finish says so under its name, also when none of its days
+        // is listed: then its name and the line stand alone where the month would be.
+        var unsaid = input.truncatedMonths.filter { input.span.contains($0) }.sorted()
+        func sayTruncated(before month: MVCalendarMonth?) {
+            while let first = unsaid.first, month.map({ first < $0 }) ?? true {
+                unsaid.removeFirst()
+                rows.append(.month(first, title: clock.monthTitle(first, today: today)))
+                rows.append(truncatedRow(first, input: input))
+            }
+        }
         for item in items {
+            sayTruncated(before: item.month)
             switch item {
             case .month(let month):
                 rows.append(.month(month, title: clock.monthTitle(month, today: today)))
+                if unsaid.first == month {
+                    unsaid.removeFirst()
+                    rows.append(truncatedRow(month, input: input))
+                }
             case .day(let day, let fromToday, let isEmpty):
                 rows.append(.dayHeader(header(day, fromToday: fromToday, today: today, clock: clock)))
                 if isEmpty {
-                    rows.append(.emptyDay(day, text: day == today ? "Nothing planned today" : "Nothing planned"))
+                    rows.append(.emptyDay(day, text: emptyText(day, today: today, input: input)))
                 }
             case .entry(let entry):
                 if entry.day == today, hasTimedToday, todayIndex == marks.nowLineIndex {
@@ -294,8 +326,21 @@ public enum MVCalendarListBuilder {
                 }
             }
         }
+        sayTruncated(before: nil)
         rows.append(.edge(.end, text: edgeText(.end, input: input)))
         return rows
+    }
+
+    static func truncatedRow(_ month: MVCalendarMonth, input: MVCalendarListInput) -> MVCalendarRow {
+        .truncated(month, text: "Some events may be missing in \(input.clock.monthTitle(month, today: input.today)).")
+    }
+
+    /// A free day says so, except in a month the server could not finish, where it may not be free.
+    static func emptyText(_ day: MVCalendarDay, today: MVCalendarDay, input: MVCalendarListInput) -> String {
+        if input.truncatedMonths.contains(day.calendarMonth) {
+            return day == today ? "Nothing known for today yet" : "Nothing known for this day yet"
+        }
+        return day == today ? "Nothing planned today" : "Nothing planned"
     }
 
     static func header(_ day: MVCalendarDay, fromToday: Int, today: MVCalendarDay, clock: MVCalendarClock)
@@ -370,7 +415,8 @@ public enum MVCalendarListBuilder {
             return MVCalendarEventRow(
                 key: key, day: entry.day, timeTop: top, timeBottom: bottom,
                 colorHex: calendar.map(CalendarColor.resolve) ?? fallbackColor, bar: queued.free ? .thin : .solid,
-                title: title(queued.summary), isStruck: false, isDimmed: refusedReason == nil,
+                // Waiting is said by the hourglass line; dimmed means only "over already today".
+                title: title(queued.summary), isStruck: false, isDimmed: marks?.marks[key] == .finished,
                 isRegularWeight: queued.free,
                 detailSymbol: refusedReason == nil ? "hourglass" : "exclamationmark.triangle",
                 detail: joined(until, refusedReason.map { "Not saved: \($0)" } ?? "Not sent yet · on this phone only"),
@@ -498,5 +544,16 @@ public enum MVCalendarListBuilder {
                 if case .text(let plain) = part { return plain.trimmingCharacters(in: .whitespaces).isEmpty }
                 return true
             } && parts.contains { if case .url = $0 { return true } else { return false } }
+    }
+}
+
+extension MVCalendarListItem {
+    /// The month an item belongs to, for placing what is said about a month at its start.
+    fileprivate var month: MVCalendarMonth {
+        switch self {
+        case .month(let month), .notLoaded(let month): return month
+        case .day(let day, _, _): return day.calendarMonth
+        case .entry(let entry): return entry.day.calendarMonth
+        }
     }
 }

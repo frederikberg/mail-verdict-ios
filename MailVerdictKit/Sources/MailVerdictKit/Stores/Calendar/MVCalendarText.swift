@@ -107,27 +107,32 @@ public enum MVISOWeek {
     }
 }
 
-/// The calendar's offline capsule: the app's one offline wording, with the events waiting on this
-/// phone added. `savedAt` is when the month in view was saved, `nil` when that month is not on the
-/// phone, so the capsule never names a save time over a month that says it is not saved. Beside
-/// the Today pill it shortens to the saved time, so Today always fits.
+/// The calendar's offline capsule: what is wrong in one word, when the copy on screen was saved,
+/// and how many events wait on this phone: "Offline · saved 13:48 · 1 waiting", "Server
+/// unreachable · saved Mon 21 December, 13:48". The time is the clock's, never "15m ago", the
+/// same form as the failed-refresh line. `savedAt` is when the month in view was saved, `nil`
+/// when that month is not on the phone, so over a month that says it is not saved the capsule
+/// says only what is wrong. Beside the Today pill it shortens to the saved time (its symbol says
+/// offline), so Today always fits.
 public enum MVCalendarCapsule {
     public static func text(
-        reachability: MVReachability, savedAt: Date?, waiting: Int, besideToday: Bool, now: Date
-    )
-        -> String?
-    {
-        let waitingText = waiting > 0 ? "\(waiting) waiting" : nil
-        let saved = savedAt.map { "Saved \(MVDateFormat.relativeAgo($0, now: now))" }
-        if besideToday, let saved {
-            return [saved, waitingText].compactMap { $0 }.joined(separator: " · ")
+        reachability: MVReachability, serverUnreachable: Bool, savedAt: Date?, waiting: Int, besideToday: Bool,
+        clock: MVCalendarClock, today: MVCalendarDay
+    ) -> String? {
+        // The network path can be up while the server does not answer; the store's own reads are
+        // what knows that.
+        let state: String
+        switch reachability {
+        case .offline: state = "Offline"
+        case .serverUnreachable: state = "Server unreachable"
+        case .online:
+            guard serverUnreachable else { return nil }
+            state = "Server unreachable"
         }
-        // Online over a saved copy (the server answers nothing while the path is up) the saved time
-        // says it all; the mail list's "Showing a saved copy" does not fit beside a waiting count.
-        let state =
-            reachability == .online
-            ? saved : MVOfflineNotice.make(reachability: reachability, savedAt: savedAt, now: now)?.text
-        let parts = [state, waitingText].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        let saved = savedAt.map { clock.savedTime($0, today: today) }
+        let waitingText = waiting > 0 ? "\(waiting) waiting" : nil
+        let parts: [String?] =
+            besideToday ? [saved ?? state, waitingText] : [state, saved.map { "saved \($0)" }, waitingText]
+        return parts.compactMap { $0 }.joined(separator: " · ")
     }
 }

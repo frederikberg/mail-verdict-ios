@@ -19,7 +19,7 @@ struct CalendarSetupScreen: View {
                 Text("Calendar and contacts")
                     .font(.title2.weight(.bold))
                 Text(
-                    "MailVerdict shows the calendars and address books of your own server, for example Nextcloud. Connect it once; both then appear here, with their own tabs, and on the web."
+                    "MailVerdict shows the calendars and address books of your own server, for example Nextcloud. Connect it once; both then appear in this app and on the web."
                 )
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
