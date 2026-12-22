@@ -1,0 +1,622 @@
+import Foundation
+import Observation
+
+/// The calendar as the phone keeps it: events by month around the reader, read in ranges of three
+/// months as the List approaches them, kept under Application Support for reading offline, kept
+/// current by the live stream, and events made on the phone waiting in a queue until the server
+/// accepts them.
+///
+/// Every day is in one of three states, never mixed up: known with events, known and free, or not
+/// known (its month is being read, is not saved while offline, or could not be read).
+///
+/// The server parts that make this cheaper are not in its contract yet; each has one place here
+/// that changes when it arrives:
+/// - a day range in one request: `MVCalendarBackend.events(from:through:timeZone:)`, which
+///   `MVApiClient` answers with one month request per month;
+/// - changes since the last sync, removals included: `revalidate()`, which reads the months near
+///   the reader again and leaves the rest to be read when the reader comes back to them;
+/// - the open invitations and their count: `MVCalendarBackend.openInvitationCount()`, `nil` from
+///   `MVApiClient` until the server lists them;
+/// - each reminder's id and firing time: `MVQueuedEvent` keeps the reminder offsets and the `uid`
+///   the phone's own reminder names are made from once the server sends ids for its own.
+@Observable
+@MainActor
+public final class MVCalendarStore {
+    public enum Failure: Equatable, Sendable {
+        /// No network or no server: what the saved copy stands in for.
+        case unreachable
+        case failed(String)
+
+        init(_ error: Error) {
+            self = error.mvIsServerUnreachable ? .unreachable : .failed(error.mvUserMessage)
+        }
+    }
+
+    /// A position the List owes the reader: one immediate jump to a day, kept until the List has
+    /// landed on it for good.
+    public struct Jump: Equatable, Sendable {
+        public let day: MVCalendarDay
+        let serial: Int
+    }
+
+    public private(set) var calendars: [MVCalendar] = []
+    public private(set) var links: CalendarLinksOut?
+    public private(set) var cache = MVCalendarCache()
+    public private(set) var queue: [MVQueuedEvent] = []
+    public private(set) var invitationCount: Int?
+    public private(set) var span: MVCalendarListSpan
+    /// The day the strip marks: follows the reader's finger, or the day a jump went to.
+    public private(set) var selectedDay: MVCalendarDay
+    /// A day opened from a strip: listed even when free.
+    public private(set) var tappedDay: MVCalendarDay?
+    public private(set) var jump: Jump?
+    /// Months being read now.
+    public private(set) var loadingMonths: Set<MVCalendarMonth> = []
+    public private(set) var failedMonths: [MVCalendarMonth: Failure] = [:]
+    /// Months the server confirmed since the store opened; a known month not in here is shown from
+    /// the copy saved on the phone.
+    public private(set) var freshMonths: Set<MVCalendarMonth> = []
+    /// Known months whose confirmation failed: not asked again until a retry, the network or the
+    /// stream coming back, so a List scrolled offline sends nothing.
+    private var unconfirmedMonths: Set<MVCalendarMonth> = []
+    /// How the last read ended; `nil` after a success.
+    public private(set) var lastFailure: Failure?
+    public private(set) var hasLoadedCopy = false
+    public private(set) var now: Date
+    public private(set) var rows: [MVCalendarRow] = []
+    /// The colours of the calendars with an event on each day, for the strips.
+    public private(set) var colorsByDay: [MVCalendarDay: [String]] = [:]
+    public var showsDeclined = false {
+        didSet { if showsDeclined != oldValue { rebuild() } }
+    }
+
+    public let clock: MVCalendarClock
+
+    private let backend: any MVCalendarBackend
+    private let storage: any MVCalendarStorage
+    private let clockSource: @Sendable () -> Date
+    private let saveDelay: Duration
+    private var loadTask: Task<Void, Never>?
+    private var rangeTasks: [ClosedRange<MVCalendarMonth>: Task<Void, Never>] = [:]
+    private var rangesAskedAgain: Set<ClosedRange<MVCalendarMonth>> = []
+    private var queueTask: Task<Void, Never>?
+    private var calendarsTask: Task<Void, Never>?
+    private var queueAskedAgain = false
+    private var saveTask: Task<Void, Never>?
+    private var liveToken: MVSubscriptionToken?
+    private var wasConnected: Bool?
+    private var jumpSerial = 0
+    private var hasShownSelectedDay = false
+    /// The months the List last asked for: what a revalidation reads first.
+    private var nearReader: Set<MVCalendarMonth> = []
+
+    public init(
+        backend: any MVCalendarBackend, storage: any MVCalendarStorage, clock: MVCalendarClock,
+        now: @escaping @Sendable () -> Date = { Date() }, saveDelay: Duration = .milliseconds(500)
+    ) {
+        self.backend = backend
+        self.storage = storage
+        self.clock = clock
+        clockSource = now
+        self.saveDelay = saveDelay
+        let current = now()
+        self.now = current
+        let today = MVWallClock(current, in: clock.timeZone).day
+        selectedDay = today
+        span = MVCalendarListSpan(centre: today.calendarMonth)
+        rebuild()
+    }
+
+    public var today: MVCalendarDay { MVWallClock(now, in: clock.timeZone).day }
+
+    // MARK: - Opening
+
+    /// Opens the copy saved on the phone and starts reading the calendars, the three months from
+    /// today and the waiting queue. Returns once the copy is on screen, never waiting for the
+    /// server; only the first call does anything.
+    public func load() async {
+        if let loadTask { return await loadTask.value }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let copy = await self.storage.loadCopy() {
+                self.calendars = copy.calendars
+                self.links = copy.links
+                self.cache = copy.cache
+                self.invitationCount = copy.invitationCount
+            }
+            self.queue = await self.storage.loadQueue()
+            self.hasLoadedCopy = true
+            self.rebuild()
+            self.refreshCalendars()
+            self.read(self.span.range(containing: self.today.calendarMonth)!, force: true)
+            self.flushQueue()
+        }
+        loadTask = task
+        await task.value
+    }
+
+    /// Reads the calendars and the months near the reader again and waits for them.
+    public func refresh() async {
+        await load()
+        failedMonths = [:]
+        unconfirmedMonths = []
+        await refreshCalendars().value
+        await revalidate()
+    }
+
+    /// Waits for every read and send under way.
+    public func settle() async {
+        while let task = rangeTasks.values.first ?? queueTask ?? calendarsTask {
+            await task.value
+        }
+    }
+
+    // MARK: - Reading months
+
+    /// The List asks for the months around the reader (at least two screens either way). A month
+    /// not known, or shown from the copy and not confirmed since the store opened, is read with
+    /// its range; one whose read failed waits for a retry, the network or the stream coming back.
+    public func ensureLoaded(_ months: Set<MVCalendarMonth>) {
+        nearReader = months
+        for month in months.sorted() where span.contains(month) {
+            guard !freshMonths.contains(month), failedMonths[month] == nil, !unconfirmedMonths.contains(month),
+                !loadingMonths.contains(month),
+                let range = span.range(containing: month)
+            else { continue }
+            read(range, force: false)
+        }
+    }
+
+    /// Reads the month again after it failed, or after the server said it could not finish it.
+    public func retry(_ month: MVCalendarMonth) {
+        guard let range = span.range(containing: month) else { return }
+        for item in monthsIn(range) {
+            failedMonths[item] = nil
+            unconfirmedMonths.remove(item)
+        }
+        rebuild()
+        read(range, force: true)
+    }
+
+    /// Reads every month of `range`; a read already under way for it is followed by one more. A
+    /// forced read also makes every overlapping read under way go again, so an answer that left
+    /// the server before a change cannot land after the one that saw it.
+    private func read(_ range: ClosedRange<MVCalendarMonth>, force: Bool) {
+        if force {
+            for running in rangeTasks.keys where running != range && running.overlaps(range) {
+                rangesAskedAgain.insert(running)
+            }
+        }
+        if rangeTasks[range] != nil {
+            if force { rangesAskedAgain.insert(range) }
+            return
+        }
+        let months = monthsIn(range)
+        loadingMonths.formUnion(months)
+        rebuild()
+        rangeTasks[range] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            repeat {
+                self.rangesAskedAgain.remove(range)
+                await self.readOnce(range)
+            } while self.rangesAskedAgain.contains(range)
+            self.rangeTasks[range] = nil
+            self.loadingMonths.subtract(months)
+            self.rebuild()
+        }
+    }
+
+    private func readOnce(_ range: ClosedRange<MVCalendarMonth>) async {
+        let months = monthsIn(range)
+        do {
+            let answer = try await backend.events(
+                from: range.lowerBound, through: range.upperBound, timeZone: clock.timeZone)
+            cache.apply(answer, for: range, at: clockSource(), timeZone: clock.timeZone)
+            freshMonths.formUnion(months)
+            for month in months { failedMonths[month] = nil }
+            unconfirmedMonths.subtract(months)
+            lastFailure = nil
+            saveSoon()
+        } catch {
+            guard !error.mvIsCancellation else { return }
+            let failure = Failure(error)
+            lastFailure = failure
+            // A month already known keeps showing what the phone has; only an unknown month says
+            // why it is empty.
+            for month in months {
+                if cache.isKnown(month) {
+                    unconfirmedMonths.insert(month)
+                } else {
+                    failedMonths[month] = failure
+                }
+            }
+        }
+        rebuild()
+    }
+
+    private func monthsIn(_ range: ClosedRange<MVCalendarMonth>) -> [MVCalendarMonth] {
+        var months: [MVCalendarMonth] = []
+        var month = range.lowerBound
+        while month <= range.upperBound {
+            months.append(month)
+            month = month.adding(months: 1)
+        }
+        return months
+    }
+
+    /// Reads exactly these months, in runs of consecutive ones: what a live change asks for.
+    private func reread(_ months: Set<MVCalendarMonth>) {
+        let sorted = months.filter { span.contains($0) }.sorted()
+        var index = 0
+        while index < sorted.count {
+            var end = index
+            while end + 1 < sorted.count, sorted[end + 1] == sorted[end].adding(months: 1),
+                sorted[end + 1].months(since: sorted[index]) < MVCalendarListSpan.rangeMonths
+            {
+                end += 1
+            }
+            read(sorted[index]...sorted[end], force: true)
+            index = end + 1
+        }
+    }
+
+    /// What the server changed while the phone was not listening. The months near the reader are
+    /// read again now; every other known month counts as unconfirmed and is read again when the
+    /// reader comes back to it.
+    public func revalidate() async {
+        freshMonths = []
+        let todayRange = span.range(containing: today.calendarMonth).map(monthsIn) ?? []
+        reread(nearReader.union(todayRange).filter { cache.isKnown($0) || failedMonths[$0] != nil })
+        await settle()
+    }
+
+    /// Reads the calendars, their address links and the invitation count; one read at a time.
+    @discardableResult
+    private func refreshCalendars() -> Task<Void, Never> {
+        if let calendarsTask { return calendarsTask }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.readCalendars()
+            self.calendarsTask = nil
+        }
+        calendarsTask = task
+        return task
+    }
+
+    private func readCalendars() async {
+        do {
+            async let calendars = backend.calendars()
+            async let links = backend.calendarLinks()
+            let (fetched, fetchedLinks) = try await (calendars, links)
+            self.calendars = fetched
+            self.links = fetchedLinks
+        } catch {
+            if !error.mvIsCancellation { lastFailure = Failure(error) }
+        }
+        if let count = try? await backend.openInvitationCount() { invitationCount = count }
+        rebuild()
+        saveSoon()
+    }
+
+    // MARK: - Moving around
+
+    /// The reader's own finger moved the List onto `day`: the strip follows, nothing else moves.
+    public func follow(_ day: MVCalendarDay) {
+        guard day != selectedDay else { return }
+        selectedDay = day
+    }
+
+    /// A day tapped in a strip: selected, listed even when free, and jumped to. A day beyond the
+    /// List's edge moves the List's 24 months onto it.
+    public func open(_ day: MVCalendarDay) {
+        tappedDay = day
+        go(to: day)
+    }
+
+    /// The strip swiped a week (or, open, a month) sideways: the same weekday there.
+    public func shift(days: Int) {
+        go(to: selectedDay.adding(days: days))
+    }
+
+    /// The open month strip swiped sideways: the same day of the month there, or the month's last.
+    public func shift(months: Int) {
+        let month = selectedDay.calendarMonth.adding(months: months)
+        let day = min(selectedDay.day, MVCalendarDay.daysIn(year: month.year, month: month.month))
+        go(to: MVCalendarDay(year: month.year, month: month.month, day: day))
+    }
+
+    /// The List opens on the selected day, once per store: coming back to the screen keeps where
+    /// the reader was.
+    public func showSelectedDayOnce() {
+        guard !hasShownSelectedDay else { return }
+        hasShownSelectedDay = true
+        go(to: selectedDay)
+    }
+
+    public func goToToday() {
+        tappedDay = nil
+        go(to: today)
+    }
+
+    private func go(to day: MVCalendarDay) {
+        selectedDay = day
+        if !span.contains(day) || (day == today && span.centre != today.calendarMonth) {
+            span = MVCalendarListSpan(centre: day.calendarMonth)
+            failedMonths = [:]
+            unconfirmedMonths = []
+        }
+        jumpSerial += 1
+        jump = Jump(day: day, serial: jumpSerial)
+        rebuild()
+        if let range = span.range(containing: day.calendarMonth), !freshMonths.contains(day.calendarMonth) {
+            read(range, force: false)
+        }
+    }
+
+    /// The List landed on the jump's day for good.
+    public func jumpLanded(_ landed: Jump) {
+        if jump == landed { jump = nil }
+    }
+
+    /// A gesture took the reader elsewhere before the jump could land.
+    public func cancelJump() {
+        jump = nil
+    }
+
+    /// The clock moved on: the now line, the pills and what is over today follow it.
+    public func tick() {
+        let current = clockSource()
+        let changed =
+            MVWallClock(current, in: clock.timeZone) != MVWallClock(now, in: clock.timeZone)
+        now = current
+        if changed { rebuild() }
+    }
+
+    // MARK: - What the screen shows
+
+    /// The calendars the List draws, and which address each answers invitations as.
+    public var drawRules: MVCalendarDrawRules {
+        MVCalendarDrawRules(calendars: calendars, links: links, showsDeclined: showsDeclined)
+    }
+
+    /// Rebuilt after every change: the rows and the strips' dots come from one bucketing of the
+    /// drawn events and the queued ones.
+    private func rebuild() {
+        let rules = drawRules
+        let drawn = cache.events.values.filter(rules.draws)
+        let queuedByKey = Dictionary(queue.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let occurrences = drawn.map(MVCalendarOccurrence.init) + queue.map(\.occurrence)
+        let days = MVCalendarDays.bucket(occurrences, timeZone: clock.timeZone)
+        let calendarsById = Dictionary(calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let built = MVCalendarListBuilder.rows(
+            MVCalendarListInput(
+                days: days, events: cache.events, queued: queuedByKey, calendars: calendarsById,
+                knownMonths: Set(cache.months.keys),
+                failedMonths: failedMonths, span: span, now: now, tappedDay: tappedDay, clock: clock))
+        // Assigned only when different: an unchanged List is never redrawn.
+        if built != rows { rows = built }
+        let colors = days.mapValues { entries in
+            entries.compactMap { entry -> String? in
+                if let queued = queuedByKey[entry.occurrence.key] {
+                    return calendarsById[queued.calendarId].map(CalendarColor.resolve)
+                }
+                guard let event = cache.events[entry.occurrence.key] else { return nil }
+                return calendarsById[event.calendarId].map(CalendarColor.resolve)
+            }
+        }
+        if colors != colorsByDay { colorsByDay = colors }
+    }
+
+    /// Known with events, known and free, or not known: the one answer the List and the strips
+    /// draw a day by.
+    public func dayState(_ day: MVCalendarDay) -> MVCalendarDayState {
+        guard cache.isKnown(day.calendarMonth) else { return .notKnown }
+        return (colorsByDay[day] ?? []).isEmpty ? .free : .events
+    }
+
+    public var strip: MVCalendarStripBuilder {
+        MVCalendarStripBuilder(
+            today: today, selectedDay: selectedDay, firstWeekday: clock.firstWeekday,
+            knownMonths: Set(cache.months.keys), colorsByDay: colorsByDay)
+    }
+
+    /// "December", or "January 2027" away from the current year: the month the strip shows.
+    public var title: (month: String, year: String?) {
+        let month = selectedDay.calendarMonth
+        return (clock.monthName(month), month.year == today.year ? nil : String(month.year))
+    }
+
+    /// "4 invitations wait for you"; `nil` when nothing waits or the server cannot say.
+    public var invitationsLine: String? {
+        guard let invitationCount, invitationCount > 0 else { return nil }
+        return invitationCount == 1 ? "1 invitation waits for you" : "\(invitationCount) invitations wait for you"
+    }
+
+    /// A calendar's first read from its server is still under way: events appear as they arrive.
+    public var isFirstSyncRunning: Bool {
+        calendars.contains { $0.isEnabled && $0.holdsEvents && !$0.initialSyncDone }
+    }
+
+    /// Nothing is known and the first read failed: the whole screen says so, with Try again.
+    public var blockingFailure: Failure? {
+        guard cache.months.isEmpty, loadingMonths.isEmpty, hasLoadedCopy else { return nil }
+        return lastFailure
+    }
+
+    /// The server could not finish this month: "Some events may be missing in December".
+    public func truncationLine(for month: MVCalendarMonth) -> String? {
+        guard cache.months[month]?.truncated == true else { return nil }
+        return "Some events may be missing in \(clock.monthTitle(month, today: today))."
+    }
+
+    /// When the months on screen were last confirmed, for the offline capsule: set only while the
+    /// server cannot be reached and what shows came from the copy.
+    public var savedCopyAt: Date? {
+        guard lastFailure == .unreachable else { return nil }
+        return cache.months.filter { !freshMonths.contains($0.key) }.map(\.value.savedAt).max()
+    }
+
+    /// How many events wait on this phone for the server (a refused one does not wait).
+    public var waitingCount: Int {
+        queue.filter { $0.state == .waiting }.count
+    }
+
+    /// A read failed for another reason than the server being unreachable, over a List that shows
+    /// what the phone has.
+    public var refreshFailureLine: String? {
+        guard case .failed = lastFailure, !cache.months.isEmpty else { return nil }
+        return "Could not refresh."
+    }
+
+    public func event(_ key: MVEventKey) -> EventInstance? { cache.events[key] }
+
+    public func queued(_ key: MVEventKey) -> MVQueuedEvent? { queue.first { $0.key == key } }
+
+    public func calendar(_ id: UUID) -> MVCalendar? { calendars.first { $0.id == id } }
+
+    // MARK: - The queue
+
+    /// Keeps an event made on the phone: written to the phone before anything is sent, then sent
+    /// when the server can be reached. An event with guests is never queued.
+    public func enqueue(_ event: MVQueuedEvent) async {
+        var event = event
+        event.state = .waiting
+        queue.removeAll { $0.uid == event.uid }
+        queue.append(event)
+        await storage.saveQueue(queue)
+        rebuild()
+        flushQueue()
+    }
+
+    /// The person let a refused event go.
+    public func discardQueued(uid: String) async {
+        queue.removeAll { $0.uid == uid }
+        await storage.saveQueue(queue)
+        rebuild()
+    }
+
+    /// Sends every waiting event in order, one at a time; stops at the first that cannot reach the
+    /// server. A request while sending asks for one more pass after it.
+    @discardableResult
+    public func flushQueue() -> Task<Void, Never> {
+        if let queueTask {
+            queueAskedAgain = true
+            return queueTask
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            repeat {
+                self.queueAskedAgain = false
+                await self.sendWaiting()
+            } while self.queueAskedAgain
+            self.queueTask = nil
+        }
+        queueTask = task
+        return task
+    }
+
+    private func sendWaiting() async {
+        for entry in queue where entry.state == .waiting {
+            do {
+                let created = try await backend.createEvent(entry.request)
+                queue.removeAll { $0.uid == entry.uid }
+                await storage.saveQueue(queue)
+                cache.upsert(created, timeZone: clock.timeZone)
+                saveSoon()
+                rebuild()
+            } catch {
+                if error.mvIsCancellation || error.mvIsServerUnreachable { return }
+                let mvError = error as? MVError
+                guard let status = mvError?.statusCode, (400..<500).contains(status), mvError?.endsSession != true
+                else {
+                    // Not an answer about this event (no answer at all, a server fault, a sign-in to
+                    // renew): it keeps waiting for the next pass.
+                    return
+                }
+                guard let index = queue.firstIndex(where: { $0.uid == entry.uid }) else { continue }
+                queue[index].state = .refused(reason: error.mvUserMessage)
+                await storage.saveQueue(queue)
+                rebuild()
+            }
+        }
+    }
+
+    // MARK: - Saving
+
+    private var currentCopy: MVCalendarCopy {
+        MVCalendarCopy(cache: cache, calendars: calendars, links: links, invitationCount: invitationCount)
+    }
+
+    /// Changes in quick succession (three months arriving, a burst of live updates) are written once.
+    private func saveSoon() {
+        saveTask?.cancel()
+        saveTask = Task { @MainActor [weak self, saveDelay] in
+            try? await Task.sleep(for: saveDelay)
+            guard !Task.isCancelled, let self else { return }
+            await self.storage.saveCopy(self.currentCopy)
+        }
+    }
+
+    /// Signing out: deletes the copy and the queue, and every save still on its way is ignored.
+    public func discardCopy() async {
+        saveTask?.cancel()
+        saveTask = nil
+        await storage.discard()
+    }
+}
+
+extension MVCalendarStore: LiveEventSubscriber {
+    public func apply(_ invalidations: [MVLiveInvalidation]) {
+        for invalidation in invalidations {
+            switch invalidation {
+            case .calendarObjectChanged(let change):
+                guard hasLoadedCopy else { continue }
+                if change.op == "delete", let objectId = change.objectId {
+                    cache.removeObject(objectId)
+                    rebuild()
+                    saveSoon()
+                }
+                reread(cache.monthsTouched(by: change, timeZone: clock.timeZone))
+            case .calendarCollectionChanged, .calendarLinksChanged:
+                guard hasLoadedCopy else { continue }
+                refreshCalendars()
+            case .calendarAccountChanged:
+                guard hasLoadedCopy else { continue }
+                Task {
+                    await self.refreshCalendars().value
+                    await self.revalidate()
+                }
+            case .resync:
+                guard hasLoadedCopy else { continue }
+                Task { await self.catchUp() }
+            default:
+                continue
+            }
+        }
+    }
+
+    /// The stream coming back after a drop may have missed changes.
+    public func setConnected(_ connected: Bool) {
+        defer { wasConnected = connected }
+        guard connected, wasConnected == false, hasLoadedCopy else { return }
+        Task { await catchUp() }
+    }
+
+    public func networkPathRestored() {
+        guard hasLoadedCopy, lastFailure == .unreachable || !failedMonths.isEmpty || waitingCount > 0 else { return }
+        Task { await catchUp() }
+    }
+
+    private func catchUp() async {
+        failedMonths = failedMonths.filter { $0.value != .unreachable }
+        unconfirmedMonths = []
+        flushQueue()
+        await refreshCalendars().value
+        await revalidate()
+    }
+
+    public func subscribeToLive(_ hub: LiveEventHub) {
+        guard liveToken == nil else { return }
+        liveToken = hub.subscribe(self)
+    }
+}

@@ -1,0 +1,450 @@
+import Foundation
+
+/// Which end of the List.
+public enum MVCalendarListEdge: Hashable, Sendable {
+    case start
+    case end
+}
+
+/// A row's identity: what the List restores a position by, never an index or a pixel offset. An
+/// event that spans days has one row per day, so its identity carries the day.
+public enum MVCalendarRowID: Hashable, Sendable, CustomStringConvertible {
+    case month(MVCalendarMonth)
+    case day(MVCalendarDay)
+    case event(MVEventKey, MVCalendarDay)
+    case nowLine
+    case empty(MVCalendarDay)
+    case notLoaded(MVCalendarMonth)
+    case edge(MVCalendarListEdge)
+
+    public var description: String {
+        switch self {
+        case .month(let month): return "month \(month)"
+        case .day(let day): return "day \(day)"
+        case .event(let key, let day): return "event \(key) \(day)"
+        case .nowLine: return "now"
+        case .empty(let day): return "empty \(day)"
+        case .notLoaded(let month): return "notLoaded \(month)"
+        case .edge(let edge): return "edge \(edge)"
+        }
+    }
+}
+
+/// The List's kinds of row. Each has one height per text size, measured once from the real view,
+/// so every position in the List is known before anything is drawn.
+public enum MVCalendarRowKind: String, CaseIterable, Hashable, Sendable {
+    case month
+    case dayHeader
+    case event
+    case nowLine
+    case emptyDay
+    case notLoaded
+    case edge
+}
+
+/// One event's row on one day: everything the view draws, decided here.
+public struct MVCalendarEventRow: Equatable, Sendable {
+    /// The colour bar: solid (yours or accepted), outlined (not answered), striped (Tentative),
+    /// thin (marked Free).
+    public enum Bar: Equatable, Sendable {
+        case solid
+        case outlined
+        case striped
+        case thin
+    }
+
+    public enum DetailTone: Equatable, Sendable {
+        case plain
+        /// On this phone only.
+        case waiting
+        /// The server refused it.
+        case refused
+    }
+
+    public enum PillTone: Equatable, Sendable {
+        /// Running now: red.
+        case now
+        /// Next today: blue.
+        case soon
+        /// Waits for the person: amber.
+        case waits
+    }
+
+    public let key: MVEventKey
+    public let day: MVCalendarDay
+    /// "09:00", "all-day", "until".
+    public let timeTop: String
+    /// "09:15", "day 2/3", "until Tue 02:00"; `nil` for a one-day all-day event.
+    public let timeBottom: String?
+    public let colorHex: String
+    public let bar: Bar
+    public let title: String
+    public let isStruck: Bool
+    /// Over already today, or on this phone only.
+    public let isDimmed: Bool
+    /// Marked Free: the title in regular weight.
+    public let isRegularWeight: Bool
+    public let detailSymbol: String?
+    public let detail: String?
+    public let detailTone: DetailTone
+    public let pill: String?
+    public let pillTone: PillTone?
+    public let repeats: Bool
+
+    public init(
+        key: MVEventKey, day: MVCalendarDay, timeTop: String, timeBottom: String?, colorHex: String, bar: Bar,
+        title: String, isStruck: Bool, isDimmed: Bool, isRegularWeight: Bool, detailSymbol: String?,
+        detail: String?, detailTone: DetailTone, pill: String?, pillTone: PillTone?, repeats: Bool
+    ) {
+        self.key = key
+        self.day = day
+        self.timeTop = timeTop
+        self.timeBottom = timeBottom
+        self.colorHex = colorHex
+        self.bar = bar
+        self.title = title
+        self.isStruck = isStruck
+        self.isDimmed = isDimmed
+        self.isRegularWeight = isRegularWeight
+        self.detailSymbol = detailSymbol
+        self.detail = detail
+        self.detailTone = detailTone
+        self.pill = pill
+        self.pillTone = pillTone
+        self.repeats = repeats
+    }
+}
+
+public struct MVCalendarDayHeaderRow: Equatable, Sendable {
+    public let day: MVCalendarDay
+    /// "Today · Monday 21 December", "Wednesday 13 January".
+    public let title: String
+    /// "in 23 days", "3 days ago"; `nil` where the title already says it.
+    public let relative: String?
+    public let isToday: Bool
+
+    public init(day: MVCalendarDay, title: String, relative: String?, isToday: Bool) {
+        self.day = day
+        self.title = title
+        self.relative = relative
+        self.isToday = isToday
+    }
+}
+
+/// A month the phone does not know: being read, not saved while offline, or refused.
+public struct MVCalendarNotLoadedRow: Equatable, Sendable {
+    public enum Status: Equatable, Sendable {
+        case loading
+        case notSaved
+        case failed
+    }
+
+    public let month: MVCalendarMonth
+    public let state: Status
+    public let title: String
+    public let text: String?
+
+    public init(month: MVCalendarMonth, state: Status, title: String, text: String?) {
+        self.month = month
+        self.state = state
+        self.title = title
+        self.text = text
+    }
+}
+
+public enum MVCalendarRow: Equatable, Sendable {
+    case month(MVCalendarMonth, title: String)
+    case dayHeader(MVCalendarDayHeaderRow)
+    case event(MVCalendarEventRow)
+    case nowLine(time: String)
+    case emptyDay(MVCalendarDay, text: String)
+    case notLoaded(MVCalendarNotLoadedRow)
+    case edge(MVCalendarListEdge, text: String)
+
+    public var id: MVCalendarRowID {
+        switch self {
+        case .month(let month, _): return .month(month)
+        case .dayHeader(let header): return .day(header.day)
+        case .event(let row): return .event(row.key, row.day)
+        case .nowLine: return .nowLine
+        case .emptyDay(let day, _): return .empty(day)
+        case .notLoaded(let row): return .notLoaded(row.month)
+        case .edge(let edge, _): return .edge(edge)
+        }
+    }
+
+    public var kind: MVCalendarRowKind {
+        switch self {
+        case .month: return .month
+        case .dayHeader: return .dayHeader
+        case .event: return .event
+        case .nowLine: return .nowLine
+        case .emptyDay: return .emptyDay
+        case .notLoaded: return .notLoaded
+        case .edge: return .edge
+        }
+    }
+}
+
+/// Everything the List is built from.
+public struct MVCalendarListInput: Sendable {
+    /// What `MVCalendarDays.bucket` gave for the drawn events and the queued ones.
+    public var days: [MVCalendarDay: [MVCalendarDayEntry]]
+    public var events: [MVEventKey: EventInstance]
+    public var queued: [MVEventKey: MVQueuedEvent]
+    public var calendars: [UUID: MVCalendar]
+    public var knownMonths: Set<MVCalendarMonth>
+    /// Months whose last read failed, and how.
+    public var failedMonths: [MVCalendarMonth: MVCalendarStore.Failure]
+    public var span: MVCalendarListSpan
+    public var now: Date
+    public var tappedDay: MVCalendarDay?
+    public var clock: MVCalendarClock
+
+    public init(
+        days: [MVCalendarDay: [MVCalendarDayEntry]], events: [MVEventKey: EventInstance],
+        queued: [MVEventKey: MVQueuedEvent], calendars: [UUID: MVCalendar], knownMonths: Set<MVCalendarMonth>,
+        failedMonths: [MVCalendarMonth: MVCalendarStore.Failure], span: MVCalendarListSpan, now: Date,
+        tappedDay: MVCalendarDay?, clock: MVCalendarClock
+    ) {
+        self.days = days
+        self.events = events
+        self.queued = queued
+        self.calendars = calendars
+        self.knownMonths = knownMonths
+        self.failedMonths = failedMonths
+        self.span = span
+        self.now = now
+        self.tappedDay = tappedDay
+        self.clock = clock
+    }
+
+    public var today: MVCalendarDay { MVWallClock(now, in: clock.timeZone).day }
+}
+
+/// The List's rows: an edge at each end, a month name where the month changes, each day with its
+/// events, today always (with the now line among its rows), a day tapped in a strip even when
+/// free, and one row for each month that is not known, saying why.
+public enum MVCalendarListBuilder {
+    static let fallbackColor = "#8e8e93"
+
+    public static func rows(_ input: MVCalendarListInput) -> [MVCalendarRow] {
+        let today = input.today
+        let clock = input.clock
+        let items = MVCalendarDays.listItems(
+            days: input.days, loadedMonths: input.knownMonths, from: input.span.first, through: input.span.last,
+            today: today, selectedDay: input.tappedDay)
+        let todayEntries = input.days[today] ?? []
+        let marks = MVCalendarDays.todayMarks(todayEntries, now: input.now)
+        let hasTimedToday = todayEntries.contains { !$0.segment.isAllDayRow }
+
+        var rows: [MVCalendarRow] = [.edge(.start, text: edgeText(.start, input: input))]
+        var todayIndex = 0
+        for item in items {
+            switch item {
+            case .month(let month):
+                rows.append(.month(month, title: clock.monthTitle(month, today: today)))
+            case .day(let day, let fromToday, let isEmpty):
+                rows.append(.dayHeader(header(day, fromToday: fromToday, today: today, clock: clock)))
+                if isEmpty {
+                    rows.append(.emptyDay(day, text: day == today ? "Nothing planned today" : "Nothing planned"))
+                }
+            case .entry(let entry):
+                if entry.day == today, hasTimedToday, todayIndex == marks.nowLineIndex {
+                    rows.append(.nowLine(time: clock.time(input.now)))
+                }
+                if entry.day == today { todayIndex += 1 }
+                if let row = eventRow(entry, input: input, marks: entry.day == today ? marks : nil) {
+                    rows.append(.event(row))
+                }
+                if entry.day == today, hasTimedToday, todayIndex == todayEntries.count,
+                    marks.nowLineIndex == todayEntries.count
+                {
+                    rows.append(.nowLine(time: clock.time(input.now)))
+                }
+            case .notLoaded(let month):
+                rows.append(.notLoaded(notLoaded(month, input: input)))
+            }
+        }
+        rows.append(.edge(.end, text: edgeText(.end, input: input)))
+        return rows
+    }
+
+    static func header(_ day: MVCalendarDay, fromToday: Int, today: MVCalendarDay, clock: MVCalendarClock)
+        -> MVCalendarDayHeaderRow
+    {
+        let title = clock.dayTitle(day, today: today)
+        let relative = MVCalendarRelativeText.dayHeader(fromToday: fromToday)
+        if abs(fromToday) <= 1 {
+            return MVCalendarDayHeaderRow(
+                day: day, title: "\(relative) · \(title)", relative: nil, isToday: fromToday == 0)
+        }
+        return MVCalendarDayHeaderRow(day: day, title: title, relative: relative, isToday: false)
+    }
+
+    static func notLoaded(_ month: MVCalendarMonth, input: MVCalendarListInput) -> MVCalendarNotLoadedRow {
+        let full = "\(input.clock.monthName(month)) \(month.year)"
+        switch input.failedMonths[month] {
+        case .unreachable:
+            return MVCalendarNotLoadedRow(
+                month: month, state: .notSaved, title: "\(full) is not saved on this phone.",
+                text: "It may hold events. They load when there is a connection.")
+        case .failed(let message):
+            return MVCalendarNotLoadedRow(
+                month: month, state: .failed, title: "\(full) could not be loaded.",
+                text: "\(message) Tap to try again.")
+        case nil:
+            return MVCalendarNotLoadedRow(
+                month: month, state: .loading, title: "Loading \(input.clock.monthName(month))…", text: nil)
+        }
+    }
+
+    static func edgeText(_ edge: MVCalendarListEdge, input: MVCalendarListInput) -> String {
+        let centre = input.span.centre
+        let from =
+            centre == input.today.calendarMonth
+            ? "today" : "\(input.clock.monthName(centre)) \(centre.year)"
+        let months = MVCalendarListSpan.monthsEachWay
+        switch edge {
+        case .start:
+            return
+                "The list starts here, \(months) months before \(from). Earlier days open from the month strip above."
+        case .end:
+            return "The list ends here, \(months) months from \(from). Later days open from the month strip above."
+        }
+    }
+
+    static func eventRow(_ entry: MVCalendarDayEntry, input: MVCalendarListInput, marks: MVTodayMarks?)
+        -> MVCalendarEventRow?
+    {
+        let key = entry.occurrence.key
+        let (top, bottom) = times(entry, clock: input.clock)
+        if let queued = input.queued[key] {
+            let calendar = input.calendars[queued.calendarId]
+            let refusedReason: String? = {
+                if case .refused(let reason) = queued.state { return reason }
+                return nil
+            }()
+            return MVCalendarEventRow(
+                key: key, day: entry.day, timeTop: top, timeBottom: bottom,
+                colorHex: calendar.map(CalendarColor.resolve) ?? fallbackColor, bar: queued.free ? .thin : .solid,
+                title: title(queued.summary), isStruck: false, isDimmed: refusedReason == nil,
+                isRegularWeight: queued.free,
+                detailSymbol: refusedReason == nil ? "hourglass" : "exclamationmark.triangle",
+                detail: refusedReason.map { "Could not be saved: \($0)" }
+                    ?? "On this phone only, waiting for a connection",
+                detailTone: refusedReason == nil ? .waiting : .refused, pill: nil, pillTone: nil,
+                repeats: queued.rrule != nil)
+        }
+        guard let event = input.events[key] else { return nil }
+        let look = MVEventLook(event)
+        let calendar = input.calendars[event.calendarId]
+        let bar: MVCalendarEventRow.Bar =
+            switch look.presence {
+            case .hollow: .outlined
+            case .hatched: .striped
+            case .solid, .declined: look.free ? .thin : .solid
+            }
+        let (symbol, detail) = detailLine(event, look: look, entry: entry, calendar: calendar)
+        let mark = marks?.marks[key]
+        let pill: (String, MVCalendarEventRow.PillTone)? = {
+            if look.isStruck { return nil }
+            if case .running = mark, let text = mark.flatMap(MVCalendarRelativeText.pill) { return (text, .now) }
+            if look.waitsForAnswer { return ("Answer", .waits) }
+            if case .next = mark, let text = mark.flatMap(MVCalendarRelativeText.pill) { return (text, .soon) }
+            return nil
+        }()
+        return MVCalendarEventRow(
+            key: key, day: entry.day, timeTop: top, timeBottom: bottom,
+            colorHex: calendar.map(CalendarColor.resolve) ?? fallbackColor, bar: bar, title: title(event.summary),
+            isStruck: look.isStruck, isDimmed: mark == .finished, isRegularWeight: look.free,
+            detailSymbol: symbol, detail: detail, detailTone: .plain, pill: pill?.0, pillTone: pill?.1,
+            repeats: look.recurring && !look.cancelled)
+    }
+
+    static func title(_ summary: String) -> String {
+        let trimmed = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "(no title)" : trimmed
+    }
+
+    /// The two lines of the time column for this day's part of the event.
+    static func times(_ entry: MVCalendarDayEntry, clock: MVCalendarClock) -> (String, String?) {
+        switch entry.segment {
+        case .timed:
+            return (clock.time(minuteOfDay: entry.startMinute), clock.time(minuteOfDay: entry.endMinute))
+        case .starts:
+            let end = MVWallClock(entry.occurrence.end, in: clock.timeZone)
+            return (
+                clock.time(minuteOfDay: entry.startMinute),
+                "until \(clock.shortWeekday(end.day)) \(clock.time(minuteOfDay: end.minuteOfDay))"
+            )
+        case .continues(let index, let count):
+            return ("all-day", "day \(index)/\(count)")
+        case .ends:
+            return ("until", clock.time(minuteOfDay: entry.endMinute))
+        case .allDay(let index, let count):
+            return ("all-day", count > 1 ? "day \(index)/\(count)" : nil)
+        }
+    }
+
+    /// The one line under the title: who cancelled it, who invited the person, where it is (or that
+    /// it is a video call), else its reminder; a Free event says it does not block time.
+    static func detailLine(
+        _ event: EventInstance, look: MVEventLook, entry: MVCalendarDayEntry, calendar: MVCalendar?
+    ) -> (String?, String?) {
+        let organizer = event.organizer.map { organizer in
+            let name = organizer.cn?.trimmingCharacters(in: .whitespaces) ?? ""
+            return name.isEmpty ? organizer.email : name
+        }
+        var symbol: String?
+        var text: String?
+        if look.cancelled {
+            symbol = "nosign"
+            text = organizer.map { "Cancelled by \($0)" } ?? "Cancelled"
+        } else if look.waitsForAnswer, let organizer {
+            symbol = "person"
+            text = "\(organizer) invited you"
+        } else if let place = firstLine(event.location) {
+            if isOnlyLinks(place) || EventLinks.meetingLink(in: [place]) != nil {
+                symbol = "video"
+                text = "Video call"
+            } else {
+                symbol = "mappin.and.ellipse"
+                text = place
+            }
+        } else if EventLinks.meetingLink(in: [event.description]) != nil {
+            symbol = "video"
+            text = "Video call"
+        } else if let offset = event.reminders.compactMap(\.offsetMinutes).first,
+            let reminder = MVCalendarClock.reminderText(offsetMinutes: offset)
+        {
+            symbol = "bell"
+            text = reminder
+        }
+        if look.free, !entry.segment.isAllDayRow, !look.cancelled {
+            if let line = text {
+                text = "\(line) · does not block time"
+            } else {
+                symbol = "calendar"
+                text = "\(calendar?.displayName ?? "Free") · does not block time"
+            }
+        }
+        return (symbol, text)
+    }
+
+    private static func firstLine(_ text: String?) -> String? {
+        let line = text?.split(whereSeparator: \.isNewline).first.map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        return line.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private static func isOnlyLinks(_ text: String) -> Bool {
+        let parts = EventLinks.split(text)
+        return !parts.isEmpty
+            && parts.allSatisfy { part in
+                if case .text(let plain) = part { return plain.trimmingCharacters(in: .whitespaces).isEmpty }
+                return true
+            } && parts.contains { if case .url = $0 { return true } else { return false } }
+    }
+}

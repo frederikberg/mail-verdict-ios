@@ -1,0 +1,550 @@
+import XCTest
+
+@testable import MailVerdictKit
+
+/// A calendar server holding events, answering a range of months with every instance touching
+/// it, the way the month route does; it can be taken down, made to refuse creates, and changed
+/// between reads.
+actor FakeCalendarServer: MVCalendarBackend {
+    var events: [EventInstance]
+    var calendarList: [MVCalendar]
+    var isDown = false
+    var createFailure: Error?
+    private(set) var ranges: [ClosedRange<MVCalendarMonth>] = []
+    private(set) var creates: [EventCreateRequest] = []
+    let timeZone: TimeZone
+
+    init(events: [EventInstance], calendars: [MVCalendar], timeZone: TimeZone) {
+        self.events = events
+        calendarList = calendars
+        self.timeZone = timeZone
+    }
+
+    func setEvents(_ events: [EventInstance]) { self.events = events }
+    func setDown(_ down: Bool) { isDown = down }
+    func setCreateFailure(_ error: Error?) { createFailure = error }
+    func clearRanges() { ranges = [] }
+
+    func calendars() async throws -> [MVCalendar] {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return calendarList
+    }
+
+    func calendarLinks() async throws -> CalendarLinksOut {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return CalendarLinksOut(
+            baseRevision: 1,
+            rows: [
+                CalendarLinkRowOut(
+                    identityId: CalendarFixture.identity, identityAddress: "sam@example.com",
+                    accountId: CalendarFixture.identity, calendarIds: [CalendarFixture.work],
+                    receivesInvitationsCalendarId: CalendarFixture.work)
+            ])
+    }
+
+    func events(from: MVCalendarMonth, through: MVCalendarMonth, timeZone: TimeZone) async throws
+        -> MVCalendarRangeAnswer
+    {
+        ranges.append(from...through)
+        if isDown { throw URLError(.notConnectedToInternet) }
+        let range = from...through
+        return MVCalendarRangeAnswer(
+            events: events.filter { event in
+                MVCalendarCache.touchedMonths(event, timeZone: timeZone).contains { range.contains($0) }
+            })
+    }
+
+    func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
+        creates.append(request)
+        if isDown { throw URLError(.notConnectedToInternet) }
+        if let createFailure { throw createFailure }
+        let start = CalendarFixture.parseLocal(request.dtstart)
+        let end = CalendarFixture.parseLocal(request.dtend)
+        let created = CalendarFixture.event(
+            900, request.summary, start: start, end: end, calendar: request.calendarId)
+        events.append(created)
+        return created
+    }
+
+    func openInvitationCount() async throws -> Int? { 2 }
+}
+
+enum CalendarFixture {
+    static let berlin = TimeZone(identifier: "Europe/Berlin")!
+    static let clock = MVCalendarClock(timeZone: berlin, uses24Hour: true, firstWeekday: .monday)
+    static let identity = UUID(uuidString: "00000000-0000-4000-8000-00000000a001")!
+    static let personal = UUID(uuidString: "00000000-0000-4000-8000-00000000c001")!
+    static let work = UUID(uuidString: "00000000-0000-4000-8000-00000000c002")!
+    static let hidden = UUID(uuidString: "00000000-0000-4000-8000-00000000c003")!
+    /// Monday 21 December 2026, 14:02 in Berlin.
+    static let now = instant("2026-12-21T13:02:00Z")
+
+    static func instant(_ text: String) -> Date {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)!
+    }
+
+    /// "2026-12-21T15:00" read on a Berlin wall clock.
+    static func local(_ text: String) -> Date {
+        let parts = text.split(separator: "T")
+        let day = MVCalendarDay(isoString: String(parts[0]))!
+        let time = parts[1].split(separator: ":").map { Int($0)! }
+        return MVWallClock(day: day, hour: time[0], minute: time[1]).instant(in: berlin)
+    }
+
+    static func parseLocal(_ wire: String) -> Date { local(String(wire.prefix(16))) }
+
+    static func id(_ n: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", n))!
+    }
+
+    static func calendars() -> [MVCalendar] {
+        func calendar(_ id: UUID, _ name: String, _ color: String, visible: Bool = true, identity: UUID? = nil)
+            -> MVCalendar
+        {
+            MVCalendar(
+                id: id, davAccountId: id, davAccountName: "Home", displayName: name, color: color, colorOverride: nil,
+                isVisible: visible, isEnabled: true, readOnly: false, identityId: identity, intake: .none,
+                holdsEvents: true, syncError: nil, initialSyncDone: true, totalCount: 0, defaultReminderMinutes: nil,
+                remindersEnabled: nil, resolvedDefaultReminderMinutes: nil)
+        }
+        return [
+            calendar(personal, "Personal", "#0d9488"), calendar(work, "Work", "#2563eb", identity: identity),
+            calendar(hidden, "Hidden", "#a78bfa", visible: false),
+        ]
+    }
+
+    static func event(
+        _ n: Int, _ summary: String, start: Date, end: Date, calendar: UUID = personal, allDay: Bool = false,
+        recurrence: String? = nil, rrule: String? = nil, organizer: EventOrganizer? = nil,
+        partstat: MVPartstat? = nil, status: MVEventStatus = .confirmed, location: String? = nil,
+        transparency: MVEventTransparency = .opaque
+    ) -> EventInstance {
+        EventInstance(
+            objectId: id(n), recurrenceId: recurrence, calendarId: calendar, uid: "\(n)@example.com",
+            summary: summary, dtstart: start, dtend: end, tz: allDay ? nil : "Europe/Berlin", allDay: allDay,
+            location: location, description: nil, status: status, sequence: 0, rrule: rrule, organizer: organizer,
+            partstat: partstat, isRecurring: rrule != nil, isException: false, pending: false, syncError: nil,
+            ownReply: nil, sourceMessageId: nil, readOnly: false, transparency: transparency)
+    }
+
+    static func timed(_ n: Int, _ summary: String, _ from: String, _ to: String, calendar: UUID = personal)
+        -> EventInstance
+    {
+        event(n, summary, start: local(from), end: local(to), calendar: calendar)
+    }
+
+    static func month(_ year: Int, _ month: Int) -> MVCalendarMonth { MVCalendarMonth(year: year, month: month) }
+
+    static func day(_ text: String) -> MVCalendarDay { MVCalendarDay(isoString: text)! }
+
+    /// Today: one event over, one running, one to come; a day in January; one in November.
+    static func standardEvents() -> [EventInstance] {
+        [
+            timed(1, "Standup", "2026-12-21T09:00", "2026-12-21T09:15", calendar: work),
+            timed(2, "1:1 with Mira", "2026-12-21T13:30", "2026-12-21T14:30", calendar: work),
+            timed(3, "Dentist", "2026-12-21T15:00", "2026-12-21T15:45"),
+            timed(4, "Haircut", "2027-01-13T17:30", "2027-01-13T18:15"),
+            timed(5, "Team dinner", "2026-11-20T19:00", "2026-11-20T22:00", calendar: work),
+        ]
+    }
+}
+
+@MainActor
+final class CalendarStoreTests: XCTestCase {
+    private func makeStore(
+        _ server: FakeCalendarServer, storage: MVMemoryCalendarStorage = MVMemoryCalendarStorage(),
+        now: Date = CalendarFixture.now
+    ) -> MVCalendarStore {
+        MVCalendarStore(
+            backend: server, storage: storage, clock: CalendarFixture.clock, now: { now },
+            saveDelay: .milliseconds(1))
+    }
+
+    private func server(_ events: [EventInstance] = CalendarFixture.standardEvents()) -> FakeCalendarServer {
+        FakeCalendarServer(events: events, calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+    }
+
+    private func eventTitles(_ store: MVCalendarStore, on day: MVCalendarDay) -> [String] {
+        store.rows.compactMap { row in
+            if case .event(let event) = row, event.day == day { return event.title }
+            return nil
+        }
+    }
+
+    // MARK: - Ranges and day states
+
+    func testOpeningReadsTodaysThreeMonthsAndTellsKnownFromFreeFromNotKnown() async {
+        let server = server()
+        let store = makeStore(server)
+        await store.load()
+        await store.settle()
+
+        let asked = await server.ranges
+        XCTAssertEqual(asked, [CalendarFixture.month(2026, 12)...CalendarFixture.month(2027, 2)])
+        XCTAssertEqual(store.dayState(CalendarFixture.day("2026-12-21")), .events)
+        XCTAssertEqual(store.dayState(CalendarFixture.day("2026-12-22")), .free)
+        // November holds an event on the server, but the phone has not read it: not known, never free.
+        XCTAssertEqual(store.dayState(CalendarFixture.day("2026-11-20")), .notKnown)
+        XCTAssertTrue(store.rows.contains { $0.id == .notLoaded(CalendarFixture.month(2026, 11)) })
+        XCTAssertFalse(store.rows.contains { $0.id == .day(CalendarFixture.day("2026-11-20")) })
+        XCTAssertEqual(eventTitles(store, on: CalendarFixture.day("2027-01-13")), ["Haircut"])
+    }
+
+    func testTheListSpansTwentyFourMonthsEachWayInRangesOfThree() {
+        let span = MVCalendarListSpan(centre: CalendarFixture.month(2026, 12))
+        XCTAssertEqual(span.first, CalendarFixture.month(2024, 12))
+        XCTAssertEqual(span.last, CalendarFixture.month(2028, 12))
+        XCTAssertEqual(
+            span.range(containing: CalendarFixture.month(2026, 11)),
+            CalendarFixture.month(2026, 9)...CalendarFixture.month(2026, 11))
+        XCTAssertEqual(
+            span.range(containing: CalendarFixture.month(2028, 12)),
+            CalendarFixture.month(2028, 12)...CalendarFixture.month(2028, 12))
+        XCTAssertNil(span.range(containing: CalendarFixture.month(2029, 1)))
+        // Reading every month of the span, nothing is asked twice and nothing beyond the edges.
+        let ranges = Set(span.months.compactMap(span.range(containing:)))
+        XCTAssertEqual(ranges.reduce(0) { $0 + $1.upperBound.months(since: $1.lowerBound) + 1 }, 49)
+    }
+
+    func testARangeArrivingAboveTheReaderKeepsTheRowTheyAreReading() async {
+        let store = makeStore(server())
+        await store.load()
+        await store.settle()
+        let geometry = MVCalendarListGeometry(
+            heights: [
+                .month: 44, .dayHeader: 40, .event: 58, .nowLine: 20, .emptyDay: 36, .notLoaded: 230, .edge: 90,
+            ], viewportHeight: 700)
+        let before = store.rows
+        let todayHeader = MVCalendarRowID.day(CalendarFixture.day("2026-12-21"))
+        let tops = geometry.tops(before)
+        let readerOffset = tops[before.firstIndex { $0.id == todayHeader }!] + 25
+        let anchor = geometry.anchor(offsetY: readerOffset, in: before)!
+        XCTAssertEqual(anchor.id, todayHeader)
+
+        store.ensureLoaded([CalendarFixture.month(2026, 11)])
+        await store.settle()
+
+        let after = store.rows
+        XCTAssertTrue(after.contains { $0.id == .day(CalendarFixture.day("2026-11-20")) }, "November did not arrive")
+        let restored = geometry.offsetY(restoring: anchor, in: after)!
+        let afterTops = geometry.tops(after)
+        let todayTop = afterTops[after.firstIndex { $0.id == todayHeader }!]
+        // The reader's row sits exactly where it sat, though everything above it changed height.
+        XCTAssertEqual(restored - todayTop, readerOffset - tops[before.firstIndex { $0.id == todayHeader }!])
+        XCTAssertNotEqual(restored, readerOffset)
+    }
+
+    // MARK: - Live changes
+
+    func testALiveChangeOfOneEventRereadsOnlyTheMonthsItTouches() async {
+        let server = server()
+        let store = makeStore(server)
+        await store.load()
+        await store.settle()
+        await server.clearRanges()
+
+        // Haircut moves from January to February.
+        await server.setEvents(
+            CalendarFixture.standardEvents().filter { $0.summary != "Haircut" } + [
+                CalendarFixture.timed(4, "Haircut", "2027-02-03T17:30", "2027-02-03T18:15")
+            ])
+        store.apply([
+            .calendarObjectChanged(
+                MVCalendarObjectChange(
+                    objectId: CalendarFixture.id(4), calendarId: CalendarFixture.personal, op: "update",
+                    dtstart: CalendarFixture.local("2027-02-03T17:30"),
+                    dtend: CalendarFixture.local("2027-02-03T18:15"),
+                    isRecurring: false))
+        ])
+        await store.settle()
+
+        let asked = await server.ranges
+        XCTAssertEqual(asked, [CalendarFixture.month(2027, 1)...CalendarFixture.month(2027, 2)])
+        XCTAssertEqual(eventTitles(store, on: CalendarFixture.day("2027-01-13")), [])
+        XCTAssertEqual(eventTitles(store, on: CalendarFixture.day("2027-02-03")), ["Haircut"])
+    }
+
+    func testAChangeToASeriesRereadsEveryKnownMonth() async {
+        let server = server()
+        let store = makeStore(server)
+        await store.load()
+        await store.settle()
+        store.ensureLoaded([CalendarFixture.month(2026, 11)])
+        await store.settle()
+        await server.clearRanges()
+
+        store.apply([
+            .calendarObjectChanged(
+                MVCalendarObjectChange(
+                    objectId: CalendarFixture.id(1), calendarId: CalendarFixture.work, op: "update",
+                    dtstart: CalendarFixture.local("2026-12-21T09:00"),
+                    dtend: CalendarFixture.local("2026-12-21T09:15"),
+                    isRecurring: true))
+        ])
+        await store.settle()
+
+        let asked = Set(
+            await server.ranges.flatMap { range in
+                (0...range.upperBound.months(since: range.lowerBound)).map { range.lowerBound.adding(months: $0) }
+            })
+        XCTAssertEqual(
+            asked,
+            Set((9...12).map { CalendarFixture.month(2026, $0) } + [1, 2].map { CalendarFixture.month(2027, $0) }))
+    }
+
+    func testARemovalShowsAtOnceAndTheMonthIsReadToConfirmIt() async {
+        let server = server()
+        let store = makeStore(server)
+        await store.load()
+        await store.settle()
+        await server.setEvents(CalendarFixture.standardEvents().filter { $0.summary != "Dentist" })
+
+        store.apply([
+            .calendarObjectChanged(
+                MVCalendarObjectChange(
+                    objectId: CalendarFixture.id(3), calendarId: CalendarFixture.personal, op: "delete",
+                    isRecurring: nil))
+        ])
+        XCTAssertFalse(eventTitles(store, on: CalendarFixture.day("2026-12-21")).contains("Dentist"))
+        await store.settle()
+        XCTAssertEqual(eventTitles(store, on: CalendarFixture.day("2026-12-21")), ["Standup", "1:1 with Mira"])
+    }
+
+    // MARK: - Merging
+
+    func testAnEventTwoMonthsReturnIsOneEventAndLeavesOnlyWhenNoMonthHoldsIt() async {
+        let overnight = CalendarFixture.timed(7, "New Year's party", "2026-12-31T21:00", "2027-01-01T03:00")
+        let seriesA = CalendarFixture.event(
+            8, "Yoga", start: CalendarFixture.local("2027-01-04T07:00"), end: CalendarFixture.local("2027-01-04T08:00"),
+            recurrence: "20270104T060000Z", rrule: "FREQ=WEEKLY")
+        let seriesB = CalendarFixture.event(
+            8, "Yoga", start: CalendarFixture.local("2027-01-11T07:00"), end: CalendarFixture.local("2027-01-11T08:00"),
+            recurrence: "20270111T060000Z", rrule: "FREQ=WEEKLY")
+        let server = server([overnight, seriesA, seriesB])
+        let store = makeStore(server)
+        await store.load()
+        await store.settle()
+
+        XCTAssertEqual(store.cache.events.count, 3, "one party, two occurrences of one series")
+        XCTAssertEqual(eventTitles(store, on: CalendarFixture.day("2026-12-31")), ["New Year's party"])
+        XCTAssertEqual(eventTitles(store, on: CalendarFixture.day("2027-01-01")), ["New Year's party"])
+        XCTAssertEqual(eventTitles(store, on: CalendarFixture.day("2027-01-11")), ["Yoga"])
+
+        // The party is gone from the server. The change names only January, but December holds the
+        // party too, so both months are read and it leaves.
+        await server.setEvents([seriesA, seriesB])
+        store.apply([
+            .calendarObjectChanged(
+                MVCalendarObjectChange(
+                    objectId: CalendarFixture.id(7), calendarId: CalendarFixture.personal, op: "update",
+                    dtstart: CalendarFixture.local("2027-01-01T00:30"),
+                    dtend: CalendarFixture.local("2027-01-01T01:00"),
+                    isRecurring: false))
+        ])
+        await store.settle()
+        XCTAssertNil(store.event(MVEventKey(overnight)))
+    }
+
+    // MARK: - Offline
+
+    func testTheSavedCopyOpensOfflineAndUnsavedMonthsSaySo() async {
+        let storage = MVMemoryCalendarStorage()
+        let online = server()
+        let first = makeStore(online, storage: storage)
+        await first.load()
+        await first.settle()
+        try? await Task.sleep(for: .milliseconds(50))
+        let saves = await storage.copySaves
+        XCTAssertGreaterThan(saves, 0, "the copy was never written")
+
+        let offline = server()
+        await offline.setDown(true)
+        let second = makeStore(offline, storage: storage)
+        await second.load()
+        await second.settle()
+        second.ensureLoaded([CalendarFixture.month(2026, 11)])
+        await second.settle()
+
+        XCTAssertEqual(
+            eventTitles(second, on: CalendarFixture.day("2026-12-21")), ["Standup", "1:1 with Mira", "Dentist"])
+        XCTAssertNotNil(second.savedCopyAt)
+        XCTAssertNil(second.blockingFailure)
+        guard
+            case .notLoaded(let november) = second.rows.first(where: {
+                $0.id == .notLoaded(CalendarFixture.month(2026, 11))
+            })
+        else { return XCTFail("November should be listed as not known") }
+        XCTAssertEqual(november.state, .notSaved)
+        XCTAssertEqual(second.dayState(CalendarFixture.day("2026-12-22")), .free)
+
+        // Scrolling on offline sends nothing more: the failed and the unconfirmed months wait.
+        await offline.clearRanges()
+        second.ensureLoaded(Set((10...12).map { CalendarFixture.month(2026, $0) }))
+        await second.settle()
+        let asked = await offline.ranges
+        XCTAssertEqual(asked, [])
+    }
+
+    func testNothingSavedAndNoServerBlocksTheScreenWithTheReason() async {
+        let offline = server()
+        await offline.setDown(true)
+        let store = makeStore(offline)
+        await store.load()
+        await store.settle()
+        XCTAssertEqual(store.blockingFailure, .unreachable)
+    }
+
+    // MARK: - The queue
+
+    private func queued(_ uid: String, _ summary: String, _ from: String, _ to: String, calendar: UUID)
+        -> MVQueuedEvent
+    {
+        let start = CalendarFixture.local(from)
+        let end = CalendarFixture.local(to)
+        return MVQueuedEvent(
+            uid: uid, calendarId: calendar, summary: summary,
+            times: CalendarTimeRules.createTimed(
+                start: MVWallClock(start, in: CalendarFixture.berlin),
+                end: MVWallClock(end, in: CalendarFixture.berlin),
+                timeZone: CalendarFixture.berlin), allDay: false, start: start, end: end, createdAt: CalendarFixture.now
+        )
+    }
+
+    func testAnEventMadeOfflineWaitsOnThePhoneAndIsSentWhenTheNetworkReturns() async {
+        let server = server()
+        let storage = MVMemoryCalendarStorage()
+        let store = makeStore(server, storage: storage)
+        await store.load()
+        await store.settle()
+        await server.setDown(true)
+
+        await store.enqueue(
+            queued(
+                "u-1", "Call the landlord", "2026-12-21T20:30", "2026-12-21T21:00", calendar: CalendarFixture.personal))
+        await store.settle()
+        let kept = await storage.loadQueue()
+        XCTAssertEqual(kept.map(\.uid), ["u-1"], "written to the phone before anything is sent")
+        guard
+            case .event(let row) = store.rows.first(where: { row in
+                if case .event(let event) = row { return event.title == "Call the landlord" }
+                return false
+            })
+        else { return XCTFail("the waiting event is not drawn") }
+        XCTAssertTrue(row.isDimmed)
+        XCTAssertEqual(row.detail, "On this phone only, waiting for a connection")
+        XCTAssertEqual(store.waitingCount, 1)
+
+        await server.setDown(false)
+        store.networkPathRestored()
+        try? await Task.sleep(for: .milliseconds(50))
+        await store.settle()
+
+        let sent = await server.creates
+        XCTAssertEqual(sent.last?.uid, "u-1", "the phone's own uid makes a repeated send one event")
+        XCTAssertEqual(store.queue, [])
+        let left = await storage.loadQueue()
+        XCTAssertEqual(left, [])
+        XCTAssertEqual(eventTitles(store, on: CalendarFixture.day("2026-12-21")).last, "Call the landlord")
+        XCTAssertEqual(store.waitingCount, 0)
+    }
+
+    func testARefusedEventStaysWithTheServersReasonAndIsNotCountedAsWaiting() async {
+        let server = server()
+        await server.setCreateFailure(MVError.detail("Travel is read-only", statusCode: 400))
+        let store = makeStore(server)
+        await store.load()
+        await store.settle()
+
+        await store.enqueue(
+            queued("u-2", "Collect the parcel", "2026-12-21T21:30", "2026-12-21T21:45", calendar: CalendarFixture.work))
+        await store.settle()
+
+        XCTAssertEqual(store.queue.first?.state, .refused(reason: "Travel is read-only"))
+        XCTAssertEqual(store.waitingCount, 0)
+        guard
+            case .event(let row) = store.rows.first(where: { row in
+                if case .event(let event) = row { return event.title == "Collect the parcel" }
+                return false
+            })
+        else { return XCTFail("the refused event left the List") }
+        XCTAssertEqual(row.detail, "Could not be saved: Travel is read-only")
+        XCTAssertEqual(row.detailTone, .refused)
+        XCTAssertFalse(row.isDimmed)
+
+        // A server fault is not an answer about the event: it keeps waiting.
+        await server.setCreateFailure(MVError.detail("boom", statusCode: 500))
+        await store.enqueue(
+            queued("u-3", "Water plants", "2026-12-22T08:00", "2026-12-22T08:15", calendar: CalendarFixture.personal))
+        await store.settle()
+        XCTAssertEqual(store.queue.first { $0.uid == "u-3" }?.state, .waiting)
+    }
+
+    // MARK: - The fixture states the screenshots draw
+
+    func testEachScriptedFixtureStateReachesTheScreenItIsFor() async {
+        let now = Date()
+        let calendar = Calendar.current
+        let clock = MVCalendarClock(timeZone: calendar.timeZone, uses24Hour: true, firstWeekday: .monday)
+        func store(_ behaviour: MVCalendarFixtureBackend.Behaviour, _ storage: MVMemoryCalendarStorage) async
+            -> MVCalendarStore
+        {
+            let made = MVCalendarStore(
+                backend: MVCalendarFixtureBackend(behaviour: behaviour, now: now, calendar: calendar), storage: storage,
+                clock: clock, now: { now }, saveDelay: .milliseconds(1))
+            await made.load()
+            await made.settle()
+            return made
+        }
+        let offline = await store(
+            .unreachable,
+            MVMemoryCalendarStorage(
+                copy: MVCalendarFixtureBackend.savedCopy(now: now, calendar: calendar, savedAgo: 900),
+                queue: MVCalendarFixtureBackend.queuedEvents(now: now, calendar: calendar)))
+        XCTAssertNotNil(offline.savedCopyAt)
+        XCTAssertEqual(offline.waitingCount, 1)
+        let tones = offline.rows.compactMap { row -> MVCalendarEventRow.DetailTone? in
+            if case .event(let event) = row, event.key.objectId.hasPrefix("queued:") { return event.detailTone }
+            return nil
+        }
+        XCTAssertEqual(Set(tones), [.waiting, .refused])
+        XCTAssertEqual(offline.invitationsLine, "4 invitations wait for you")
+
+        let failing = await store(.failing, MVMemoryCalendarStorage())
+        XCTAssertEqual(failing.blockingFailure, .failed("The calendar service failed to answer."))
+
+        let syncing = await store(.firstSync, MVMemoryCalendarStorage())
+        XCTAssertTrue(syncing.isFirstSyncRunning)
+        XCTAssertFalse(syncing.cache.months.isEmpty)
+    }
+
+    // MARK: - Moving around
+
+    func testADayBeyondTheEdgeMovesTheListOntoIt() async {
+        let store = makeStore(server())
+        await store.load()
+        await store.settle()
+        let far = CalendarFixture.day("2029-03-10")
+        store.open(far)
+        XCTAssertEqual(store.span.centre, CalendarFixture.month(2029, 3))
+        XCTAssertEqual(store.jump?.day, far)
+        XCTAssertTrue(store.rows.contains { $0.id == .notLoaded(CalendarFixture.month(2029, 3)) })
+        guard case .edge(.end, let text) = store.rows.last else { return XCTFail("no end edge") }
+        XCTAssertEqual(
+            text, "The list ends here, 24 months from March 2029. Later days open from the month strip above.")
+        store.goToToday()
+        XCTAssertEqual(store.span.centre, CalendarFixture.month(2026, 12))
+    }
+
+    func testFollowingTheFingerMovesTheStripButNoRow() async {
+        let store = makeStore(server())
+        await store.load()
+        await store.settle()
+        let rows = store.rows
+        store.follow(CalendarFixture.day("2027-01-13"))
+        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2027-01-13"))
+        XCTAssertEqual(store.rows, rows)
+        XCTAssertNil(store.jump)
+    }
+}

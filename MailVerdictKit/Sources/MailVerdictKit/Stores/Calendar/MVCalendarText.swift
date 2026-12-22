@@ -1,0 +1,110 @@
+import Foundation
+
+/// How the calendar writes times and dates. Times follow the phone's 12- or 24-hour setting and
+/// weeks start on the phone's first weekday; names are English, day first, the year only when it
+/// is not the current one.
+public struct MVCalendarClock: Equatable, Sendable {
+    public let timeZone: TimeZone
+    public let uses24Hour: Bool
+    public let firstWeekday: MVWeekday
+
+    public init(timeZone: TimeZone, uses24Hour: Bool, firstWeekday: MVWeekday) {
+        self.timeZone = timeZone
+        self.uses24Hour = uses24Hour
+        self.firstWeekday = firstWeekday
+    }
+
+    /// The phone's own: its zone, its clock style and its week start, read from `calendar` and
+    /// `locale`.
+    public static func current(calendar: Calendar = .current, locale: Locale = .current) -> MVCalendarClock {
+        let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "HH"
+        // Foundation counts weekdays from Sunday = 1.
+        let weekday = MVWeekday(rawValue: (calendar.firstWeekday + 5) % 7 + 1) ?? .monday
+        return MVCalendarClock(
+            timeZone: calendar.timeZone, uses24Hour: !pattern.contains("a"), firstWeekday: weekday)
+    }
+
+    static let monthNames = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+        "November", "December",
+    ]
+
+    /// "09:00", or "9:00 AM" on a 12-hour phone.
+    public func time(minuteOfDay: Int) -> String {
+        let hour = (minuteOfDay / 60) % 24
+        let minute = minuteOfDay % 60
+        if uses24Hour { return String(format: "%02d:%02d", hour, minute) }
+        let shown = hour % 12 == 0 ? 12 : hour % 12
+        return String(format: "%d:%02d", shown, minute) + (hour < 12 ? " AM" : " PM")
+    }
+
+    public func time(_ date: Date) -> String {
+        time(minuteOfDay: MVWallClock(date, in: timeZone).minuteOfDay)
+    }
+
+    /// "Monday 21 December", the year added when it is not `today`'s.
+    public func dayTitle(_ day: MVCalendarDay, today: MVCalendarDay) -> String {
+        let base = "\(day.weekday.name) \(day.day) \(Self.monthNames[day.month - 1])"
+        return day.year == today.year ? base : "\(base) \(day.year)"
+    }
+
+    /// "Tue", the short weekday a crossing-midnight row names.
+    public func shortWeekday(_ day: MVCalendarDay) -> String {
+        String(day.weekday.name.prefix(3))
+    }
+
+    /// "December", or "January 2027" when it is not the current year.
+    public func monthTitle(_ month: MVCalendarMonth, today: MVCalendarDay) -> String {
+        let name = Self.monthNames[month.month - 1]
+        return month.year == today.year ? name : "\(name) \(month.year)"
+    }
+
+    public func monthName(_ month: MVCalendarMonth) -> String {
+        Self.monthNames[month.month - 1]
+    }
+
+    /// "1 week before", "2 days before", "1 h before", "15 min before", "at the start"; `nil` for a
+    /// reminder after the start or at a fixed time, which a row does not try to say in words.
+    public static func reminderText(offsetMinutes: Int) -> String? {
+        guard offsetMinutes <= 0 else { return nil }
+        let before = -offsetMinutes
+        if before == 0 { return "At the start" }
+        if before % (7 * 1440) == 0 {
+            let weeks = before / (7 * 1440)
+            return weeks == 1 ? "1 week before" : "\(weeks) weeks before"
+        }
+        if before % 1440 == 0 {
+            let days = before / 1440
+            return days == 1 ? "1 day before" : "\(days) days before"
+        }
+        return "\(MVCalendarRelativeText.duration(minutes: before)) before"
+    }
+}
+
+/// The week number the strips show: the ISO 8601 week (Monday first, week 1 holds the year's
+/// first Thursday), whatever day the phone starts its week on.
+public enum MVISOWeek {
+    public static func number(of day: MVCalendarDay) -> Int {
+        let thursday = day.adding(days: MVWeekday.thursday.rawValue - day.weekday.rawValue)
+        let januaryFirst = MVCalendarDay(year: thursday.year, month: 1, day: 1)
+        return thursday.days(since: januaryFirst) / 7 + 1
+    }
+}
+
+/// The calendar's offline capsule: the app's one offline wording, with the events waiting on this
+/// phone added. Beside the Today pill it shortens to the saved time, so Today always fits.
+public enum MVCalendarCapsule {
+    public static func text(
+        notice: MVOfflineNotice?, savedAt: Date?, waiting: Int, besideToday: Bool, now: Date = Date()
+    )
+        -> String?
+    {
+        let waitingText = waiting > 0 ? "\(waiting) waiting" : nil
+        if besideToday, let savedAt {
+            return ["Saved \(MVDateFormat.relativeAgo(savedAt, now: now))", waitingText].compactMap { $0 }
+                .joined(separator: " · ")
+        }
+        guard notice != nil || waitingText != nil else { return nil }
+        return [notice?.text, waitingText].compactMap { $0 }.joined(separator: " · ")
+    }
+}

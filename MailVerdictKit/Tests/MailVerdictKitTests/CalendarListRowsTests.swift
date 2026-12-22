@@ -1,0 +1,208 @@
+import XCTest
+
+@testable import MailVerdictKit
+
+/// The look of an event (the port of the web's `deriveEventLook`), which events are drawn at all,
+/// the List's rows and the strips, from plain data.
+final class CalendarListRowsTests: XCTestCase {
+    private let mira = EventOrganizer(email: "mira.klein@example.com", cn: "Mira Klein")
+    private let sam = EventOrganizer(email: "Sam@Example.com", cn: "Sam Berger")
+
+    private func event(
+        partstat: MVPartstat? = nil, organizer: EventOrganizer? = nil, status: MVEventStatus = .confirmed,
+        reply: String? = nil, calendar: UUID = CalendarFixture.work
+    ) -> EventInstance {
+        let base = CalendarFixture.event(
+            1, "Planning", start: CalendarFixture.local("2026-12-21T15:30"),
+            end: CalendarFixture.local("2026-12-21T16:30"), calendar: calendar, organizer: organizer,
+            partstat: partstat, status: status)
+        guard let reply else { return base }
+        return EventInstance(
+            objectId: base.objectId, recurrenceId: nil, calendarId: base.calendarId, uid: base.uid,
+            summary: base.summary, dtstart: base.dtstart, dtend: base.dtend, tz: base.tz, allDay: false,
+            location: nil, description: nil, status: status, sequence: 0, rrule: nil, organizer: organizer,
+            partstat: partstat, isRecurring: false, isException: false, pending: false, syncError: nil,
+            ownReply: OwnReply(
+                partstat: partstat ?? .accepted, outboxId: UUID(), outboxStatus: reply, error: nil,
+                updatedAt: CalendarFixture.now),
+            sourceMessageId: nil, readOnly: false, transparency: .opaque)
+    }
+
+    // MARK: - The event look, case by case as the web derives it
+
+    func testTheLookFollowsTheWebsRules() {
+        XCTAssertEqual(MVEventLook(event()).presence, .solid)
+        XCTAssertEqual(MVEventLook(event(partstat: .accepted, organizer: mira)).presence, .solid)
+        XCTAssertEqual(MVEventLook(event(partstat: .needsAction, organizer: mira)).presence, .hollow)
+        // An event without an organizer is the person's own, so it never waits for their answer.
+        XCTAssertEqual(MVEventLook(event(partstat: .needsAction)).presence, .solid)
+        XCTAssertEqual(MVEventLook(event(partstat: .tentative, organizer: mira)).presence, .hatched)
+        XCTAssertEqual(MVEventLook(event(partstat: .declined, organizer: mira)).presence, .declined)
+        XCTAssertTrue(MVEventLook(event(partstat: .declined, organizer: mira)).isStruck)
+        XCTAssertTrue(MVEventLook(event(status: .cancelled)).isStruck)
+
+        XCTAssertTrue(MVEventLook(event(partstat: .accepted, organizer: mira, reply: "dead")).replyNotSent)
+        XCTAssertFalse(MVEventLook(event(partstat: .accepted, organizer: mira, reply: "sent")).replyNotSent)
+        XCTAssertFalse(MVEventLook(event(partstat: .needsAction, organizer: mira, reply: "dead")).replyNotSent)
+    }
+
+    // MARK: - What is drawn
+
+    func testOwnCancelledOccurrencesAndDeclinedEventsAreNotDrawn() {
+        let links = CalendarLinksOut(
+            baseRevision: 1,
+            rows: [
+                CalendarLinkRowOut(
+                    identityId: CalendarFixture.identity, identityAddress: "sam@example.com",
+                    accountId: CalendarFixture.identity, calendarIds: [CalendarFixture.work],
+                    receivesInvitationsCalendarId: nil)
+            ])
+        let rules = MVCalendarDrawRules(calendars: CalendarFixture.calendars(), links: links, showsDeclined: false)
+
+        XCTAssertFalse(rules.draws(event(organizer: sam, status: .cancelled)), "own deleted occurrence")
+        XCTAssertFalse(rules.draws(event(status: .cancelled)), "no organizer: the person's own")
+        XCTAssertTrue(rules.draws(event(organizer: mira, status: .cancelled)), "cancelled by someone else")
+        XCTAssertFalse(rules.draws(event(partstat: .declined, organizer: mira)))
+        XCTAssertFalse(rules.draws(event(calendar: CalendarFixture.hidden)), "a calendar taken out of the view")
+        let showing = MVCalendarDrawRules(calendars: CalendarFixture.calendars(), links: links, showsDeclined: true)
+        XCTAssertTrue(showing.draws(event(partstat: .declined, organizer: mira)))
+    }
+
+    // MARK: - Rows
+
+    private func rows(_ events: [EventInstance], now: Date = CalendarFixture.now, known: [MVCalendarMonth]? = nil)
+        -> [MVCalendarRow]
+    {
+        let days = MVCalendarDays.bucket(events.map(MVCalendarOccurrence.init), timeZone: CalendarFixture.berlin)
+        return MVCalendarListBuilder.rows(
+            MVCalendarListInput(
+                days: days, events: Dictionary(uniqueKeysWithValues: events.map { ($0.id, $0) }), queued: [:],
+                calendars: Dictionary(uniqueKeysWithValues: CalendarFixture.calendars().map { ($0.id, $0) }),
+                knownMonths: Set(known ?? [CalendarFixture.month(2026, 12), CalendarFixture.month(2027, 1)]),
+                failedMonths: [:], span: MVCalendarListSpan(centre: CalendarFixture.month(2026, 12)), now: now,
+                tappedDay: nil, clock: CalendarFixture.clock))
+    }
+
+    private func eventRow(_ rows: [MVCalendarRow], _ title: String) -> MVCalendarEventRow? {
+        for case .event(let row) in rows where row.title == title { return row }
+        return nil
+    }
+
+    func testTodaysRowsCarryTheNowLineBetweenPastAndComingAndOnePillEach() throws {
+        let invitation = CalendarFixture.event(
+            6, "Quarterly planning", start: CalendarFixture.local("2026-12-21T15:30"),
+            end: CalendarFixture.local("2026-12-21T16:30"), calendar: CalendarFixture.work, organizer: mira,
+            partstat: .needsAction)
+        let built = rows(CalendarFixture.standardEvents() + [invitation])
+        let ids = built.map(\.id)
+        let running = ids.firstIndex(
+            of: .event(
+                MVEventKey(objectId: CalendarFixture.id(2).uuidString.lowercased(), recurrenceId: nil),
+                CalendarFixture.day("2026-12-21")))!
+        let nowLine = try XCTUnwrap(ids.firstIndex(of: .nowLine))
+        XCTAssertEqual(nowLine, running + 1, "the now line follows the running event")
+        guard case .nowLine(let time) = built[nowLine] else { return XCTFail() }
+        XCTAssertEqual(time, "14:02")
+
+        XCTAssertTrue(try XCTUnwrap(eventRow(built, "Standup")).isDimmed)
+        XCTAssertEqual(eventRow(built, "1:1 with Mira")?.pillTone, .now)
+        XCTAssertEqual(eventRow(built, "1:1 with Mira")?.pill, "Now, 28 min left")
+        XCTAssertEqual(eventRow(built, "Dentist")?.pill, "in 58 min")
+        let planning = try XCTUnwrap(eventRow(built, "Quarterly planning"))
+        XCTAssertEqual(planning.pillTone, .waits)
+        XCTAssertEqual(planning.bar, .outlined)
+        XCTAssertEqual(planning.detail, "Mira Klein invited you")
+        // Another day's event has no time pill.
+        XCTAssertNil(eventRow(built, "Haircut")?.pill)
+    }
+
+    func testAnEventOverMidnightIsListedOnEachDayWithItsOwnTimes() throws {
+        let train = CalendarFixture.timed(9, "Night train", "2026-12-25T22:30", "2026-12-27T06:00")
+        let built = rows([train])
+        let parts = built.compactMap { row -> (MVCalendarDay, String, String?)? in
+            if case .event(let event) = row { return (event.day, event.timeTop, event.timeBottom) }
+            return nil
+        }
+        XCTAssertEqual(parts.map(\.0), ["2026-12-25", "2026-12-26", "2026-12-27"].map(CalendarFixture.day))
+        XCTAssertEqual(parts[0].1, "22:30")
+        XCTAssertEqual(parts[0].2, "until Sun 06:00")
+        XCTAssertEqual(parts[1].1, "all-day")
+        XCTAssertEqual(parts[1].2, "day 2/3")
+        XCTAssertEqual(parts[2].1, "until")
+        XCTAssertEqual(parts[2].2, "06:00")
+    }
+
+    func testAMonthNotKnownIsOneRowAndNeverAFreeDay() {
+        let built = rows(CalendarFixture.standardEvents(), known: [CalendarFixture.month(2026, 12)])
+        XCTAssertTrue(built.contains { $0.id == .notLoaded(CalendarFixture.month(2027, 1)) })
+        XCTAssertNil(eventRow(built, "Haircut"))
+        XCTAssertEqual(built.first?.id, .edge(.start))
+        XCTAssertEqual(built.last?.id, .edge(.end))
+        // Today is listed even with nothing planned.
+        let quiet = rows([])
+        XCTAssertTrue(quiet.contains { $0.id == .empty(CalendarFixture.day("2026-12-21")) })
+    }
+
+    func testAVideoLinkReadsAsAVideoCallAndAFreeEventSaysItDoesNotBlockTime() {
+        let call = CalendarFixture.event(
+            10, "Standup", start: CalendarFixture.local("2026-12-22T09:00"),
+            end: CalendarFixture.local("2026-12-22T09:15"),
+            location: "https://meet.example.com/standup")
+        let todo = CalendarFixture.event(
+            11, "Renew passport", start: CalendarFixture.local("2026-12-22T10:00"),
+            end: CalendarFixture.local("2026-12-22T10:30"), transparency: .transparent)
+        let built = rows([call, todo])
+        XCTAssertEqual(eventRow(built, "Standup")?.detail, "Video call")
+        XCTAssertEqual(eventRow(built, "Renew passport")?.detail, "Personal · does not block time")
+        XCTAssertEqual(eventRow(built, "Renew passport")?.bar, .thin)
+    }
+
+    // MARK: - Strips
+
+    func testTheWeekStripStartsOnThePhonesFirstDayAndMarksUnknownDays() {
+        let colors = [CalendarFixture.day("2026-12-21"): ["#a", "#b", "#a", "#c", "#d"]]
+        let monday = MVCalendarStripBuilder(
+            today: CalendarFixture.day("2026-12-21"), selectedDay: CalendarFixture.day("2026-12-23"),
+            firstWeekday: .monday, knownMonths: [CalendarFixture.month(2026, 12)], colorsByDay: colors)
+        let week = monday.week(containing: CalendarFixture.day("2026-12-31"))
+        XCTAssertEqual(week.days.first?.day, CalendarFixture.day("2026-12-28"))
+        XCTAssertEqual(week.number, 53)
+        XCTAssertEqual(week.days.map(\.isNotKnown), [false, false, false, false, true, true, true])
+
+        let thisWeek = monday.week(containing: CalendarFixture.day("2026-12-21"))
+        XCTAssertEqual(thisWeek.number, 52)
+        XCTAssertEqual(thisWeek.days[0].dots, ["#a", "#b", "#c"], "distinct calendars, three at most")
+        XCTAssertTrue(thisWeek.days[2].isSelected)
+
+        let sunday = MVCalendarStripBuilder(
+            today: CalendarFixture.day("2026-12-21"), selectedDay: CalendarFixture.day("2026-12-21"),
+            firstWeekday: .sunday, knownMonths: [], colorsByDay: [:])
+        XCTAssertEqual(
+            sunday.week(containing: CalendarFixture.day("2026-12-21")).days.first?.day,
+            CalendarFixture.day("2026-12-20"))
+        XCTAssertEqual(sunday.week(containing: CalendarFixture.day("2027-01-04")).number, 1)
+        XCTAssertEqual(monday.month(CalendarFixture.month(2026, 12)).count, 5)
+    }
+
+    func testTimesFollowThePhonesClockStyle() {
+        let twelve = MVCalendarClock(timeZone: CalendarFixture.berlin, uses24Hour: false, firstWeekday: .sunday)
+        XCTAssertEqual(twelve.time(minuteOfDay: 0), "12:00 AM")
+        XCTAssertEqual(twelve.time(minuteOfDay: 13 * 60 + 5), "1:05 PM")
+        XCTAssertEqual(CalendarFixture.clock.time(minuteOfDay: 9 * 60), "09:00")
+    }
+
+    // MARK: - The gate
+
+    func testNoCalendarDestinationOpensWithTheSwitchOffOutsideAFixtureRun() {
+        let key = MVEventKey(objectId: "e", recurrenceId: nil)
+        let routes: [Route] = [
+            .calendar, .calendarEvent(key), .calendarInvitations, .calendarSearch, .calendarSettings,
+            .calendarPage(UUID()), .calendarSetup,
+        ]
+        for route in routes {
+            XCTAssertFalse(MVCalendarContactsGate.allowsDestination(route, fixtureMode: false), "\(route)")
+            XCTAssertTrue(MVCalendarContactsGate.allowsDestination(route, fixtureMode: true), "\(route)")
+        }
+        XCTAssertFalse(MVCalendarContactsGate.isOn)
+    }
+}
