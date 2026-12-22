@@ -1,0 +1,584 @@
+import XCTest
+
+@testable import MailVerdictKit
+
+/// A server answering moves: it records every time change and revert, answers with the event at
+/// its new times, can say it mailed guests, and can be taken down or made to refuse.
+actor FakeMoveServer: MVCalendarMoveBackend {
+    var events: [MVEventKey: EventInstance]
+    private(set) var updates: [(UUID, EventUpdateRequest)] = []
+    private(set) var reverts: [(UUID, String, Bool)] = []
+    var failure: Error?
+    var mailed: EventMailOut?
+
+    init(_ events: [EventInstance]) {
+        self.events = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func setFailure(_ error: Error?) { failure = error }
+    func setMailed(_ mailed: EventMailOut?) { self.mailed = mailed }
+
+    func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
+        updates.append((objectId, request))
+        if let failure { throw failure }
+        let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: request.recurrenceId)
+        guard let event = events[key], let start = request.dtstart.map(CalendarFixture.instant),
+            let end = request.dtend.map(CalendarFixture.instant)
+        else { throw MVError.detail("Event not found", statusCode: 404) }
+        let moved = event.with(start: start, end: end, isException: event.recurrenceId != nil, mailed: mailed)
+        events[key] = moved
+        return moved
+    }
+
+    func revertOccurrence(objectId: UUID, recurrenceId: String, notify: Bool) async throws -> EventInstance {
+        reverts.append((objectId, recurrenceId, notify))
+        if let failure { throw failure }
+        let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: recurrenceId)
+        guard let event = events[key] else { throw MVError.detail("Event not found", statusCode: 404) }
+        // The series' own time for this occurrence is the one its recurrence id names.
+        let start = CalendarFixture.instant(
+            "\(recurrenceId.prefix(4))-\(recurrenceId.dropFirst(4).prefix(2))-\(recurrenceId.dropFirst(6).prefix(2))T"
+                + "\(recurrenceId.dropFirst(9).prefix(2)):\(recurrenceId.dropFirst(11).prefix(2)):00Z")
+        let reverted = event.with(
+            start: start, end: start.addingTimeInterval(event.dtend.timeIntervalSince(event.dtstart)),
+            isException: false, mailed: EventMailOut())
+        events[key] = reverted
+        return reverted
+    }
+}
+
+extension EventInstance {
+    func with(start: Date, end: Date, isException: Bool, mailed: EventMailOut?) -> EventInstance {
+        EventInstance(
+            objectId: objectId, recurrenceId: recurrenceId, calendarId: calendarId, uid: uid, summary: summary,
+            dtstart: start, dtend: end, tz: tz, allDay: allDay, location: location, description: description,
+            status: status, sequence: sequence + 1, rrule: rrule, organizer: organizer, attendees: attendees,
+            partstat: partstat, isRecurring: isRecurring, isException: isException, pending: false,
+            syncError: syncError, ownReply: ownReply, sourceMessageId: sourceMessageId, readOnly: readOnly,
+            reminders: reminders, transparency: transparency, url: url, reminds: reminds, mailed: mailed)
+    }
+}
+
+@MainActor
+final class CalendarGridTests: XCTestCase {
+    private let berlin = CalendarFixture.berlin
+    private let today = CalendarFixture.day("2026-12-21")
+
+    private func makeStore(_ events: [EventInstance] = CalendarFixture.standardEvents()) async -> MVCalendarStore {
+        let server = FakeCalendarServer(
+            events: events, calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+        let store = MVCalendarStore(
+            backend: server, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        await store.load()
+        await store.settle()
+        return store
+    }
+
+    private func page(
+        _ store: MVCalendarStore, from day: MVCalendarDay, columns: Int, drag: MVCalendarDragPreview? = nil
+    )
+        -> MVCalendarGridPage
+    {
+        MVCalendarGridBuilder.page(
+            firstDay: day, columns: columns, input: MVCalendarGridInput(store: store, drag: drag))
+    }
+
+    private func defaults() -> UserDefaults {
+        let name = "calendar-grid-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    // MARK: - The view menu, the remembered view, the kept day
+
+    func testTheListIsTheDefaultAndTheChosenViewIsRememberedOnThisPhone() async {
+        let store = await makeStore()
+        let defaults = defaults()
+        let choice = MVCalendarViewChoice(defaults: defaults)
+        XCTAssertEqual(choice.current, .list)
+
+        choice.select(.week, store: store)
+        XCTAssertEqual(choice.current, .week)
+        // A later screen, or the next start of the app, opens in the view chosen last.
+        XCTAssertEqual(MVCalendarViewChoice(defaults: defaults).current, .week)
+    }
+
+    func testSwitchingViewsKeepsTheDayAndTheListOpensOnIt() async {
+        let store = await makeStore()
+        let choice = MVCalendarViewChoice(defaults: defaults())
+        let day = CalendarFixture.day("2027-01-13")
+
+        choice.select(.day, store: store)
+        store.open(day)
+        choice.select(.week, store: store)
+        XCTAssertEqual(store.selectedDay, day)
+        XCTAssertEqual(
+            MVCalendarView.week.firstDay(selected: store.selectedDay, firstWeekday: .monday),
+            CalendarFixture.day("2027-01-11"))
+
+        store.cancelJump()
+        choice.select(.list, store: store)
+        XCTAssertEqual(store.selectedDay, day)
+        // The List owes a jump to the day the grid showed, and lists it even if it were free.
+        XCTAssertEqual(store.jump?.day, day)
+        XCTAssertEqual(store.tappedDay, day)
+    }
+
+    func testADayTappedInTheMonthOpensInListOrDayWhicheverWasUsedLast() async {
+        let store = await makeStore()
+        let choice = MVCalendarViewChoice(defaults: defaults())
+        let day = CalendarFixture.day("2026-12-23")
+
+        choice.select(.month, store: store)
+        choice.open(day, store: store)
+        XCTAssertEqual(choice.current, .list)
+        XCTAssertEqual(store.selectedDay, day)
+
+        choice.select(.day, store: store)
+        choice.select(.month, store: store)
+        choice.open(CalendarFixture.day("2026-12-28"), store: store)
+        XCTAssertEqual(choice.current, .day)
+        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2026-12-28"))
+    }
+
+    func testTheInvitationCountFollowsTheLiveEvent() async {
+        let store = await makeStore()
+        store.apply([.calendarInvitationsChanged(count: 7)])
+        XCTAssertEqual(store.invitationsLine, "7 invitations wait for you")
+    }
+
+    // MARK: - What each column draws
+
+    func testAWeekStartsOnThePhonesFirstWeekdayAndOnlyTodayHasTheNowLine() async {
+        let store = await makeStore()
+        let first = MVCalendarView.week.firstDay(selected: today, firstWeekday: .sunday)
+        XCTAssertEqual(first, CalendarFixture.day("2026-12-20"))
+        let week = page(store, from: first, columns: 7)
+        XCTAssertEqual(week.days.count, 7)
+        XCTAssertEqual(week.columns.filter(\.isToday).map(\.day), [today])
+        XCTAssertEqual(week.columns.compactMap(\.nowMinute), [14 * 60 + 2])
+        XCTAssertEqual(week.nowText, "14:02")
+
+        let nextWeek = page(store, from: first.adding(days: 7), columns: 7)
+        XCTAssertNil(nextWeek.nowText)
+        XCTAssertTrue(nextWeek.columns.allSatisfy { $0.nowMinute == nil })
+    }
+
+    func testOverlappingEventsShareTheColumnAndWhatIsOverTodayIsDimmed() async {
+        let events =
+            CalendarFixture.standardEvents() + [
+                CalendarFixture.timed(6, "Quarterly planning", "2026-12-21T15:30", "2026-12-21T16:30")
+            ]
+        let store = await makeStore(events)
+        let day = page(store, from: today, columns: 1).columns[0]
+        let byTitle = Dictionary(day.blocks.map { ($0.title, $0) }, uniquingKeysWith: { first, _ in first })
+
+        // A finger on the right half at 16:00 takes the invitation, on the left at 15:10 the Dentist.
+        let geometry = MVCalendarGridGeometry()
+        XCTAssertEqual(geometry.block(in: day, x: 300, minute: 960, columnWidth: 340)?.title, "Quarterly planning")
+        XCTAssertEqual(geometry.block(in: day, x: 20, minute: 910, columnWidth: 340)?.title, "Dentist")
+        XCTAssertNil(geometry.block(in: day, x: 20, minute: 600, columnWidth: 340))
+        XCTAssertEqual(byTitle["Dentist"]?.columns, 2)
+        XCTAssertEqual(byTitle["Quarterly planning"]?.column, 1)
+        XCTAssertEqual(byTitle["Standup"]?.columns, 1)
+        XCTAssertEqual(byTitle["Standup"]?.isDimmed, true)
+        XCTAssertEqual(byTitle["1:1 with Mira"]?.isDimmed, false)
+        XCTAssertEqual(byTitle["Dentist"]?.startMinute, 15 * 60)
+        XCTAssertEqual(byTitle["Dentist"]?.endMinute, 15 * 60 + 45)
+        XCTAssertEqual(byTitle["Dentist"]?.accessibilityLabel, "Dentist, 15:00 to 15:45, Personal")
+        // A short event is drawn tall enough for its title.
+        XCTAssertEqual(byTitle["Standup"]?.endMinute, 9 * 60 + MVCalendarGridBlock.minimumMinutes)
+    }
+
+    func testAnEventCrossingMidnightIsCutPerColumnAndItsWholeDaysSitInTheAllDayRow() async {
+        let events = [
+            CalendarFixture.timed(7, "Night train", "2026-12-22T22:30", "2026-12-24T06:00"),
+            CalendarFixture.event(
+                8, "Conference", start: CalendarFixture.instant("2026-12-22T00:00:00Z"),
+                end: CalendarFixture.instant("2026-12-24T00:00:00Z"), allDay: true),
+        ]
+        let store = await makeStore(events)
+        let three = page(store, from: CalendarFixture.day("2026-12-22"), columns: 3)
+
+        let first = three.columns[0].blocks.first { $0.title == "Night train" }
+        let last = three.columns[2].blocks.first { $0.title == "Night train" }
+        XCTAssertEqual(first?.startMinute, 22 * 60 + 30)
+        XCTAssertEqual(first?.endMinute, 1440)
+        XCTAssertEqual(last?.startMinute, 0)
+        XCTAssertEqual(last?.endMinute, 6 * 60)
+        XCTAssertTrue(three.columns[1].blocks.isEmpty)
+
+        let train = three.allDay.first { $0.title == "Night train" }
+        XCTAssertEqual(train.map { [$0.startColumn, $0.endColumn] }, [1, 1])
+        let conference = three.allDay.first { $0.title == "Conference" }
+        XCTAssertEqual(conference.map { [$0.startColumn, $0.endColumn] }, [0, 1])
+        XCTAssertEqual(three.foldedPerColumn, [0, 0, 0])
+    }
+
+    func testMoreThanTwoAllDayRowsFoldSoTheRowNeverGrows() async {
+        let events = (0..<3).map { n in
+            CalendarFixture.event(
+                20 + n, "All day \(n)", start: CalendarFixture.instant("2026-12-22T00:00:00Z"),
+                end: CalendarFixture.instant("2026-12-23T00:00:00Z"), allDay: true)
+        }
+        let store = await makeStore(events)
+        let day = page(store, from: CalendarFixture.day("2026-12-22"), columns: 1)
+        XCTAssertEqual(day.allDay.map(\.lane), [0])
+        XCTAssertEqual(day.foldedPerColumn, [2])
+    }
+
+    func testTheLooksOfAnInvitationTentativeFreeAndAnEventWaitingOnThePhone() async {
+        let mira = EventOrganizer(email: "mira@example.com", cn: "Mira Klein")
+        let events = [
+            CalendarFixture.event(
+                30, "Planning", start: CalendarFixture.local("2026-12-23T10:00"),
+                end: CalendarFixture.local("2026-12-23T11:00"), calendar: CalendarFixture.work, organizer: mira,
+                partstat: .needsAction),
+            CalendarFixture.event(
+                31, "Book club", start: CalendarFixture.local("2026-12-23T12:00"),
+                end: CalendarFixture.local("2026-12-23T13:00"), organizer: mira, partstat: .tentative),
+            CalendarFixture.event(
+                32, "Renew passport", start: CalendarFixture.local("2026-12-23T14:00"),
+                end: CalendarFixture.local("2026-12-23T14:30"), transparency: .transparent),
+        ]
+        let store = await makeStore(events)
+        let blocks = page(store, from: CalendarFixture.day("2026-12-23"), columns: 1).columns[0].blocks
+        let style = Dictionary(blocks.map { ($0.title, $0.style) }, uniquingKeysWith: { first, _ in first })
+        XCTAssertEqual(style["Planning"], .outlined)
+        XCTAssertEqual(style["Book club"], .striped)
+        XCTAssertEqual(style["Renew passport"], .free)
+        XCTAssertEqual(blocks.first { $0.title == "Planning" }?.detail, "Mira Klein invited you")
+
+        let queued = MVQueuedEvent(
+            uid: "q1", calendarId: CalendarFixture.personal, summary: "Call the landlord",
+            times: CalendarTimeRules.createTimed(
+                start: MVWallClock(day: today, hour: 20, minute: 30), end: MVWallClock(day: today, hour: 21, minute: 0),
+                timeZone: berlin),
+            allDay: false, start: CalendarFixture.local("2026-12-21T20:30"),
+            end: CalendarFixture.local("2026-12-21T21:00"), createdAt: CalendarFixture.now)
+        await store.enqueue(queued)
+        let waiting = page(store, from: today, columns: 1).columns[0].blocks.first { $0.title == "Call the landlord" }
+        // Waiting to be saved is not "over": drawn at full strength, saying it is on the phone only.
+        XCTAssertEqual(waiting?.isDimmed, false)
+        XCTAssertEqual(waiting?.isQueued, true)
+        XCTAssertEqual(waiting?.detail, "Not sent yet")
+    }
+
+    func testADayWhoseMonthIsNotKnownIsNeverDrawnFree() async {
+        let store = await makeStore()
+        let march = page(store, from: CalendarFixture.day("2027-03-10"), columns: 1).columns[0]
+        XCTAssertNotEqual(march.known, .known)
+        XCTAssertTrue(march.blocks.isEmpty)
+        XCTAssertEqual(march.unknownText, "Loading March…")
+
+        store.show(months: [CalendarFixture.month(2027, 3)])
+        await store.settle()
+        XCTAssertEqual(page(store, from: CalendarFixture.day("2027-03-10"), columns: 1).columns[0].known, .known)
+    }
+
+    func testAGridFarBeyondTheListsEdgeMovesTheSpanAndReadsItsMonths() async {
+        let store = await makeStore()
+        let far = CalendarFixture.month(2031, 5)
+        store.show(months: [far])
+        await store.settle()
+        XCTAssertTrue(store.span.contains(far))
+        XCTAssertTrue(store.cache.isKnown(far))
+    }
+
+    // MARK: - Geometry
+
+    func testTheGridOpensWithNowOrEightAThirdDownWhatIsVisible() async {
+        let geometry = MVCalendarGridGeometry()
+        XCTAssertEqual(geometry.minute(y: geometry.y(minute: 615)), 615, accuracy: 0.0001)
+        XCTAssertEqual(
+            MVCalendarGridGeometry.openingMinute(showsToday: true, now: CalendarFixture.now, timeZone: berlin),
+            14 * 60 + 2)
+        XCTAssertEqual(
+            MVCalendarGridGeometry.openingMinute(showsToday: false, now: CalendarFixture.now, timeZone: berlin), 480)
+        let offset = geometry.openingOffset(minute: 480, viewportHeight: 600, topInset: 0, bottomInset: 90)
+        // 08:00 sits a third down the 510 points the slot leaves visible.
+        XCTAssertEqual(geometry.y(minute: 480) - offset, 170, accuracy: 0.0001)
+        // Late in the day the grid cannot scroll past its end.
+        let late = geometry.openingOffset(minute: 1430, viewportHeight: 600, topInset: 0, bottomInset: 90)
+        XCTAssertEqual(late, geometry.contentHeight + 90 - 600, accuracy: 0.0001)
+        XCTAssertEqual(geometry.column(x: 130, width: 350, columns: 7), 2)
+        XCTAssertEqual(geometry.column(x: 400, width: 350, columns: 7), 6)
+    }
+
+    func testHourLabelsFollowThePhonesClock() async {
+        XCTAssertEqual(CalendarFixture.clock.hourLabel(8), "08:00")
+        let twelve = MVCalendarClock(timeZone: berlin, uses24Hour: false, firstWeekday: .sunday)
+        XCTAssertEqual(twelve.hourLabel(0), "12 AM")
+        XCTAssertEqual(twelve.hourLabel(8), "8 AM")
+        XCTAssertEqual(twelve.hourLabel(12), "Noon")
+        XCTAssertEqual(twelve.hourLabel(15), "3 PM")
+    }
+
+    // MARK: - Dragging
+
+    func testADragSnapsToQuarterHoursKeepsTheLengthAndHoldsTheEventWhereItWasTaken() async {
+        let start = CalendarFixture.local("2026-12-21T15:00")
+        let end = CalendarFixture.local("2026-12-21T15:45")
+        // Taken 30 minutes below its top.
+        let drag = MVCalendarDrag(
+            key: MVEventKey(objectId: "a", recurrenceId: nil), start: start, end: end, day: today, minute: 930,
+            timeZone: berlin)
+
+        let still = drag.proposal(day: today, minute: 935, timeZone: berlin)
+        XCTAssertTrue(still.isUnchanged)
+        XCTAssertEqual(still.start, start)
+
+        let moved = drag.proposal(day: today, minute: 1037, timeZone: berlin)
+        XCTAssertEqual(moved.start, CalendarFixture.local("2026-12-21T16:45"))
+        XCTAssertEqual(moved.end, CalendarFixture.local("2026-12-21T17:30"))
+        XCTAssertFalse(moved.isUnchanged)
+        XCTAssertNotEqual(moved.step, still.step)
+        XCTAssertEqual(drag.proposal(day: today, minute: 1040, timeZone: berlin).step, moved.step)
+
+        let nextDay = drag.proposal(day: today.adding(days: 2), minute: 960, timeZone: berlin)
+        XCTAssertEqual(nextDay.start, CalendarFixture.local("2026-12-23T15:30"))
+
+        // The start stays inside the day under the finger.
+        XCTAssertEqual(
+            drag.proposal(day: today, minute: 5, timeZone: berlin).start, CalendarFixture.local("2026-12-21T00:00"))
+        XCTAssertEqual(
+            drag.proposal(day: today, minute: 1500, timeZone: berlin).start, CalendarFixture.local("2026-12-21T23:45"))
+    }
+
+    func testAnEventOffTheQuarterHourStaysPutUntilTheFingerMovesAStep() async {
+        let start = CalendarFixture.local("2026-12-23T08:12")
+        let drag = MVCalendarDrag(
+            key: MVEventKey(objectId: "t", recurrenceId: nil), start: start,
+            end: CalendarFixture.local("2026-12-23T10:47"), day: CalendarFixture.day("2026-12-23"), minute: 500,
+            timeZone: berlin)
+        XCTAssertEqual(
+            drag.proposal(day: CalendarFixture.day("2026-12-23"), minute: 503, timeZone: berlin).start, start)
+        XCTAssertEqual(
+            drag.proposal(day: CalendarFixture.day("2026-12-23"), minute: 515, timeZone: berlin).start,
+            CalendarFixture.local("2026-12-23T08:30"))
+    }
+
+    func testTheLiftedEventIsDrawnWhereItWouldLandWithItsNewTimesAndAFadedOriginal() async {
+        let store = await makeStore()
+        let dentist = store.days[today]!.first {
+            $0.occurrence.key.objectId == CalendarFixture.id(3).uuidString.lowercased()
+        }!
+        let preview = MVCalendarDragPreview(
+            key: dentist.occurrence.key, start: CalendarFixture.local("2026-12-21T16:45"),
+            end: CalendarFixture.local("2026-12-21T17:30"))
+        let blocks = page(store, from: today, columns: 1, drag: preview).columns[0].blocks.filter {
+            $0.title == "Dentist"
+        }
+        XCTAssertEqual(blocks.map(\.phase), [.ghost, .lifted])
+        XCTAssertEqual(blocks.last?.startMinute, 16 * 60 + 45)
+        XCTAssertEqual(blocks.last?.detail, "16:45 – 17:30")
+        XCTAssertEqual(blocks.last?.columns, 1)
+        XCTAssertNotEqual(blocks[0].id, blocks[1].id)
+    }
+
+    func testWhatLiftsAndTheSentenceForWhatDoesNot() async {
+        let store = await makeStore()
+        let rules = store.drawRules
+        let entry = store.days[today]!.first {
+            $0.occurrence.key.objectId == CalendarFixture.id(3).uuidString.lowercased()
+        }!
+        let dentist = store.event(entry.occurrence.key)!
+        func decide(_ event: EventInstance?, queued: Bool = false, saving: Bool = false) -> MVCalendarLift {
+            MVCalendarLift.decide(entry, event: event, isQueued: queued, isSaving: saving, rules: rules)
+        }
+        XCTAssertEqual(decide(dentist), .lift)
+        XCTAssertEqual(decide(dentist, queued: true), .refuse("It can be moved once it is saved"))
+        XCTAssertEqual(decide(dentist, saving: true), .refuse("Dentist is still being saved"))
+
+        func variant(
+            organizer: EventOrganizer? = nil, attendees: [EventAttendee] = [], rrule: String? = nil,
+            readOnly: Bool = false, calendar: UUID = CalendarFixture.personal
+        ) -> EventInstance {
+            EventInstance(
+                objectId: dentist.objectId, recurrenceId: rrule == nil ? nil : "20261221T140000Z", calendarId: calendar,
+                uid: dentist.uid, summary: "Dentist", dtstart: dentist.dtstart, dtend: dentist.dtend, tz: dentist.tz,
+                allDay: false, location: nil, description: nil, status: .confirmed, sequence: 0, rrule: rrule,
+                organizer: organizer, attendees: attendees, partstat: nil, isRecurring: rrule != nil,
+                isException: false, pending: false, syncError: nil, ownReply: nil, sourceMessageId: nil,
+                readOnly: readOnly, transparency: .opaque)
+        }
+        let sam = EventOrganizer(email: "sam@example.com", cn: "Sam")
+        let mira = EventAttendee(email: "mira@example.com", cn: "Mira", partstat: .accepted, role: .reqParticipant)
+        XCTAssertEqual(decide(variant(readOnly: true)), .refuse("This calendar is read-only"))
+        XCTAssertEqual(
+            decide(variant(organizer: EventOrganizer(email: "ada@example.com", cn: nil))),
+            .refuse("Only the organizer can move this"))
+        XCTAssertEqual(
+            decide(variant(rrule: "FREQ=WEEKLY")), .refuse("Events of a series cannot be moved by dragging yet"))
+        XCTAssertEqual(
+            decide(variant(organizer: sam, attendees: [mira], calendar: CalendarFixture.work)),
+            .refuse("Events with guests cannot be moved by dragging yet"))
+        // The organizer on the guest list alone is no guest.
+        let selfOnly = EventAttendee(email: "sam@example.com", cn: nil, partstat: .accepted, role: .chair)
+        XCTAssertEqual(decide(variant(organizer: sam, attendees: [selfOnly], calendar: CalendarFixture.work)), .lift)
+    }
+
+    // MARK: - Saving a move, and Undo
+
+    func testTheDropSendsOnlyTheNewTimesAsInstantsAndMailsNobody() async throws {
+        let dentist = CalendarFixture.timed(3, "Dentist", "2026-12-21T15:00", "2026-12-21T15:45")
+        let plan = MVCalendarMovePlan(
+            dentist, start: CalendarFixture.local("2026-12-21T16:45"), end: CalendarFixture.local("2026-12-21T17:30"),
+            timeZone: berlin)
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plan.request)) as? [String: Any]
+        XCTAssertEqual(body?["dtstart"] as? String, "2026-12-21T15:45:00Z")
+        XCTAssertEqual(body?["dtend"] as? String, "2026-12-21T16:30:00Z")
+        XCTAssertEqual(body?["notify"] as? Bool, false)
+        XCTAssertNil(body?["scope"])
+        XCTAssertEqual(Set(body?.keys.map { $0 } ?? []), ["dtstart", "dtend", "notify"])
+        XCTAssertEqual(
+            plan.undo,
+            .patch(
+                objectId: dentist.objectId,
+                MVCalendarMovePlan.request(
+                    dentist, start: dentist.dtstart, end: dentist.dtend, timeZone: berlin)))
+    }
+
+    func testUndoOfAnOccurrenceRevertsOnlyWhenItFollowedItsSeriesBefore() async throws {
+        let occurrence = CalendarFixture.event(
+            40, "Standup", start: CalendarFixture.local("2026-12-21T09:00"),
+            end: CalendarFixture.local("2026-12-21T09:15"), recurrence: "20261221T080000Z", rrule: "FREQ=DAILY")
+        let plan = MVCalendarMovePlan(
+            occurrence, start: CalendarFixture.local("2026-12-21T10:00"),
+            end: CalendarFixture.local("2026-12-21T10:15"),
+            timeZone: berlin)
+        XCTAssertEqual(plan.request.scope, .this)
+        XCTAssertEqual(plan.request.recurrenceId, "20261221T080000Z")
+        XCTAssertEqual(plan.undo, .revert(objectId: occurrence.objectId, recurrenceId: "20261221T080000Z"))
+
+        // Already changed on its own (renamed, moved before): its earlier change survives the Undo.
+        let exception = occurrence.with(
+            start: occurrence.dtstart, end: occurrence.dtend, isException: true, mailed: nil)
+        guard case .patch(_, let back) = MVCalendarUndo(before: exception, timeZone: berlin) else {
+            return XCTFail("an exception is put back by its times")
+        }
+        XCTAssertEqual(back.dtstart, "2026-12-21T08:00:00Z")
+        XCTAssertEqual(back.scope, .this)
+        XCTAssertEqual(back.notify, false)
+    }
+
+    func testADropDrawsWhereItWasDroppedSavesAndOffersUndoThatPutsItBack() async throws {
+        let store = await makeStore()
+        let key = MVEventKey(objectId: CalendarFixture.id(3).uuidString.lowercased(), recurrenceId: nil)
+        let dentist = try XCTUnwrap(store.event(key))
+        let server = FakeMoveServer([dentist])
+        let moves = MVCalendarMoveStore(store: store, backend: server)
+
+        let outcome = await moves.move(
+            dentist, start: CalendarFixture.local("2026-12-21T16:45"), end: CalendarFixture.local("2026-12-21T17:30"))
+        XCTAssertEqual(
+            outcome, MVCalendarMoveOutcome(message: "Dentist moved to 16:45", offersUndo: true, failed: false))
+        XCTAssertTrue(moves.placed.isEmpty)
+        XCTAssertEqual(store.event(key)?.dtstart, CalendarFixture.local("2026-12-21T16:45"))
+        let block = page(store, from: today, columns: 1).columns[0].blocks.first { $0.title == "Dentist" }
+        XCTAssertEqual(block?.startMinute, 16 * 60 + 45)
+
+        let undone = await moves.undo()
+        XCTAssertEqual(undone?.message, "Dentist is back at 15:00")
+        XCTAssertEqual(store.event(key)?.dtstart, CalendarFixture.local("2026-12-21T15:00"))
+        let updates = await server.updates
+        XCTAssertEqual(updates.map(\.1.dtstart), ["2026-12-21T15:45:00Z", "2026-12-21T14:00:00Z"])
+        XCTAssertNil(moves.undoable)
+    }
+
+    func testAMoveOfAnOccurrenceIsUndoneThroughRevert() async throws {
+        let occurrence = CalendarFixture.event(
+            40, "Focus", start: CalendarFixture.local("2026-12-22T09:00"),
+            end: CalendarFixture.local("2026-12-22T10:00"),
+            recurrence: "20261222T080000Z", rrule: "FREQ=DAILY")
+        let store = await makeStore([occurrence])
+        let server = FakeMoveServer([occurrence])
+        let moves = MVCalendarMoveStore(store: store, backend: server)
+
+        _ = await moves.move(
+            occurrence, start: CalendarFixture.local("2026-12-23T11:00"), end: CalendarFixture.local("2026-12-23T12:00")
+        )
+        XCTAssertEqual(store.event(occurrence.id)?.isException, true)
+        let outcome = await moves.undo()
+        XCTAssertEqual(outcome?.message, "Focus is back at Tue 22 Dec, 09:00")
+        let reverts = await server.reverts
+        XCTAssertEqual(reverts.map(\.1), ["20261222T080000Z"])
+        XCTAssertEqual(reverts.map(\.2), [false])
+        XCTAssertEqual(store.event(occurrence.id)?.isException, false)
+    }
+
+    func testAMoveThatMailedOffersNoUndoAndSaysWhoWasTold() async throws {
+        let store = await makeStore()
+        let dentist = try XCTUnwrap(
+            store.event(MVEventKey(objectId: CalendarFixture.id(3).uuidString.lowercased(), recurrenceId: nil)))
+        let server = FakeMoveServer([dentist])
+        await server.setMailed(EventMailOut(updated: ["a@example.com", "b@example.com", "c@example.com"]))
+        let moves = MVCalendarMoveStore(store: store, backend: server)
+        let outcome = await moves.move(
+            dentist, start: CalendarFixture.local("2026-12-21T16:45"), end: CalendarFixture.local("2026-12-21T17:30"))
+        XCTAssertEqual(outcome.message, "Dentist moved to 16:45, 3 guests told")
+        XCTAssertFalse(outcome.offersUndo)
+        XCTAssertNil(moves.undoable)
+    }
+
+    func testAFailedMovePutsTheEventBackAndSaysWhereItStays() async throws {
+        let store = await makeStore()
+        let key = MVEventKey(objectId: CalendarFixture.id(3).uuidString.lowercased(), recurrenceId: nil)
+        let dentist = try XCTUnwrap(store.event(key))
+        let server = FakeMoveServer([dentist])
+        let moves = MVCalendarMoveStore(store: store, backend: server)
+
+        await server.setFailure(URLError(.notConnectedToInternet))
+        let offline = await moves.move(
+            dentist, start: CalendarFixture.local("2026-12-21T16:45"), end: CalendarFixture.local("2026-12-21T17:30"))
+        XCTAssertEqual(offline.message, "Dentist was not moved: there is no connection. It stays at 15:00.")
+        XCTAssertTrue(offline.failed)
+        XCTAssertTrue(moves.placed.isEmpty)
+        XCTAssertEqual(store.event(key)?.dtstart, dentist.dtstart)
+
+        await server.setFailure(MVError.detail("This calendar is read-only", statusCode: 400))
+        let refused = await moves.move(
+            dentist, start: CalendarFixture.local("2026-12-22T09:00"), end: CalendarFixture.local("2026-12-22T09:45"))
+        XCTAssertEqual(refused.message, "Dentist was not moved: This calendar is read-only. It stays at 15:00.")
+        XCTAssertNil(moves.undoable)
+    }
+
+    // MARK: - Month
+
+    func testAWeekRowHoldsFourTitlesADayThenSaysHowManyMore() async {
+        let busy = (0..<6).map { n in
+            CalendarFixture.timed(50 + n, "Busy \(n)", "2026-12-23T0\(n + 1):00", "2026-12-23T0\(n + 1):30")
+        }
+        let span = CalendarFixture.event(
+            60, "Christmas", start: CalendarFixture.instant("2026-12-24T00:00:00Z"),
+            end: CalendarFixture.instant("2026-12-27T00:00:00Z"), allDay: true)
+        let store = await makeStore(busy + [span])
+        let index = MVCalendarMonthIndex(around: today, firstWeekday: .monday)
+        let row = index.week(of: today)
+        XCTAssertEqual(index.weekStart(row), today)
+        XCTAssertEqual(index.week(of: CalendarFixture.day("2026-12-27")), row)
+
+        let week = MVCalendarMonthBuilder.week(
+            row, in: index, focus: CalendarFixture.month(2026, 12), input: MVCalendarGridInput(store: store))
+        XCTAssertEqual(week.number, 52)
+        XCTAssertEqual(week.days[2].more, 2)
+        XCTAssertEqual(week.items.filter { $0.startColumn == 2 }.count, 4)
+        let christmas = week.items.first { $0.title == "Christmas" }
+        XCTAssertEqual(christmas.map { [$0.startColumn, $0.endColumn] }, [3, 5])
+        XCTAssertEqual(christmas?.isFilled, true)
+        XCTAssertEqual(week.items.first { $0.title == "Busy 0" }?.isFilled, false)
+        XCTAssertEqual(week.days.filter(\.isToday).map(\.day), [today])
+        XCTAssertEqual(week.days[2].accessibilityLabel, "Wednesday 23 December, 6 events")
+
+        let january = MVCalendarMonthBuilder.week(
+            index.week(of: CalendarFixture.day("2027-03-01")), in: index, focus: CalendarFixture.month(2027, 3),
+            input: MVCalendarGridInput(store: store))
+        XCTAssertTrue(january.days.allSatisfy(\.isNotKnown))
+        XCTAssertEqual(
+            MVCalendarMonthBuilder.months(weeks: row...(row + 1), in: index),
+            [CalendarFixture.month(2026, 12), CalendarFixture.month(2027, 1)])
+        XCTAssertEqual(MVCalendarMonthBuilder.month(ofWeek: row + 1, in: index), CalendarFixture.month(2027, 1))
+    }
+}
