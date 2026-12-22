@@ -20,6 +20,7 @@ public enum SSEEventName: String, Sendable, Equatable, CaseIterable, Codable {
     case identityChanged = "identity.changed"
     case calendarAccount = "calendar.account"
     case calendarCollection = "calendar.collection"
+    case calendarInvitations = "calendar.invitations"
     case calendarLinksChanged = "calendar.links_changed"
     case calendarObject = "calendar.object"
     case contactCollection = "contact.collection"

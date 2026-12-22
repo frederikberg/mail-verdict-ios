@@ -363,7 +363,8 @@ public final class LiveEventHub {
             return mapAssistant(name, data: record.data)
         case .assistantNotes:
             return .assistantNotes
-        case .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
+        // `calendar.invitations` (the waiting invitations' count) has no reader on the phone yet.
+        case .calendarInvitations, .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
             return .ignored(name)
         }
     }

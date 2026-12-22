@@ -72,6 +72,15 @@ extension MVApiClient {
     /// The most days `listEvents(start:end:)` may span.
     public static let maxRangeDays = 100
 
+    /// Events where any of `attendees` is a guest or the organizer, one hit per event, the
+    /// upcoming ones first and nearest first, then the past ones newest first.
+    public func searchEvents(attendees: [String], limit: Int, timeZone: TimeZone) async throws -> EventSearchResponse {
+        var query = attendees.map { URLQueryItem(name: "attendee", value: $0) }
+        query.append(URLQueryItem(name: "limit", value: String(limit)))
+        query.append(URLQueryItem(name: "tz", value: timeZone.identifier))
+        return try await send(path: "/api/calendar/events/search", query: query)
+    }
+
     public func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
         try await send(path: "/api/calendar/events", method: "POST", body: try Self.encodeBody(request))
     }

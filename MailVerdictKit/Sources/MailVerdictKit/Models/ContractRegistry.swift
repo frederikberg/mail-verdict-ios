@@ -122,6 +122,10 @@ public enum ContractRegistry {
         DavAccountResponse.self,
         DavAccountCreateRequest.self,
         DavAccountUpdateRequest.self,
+        // EventSearch.swift
+        EventSearchMatch.self,
+        EventSearchHit.self,
+        EventSearchResponse.self,
         // Alert.swift
         AlertResponse.self,
         AlertUnseenCountResponse.self,
