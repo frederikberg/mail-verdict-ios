@@ -41,8 +41,8 @@ final class MVAuthenticatedImageLoader {
         let task = Task<Image?, Never> {
             let data: Data?
             switch source {
-            case .embedded(let contactId):
-                data = try? await apiClient.getContactPhoto(contactId: contactId).data
+            case .embedded(let contactId, let version):
+                data = try? await apiClient.getContactPhoto(contactId: contactId, version: version).data
             case .remote(let url):
                 data = try? await Self.remoteSession.data(from: url).0
             }

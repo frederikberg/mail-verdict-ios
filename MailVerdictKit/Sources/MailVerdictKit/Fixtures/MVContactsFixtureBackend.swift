@@ -87,6 +87,32 @@ import Foundation
             try refuseIfNeeded()
             return SearchResponse(results: [], hasMore: false, nextCursor: nil, query: address, total: 0)
         }
+
+        public func contactChanges(since token: String) async throws -> ContactChangesResponse {
+            try refuseIfNeeded()
+            return ContactChangesResponse(changed: [], removed: [], syncToken: token)
+        }
+
+        public func recentContacts(limit: Int) async throws -> [ContactResponse] {
+            try refuseIfNeeded()
+            return []
+        }
+
+        /// No fixture state of this backend saves; a write is refused the way the server refuses.
+        public func createContact(_ request: ContactCreateRequest) async throws -> ContactResponse {
+            try refuseIfNeeded()
+            throw MVError.detail("This address book cannot be changed here.", statusCode: 403)
+        }
+
+        public func updateContact(id: UUID, _ request: ContactUpdateRequest) async throws -> ContactResponse {
+            try refuseIfNeeded()
+            throw MVError.detail("This address book cannot be changed here.", statusCode: 403)
+        }
+
+        public func deleteContact(id: UUID) async throws {
+            try refuseIfNeeded()
+            throw MVError.detail("This address book cannot be changed here.", statusCode: 403)
+        }
     }
 
 #endif

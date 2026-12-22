@@ -2,8 +2,8 @@ import XCTest
 
 @testable import MailVerdictKit
 
-/// A server holding an address book, paged by offset the way `GET /contacts` pages today, that a
-/// test can make fail on a chosen page, hold a page until released, and change between reads.
+/// A server holding an address book, paged in name order, that a test can make fail on a chosen
+/// page, hold a page until released, change between reads, answer the changes feed for, and write.
 actor FakeContactsServer: MVContactsBackend {
     var book: [ContactResponse]
     var groups: [ContactGroupOut] = []
@@ -57,11 +57,89 @@ actor FakeContactsServer: MVContactsBackend {
                 heldWaiter = nil
             }
         }
-        let start = Int(cursor ?? "0") ?? 0
-        let page = Array(book.dropFirst(start).prefix(limit))
-        let end = start + page.count
-        let more = end < book.count
-        return ContactListResponse(contacts: page, hasMore: more, nextCursor: more ? String(end) : nil)
+        // Keyset paging, as the server pages: a cursor names the last contact read (by name, then
+        // id), so a contact added or removed before it shifts nothing. Its text is how many
+        // contacts the read had when it was handed out, which keeps the tests' cursors readable.
+        let ordered = book.sorted { ($0.summary, $0.id.uuidString) < ($1.summary, $1.id.uuidString) }
+        let after = cursor.flatMap { cursorKeys[$0] }
+        let rest = after.map { key in ordered.filter { ($0.summary, $0.id.uuidString) > key } } ?? ordered
+        let page = Array(rest.prefix(limit))
+        let end = (Int(cursor ?? "0") ?? 0) + page.count
+        let more = rest.count > page.count
+        if more, let last = page.last { cursorKeys[String(end)] = (last.summary, last.id.uuidString) }
+        return ContactListResponse(
+            contacts: page, hasMore: more, nextCursor: more ? String(end) : nil,
+            total: cursor == nil ? book.count : nil, syncToken: cursor == nil ? firstPageToken : nil)
+    }
+
+    private var cursorKeys: [String: (String, String)] = [:]
+
+    /// The token the first page of a whole read carries.
+    var firstPageToken: String?
+    /// The next answer of the changes feed; `nil` answers 410, the book must be read whole.
+    var changesAnswer: ContactChangesResponse?
+    private(set) var changesAsked: [String] = []
+    var recent: [ContactResponse] = []
+    private(set) var created: [ContactCreateRequest] = []
+    private(set) var updates: [(id: UUID, request: ContactUpdateRequest)] = []
+    private(set) var deleted: [UUID] = []
+    /// Writes to these contacts are refused with this error.
+    var refusals: [UUID: MVError] = [:]
+    var createRefusal: Error?
+
+    func setFirstPageToken(_ token: String?) { firstPageToken = token }
+    func setChangesAnswer(_ answer: ContactChangesResponse?) { changesAnswer = answer }
+    func setRecent(_ contacts: [ContactResponse]) { recent = contacts }
+    func refuse(_ id: UUID, with error: MVError) { refusals[id] = error }
+    func setCreateRefusal(_ error: Error?) { createRefusal = error }
+
+    func contactChanges(since token: String) async throws -> ContactChangesResponse {
+        changesAsked.append(token)
+        if isDown { throw URLError(.notConnectedToInternet) }
+        guard let changesAnswer else { throw MVError.detail("Sync token expired", statusCode: 410) }
+        return changesAnswer
+    }
+
+    func recentContacts(limit: Int) async throws -> [ContactResponse] {
+        Array(recent.prefix(limit))
+    }
+
+    func createContact(_ request: ContactCreateRequest) async throws -> ContactResponse {
+        if let createRefusal { throw createRefusal }
+        created.append(request)
+        let name = request.name.map { [$0.given, $0.family].filter { !$0.isEmpty }.joined(separator: " ") }
+        let contact = ContactResponse(
+            id: UUID(), addressbookId: request.addressbookId, addressbookName: "Personal", readOnly: false,
+            summary: name ?? request.organization ?? request.emails.first?.email ?? "", emails: request.emails,
+            organization: request.organization, categories: request.categories, name: request.name)
+        book.append(contact)
+        return contact
+    }
+
+    func updateContact(id: UUID, _ request: ContactUpdateRequest) async throws -> ContactResponse {
+        if let refusal = refusals[id] { throw refusal }
+        updates.append((id, request))
+        guard let index = book.firstIndex(where: { $0.id == id }) else {
+            throw MVError.detail("Contact not found", statusCode: 404)
+        }
+        let was = book[index]
+        let updated = ContactResponse(
+            id: was.id, addressbookId: was.addressbookId, addressbookName: was.addressbookName, readOnly: was.readOnly,
+            summary: request.name.map { [$0.given, $0.family].filter { !$0.isEmpty }.joined(separator: " ") }
+                ?? was.summary,
+            emails: request.emails ?? was.emails, organization: request.organization ?? was.organization,
+            title: request.title ?? was.title, phones: request.phones ?? was.phones, addresses: was.addresses,
+            birthday: request.birthday ?? was.birthday, urls: request.urls ?? was.urls,
+            notes: request.notes ?? was.notes,
+            categories: request.categories ?? was.categories, photo: was.photo, name: request.name ?? was.name)
+        book[index] = updated
+        return updated
+    }
+
+    func deleteContact(id: UUID) async throws {
+        if let refusal = refusals[id] { throw refusal }
+        deleted.append(id)
+        book.removeAll { $0.id == id }
     }
 
     func contact(id: UUID) async throws -> ContactResponse {

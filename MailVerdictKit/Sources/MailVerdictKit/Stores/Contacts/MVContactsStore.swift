@@ -71,18 +71,10 @@ public struct MVContactRowData: Equatable, Sendable {
     }
 }
 
-/// The whole address book, kept on the phone and current: read page by page from the server in
-/// the background, kept under Application Support, updated by the live stream, searched and
+/// The whole address book, kept on the phone and current: read page by page from the server once,
+/// kept under Application Support, updated by the live stream and, after a reconnect, a cold start
+/// or an address book change, by one ask for what changed since the last sync; searched and
 /// sectioned on the phone.
-///
-/// The server parts that make keeping it cheap are not in this contract yet; each has one place
-/// here that changes when they arrive:
-/// - a stable cursor and a total on the first page: `runPass` (re-reads once when a contact was
-///   added or removed mid-read, because the offset cursor shifts) and `progressLine` (no total);
-/// - changes since the last sync, removals included: `startPass`, called on reconnect, resync and
-///   an address book change, re-reads every page and finds removals by comparison;
-/// - the contacts last mailed with: `recentlyMailed` is always empty;
-/// - structured names: `MVContactNames` orders and splits the one stored name.
 @Observable
 @MainActor
 public final class MVContactsStore {
@@ -108,9 +100,19 @@ public final class MVContactsStore {
     /// A group card's members could not be read.
     public private(set) var groupFailure: String?
 
-    /// The contacts the person last exchanged mail with, for the row of faces. Needs a server
-    /// route that does not exist yet; until then the row is absent.
-    public var recentlyMailed: [ContactResponse] { [] }
+    /// The contacts the person last exchanged mail with, newest first, as the server last said.
+    private var recentlyMailedIds: [UUID] = []
+    private var recentlyMailedRead: [UUID: ContactResponse] = [:]
+
+    /// The row of faces above the list: the contacts last mailed with, as the book on the phone
+    /// holds them now. Empty while a group chip or a search narrows the list, and when the server
+    /// has none to offer.
+    public var recentlyMailed: [ContactResponse] {
+        guard filter == .all, !isSearching else { return [] }
+        return recentlyMailedIds.compactMap { id in byId[id] ?? (completedAt == nil ? recentlyMailedRead[id] : nil) }
+    }
+
+    public static let recentlyMailedLimit = 12
 
     public enum Failure: Equatable, Sendable {
         /// No network or no server: what the saved copy stands in for.
@@ -135,12 +137,12 @@ public final class MVContactsStore {
     private var index = MVContactSearchIndex([])
     private var matches: [UUID: MVContactMatch] = [:]
     private var pass: MVContactsCopy.Pass?
+    private var syncToken: String?
     private var passTask: Task<Void, Never>?
     private var passRequestedAgain = false
     private var touchedDuringPass: Set<UUID> = []
     /// Removed by the live stream while a read ran: never brought back by a page read earlier.
     private var removedDuringPass: Set<UUID> = []
-    private var bookShiftedDuringPass = false
     private var loadTask: Task<Void, Never>?
     private var recentTask: Task<Void, Never>?
     private var recentGeneration = 0
@@ -174,6 +176,7 @@ public final class MVContactsStore {
                 self.groups = copy.groups
                 self.addressbooks = copy.addressbooks
                 self.completedAt = copy.completedAt
+                self.syncToken = copy.syncToken
                 if let pass = copy.pass, self.now().timeIntervalSince(pass.startedAt) < Self.resumeWindow {
                     self.pass = pass
                 }
@@ -188,8 +191,8 @@ public final class MVContactsStore {
         await task.value
     }
 
-    /// Reads the whole book again and waits for it; when a read is already under way, one more
-    /// follows it.
+    /// Brings the book up to date and waits for it: what changed since the last sync, or the whole
+    /// book when there is nothing to ask from; when a read is already under way, one more follows it.
     public func refresh() async {
         let opening = loadTask == nil
         await load()
@@ -216,13 +219,9 @@ public final class MVContactsStore {
                 self.passRequestedAgain = false
                 await self.runPass()
                 runs += 1
-                // A contact added or removed mid-read moves every later offset, so one row may have
-                // been skipped: read once more. The stable cursor the server is getting removes this.
-                if self.bookShiftedDuringPass, runs == 1, self.lastFailure == nil {
-                    self.passRequestedAgain = true
-                }
             } while self.passRequestedAgain && self.lastFailure == nil && runs < 3
             self.passTask = nil
+            if self.lastFailure == nil { await self.readRecentlyMailed() }
         }
         passTask = task
         return task
@@ -233,7 +232,6 @@ public final class MVContactsStore {
         lastFailure = nil
         touchedDuringPass = []
         removedDuringPass = []
-        bookShiftedDuringPass = false
         defer { isReading = false }
 
         do {
@@ -243,6 +241,20 @@ public final class MVContactsStore {
         } catch {
             fail(error)
             return
+        }
+
+        if pass == nil, completedAt != nil, let token = syncToken {
+            do {
+                let changes = try await backend.contactChanges(since: token)
+                await applyChanges(changes)
+                return
+            } catch  where Self.mustReadWhole(error) {
+                // Too old, the address books changed, or too much changed: the whole book is read.
+                syncToken = nil
+            } catch {
+                fail(error)
+                return
+            }
         }
 
         var current = pass ?? MVContactsCopy.Pass(startedAt: now())
@@ -258,6 +270,10 @@ public final class MVContactsStore {
                 await saveNow()
                 return
             }
+            if current.cursor == nil {
+                current.syncToken = page.syncToken
+                current.total = page.total
+            }
             current.gathered = Self.merged(current.gathered, page.contacts)
             current.cursor = page.nextCursor
             pass = current
@@ -270,6 +286,7 @@ public final class MVContactsStore {
         // The finished read replaces the book whole: a contact it did not return was removed.
         replaceContacts(withLiveChanges(current.gathered))
         pass = nil
+        syncToken = current.syncToken
         completedAt = now()
         fetchedInPass = 0
         // A change announced while the read was under way may have landed on a page already read;
@@ -287,6 +304,33 @@ public final class MVContactsStore {
     private func withLiveChanges(_ gathered: [ContactResponse]) -> [ContactResponse] {
         let kept = gathered.filter { !removedDuringPass.contains($0.id) }
         return Self.merged(kept, touchedDuringPass.compactMap { byId[$0] })
+    }
+
+    /// Applies one answer of the changes feed: every changed contact replaces the one with its id,
+    /// every removed id leaves. An entry can repeat across answers; applying it twice changes nothing.
+    private func applyChanges(_ changes: ContactChangesResponse) async {
+        let removed = Set(changes.removed)
+        var all = Self.merged(contacts.filter { !removed.contains($0.id) }, changes.changed)
+        all.removeAll { removed.contains($0.id) }
+        let gone = contacts.filter { removed.contains($0.id) }
+        if all != contacts { replaceContacts(all) }
+        for contact in gone { onRemoved?(contact) }
+        syncToken = changes.syncToken
+        completedAt = now()
+        await saveNow()
+    }
+
+    /// 410: the token is too old, the caller's address books changed, or too much changed; 400: a
+    /// token this server never minted. Either way only reading the whole book again is right.
+    static func mustReadWhole(_ error: Error) -> Bool {
+        [400, 410].contains((error as? MVError)?.statusCode)
+    }
+
+    /// The row of faces; a server without the route, or one that fails, leaves it as it was.
+    private func readRecentlyMailed() async {
+        guard let recent = try? await backend.recentContacts(limit: Self.recentlyMailedLimit) else { return }
+        recentlyMailedIds = recent.map(\.id)
+        recentlyMailedRead = Dictionary(recent.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func fail(_ error: Error) {
@@ -332,22 +376,86 @@ public final class MVContactsStore {
 
     private func upsert(_ contact: ContactResponse) {
         guard byId[contact.id] != contact else { return }
-        // A contact new to the book moves the offsets of a read under way, as a removal does.
-        if isReading, byId[contact.id] == nil { bookShiftedDuringPass = true }
         var all = contacts.filter { $0.id != contact.id }
         all.append(contact)
         replaceContacts(all)
         saveSoon()
     }
 
-    private func remove(_ id: UUID) {
-        guard byId[id] != nil else { return }
-        if isReading {
-            removedDuringPass.insert(id)
-            bookShiftedDuringPass = true
-        }
+    /// `announce` is false for a removal this phone made itself, which leaves no draft to offer.
+    private func remove(_ id: UUID, announce: Bool = true) {
+        guard let gone = byId[id] else { return }
+        if isReading { removedDuringPass.insert(id) }
         replaceContacts(contacts.filter { $0.id != id })
         saveSoon()
+        if announce { onRemoved?(gone) }
+    }
+
+    /// Called with a contact as it was, once the book learns it was removed: a form draft for it
+    /// is offered as a new contact instead.
+    public var onRemoved: (@MainActor (ContactResponse) -> Void)?
+
+    // MARK: - Writing
+
+    /// Saves a new contact and shows it everywhere at once. The live event the save causes reads
+    /// it again and finds nothing new to draw.
+    public func create(_ request: ContactCreateRequest) async throws -> ContactResponse {
+        let saved = try await backend.createContact(request)
+        upsert(saved)
+        return saved
+    }
+
+    /// Saves a change to a contact, as `create` does.
+    public func update(_ id: UUID, _ request: ContactUpdateRequest) async throws -> ContactResponse {
+        let saved = try await backend.updateContact(id: id, request)
+        upsert(saved)
+        return saved
+    }
+
+    /// Deletes a contact on the server; it leaves the book once the server confirms. A contact the
+    /// server no longer has counts as deleted.
+    public func delete(_ id: UUID) async throws {
+        do {
+            try await backend.deleteContact(id: id)
+        } catch  where error.mvIsNotFound {
+            // Already gone.
+        }
+        remove(id, announce: false)
+    }
+
+    /// "Add to a contact…": the address goes to the end of that contact's mail addresses, every
+    /// other one left as stored.
+    public func addEmail(_ email: String, to id: UUID) async throws -> ContactResponse {
+        guard let contact = byId[id] else { throw MVError.detail("This contact no longer exists.", statusCode: 404) }
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !contact.emails.contains(where: { $0.email.lowercased() == address.lowercased() }) else { return contact }
+        return try await update(id, ContactUpdateRequest(emails: contact.emails + [ContactEmailIO(email: address)]))
+    }
+
+    /// The contacts a person can be added to, matching what is typed: writable ones only, best
+    /// match first; every writable contact while nothing is typed.
+    public func writableContacts(matching query: String) -> [ContactResponse] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let writable = contacts.filter { !$0.readOnly }
+        guard !trimmed.isEmpty else { return writable }
+        return index.search(trimmed, in: writable.map(\.id)).compactMap { byId[$0.id] }
+    }
+
+    /// Reads a contact from the server, for a form opened before the book on the phone had it.
+    public func fetch(_ id: UUID) async throws -> ContactResponse {
+        try await backend.contact(id: id)
+    }
+
+    /// Every group a contact can be put in (the server's categories and those on contacts), by name.
+    public var categoryNames: [String] {
+        var names = Set(groups.filter { !$0.isGroupCard }.map(\.name))
+        for contact in contacts { names.formUnion(contact.categories) }
+        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// The address books a contact can be saved in.
+    public var writableAddressbooks: [AddressbookSummaryResponse] {
+        addressbooks.filter { !$0.readOnly }
     }
 
     private func replaceContacts(_ list: [ContactResponse]) {
@@ -370,7 +478,7 @@ public final class MVContactsStore {
     private var currentCopy: MVContactsCopy {
         MVContactsCopy(
             contacts: completedAt == nil ? [] : contacts, groups: groups, addressbooks: addressbooks,
-            completedAt: completedAt, pass: pass)
+            completedAt: completedAt, pass: pass, syncToken: syncToken)
     }
 
     /// Changes in quick succession (pages, a burst of live updates) are written once.
@@ -587,7 +695,7 @@ public final class MVContactsStore {
     /// The line under the title while the first read of the book is under way.
     public var progressLine: String? {
         guard isReading, completedAt == nil else { return nil }
-        return MVContactsProgress.text(fetched: fetchedInPass, total: nil)
+        return MVContactsProgress.text(fetched: fetchedInPass, total: pass?.total)
     }
 
     /// When the list on screen was last confirmed by the server, for the offline capsule: set
@@ -636,8 +744,8 @@ extension MVContactSearchIndex.Field {
     }
 }
 
-/// "Fetching contacts, 400": the count gathered by the first read. The server's list does not say
-/// how many there are in all yet; once its first page carries a total, `total` makes it "400 of 1,180".
+/// "Fetching contacts, 400 of 1,180": the count gathered by the first read and the total its first
+/// page named; without a total, the count alone.
 public enum MVContactsProgress {
     public static func text(fetched: Int, total: Int?) -> String {
         let formatter = NumberFormatter()
@@ -662,10 +770,7 @@ extension MVContactsStore: LiveEventSubscriber {
                     startPass()
                     continue
                 }
-                if isReading {
-                    touchedDuringPass.insert(id)
-                    if op == "insert" || op == "delete" { bookShiftedDuringPass = true }
-                }
+                if isReading { touchedDuringPass.insert(id) }
                 if op == "delete" {
                     remove(id)
                 } else {
