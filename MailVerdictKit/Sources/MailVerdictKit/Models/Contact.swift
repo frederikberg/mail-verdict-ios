@@ -275,8 +275,8 @@ public struct ContactCreateRequest: ContractModel, Codable, Sendable, Equatable 
     public typealias CodingKeys = ContractKeys
 
     public let addressbookId: UUID
-    public let summary: String
-    public let emails: [ContactEmailIO]
+    public let summary: String?
+    @MVDefaulted<MVDefaultEmptyArray<ContactEmailIO>> public var emails: [ContactEmailIO]
     public let organization: String?
     public let title: String?
     @MVDefaulted<MVDefaultEmptyArray<ContactPhoneIO>> public var phones: [ContactPhoneIO]
