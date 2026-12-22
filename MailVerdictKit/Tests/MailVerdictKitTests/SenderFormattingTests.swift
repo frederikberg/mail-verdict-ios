@@ -40,6 +40,12 @@ final class SenderFormattingTests: XCTestCase {
         XCTAssertEqual(getInitials("Jane"), "JA")
     }
 
+    func testGetInitialsSkipsATitleAndHasNoneForANumber() {
+        XCTAssertEqual(getInitials("Dr. Petra Weber"), "PW")
+        XCTAssertEqual(getInitials("+49 160 555 0123"), "", "a number is no name to take letters from")
+        XCTAssertEqual(getInitials("42 Taxi Aachen"), "TA")
+    }
+
     func testFormatRecipientListOfNilOrEmptyIsNil() {
         XCTAssertNil(formatRecipientList(nil))
         XCTAssertNil(formatRecipientList([]))

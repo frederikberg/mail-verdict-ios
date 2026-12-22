@@ -8,7 +8,8 @@ import Foundation
     /// and the week around holds series, an all-day span, an event across midnight, a cancelled
     /// event of a read-only calendar in another time zone, free time, a write the server has not
     /// confirmed and one it replaced. The contacts cover a full card, a birthday today and one this
-    /// week, a read-only address book, and a name starting with a digit.
+    /// week, a read-only address book, a name starting with a digit, a contact with a photo, one
+    /// with a very long name and one with no name at all.
     ///
     /// The fixture table matches method and path only, so every month request answers with the
     /// whole set; a store that keeps months apart merges by `EventInstance.id` as it must for the
@@ -70,6 +71,13 @@ import Foundation
         public static let felixContactId = id(0x203)
         /// In the read-only address book.
         public static let sharedContactId = id(0x204)
+        /// Carries a photo of her own, which `contactPhotoPath` serves.
+        public static let photoContactId = id(0x211)
+        /// A name of sixty characters, a long company and a long mail address.
+        public static let longNameContactId = id(0x212)
+        /// No name, no company, no mail: a phone number is all there is.
+        public static let namelessContactId = id(0x213)
+        public static var contactPhotoPath: String { "/api/contacts/\(photoContactId)/photo" }
 
         // MARK: - Building
 
@@ -382,7 +390,7 @@ import Foundation
                 emails: [(String, String?)] = [], phones: [(String, String?)] = [], address: String? = nil,
                 birthday: String? = nil, categories: [String] = [], urls: [String] = [], notes: String? = nil,
                 book: UUID = personalAddressbookId, nameParts: ContactNameIO? = nil,
-                addressParts: ContactAddressIO? = nil
+                addressParts: ContactAddressIO? = nil, photo: ContactPhotoOut? = nil
             ) -> ContactResponse {
                 let shared = book == sharedAddressbookId
                 return ContactResponse(
@@ -392,7 +400,7 @@ import Foundation
                     phones: phones.map { ContactPhoneIO(number: $0.0, type: $0.1) },
                     addresses: addressParts.map { [$0] } ?? address.map { [ContactAddressIO(label: "home", text: $0)] }
                         ?? [],
-                    birthday: birthday, urls: urls, notes: notes, categories: categories,
+                    birthday: birthday, urls: urls, notes: notes, categories: categories, photo: photo,
                     name: nameParts ?? ContactNameIO(family: name))
             }
 
@@ -450,6 +458,23 @@ import Foundation
                     contact(
                         sharedContactId, "Studio front desk", organization: "Studio Kaltwasser",
                         emails: [("desk@studio.example.org", "work")], book: sharedAddressbookId),
+                    contact(
+                        photoContactId, "Amara Osei", organization: "Kulturhaus Aachen", title: "Programme lead",
+                        emails: [("amara.osei@example.org", "work")], phones: [("+49 171 555 0163", "mobile")],
+                        categories: ["Family"],
+                        nameParts: ContactNameIO(given: "Amara", family: "Osei"),
+                        photo: ContactPhotoOut(kind: "embedded", url: contactPhotoPath, version: "1")),
+                    contact(
+                        longNameContactId, "Maximiliane Alexandra Freifrau von Hohenstein-Wittgenstein",
+                        organization: "Stiftung für Denkmalpflege und Kulturlandschaft im Rheinland",
+                        title: "Leiterin der Abteilung Baudenkmäler und historische Gärten",
+                        emails: [
+                            ("maximiliane.von-hohenstein-wittgenstein@denkmalstiftung-rheinland.example.org", "work")
+                        ],
+                        phones: [("+49 221 555 0170 4412", "work")], birthday: birthday(daysFromToday: 6, year: nil),
+                        nameParts: ContactNameIO(
+                            given: "Maximiliane Alexandra", family: "Hohenstein-Wittgenstein", prefix: "Freifrau von")),
+                    contact(namelessContactId, "", phones: [("+49 160 555 0123", "cell")]),
                 ]
             }
 

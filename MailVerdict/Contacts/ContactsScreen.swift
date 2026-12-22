@@ -5,7 +5,8 @@ import SwiftUI
 /// The contacts list: the whole address book from the copy on the phone, the contacts last mailed
 /// with as a row of faces, group chips above it, the alphabet on the right edge, a search over
 /// every field that also finds people from the mail who are not contacts yet, and selecting
-/// several to mail, group or delete them.
+/// several to mail, group or delete them. What lies over the list (offline, a failed refresh, the
+/// outcome of acting on several) sits in one slot at the bottom, never on the chips or rows.
 struct ContactsScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -14,6 +15,9 @@ struct ContactsScreen: View {
     @State private var selection: MVContactsSelection
     @State private var searchText = ""
     @State private var formRequest: ContactFormRequest?
+    @State private var bottomSlotHeight: CGFloat = 0
+    @State private var askDeleteSelected = false
+    @State private var pickGroupForSelected = false
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
@@ -28,11 +32,11 @@ struct ContactsScreen: View {
             .navigationTitle(selection.isActive ? selection.title : "Contacts")
             .navigationSubtitle(selection.isActive ? "" : subtitle)
             .navigationBarBackButtonHidden(selection.isActive)
-            .safeAreaInset(edge: .top, spacing: 0) { topBar }
-            .overlay(alignment: .top) {
-                if let notice = MVOfflineNotice.make(reachability: connection.reachability, savedAt: store.savedCopyAt)
-                {
-                    OfflineCapsule(notice: notice)
+            .overlay(alignment: .bottom) {
+                bottomSlot.onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    bottomSlotHeight = $0
                 }
             }
             .searchable(
@@ -46,11 +50,8 @@ struct ContactsScreen: View {
             .toolbar { toolbar }
             .modifier(
                 ContactsSelectionActions(
-                    selection: selection, groups: store.categoryNames,
-                    mail: { recipients in
-                        guard environment.presentedCompose == nil else { return }
-                        environment.presentedCompose = ComposeIntent(kind: .mailto(MailtoLink(to: recipients)))
-                    })
+                    selection: selection, groups: store.categoryNames, askDelete: $askDeleteSelected,
+                    pickGroup: $pickGroupForSelected)
             )
             .sheet(item: $formRequest) { request in
                 ContactFormScreen(request: request, connection: connection, serverURL: environment.backendURL) {
@@ -136,17 +137,11 @@ struct ContactsScreen: View {
     private var content: some View {
         if !store.contacts.isEmpty || (store.isSearching && !store.sections.isEmpty) {
             // One list for browsing and searching, so it keeps where the reader was in each.
-            ContactsListView(
-                store: store, selection: selection,
-                actions: ContactsListController.Actions(
-                    open: open, add: add, beginSelection: { id in selection.begin(with: id) },
-                    openContact: { id in environment.navigationPath.append(.person(.contact(id))) })
-            )
-            .overlay {
-                if store.isSearching && store.sections.isEmpty {
-                    ContentUnavailableView.search(text: searchText)
-                }
-            }
+            ContactsListView(store: store, selection: selection, actions: listActions, bottomInset: bottomSlotHeight)
+                // Under the bars and the home indicator: the table's own insets keep its first and
+                // last rows clear of them, and rows scroll on behind them.
+                .ignoresSafeArea()
+                .overlay { searchState }
         } else if store.isEmptyBook {
             emptyBook
         } else if let failure = store.lastFailure, !store.isReading {
@@ -157,48 +152,95 @@ struct ContactsScreen: View {
         }
     }
 
-    /// The chips, and under them the one quiet line a failed read leaves over a list still shown.
-    @ViewBuilder
-    private var topBar: some View {
-        VStack(spacing: 0) {
-            if !store.isSearching, store.chips.count > 1 {
-                ContactsChipsBar(chips: store.chips, selected: store.filter) { filter in
-                    Task { await store.setFilter(filter) }
-                }
-            }
-            if let outcome = selection.outcome {
-                Text(outcome)
-                    .font(.footnote)
-                    .foregroundStyle(MVPalette.destructive)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-            }
-            if let line = store.refreshFailureLine ?? store.groupFailure {
-                HStack(spacing: 6) {
-                    Text(line)
-                    Button("Retry") { Task { await store.refresh() } }
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 4)
-            }
-        }
-        .background(.bar)
+    private var listActions: ContactsListController.Actions {
+        ContactsListController.Actions(
+            open: open, add: add, beginSelection: { id in selection.begin(with: id) },
+            openContact: { id in environment.navigationPath.append(.person(.contact(id))) },
+            chooseFilter: { filter in Task { await store.setFilter(filter) } })
     }
 
-    private var emptyBook: some View {
-        ContentUnavailableView {
-            Label("No contacts yet", systemImage: "person.2")
-        } description: {
-            Text(store.emptyBookText)
-        } actions: {
-            Button {
-                formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
-            } label: {
-                Label("Add a contact", systemImage: "person.badge.plus")
+    /// A search that found nothing: while the mail is still being looked through, it says so
+    /// rather than "No Results", which the people from the mail would replace a moment later.
+    @ViewBuilder
+    private var searchState: some View {
+        if store.isSearching && store.sections.isEmpty {
+            if store.isLookingThroughMail {
+                ProgressView("Looking through your mail…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView.search(text: searchText)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(store.writableAddressbooks.isEmpty)
+        }
+    }
+
+    /// The one slot over the list's bottom edge: the outcome of acting on several, a failed
+    /// refresh with Retry, and the offline capsule. The list keeps room for it below its last row.
+    private var bottomSlot: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                if let outcome = selection.outcome { slotText(outcome, tint: MVPalette.destructive) }
+                if let line = store.refreshFailureLine ?? store.groupFailure { failureLine(line) }
+                if let notice = MVOfflineNotice.make(reachability: connection.reachability, savedAt: store.savedCopyAt)
+                {
+                    OfflineCapsule(notice: notice)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            if selection.isActive {
+                ContactsSelectionBar(
+                    selection: selection, mail: mailSelected, addToGroup: { pickGroupForSelected = true },
+                    delete: { askDeleteSelected = true })
+            }
+        }
+    }
+
+    private func mailSelected(_ recipients: [String]) {
+        guard environment.presentedCompose == nil else { return }
+        environment.presentedCompose = ComposeIntent(kind: .mailto(MailtoLink(to: recipients)))
+    }
+
+    private func slotText(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(tint)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+    }
+
+    private func failureLine(_ line: String) -> some View {
+        HStack(spacing: 10) {
+            Text(line).foregroundStyle(.secondary)
+            Button("Retry") { Task { await store.refresh() } }
+                .fontWeight(.semibold)
+                .foregroundStyle(MVPalette.tint)
+        }
+        .font(.footnote)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
+        .background(.regularMaterial, in: Capsule())
+    }
+
+    @ViewBuilder
+    private var emptyBook: some View {
+        if store.writableAddressbooks.isEmpty {
+            ContentUnavailableView("No contacts yet", systemImage: "person.2", description: Text(store.emptyBookText))
+        } else {
+            ContentUnavailableView {
+                Label("No contacts yet", systemImage: "person.2")
+            } description: {
+                Text(store.emptyBookText)
+            } actions: {
+                Button {
+                    formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
+                } label: {
+                    Label("Add a contact", systemImage: "person.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
+            }
         }
     }
 
@@ -240,7 +282,8 @@ struct ContactsScreen: View {
 }
 
 /// All, each group with its count, and the address books when there are several. A group card of
-/// the server carries a lock: it narrows the list but cannot be changed here.
+/// the server and a read-only address book carry a lock: they narrow the list but cannot be
+/// changed here.
 struct ContactsChipsBar: View {
     let chips: [MVContactsChip]
     let selected: MVContactsFilter
@@ -277,18 +320,16 @@ struct ContactsChipsBar: View {
     }
 }
 
-/// Select mode's bar and questions: Mail to everyone selected, Add to group, Delete with its
-/// question. Kept apart from the screen's body so its presentation modifiers stay few.
+/// Select mode's questions: Delete with its question, and the group picker. Kept apart from the
+/// screen's body so its presentation modifiers stay few.
 private struct ContactsSelectionActions: ViewModifier {
     let selection: MVContactsSelection
     let groups: [String]
-    let mail: ([String]) -> Void
-    @State private var askDelete = false
-    @State private var pickGroup = false
+    @Binding var askDelete: Bool
+    @Binding var pickGroup: Bool
 
     func body(content: Content) -> some View {
         content
-            .toolbar { bottomBar }
             .confirmationDialog(
                 selection.deleteQuestion.title, isPresented: $askDelete, titleVisibility: .visible
             ) {
@@ -305,40 +346,44 @@ private struct ContactsSelectionActions: ViewModifier {
                 }
             }
     }
+}
 
-    @ToolbarContentBuilder
-    private var bottomBar: some ToolbarContent {
-        if selection.isActive {
-            ToolbarItemGroup(placement: .bottomBar) {
-                bottomBarButtons(recipients: selection.mailRecipients)
-            }
+/// Select mode's actions under the list, each a symbol over its word, so "Mail 3" keeps its count:
+/// the system's bottom toolbar draws a labelled button as a bare symbol.
+private struct ContactsSelectionBar: View {
+    let selection: MVContactsSelection
+    let mail: ([String]) -> Void
+    let addToGroup: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        let recipients = selection.mailRecipients
+        let cannotAct = selection.selected.isEmpty || selection.isWorking
+        HStack(spacing: 0) {
+            item(
+                recipients.isEmpty ? "Mail" : "Mail \(recipients.count)", symbol: "envelope", tint: MVPalette.tint,
+                enabled: !recipients.isEmpty && !selection.isWorking
+            ) { mail(recipients) }
+            item("Add to group", symbol: "tag", tint: MVPalette.tint, enabled: !cannotAct, action: addToGroup)
+            item("Delete", symbol: "trash", tint: MVPalette.destructive, enabled: !cannotAct, action: delete)
         }
+        .padding(.top, 6)
+        .background(.bar, ignoresSafeAreaEdges: .bottom)
     }
 
-    @ViewBuilder
-    private func bottomBarButtons(recipients: [String]) -> some View {
-        let cannotAct = selection.selected.isEmpty || selection.isWorking
-        Button {
-            mail(recipients)
-        } label: {
-            Label(recipients.isEmpty ? "Mail" : "Mail \(recipients.count)", systemImage: "envelope")
-                .labelStyle(.titleAndIcon)
+    private func item(
+        _ title: String, symbol: String, tint: Color, enabled: Bool, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol).font(.title3)
+                Text(title).font(.caption.weight(.medium)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .disabled(recipients.isEmpty || selection.isWorking)
-        Spacer()
-        Button {
-            pickGroup = true
-        } label: {
-            Label("Add to group", systemImage: "tag").labelStyle(.titleAndIcon)
-        }
-        .disabled(cannotAct)
-        Spacer()
-        Button(role: .destructive) {
-            askDelete = true
-        } label: {
-            Label("Delete", systemImage: "trash").labelStyle(.titleAndIcon)
-        }
-        .tint(MVPalette.destructive)
-        .disabled(cannotAct)
+        .buttonStyle(.plain)
+        .foregroundStyle(enabled ? tint : Color.secondary)
+        .disabled(!enabled)
     }
 }

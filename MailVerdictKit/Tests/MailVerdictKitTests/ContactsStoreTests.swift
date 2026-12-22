@@ -20,6 +20,8 @@ actor FakeContactsServer: MVContactsBackend {
     private var heldPage: CheckedContinuation<Void, Never>?
     private var heldWaiter: CheckedContinuation<Void, Never>?
     var mailResponse = SearchResponse(results: [], hasMore: false, nextCursor: nil, query: "", total: 0)
+    /// The answer for one address; any other address gets `mailResponse`.
+    var mailByAddress: [String: SearchResponse] = [:]
     private(set) var mailAddressesAsked: [String] = []
 
     init(_ book: [ContactResponse]) {
@@ -31,6 +33,7 @@ actor FakeContactsServer: MVContactsBackend {
     func setDown(_ down: Bool) { isDown = down }
     func hold(at cursor: String?) { holdAtCursor = cursor }
     func setMail(_ response: SearchResponse) { mailResponse = response }
+    func setMail(_ response: SearchResponse, for address: String) { mailByAddress[address] = response }
 
     /// Returns once a page request is parked at `holdAtCursor`.
     func waitUntilHeld() async {
@@ -86,6 +89,8 @@ actor FakeContactsServer: MVContactsBackend {
     /// Writes to these contacts are refused with this error.
     var refusals: [UUID: MVError] = [:]
     var createRefusal: Error?
+    /// The address books request fails with this error: the whole read fails as a refusal.
+    var booksRefusal: Error?
 
     func setFirstPageToken(_ token: String?) { firstPageToken = token }
     func setChangesAnswer(_ answer: ContactChangesResponse?) { changesAnswer = answer }
@@ -161,13 +166,14 @@ actor FakeContactsServer: MVContactsBackend {
 
     func addressbooks() async throws -> [AddressbookSummaryResponse] {
         if isDown { throw URLError(.notConnectedToInternet) }
+        if let booksRefusal { throw booksRefusal }
         return books
     }
     func recentCorrespondents(query: String) async throws -> [ContactSearchHitOut] { [] }
 
     func mail(with address: String, limit: Int) async throws -> SearchResponse {
         mailAddressesAsked.append(address)
-        return mailResponse
+        return mailByAddress[address] ?? mailResponse
     }
 }
 
@@ -356,6 +362,7 @@ final class ContactsStoreTests: XCTestCase {
         XCTAssertEqual(hits("studio.example"), ["Lena Hofmann"], "a mail address")
         XCTAssertEqual(hits("1715550142"), ["Lena Hofmann"], "a number typed without spaces")
         XCTAssertEqual(hits("0142"), ["Lena Hofmann"])
+        XCTAssertEqual(hits("0171 555 0142"), ["Lena Hofmann"], "a number as dialled at home finds +49 171 …")
         XCTAssertEqual(hits("02402 555011"), ["Opa Heinz"], "a number typed with other punctuation")
         XCTAssertEqual(hits("webwerk"), ["Jonas Albrecht"], "a company")
         XCTAssertEqual(hits("locker"), ["Rosa Lindqvist"], "notes")
@@ -365,9 +372,43 @@ final class ContactsStoreTests: XCTestCase {
         XCTAssertEqual(hits("lena webwerk"), [])
 
         store.setQuery("webwerk")
-        let row = store.rowData(for: .contact(book[1].id))
-        XCTAssertEqual(row?.subtitleSymbol, "building.2", "the second line names the field that matched")
-        XCTAssertEqual(row?.subtitleSegments.filter(\.isBold).map(\.text), ["Webwerk"])
+        let company = store.rowData(for: .contact(book[1].id))
+        XCTAssertNil(company?.subtitleSymbol, "the company is the row's usual second line: nothing to explain")
+        XCTAssertEqual(company?.subtitleSegments.filter(\.isBold).map(\.text), ["Webwerk"])
+
+        store.setQuery("locker")
+        let note = store.rowData(for: .contact(book[2].id))
+        XCTAssertEqual(note?.subtitleSymbol, "note.text", "a line the row does not usually show says where it is from")
+        XCTAssertEqual(note?.subtitleSegments.filter(\.isBold).map(\.text), ["locker"])
+    }
+
+    /// While the server is still asked for people from the mail, an empty result is not yet "no
+    /// results"; once it answers, it is.
+    func testNoResultsIsSaidOnlyOnceTheMailWasLookedThrough() async {
+        let store = makeStore(FakeContactsServer([ContactsTestData.contact(1, "Lena Hofmann")]))
+        await store.refresh()
+
+        store.setQuery("nordwind")
+        XCTAssertTrue(store.sections.isEmpty)
+        XCTAssertTrue(store.isLookingThroughMail)
+        await waitUntil { !store.isLookingThroughMail }
+
+        store.setQuery("")
+        XCTAssertFalse(store.isLookingThroughMail)
+    }
+
+    func testAFailedRefreshSaysHowOldTheListOnScreenIs() async {
+        let book = ContactsTestData.numbered(2)
+        let server = FakeContactsServer(book)
+        await server.setChangesAnswer(nil)
+        let savedAt = Date().addingTimeInterval(-10 * 60)
+        let store = makeStore(
+            server, storage: MVMemoryContactsCopy(MVContactsCopy(contacts: book, completedAt: savedAt)))
+        await server.refuseBooks(with: MVError.detail("Internal Server Error", statusCode: 500))
+
+        await store.refresh()
+
+        XCTAssertEqual(store.refreshFailureLine, "Could not refresh. Last updated 10m ago.")
     }
 
     func testANameStartingWithTheQueryComesBeforeOneThatOnlyContainsIt() async {
@@ -430,6 +471,40 @@ final class ContactsStoreTests: XCTestCase {
         XCTAssertEqual(chip?.count, shown, "the number on the chip is what choosing it shows")
     }
 
+    /// While the first read is under way a chip shows the server's count of the group, never a count
+    /// of the part of the book that has arrived.
+    func testAChipCountsTheWholeGroupWhileTheBookIsStillBeingRead() async {
+        let book = (1...450).map {
+            ContactsTestData.contact($0, String(format: "Person %04d", $0), categories: ["Work"])
+        }
+        let server = FakeContactsServer(book)
+        await server.setGroups([ContactGroupOut(id: "category:Work", name: "Work", kind: "category", count: 450)])
+        await server.hold(at: "200")
+        let store = makeStore(server)
+        await store.load()
+        await server.waitUntilHeld()
+
+        XCTAssertEqual(store.contacts.count, 200)
+        XCTAssertEqual(store.chips.first { $0.filter == .group("category:Work") }?.count, 450)
+
+        await server.releaseHeldPage()
+        await store.settle()
+    }
+
+    func testAGroupOnAPersonsPageListsItsMembersWithoutTouchingTheList() async {
+        let book = [
+            ContactsTestData.contact(1, "Ada", categories: ["Family"]), ContactsTestData.contact(2, "Ben"),
+            ContactsTestData.contact(3, "Cleo", categories: ["Family"]),
+        ]
+        let store = makeStore(FakeContactsServer(book))
+        await store.refresh()
+        store.setQuery("cl")
+
+        XCTAssertEqual(store.groupSections("Family").flatMap(\.items), [.contact(book[0].id), .contact(book[2].id)])
+        XCTAssertEqual(store.query, "cl", "the search that led to the person is still there on the way back")
+        XCTAssertEqual(store.filter, .all)
+    }
+
     // MARK: Helpers
 
     private func waitUntil(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line)
@@ -445,4 +520,5 @@ final class ContactsStoreTests: XCTestCase {
 
 extension FakeContactsServer {
     func setGroups(_ groups: [ContactGroupOut]) { self.groups = groups }
+    func refuseBooks(with error: Error) { booksRefusal = error }
 }

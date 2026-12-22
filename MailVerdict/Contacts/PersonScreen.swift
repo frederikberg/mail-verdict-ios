@@ -5,8 +5,8 @@ import UIKit
 
 /// A person's page: a contact, or any mail address that is not one. The header, four buttons that
 /// hand off to the composer and the phone's own apps, the contact's lines (tap acts, long press
-/// copies), the newest mail with the person, and where events with them will be; Edit, and in
-/// "…" Add to group, Copy to another address book and Delete. Someone who is not a contact can be
+/// copies), the newest mail with the person; Edit, and in "…" Add to group, Copy to another address
+/// book and Delete. Its groups open the group's contacts. Someone who is not a contact can be
 /// added, or added to a contact; a read-only contact can be copied into the person's own book.
 struct PersonScreen: View {
     let ref: MVPersonRef
@@ -20,6 +20,8 @@ struct PersonScreen: View {
     @State private var pickContact = false
     @State private var askDelete = false
     @State private var actionFailure: String?
+    /// The header has scrolled off: the bar names whose page this is.
+    @State private var headerIsHidden = false
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
 
@@ -37,6 +39,7 @@ struct PersonScreen: View {
 
     var body: some View {
         content
+            .navigationTitle(headerIsHidden ? (store.page?.name ?? "") : "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .sheet(item: $formRequest) { request in
@@ -90,6 +93,7 @@ struct PersonScreen: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Edit") { formRequest = ContactFormRequest(mode: .edit(contact.id)) }
                 }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -156,6 +160,7 @@ struct PersonScreen: View {
         var view = PersonPageView(
             page: page, mail: store.mail, allMail: store.allMail, compose: compose, open: { openURL($0) },
             showGroup: showGroup)
+        view.headerHidden = { hidden in headerIsHidden = hidden }
         if canAdd {
             view.addToContacts = { addToContacts() }
             view.copyToMyBook = { copyToMyBook() }
@@ -222,17 +227,10 @@ struct PersonScreen: View {
         environment.presentedCompose = ComposeIntent(kind: .mailto(MailtoLink(to: [address])))
     }
 
-    /// A group chip goes to the list narrowed to that group: back to the list this page was opened
-    /// from, or onto a list pushed here.
+    /// A group goes forward to that group's contacts; Back returns to this page, and the list
+    /// this page was opened from keeps its chip and its search.
     private func showGroup(_ name: String) {
-        let contacts = ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
-        Task { await contacts.setFilter(.group("category:\(name)")) }
-        contacts.setQuery("")
-        if let index = environment.navigationPath.lastIndex(of: .contacts) {
-            environment.navigationPath.removeSubrange((index + 1)...)
-        } else {
-            environment.navigationPath.append(.contacts)
-        }
+        environment.navigationPath.append(.contactGroup(name))
     }
 }
 
@@ -240,14 +238,18 @@ struct PersonScreen: View {
 struct PersonPageView: View {
     let page: MVPersonPage
     let mail: MVPersonStore.MailState
-    let allMail: (title: String, count: Int)?
+    let allMail: (title: String, count: Int?)?
     let compose: (String) -> Void
     let open: (URL) -> Void
     let showGroup: (String) -> Void
-    /// `nil` greys the button: there is no writable address book to add to.
+    /// `nil` leaves the button out: there is no writable address book to add to.
     var addToContacts: (() -> Void)?
     var addToAContact: (() -> Void)?
     var copyToMyBook: (() -> Void)?
+    /// Told whether the header has scrolled off the top.
+    var headerHidden: ((Bool) -> Void)?
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -270,20 +272,16 @@ struct PersonPageView: View {
                 actionButtons
                 if page.isNotAContact { addButtons }
                 lines
+                if page.readOnlyBook != nil, let copyToMyBook {
+                    Button(action: copyToMyBook) {
+                        Label("Copy to my address book", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
                 if let notes = page.notes { notesCard(notes) }
                 if !page.groups.isEmpty { groupsCard }
                 mailSection
-                eventsSection
-                if page.readOnlyBook != nil {
-                    Button {
-                        copyToMyBook?()
-                    } label: {
-                        Label("Copy to my address book", systemImage: "doc.on.doc")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(copyToMyBook == nil)
-                }
                 if let bookLine = page.bookLine {
                     Text(bookLine)
                         .font(.footnote)
@@ -295,8 +293,16 @@ struct PersonPageView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > Self.headerHeight
+        } action: { _, hidden in
+            headerHidden?(hidden)
+        }
         .background(Color(uiColor: .systemGroupedBackground))
     }
+
+    /// About where the name has left the screen under the bar.
+    private static let headerHeight: CGFloat = 150
 
     // MARK: Header
 
@@ -337,8 +343,10 @@ struct PersonPageView: View {
         .padding(.top, 8)
     }
 
+    /// Four in a row; two by two at the accessibility sizes, where four words no longer fit.
     private var actionButtons: some View {
-        HStack(spacing: 8) {
+        let columns = dynamicTypeSize.isAccessibilitySize ? 2 : 4
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             ForEach(page.actions) { action in
                 PersonActionButton(action: action) { target in
                     if let url = target.url { open(url) } else { compose(target.value) }
@@ -347,23 +355,23 @@ struct PersonPageView: View {
         }
     }
 
-    /// A new contact for this address, or the address added to someone already in the book.
+    /// A new contact for this address, or the address added to someone already in the book: full
+    /// width, one above the other, so neither wraps; only those that can act are drawn.
+    @ViewBuilder
     private var addButtons: some View {
-        HStack(spacing: 8) {
-            Button {
-                addToContacts?()
-            } label: {
-                Label("Add to contacts", systemImage: "person.badge.plus").frame(maxWidth: .infinity)
+        VStack(spacing: 8) {
+            if let addToContacts {
+                Button(action: addToContacts) {
+                    Label("Add to contacts", systemImage: "person.badge.plus").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(addToContacts == nil)
-            Button {
-                addToAContact?()
-            } label: {
-                Text("Add to a contact…").frame(maxWidth: .infinity)
+            if let addToAContact {
+                Button(action: addToAContact) {
+                    Text("Add to a contact…").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
-            .disabled(addToAContact == nil)
         }
         .controlSize(.large)
     }
@@ -373,19 +381,25 @@ struct PersonPageView: View {
     @ViewBuilder
     private var lines: some View {
         if !page.phones.isEmpty {
-            PersonCard(symbol: "phone", lines: page.phones, trailingSymbol: "message", open: open, compose: compose)
+            PersonCard(
+                symbol: "phone", lines: page.phones, trailingSymbol: "message", valuesStayWhole: true, open: open,
+                compose: compose)
         }
         if !page.emails.isEmpty {
-            PersonCard(symbol: "envelope", lines: page.emails, trailingSymbol: nil, open: open, compose: compose)
+            PersonCard(
+                symbol: "envelope", lines: page.emails, trailingSymbol: nil, valuesStayWhole: true, open: open,
+                compose: compose)
         }
         if !page.addresses.isEmpty {
             PersonCard(
-                symbol: "mappin.and.ellipse", lines: page.addresses, trailingSymbol: "location", open: open,
-                compose: compose)
+                symbol: "mappin.and.ellipse", lines: page.addresses, trailingSymbol: "location", valuesStayWhole: false,
+                open: open, compose: compose)
         }
         if let birthday = page.birthday { birthdayCard(birthday) }
         if !page.websites.isEmpty {
-            PersonCard(symbol: "link", lines: page.websites, trailingSymbol: nil, open: open, compose: compose)
+            PersonCard(
+                symbol: "link", lines: page.websites, trailingSymbol: nil, valuesStayWhole: true, open: open,
+                compose: compose)
         }
     }
 
@@ -393,7 +407,7 @@ struct PersonPageView: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "birthday.cake").foregroundStyle(.secondary).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Birthday").font(.caption).foregroundStyle(.secondary)
+                Text("birthday").font(.caption).foregroundStyle(.secondary)
                 Text(birthday.dateText)
             }
             Spacer()
@@ -486,8 +500,9 @@ struct PersonPageView: View {
                         ForEach(rows) { row in
                             // A row shows the conversation; it does not open it.
                             HStack(alignment: .firstTextBaseline) {
+                                // Regular weight: in this app bold means unread, which these rows do not say.
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.subject).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text(row.subject).font(.subheadline).lineLimit(1)
                                     Text(row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
@@ -495,10 +510,13 @@ struct PersonPageView: View {
                             }
                         }
                         if let allMail {
+                            // Plain text: opening the mail search for the person is not built yet.
                             HStack {
                                 Text(allMail.title)
                                 Spacer()
-                                Text("\(allMail.count)").foregroundStyle(.secondary)
+                                if let count = allMail.count {
+                                    Text(count == 1 ? "1 message" : "\(count) messages").foregroundStyle(.secondary)
+                                }
                             }
                             .font(.subheadline)
                         }
@@ -509,21 +527,6 @@ struct PersonPageView: View {
             }
         }
     }
-
-    /// Events with the person need a server search that is not there yet; the section holds only
-    /// the way to make one, greyed until the quick sheet exists, and never says "None".
-    private var eventsSection: some View {
-        PersonSection(title: "Events with \(page.shortName)") {
-            Button {
-            } label: {
-                Label("New event with \(page.shortName)", systemImage: "plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .disabled(true)
-            .padding(14)
-            .personCardBackground()
-        }
-    }
 }
 
 /// One of the four buttons under the name: greyed without data; a long press lists every number or
@@ -532,17 +535,31 @@ struct PersonActionButton: View {
     let action: MVPersonPage.Action
     let perform: (MVPersonPage.Target) -> Void
 
+    @ScaledMetric(relativeTo: .title3) private var symbolHeight: CGFloat = 24
+
+    /// A card of the page's surface with the symbol in the tint; greyed without data.
     var body: some View {
         Button {
             if let primary = action.primary { perform(primary) }
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: action.kind.symbol).font(.title3)
-                Text(action.kind.title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                // One height for every symbol, so the four words sit on one line.
+                Image(systemName: action.kind.symbol)
+                    .font(.title3)
+                    .frame(height: symbolHeight)
+                    .foregroundStyle(action.isEnabled ? MVPalette.tint : Color.secondary.opacity(0.5))
+                Text(action.kind.title)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .foregroundStyle(action.isEnabled ? MVPalette.tint : Color.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 56)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemGroupedBackground)))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.plain)
         .disabled(!action.isEnabled)
         .contextMenu {
             if action.targets.count > 1 {
@@ -560,6 +577,9 @@ struct PersonCard: View {
     let symbol: String
     let lines: [MVPersonPage.Line]
     let trailingSymbol: String?
+    /// A mail address, a number or a web address is one line, shrunk a little and cut in the
+    /// middle if it must be: wrapped, the system would hyphenate it into a value it does not hold.
+    let valuesStayWhole: Bool
     let open: (URL) -> Void
     let compose: (String) -> Void
 
@@ -577,30 +597,51 @@ struct PersonCard: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(line.label).font(.caption).foregroundStyle(.secondary)
-                            Text(line.value).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                            value(line.value)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     if let trailingSymbol, let url = line.trailing {
+                        // A full 44-point target of its own, apart from the line, which does
+                        // something else (a call).
                         Button {
                             open(url)
                         } label: {
-                            Image(systemName: trailingSymbol).foregroundStyle(MVPalette.tint)
+                            Image(systemName: trailingSymbol)
+                                .foregroundStyle(MVPalette.tint)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(trailingSymbol == "message" ? "Message \(line.value)" : "Directions")
                     }
                 }
                 .padding(.vertical, 10)
-                .padding(.horizontal, 14)
+                .padding(.leading, 14)
+                .padding(.trailing, line.trailing != nil && trailingSymbol != nil ? 4 : 14)
                 .contextMenu {
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.value }
                 }
             }
         }
         .personCardBackground()
+    }
+}
+
+extension PersonCard {
+    @ViewBuilder
+    fileprivate func value(_ text: String) -> some View {
+        if valuesStayWhole {
+            Text(text)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .truncationMode(.middle)
+        } else {
+            Text(text).foregroundStyle(.primary).multilineTextAlignment(.leading)
+        }
     }
 }
 

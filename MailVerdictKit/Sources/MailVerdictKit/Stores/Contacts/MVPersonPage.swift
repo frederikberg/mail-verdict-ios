@@ -102,18 +102,20 @@ public struct MVPersonPage: Equatable, Sendable {
         let birthday = MVContactBirthday(contact.birthday)
         return MVPersonPage(
             name: MVContactNames.shownName(contact), subtitle: MVContactNames.titleAndCompany(contact),
-            avatarIdentity: contact.id.uuidString, photo: contact.photo?.avatarSource(contactId: contact.id),
+            avatarIdentity: MVContactNames.avatarIdentity(contact),
+            photo: contact.photo?.avatarSource(contactId: contact.id),
             isNotAContact: false, readOnlyBook: contact.readOnly ? bookName : nil,
             actions: [
                 Action(kind: .mail, targets: emails.map { mailTarget($0) }),
                 Action(kind: .call, targets: phones.compactMap { phoneTarget($0, scheme: "tel") }),
-                Action(kind: .message, targets: phones.compactMap { phoneTarget($0, scheme: "sms") }),
+                Action(
+                    kind: .message, targets: phones.filter(takesMessages).compactMap { phoneTarget($0, scheme: "sms") }),
                 Action(kind: .directions, targets: addresses.compactMap(directionsTarget)),
             ],
             phones: phones.map { phone in
                 Line(
                     label: phoneLabel(phone.type), value: phone.number, tap: telURL(phone.number, scheme: "tel"),
-                    trailing: telURL(phone.number, scheme: "sms"), composeTo: nil)
+                    trailing: takesMessages(phone) ? telURL(phone.number, scheme: "sms") : nil, composeTo: nil)
             },
             emails: emails.map {
                 Line(label: mailLabel($0.type), value: $0.email, tap: nil, trailing: nil, composeTo: $0.email)
@@ -155,11 +157,19 @@ public struct MVPersonPage: Equatable, Sendable {
                 Action(kind: .directions, targets: []),
             ],
             phones: [], emails: [], addresses: [], birthday: nil, websites: [], notes: nil, groups: [], bookLine: nil,
-            shortName: trimmed.isEmpty ? email : MVContactNames.shortName(forName: trimmed), mailAddresses: [email],
+            shortName: shown, mailAddresses: [email],
             canEdit: false)
     }
 
     // MARK: - Hand-offs
+
+    /// A fax or a pager number is never offered for a text message.
+    static func takesMessages(_ phone: ContactPhoneIO) -> Bool {
+        let types = (phone.type ?? "").lowercased().split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        return !types.contains { $0 == "fax" || $0 == "pager" }
+    }
 
     private static func mailTarget(_ email: ContactEmailIO) -> Target {
         Target(label: mailLabel(email.type), value: email.email, url: nil)

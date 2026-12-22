@@ -94,6 +94,9 @@ public final class MVContactsStore {
     public private(set) var query = ""
     public private(set) var sections: [MVContactsSection] = []
     public private(set) var recentHits: [ContactSearchHitOut] = []
+    /// The server is being asked for people from the mail matching the search text on screen; until
+    /// it answers, an empty result is not yet "no results".
+    public private(set) var isLookingThroughMail = false
     /// The members of each group card, read from the server when its chip is chosen.
     public private(set) var groupCardMembers: [String: Set<UUID>] = [:]
     public private(set) var isLoadingGroup = false
@@ -539,6 +542,7 @@ public final class MVContactsStore {
         recentGeneration += 1
         let generation = recentGeneration
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        isLookingThroughMail = !trimmed.isEmpty
         guard !trimmed.isEmpty else {
             if !recentHits.isEmpty {
                 recentHits = []
@@ -552,6 +556,7 @@ public final class MVContactsStore {
             let hits = (try? await backend.recentCorrespondents(query: trimmed)) ?? []
             guard let self, generation == self.recentGeneration else { return }
             self.recentHits = hits
+            self.isLookingThroughMail = false
             self.rebuildSections()
         }
     }
@@ -583,7 +588,8 @@ public final class MVContactsStore {
             if !found.isEmpty {
                 result.append(
                     MVContactsSection(
-                        id: "contacts", title: "Contacts · \(found.count)", indexTitle: nil,
+                        id: "contacts", title: "\(filter == .all ? "Contacts" : "All contacts") · \(found.count)",
+                        indexTitle: nil,
                         items: found.map { .contact($0.id) }))
             }
             let recent = visibleRecentHits
@@ -597,14 +603,25 @@ public final class MVContactsStore {
             return
         }
         matches = [:]
+        sections = Self.letterSections(filtered)
+    }
+
+    /// Contacts in list order under their letter headers.
+    static func letterSections(_ contacts: [ContactResponse]) -> [MVContactsSection] {
         var order: [String] = []
         var grouped: [String: [MVContactsItem]] = [:]
-        for contact in filtered {
+        for contact in contacts {
             let key = MVContactNames.sectionKey(contact)
             if grouped[key] == nil { order.append(key) }
             grouped[key, default: []].append(.contact(contact.id))
         }
-        sections = order.map { MVContactsSection(id: $0, title: $0, indexTitle: $0, items: grouped[$0] ?? []) }
+        return order.map { MVContactsSection(id: $0, title: $0, indexTitle: $0, items: grouped[$0] ?? []) }
+    }
+
+    /// The contacts of one group, under their letter headers: the list a group on a person's page
+    /// opens, which leaves the main list's chip and search as they are.
+    public func groupSections(_ name: String) -> [MVContactsSection] {
+        Self.letterSections(contacts.filter { $0.categories.contains(name) })
     }
 
     /// Recent correspondents whose address no contact on the phone carries, once each.
@@ -629,6 +646,10 @@ public final class MVContactsStore {
                 count =
                     groupCardMembers[group.id].map { members in contacts.filter { members.contains($0.id) }.count }
                     ?? group.count
+            } else if completedAt == nil {
+                // While the first read is under way the book on the phone is partial; the server's
+                // count is the group's size, a count of what has arrived is not.
+                count = group.count
             } else {
                 count = contacts.filter { $0.categories.contains(group.name) }.count
             }
@@ -646,11 +667,12 @@ public final class MVContactsStore {
         return result
     }
 
-    public func rowData(for item: MVContactsItem) -> MVContactRowData? {
+    /// `searchMarks` false draws the row as browsing does, for a list apart from the search on screen.
+    public func rowData(for item: MVContactsItem, searchMarks: Bool = true) -> MVContactRowData? {
         switch item {
         case .contact(let id):
             guard let contact = byId[id] else { return nil }
-            return Self.rowData(contact, match: matches[id], now: now(), calendar: calendar)
+            return Self.rowData(contact, match: searchMarks ? matches[id] : nil, now: now(), calendar: calendar)
         case .recent(let email):
             guard let hit = recentHit(email) else { return nil }
             let name = hit.name.trimmingCharacters(in: .whitespaces).isEmpty ? hit.email : hit.name
@@ -658,7 +680,8 @@ public final class MVContactsStore {
             let last = hit.lastExchangedAt.map {
                 "last mail \(MVDateFormat.relativeDate($0, now: now(), calendar: calendar))"
             }
-            let line = [hit.email, last].compactMap { $0 }.joined(separator: " · ")
+            // The date first: the address is cut at the row's end and is on the person's page.
+            let line = [last, hit.email].compactMap { $0 }.joined(separator: " · ")
             return MVContactRowData(
                 item: item, avatarIdentity: email, title: name, titleSegments: MVHighlight.segments(name, words: words),
                 subtitleSegments: MVHighlight.segments(line, words: words), subtitleSymbol: nil, birthdayPill: nil,
@@ -671,21 +694,23 @@ public final class MVContactsStore {
     ) -> MVContactRowData {
         let title = MVContactNames.shownName(contact)
         let words = match?.words ?? []
+        let usualLine =
+            [contact.organization ?? "", contact.emails.first?.email ?? "", contact.phones.first?.number ?? ""]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty && $0 != title } ?? ""
         let subtitle: [MVTextSegment]
         let symbol: String?
         if let match, match.field != .name, let segments = match.lineSegments {
             subtitle = segments
-            symbol = match.field.symbol
+            // The symbol says why the row is there: only on a line the row does not usually show.
+            let isUsualLine = match.text?.trimmingCharacters(in: .whitespacesAndNewlines) == usualLine
+            symbol = isUsualLine ? nil : match.field.symbol
         } else {
-            let line =
-                [contact.organization ?? "", contact.emails.first?.email ?? "", contact.phones.first?.number ?? ""]
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty && $0 != title } ?? ""
-            subtitle = line.isEmpty ? [] : MVHighlight.segments(line, words: words)
+            subtitle = usualLine.isEmpty ? [] : MVHighlight.segments(usualLine, words: words)
             symbol = nil
         }
         let birthday = MVContactBirthday(contact.birthday)
         return MVContactRowData(
-            item: .contact(contact.id), avatarIdentity: contact.id.uuidString, title: title,
+            item: .contact(contact.id), avatarIdentity: MVContactNames.avatarIdentity(contact), title: title,
             titleSegments: MVHighlight.segments(title, words: words), subtitleSegments: subtitle,
             subtitleSymbol: symbol, birthdayPill: birthday?.listPill(now: now, calendar: calendar),
             birthdayIsToday: birthday?.nearness(now: now, calendar: calendar) == .today,
@@ -705,14 +730,22 @@ public final class MVContactsStore {
     }
 
     /// A failed read that is not the server being unreachable, over a list still on screen.
+    /// Says what the failure means for the list on screen: it is the one last confirmed then.
     public var refreshFailureLine: String? {
         guard case .failed = lastFailure, !contacts.isEmpty else { return nil }
-        return "Could not refresh."
+        guard let completedAt else { return "Could not refresh." }
+        return
+            "Could not refresh. Last updated \(MVDateFormat.relativeAgo(completedAt, now: now(), calendar: calendar))."
     }
 
     /// What the empty address book says, naming the book when there is one to add to.
+    /// Names only what works: adding is offered only with a book that takes new contacts.
     public var emptyBookText: String {
-        let writable = addressbooks.filter { !$0.readOnly }
+        let writable = writableAddressbooks
+        guard !addressbooks.isEmpty else { return "Your calendar server has no address book yet." }
+        guard !writable.isEmpty else {
+            return "Your address books are empty and read-only, so contacts cannot be added from this phone."
+        }
         let place =
             writable.count == 1
             ? "Your address book “\(writable[0].displayName)” on \(writable[0].davAccountName) is empty."

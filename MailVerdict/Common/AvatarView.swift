@@ -42,12 +42,19 @@ struct AvatarView: View {
 
     private var initialsCircle: some View {
         let color = MVPalette.avatarColor(for: identity)
+        let initials = getInitials(displayName)
         return Circle()
             .fill(color.opacity(0.2))
-            .overlay(
-                Text(getInitials(displayName))
-                    .font(.system(size: diameter * 0.4, weight: .medium))
-                    .foregroundStyle(color)
-            )
+            .overlay(initialsMark(initials).foregroundStyle(color))
+    }
+
+    /// The initials, or a person's outline for a name with none (a bare phone number).
+    @ViewBuilder
+    private func initialsMark(_ initials: String) -> some View {
+        if initials.isEmpty {
+            Image(systemName: "person.fill").font(.system(size: diameter * 0.42, weight: .medium))
+        } else {
+            Text(initials).font(.system(size: diameter * 0.4, weight: .medium))
+        }
     }
 }

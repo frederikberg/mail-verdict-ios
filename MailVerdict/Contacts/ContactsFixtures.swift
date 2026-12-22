@@ -1,5 +1,6 @@
 import Foundation
 import MailVerdictKit
+import UIKit
 
 #if DEBUG
 
@@ -20,6 +21,8 @@ import MailVerdictKit
         @MainActor
         static func backendAndStorage(apiClient: MVApiClient) -> (any MVContactsBackend, any MVContactsCopyStorage) {
             let corpus = CalendarContactsFixtureCorpus.make()
+            // Every state draws the contact with a photo, so its picture is served in each.
+            registerPhoto()
             let saved = MVContactsCopy(
                 contacts: corpus.contacts, groups: corpus.groups, addressbooks: corpus.addressbooks,
                 completedAt: Date().addingTimeInterval(-2 * 60 * 60))
@@ -62,7 +65,8 @@ import MailVerdictKit
             // The row of faces: the contacts last mailed with, newest first.
             let corpus = CalendarContactsFixtureCorpus.make()
             let recentIds = [
-                lenaId, CalendarContactsFixtureCorpus.claraContactId, CalendarContactsFixtureCorpus.felixContactId,
+                lenaId, CalendarContactsFixtureCorpus.photoContactId, CalendarContactsFixtureCorpus.claraContactId,
+                CalendarContactsFixtureCorpus.felixContactId,
             ]
             let recentContacts = RecentContactsResponse(
                 contacts: recentIds.enumerated().compactMap { index, id in
@@ -73,6 +77,35 @@ import MailVerdictKit
                 })
             let recentContactsData = (try? encoder.encode(recentContacts)) ?? Data()
             MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/recent") { recentContactsData }
+        }
+
+        /// The picture of the contact with a photo: a drawn portrait, so the sweep needs no image file.
+        static func registerPhoto() {
+            let data = portrait()
+            MVFixtureURLProtocol.register(method: "GET", path: CalendarContactsFixtureCorpus.contactPhotoPath) { data }
+        }
+
+        private static func portrait() -> Data {
+            let size = CGSize(width: 256, height: 256)
+            let image = UIGraphicsImageRenderer(size: size).image { context in
+                let cg = context.cgContext
+                let colours = [
+                    UIColor(red: 0.96, green: 0.72, blue: 0.45, alpha: 1).cgColor,
+                    UIColor(red: 0.85, green: 0.42, blue: 0.38, alpha: 1).cgColor,
+                ]
+                if let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours as CFArray, locations: [0, 1])
+                {
+                    cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: 256), options: [])
+                }
+                UIColor(red: 0.36, green: 0.22, blue: 0.16, alpha: 1).setFill()
+                cg.fillEllipse(in: CGRect(x: 40, y: 170, width: 176, height: 150))
+                UIColor(red: 0.55, green: 0.36, blue: 0.26, alpha: 1).setFill()
+                cg.fillEllipse(in: CGRect(x: 82, y: 56, width: 92, height: 108))
+                UIColor(red: 0.16, green: 0.11, blue: 0.09, alpha: 1).setFill()
+                cg.fillEllipse(in: CGRect(x: 74, y: 40, width: 108, height: 62))
+            }
+            return image.jpegData(compressionQuality: 0.85) ?? Data()
         }
 
         /// The server refusing a new contact the way it refuses one with nothing to show.

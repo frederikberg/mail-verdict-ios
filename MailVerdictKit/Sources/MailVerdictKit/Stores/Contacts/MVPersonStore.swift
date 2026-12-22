@@ -16,7 +16,8 @@ public struct MVPersonMailRow: Equatable, Sendable, Identifiable {
 public final class MVPersonStore {
     public enum MailState: Equatable, Sendable {
         case loading
-        case loaded(rows: [MVPersonMailRow], total: Int)
+        /// `total` is `nil` when it cannot be said truthfully (a person with several addresses).
+        case loaded(rows: [MVPersonMailRow], total: Int?)
         case failed
     }
 
@@ -102,20 +103,49 @@ public final class MVPersonStore {
         await loadMail()
     }
 
+    /// Mail from or to any of the person's addresses (the search's from and to fields; an address
+    /// only in copy is not found), newest first, one row per conversation. The server counts one
+    /// address at a time and a mail to two of them would count twice, so a total is kept only for a
+    /// person with one address.
     public func loadMail() async {
-        guard let address = page?.mailAddresses.first else {
+        let addresses = Self.distinctAddresses(page?.mailAddresses ?? [])
+        guard !addresses.isEmpty else {
             mail = .loaded(rows: [], total: 0)
             return
         }
         if case .loaded = mail {} else { mail = .loading }
         do {
-            let response = try await backend.mail(with: address, limit: Self.mailRows)
-            mail = .loaded(rows: response.results.prefix(Self.mailRows).map(row), total: response.total)
+            var answers: [SearchResponse] = []
+            for address in addresses {
+                answers.append(try await backend.mail(with: address, limit: Self.mailPerAddress))
+            }
+            mail = .loaded(
+                rows: Self.newestConversations(answers).map(row), total: answers.count == 1 ? answers[0].total : nil)
         } catch {
             guard !error.mvIsCancellation else { return }
             if case .loaded = mail { return }
             mail = .failed
         }
+    }
+
+    /// Enough mails per address that three conversations remain once a long thread is one row.
+    static let mailPerAddress = 20
+
+    static func distinctAddresses(_ addresses: [String]) -> [String] {
+        var seen = Set<String>()
+        return addresses.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// The newest mail of each conversation across every answer, newest first, at most `mailRows`.
+    static func newestConversations(_ answers: [SearchResponse]) -> [SearchResult] {
+        var seenMail = Set<UUID>()
+        var seenThread = Set<UUID>()
+        return answers.flatMap(\.results)
+            .filter { seenMail.insert($0.id).inserted }
+            .sorted { ($0.receivedAt ?? .distantPast) > ($1.receivedAt ?? .distantPast) }
+            .filter { seenThread.insert($0.threadId).inserted }
+            .prefix(mailRows).map { $0 }
     }
 
     private func row(_ result: SearchResult) -> MVPersonMailRow {
@@ -127,9 +157,10 @@ public final class MVPersonStore {
             date: MVDateFormat.relativeDate(result.receivedAt, now: now(), calendar: calendar))
     }
 
-    /// "All mail with Lena" and its count; `nil` while there is no mail to list.
-    public var allMail: (title: String, count: Int)? {
+    /// "All mail with Lena" and how many mails that is, when it can be counted; `nil` while there
+    /// is no mail to list.
+    public var allMail: (title: String, count: Int?)? {
         guard case .loaded(let rows, let total) = mail, !rows.isEmpty, let page else { return nil }
-        return ("All mail with \(page.shortName)", max(total, rows.count))
+        return ("All mail with \(page.shortName)", total.map { max($0, rows.count) })
     }
 }

@@ -63,19 +63,34 @@ public enum MVContactNames {
         return Int(scalar.value)
     }
 
-    /// The first word of the shown name, for "Mail with Lena": a person is addressed by first name;
-    /// a name that is a company or an address stays whole.
+    /// How "Mail with Lena" addresses the contact: the given name when the card has one, else the
+    /// whole shown name. A card stored as one name cannot tell "Studio front desk" from a person,
+    /// so its first word is never taken for a first name.
     public static func shortName(_ contact: ContactResponse) -> String {
         guard hasOwnName(contact) else { return shownName(contact) }
         let given = contact.name?.given.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return given.isEmpty ? shortName(forName: shownName(contact)) : given
+        return given.isEmpty ? shownName(contact) : given
     }
 
-    static func shortName(forName name: String) -> String {
-        let words = name.split(separator: " ")
-        let titles: Set<String> = ["dr.", "dr", "prof.", "prof", "mr.", "mrs.", "ms."]
-        let first = words.first { !titles.contains($0.lowercased()) }
-        return first.map(String.init) ?? name
+    /// The colour of a contact's avatar follows its first mail address, as a mail from that address
+    /// does in the mail list, so one person keeps one colour; a contact without one uses its id.
+    public static func avatarIdentity(_ contact: ContactResponse) -> String {
+        contact.emails.lazy.map { $0.email.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+            ?? contact.id.uuidString
+    }
+
+    /// The alphabet on the list's edge: every letter A to Z and `#`, whether or not contacts sort
+    /// under it, so the edge keeps one length and a finger finds a letter where it always is.
+    public static let indexTitles: [String] =
+        (UnicodeScalar("A").value...UnicodeScalar("Z").value)
+        .compactMap { UnicodeScalar($0).map { String(Character($0)) } } + [otherSection]
+
+    /// The section a letter of the edge jumps to: its own, else the next one that has contacts,
+    /// else the last. `nil` for a list without sections.
+    public static func section(forIndexTitle title: String, in sectionKeys: [String]) -> Int? {
+        guard !sectionKeys.isEmpty else { return nil }
+        let rank = sectionRank(title)
+        return sectionKeys.firstIndex { sectionRank($0) >= rank } ?? sectionKeys.count - 1
     }
 
     /// "Product designer · Studio Kaltwasser": job title and company, whichever exist.

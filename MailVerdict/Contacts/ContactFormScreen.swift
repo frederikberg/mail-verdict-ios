@@ -38,6 +38,7 @@ struct ContactFormScreen: View {
     @State private var pickedImage: UIImage?
     @FocusState private var focus: FormField?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
 
     init(
@@ -123,6 +124,7 @@ struct ContactFormScreen: View {
         }
         ToolbarItem(placement: .confirmationAction) {
             Button("Save") { Task { await save() } }
+                .buttonStyle(.borderedProminent)
                 .disabled(!store.canSave)
                 .accessibilityHint(store.saveBlockReason ?? "")
         }
@@ -175,6 +177,8 @@ struct ContactFormScreen: View {
             if !store.isNew { deleteSection.id("delete") }
         }
         .scrollDismissesKeyboard(.interactively)
+        // The photo starts right under the bar, not a screen's quarter below it.
+        .contentMargins(.top, 4, for: .scrollContent)
         // Presentations hang on the form itself, never on a section whose rows come and go.
         .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in
@@ -251,8 +255,10 @@ struct ContactFormScreen: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
         }
+        .listSectionSpacing(.compact)
     }
 
     private var hasPhoto: Bool {
@@ -363,15 +369,26 @@ struct ContactFormScreen: View {
             RemoveRowButton(title: removeTitle(list)) {
                 editEntries(list) { rows in rows.removeAll { $0.id == id } }
             }
-            entryLabel(list, entry: entry)
-            entryField(list, entry: entry)
+            labelAndValue {
+                entryLabel(list, entry: entry)
+                entryField(list, entry: entry)
+            }
         }
     }
+
+    /// A row's label beside its value, or above it at the accessibility sizes, where a label
+    /// column leaves the value a few letters.
+    private var labelAndValue: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
+    }
+
+    private var labelWidth: CGFloat? { dynamicTypeSize.isAccessibilitySize ? nil : formLabelWidth }
 
     @ViewBuilder
     private func entryLabel(_ list: EntryList, entry: MVContactForm.Entry) -> some View {
         if list == .websites {
-            Text("website").foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
+            Text("website").foregroundStyle(.secondary).frame(width: labelWidth, alignment: .leading)
         } else {
             labelMenu(list, entry: entry)
         }
@@ -424,7 +441,7 @@ struct ContactFormScreen: View {
         } label: {
             LabelMenuTitle(title: labelTitle(list, entry.type))
         }
-        .frame(width: 92, alignment: .leading)
+        .frame(width: labelWidth, alignment: .leading)
     }
 
     /// One choice of a label menu, ticked when it is the entry's label.
@@ -561,7 +578,7 @@ struct ContactFormScreen: View {
         let textColor: Color = birthdayOpen ? MVPalette.tint : .primary
         return HStack(spacing: 10) {
             RemoveRowButton(title: "Remove birthday", action: removeBirthday)
-            Text("Birthday").frame(width: 92, alignment: .leading)
+            Text("Birthday").frame(width: labelWidth, alignment: .leading)
             Button {
                 birthdayOpen.toggle()
             } label: {
@@ -597,7 +614,7 @@ struct ContactFormScreen: View {
             RemoveRowButton(title: "Remove birthday") {
                 store.update { $0.unreadBirthday = nil }
             }
-            Text("Birthday").frame(width: 92, alignment: .leading)
+            Text("Birthday").frame(width: labelWidth, alignment: .leading)
             Text(unread).foregroundStyle(.secondary)
         }
     }
@@ -802,6 +819,10 @@ struct NextField: ViewModifier {
     }
 }
 
+/// The column of a row's label (mobile, private, website, Birthday): as narrow as its words allow,
+/// so a mail address in the field beside it is cut as late as possible.
+private let formLabelWidth: CGFloat = 76
+
 /// A field with its small label above the value, so two fields are never told apart by position.
 struct LabelledField: View {
     let label: String
@@ -815,7 +836,8 @@ struct LabelledField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            TextField(placeholder ?? label, text: $text)
+            // No placeholder repeating the label above it; a hint only where one helps.
+            TextField(placeholder ?? "", text: $text)
                 .textContentType(contentType)
                 .focused(focus, equals: field)
                 .modifier(NextField(focus: focus, field: field, order: order))
@@ -833,23 +855,37 @@ private struct AddressBlock<LabelMenu: View>: View {
     let remove: () -> Void
     let change: (@escaping (inout MVContactForm.Address) -> Void) -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             RemoveRowButton(title: "Remove address", action: remove).padding(.top, 14)
-            labelMenu.frame(width: 92, alignment: .leading).padding(.top, 14)
-            VStack(alignment: .leading, spacing: 8) {
-                part("Street", "Street and number", \.street, .street(address.id), .fullStreetAddress)
-                Divider()
-                HStack(spacing: 12) {
-                    part("Postal code", "Postal code", \.postalCode, .postalCode(address.id), .postalCode)
-                        .frame(maxWidth: 110)
-                    part("City", "City", \.city, .city(address.id), .addressCity)
+            if dynamicTypeSize.isAccessibilitySize {
+                // The label above the parts: beside them it would leave the street a few letters.
+                VStack(alignment: .leading, spacing: 8) {
+                    labelMenu.padding(.top, 14)
+                    parts
                 }
-                Divider()
-                part("Region", "State or province", \.region, .region(address.id), .addressState)
-                Divider()
-                part("Country", "Country", \.country, .country(address.id), .countryName)
+            } else {
+                labelMenu.frame(width: formLabelWidth, alignment: .leading).padding(.top, 14)
+                parts
             }
+        }
+    }
+
+    private var parts: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            part("Street", "Street and number", \.street, .street(address.id), .fullStreetAddress)
+            Divider()
+            HStack(spacing: 12) {
+                part("Postal code", "Postal code", \.postalCode, .postalCode(address.id), .postalCode)
+                    .frame(maxWidth: 110)
+                part("City", "City", \.city, .city(address.id), .addressCity)
+            }
+            Divider()
+            part("Region", "State or province", \.region, .region(address.id), .addressState)
+            Divider()
+            part("Country", "Country", \.country, .country(address.id), .countryName)
         }
     }
 
@@ -937,7 +973,7 @@ private struct BirthdayWheels: View {
     let birthday: MVContactForm.Birthday
     let change: (MVContactForm.Birthday) -> Void
 
-    private static let months = Calendar(identifier: .gregorian).standaloneMonthSymbols
+    private static let months = MVContactBirthday.monthNames
 
     var body: some View {
         HStack(spacing: 0) {
