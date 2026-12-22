@@ -55,6 +55,13 @@ final class AppEnvironment {
     /// The chat whose message field should take the keyboard once it shows; the chat screen
     /// takes it and clears it.
     var focusesComposerOf: UUID?
+    /// The kind the assistant's set-up form opens on when something asked for one (the calendar
+    /// set-up page asks for calendars and contacts); the form takes it and clears it.
+    var requestedSetupKind: AssistantSetupForm.Kind?
+
+    /// Which root shows under the stack (Mailboxes, the calendar, the contacts list), whether the
+    /// bottom bar shows, and where a path from outside lands.
+    let shell: MVShell
 
     let toasts = MVToastStore()
 
@@ -126,6 +133,10 @@ final class AppEnvironment {
         /// value for Mailboxes, the reader and every chat.
         let assistant: AssistantStatusStore
 
+        /// The person's calendar servers: whether the calendar and contacts areas show, and the
+        /// servers' section. Read only where the areas are offered.
+        let calendarServers: MVCalendarServersStore
+
         /// Whether the server can be reached, as every screen shows it.
         @MainActor var reachability: MVReachability {
             #if DEBUG
@@ -156,6 +167,7 @@ final class AppEnvironment {
         self.darkensMail = defaults.object(forKey: Self.darkensMailKey) as? Bool ?? true
         self.router = Router(gate: .needsConfiguration)
         self.navigationPath = MVPersistedPath.load(from: defaults)
+        self.shell = Self.makeShell(defaults: defaults)
 
         #if DEBUG
             ShellDebugState.shared.noteEnvironmentCreated()
@@ -214,6 +226,7 @@ final class AppEnvironment {
         MVOfflineCache.removeAll(under: Self.offlineCacheBase)
         ContactsStoreHolder.shared.signedOut()
         CalendarStoreHolder.shared.signedOut()
+        shell.signedOut()
         clearPushLocally()
         credentials.write(nil)
         credentials.writeBackendURL(nil)
@@ -270,7 +283,7 @@ final class AppEnvironment {
     func open(_ target: MVShortcutTarget) {
         if case .orders(let view) = target { requestedOrderView = view }
         if let path = target.path {
-            navigationPath = path
+            land(on: path)
         } else if presentedCompose == nil {
             presentedCompose = ComposeIntent(kind: .new(accountId: nil))
         }
@@ -282,6 +295,12 @@ final class AppEnvironment {
                 await openAssistantChat(.blank, connection: connection, focusingComposer: true)
             }
         }
+    }
+
+    /// Replaces the stack with a path from outside it (a shortcut, a push tap), in the area the path
+    /// belongs to. With the calendar and contacts areas unreachable this is the path exactly.
+    func land(on path: [Route]) {
+        navigationPath = shell.land(on: path)
     }
 
     /// Persists `navigationPath` — called from `RootView`'s own `.onChange`, not automatically
@@ -395,19 +414,34 @@ final class AppEnvironment {
         let assistant = AssistantStatusStore(apiClient: client)
         assistant.subscribeToLive(liveEventHub)
         Task { await assistant.load() }
+        let calendarServers = MVCalendarServersStore(backend: client)
         connection = Connection(
             requestFactory: factory, apiClient: client, liveEventHub: liveEventHub,
             imageLoader: MVAuthenticatedImageLoader(apiClient: client), membership: membership,
             placeResolver: MVMessagePlaceResolver(apiClient: client, membershipLookup: membership),
             referenceCache: referenceCache, threadCache: threadCache, intentLedger: intentLedger,
             networkStatus: MVNetworkStatus(connectivity: connectivity),
-            offlineCache: offlineCache, me: me, assistant: assistant)
+            offlineCache: offlineCache, me: me, assistant: assistant, calendarServers: calendarServers)
         lastAuthFailure = nil
         // Every launch with a stored credential comes through here, so an install that predates
         // the share extension publishes its address on first launch after the update.
         credentials.writeBackendURL(backendURL)
         router.gate = .ready
         return true
+    }
+
+    /// The shell remembers its area and what this phone was told in the app's own defaults. A
+    /// fixture run starts from nothing each launch, so one screenshot's area never opens the next,
+    /// and only the shell's own screenshots turn the calendar and contacts switch on.
+    private static func makeShell(defaults: UserDefaults) -> MVShell {
+        #if DEBUG
+            if MVFixtureLaunch.isEnabled(), let fixture = UserDefaults(suiteName: "fixture-shell") {
+                fixture.removePersistentDomain(forName: "fixture-shell")
+                let switchIsOn = ShellScreenshots.prepareLaunch(defaults: fixture)
+                return MVShell(defaults: fixture, switchIsOn: switchIsOn)
+            }
+        #endif
+        return MVShell(defaults: defaults)
     }
 
     /// Application Support, so outstanding actions survive a relaunch; a fixture run keeps them in

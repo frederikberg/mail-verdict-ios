@@ -11,6 +11,9 @@ import SwiftUI
         enum Destination: Sendable, Equatable {
             /// Mailboxes — the root, already on screen with no navigation needed.
             case root
+            /// An area's root under the shell's bar, restored at launch like a cold start; its
+            /// root screen reports itself as Mailboxes or as the area's root route does.
+            case area(MVRootArea)
             case route(Route)
             case compose(ComposeIntent)
         }
@@ -29,11 +32,12 @@ import SwiftUI
         }
 
         var isRoot: Bool {
-            destination == .root
+            destination == .root || destination == .area(.mail)
         }
 
         func matchesRoute(_ route: Route) -> Bool {
-            destination == .route(route)
+            if case .area(let area) = destination { return area.rootRoute == route }
+            return destination == .route(route)
         }
 
         func matchesCompose(_ intent: ComposeIntent) -> Bool {
@@ -61,6 +65,7 @@ import SwiftUI
             + AssistantScreenshots.entries
             + ContactsScreenshots.entries
             + CalendarScreenshots.entries
+            + ShellScreenshots.entries
 
         static func entry(id: String) -> MVScreenshotEntry? {
             all.first { $0.id == id }

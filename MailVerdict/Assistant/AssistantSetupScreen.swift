@@ -89,7 +89,13 @@ struct AssistantSetupScreen: View {
                 try await MVAccountsListStore(apiClient: connection.apiClient).createAccount(input)
             }
         }
-        .onAppear { fieldFocused = true }
+        .onAppear {
+            if let kind = environment.requestedSetupKind {
+                form.kind = kind
+                environment.requestedSetupKind = nil
+            }
+            fieldFocused = true
+        }
         #if DEBUG
             .screenshotReady(route: .assistantSetup, environment: environment, connection: connection)
         #endif

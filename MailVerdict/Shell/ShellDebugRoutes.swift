@@ -3,7 +3,9 @@
     import Foundation
     import MailVerdictKit
 
-    /// `/shell/state` — how many `AppEnvironment`s this process has built.
+    /// `/shell/state` — how many `AppEnvironment`s this process has built, and what the shell shows:
+    /// whether the calendar and contacts areas are offered and reachable, the area on show, whether
+    /// the bar and the set-up row show, whether Mailboxes keeps its own bottom bar.
     ///
     /// One environment opens the live stream and starts the intent ledger, so the count is the
     /// number of live streams and ledgers the app is running. Nothing on screen reveals a second
@@ -13,7 +15,10 @@
     enum ShellDebugRoutes {
         static func register(_ router: inout DebugRouter) {
             router.register("GET", "/shell/state") { _ in
-                .encoding(["environmentsCreated": ShellDebugState.shared.environmentsCreated])
+                .encoding(
+                    ShellDebugSnapshot(
+                        environmentsCreated: ShellDebugState.shared.environmentsCreated,
+                        shell: ShellDebugState.shared.shell))
             }
         }
     }
@@ -25,6 +30,19 @@
 
         private let lock = NSLock()
         private var created = 0
+        private var shellState: [String: String] = [:]
+
+        var shell: [String: String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return shellState
+        }
+
+        func recordShell(_ state: [String: String]) {
+            lock.lock()
+            defer { lock.unlock() }
+            shellState = state
+        }
 
         var environmentsCreated: Int {
             lock.lock()
@@ -37,6 +55,11 @@
             defer { lock.unlock() }
             created += 1
         }
+    }
+
+    struct ShellDebugSnapshot: Encodable {
+        let environmentsCreated: Int
+        let shell: [String: String]
     }
 
 #endif

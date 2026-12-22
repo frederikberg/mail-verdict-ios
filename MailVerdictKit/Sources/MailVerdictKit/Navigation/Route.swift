@@ -102,7 +102,7 @@ public enum Route: Hashable, Codable, Sendable {
     case assistantSetup
     /// The person's own assistant settings: the allowance, how it acts, its notes about them.
     case assistantSettings
-    /// The calendar's root screen. Everything from here to `addressBooks` is gated by
+    /// The calendar's root screen. Everything from here to `calendarServers` is gated by
     /// `MVCalendarContactsGate`; `isCalendarOrContacts` names them.
     case calendar
     case calendarEvent(MVEventKey)
@@ -118,6 +118,8 @@ public enum Route: Hashable, Codable, Sendable {
     /// The contacts of one group, opened from a group on a person's page.
     case contactGroup(String)
     case addressBooks
+    /// The calendar servers and their state, with Sync now and Change password.
+    case calendarServers
 }
 
 extension Route {
@@ -125,7 +127,7 @@ extension Route {
     public var isCalendarOrContacts: Bool {
         switch self {
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
-            .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks:
+            .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks, .calendarServers:
             return true
         case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
             .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,

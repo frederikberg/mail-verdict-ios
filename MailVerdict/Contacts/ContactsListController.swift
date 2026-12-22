@@ -37,7 +37,19 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
     private var appliedSections: [MVContactsSection] = []
     private var appliedIdentity: String?
     private var renderedRows: [MVContactsItem: MVContactRowData] = [:]
-    private var anchorsByIdentity: [String: MVContactsAnchor] = [:]
+    /// Where each list was left, kept by the holder so the list opens there again after the
+    /// screen was rebuilt (another area shown under the shell's bar, then this one again).
+    private var anchorsByIdentity: [String: MVContactsAnchor] {
+        get { ContactsStoreHolder.shared.listAnchors }
+        set { ContactsStoreHolder.shared.listAnchors = newValue }
+    }
+    /// The last back-to-the-top request carried out.
+    var topRequest = 0 {
+        didSet {
+            guard topRequest != oldValue, isViewLoaded, !appliedSections.isEmpty else { return }
+            tableView.setContentOffset(CGPoint(x: 0, y: CGFloat(geometry().minOffsetY())), animated: true)
+        }
+    }
     private var measuredSizeCategory: UIContentSizeCategory?
     private var isOnScreen = false
     private var hasQueuedApply = false
@@ -603,15 +615,19 @@ struct ContactsListView: UIViewControllerRepresentable {
     let actions: ContactsListController.Actions
     /// Room below the last row for what lies over the list's bottom edge.
     var bottomInset: CGFloat = 0
+    /// Raised to send the list back to its top.
+    var topRequest = 0
 
     func makeUIViewController(context: Context) -> ContactsListController {
         let controller = ContactsListController(store: store, selection: selection, actions: actions)
         controller.extraBottomInset = bottomInset
+        controller.topRequest = topRequest
         return controller
     }
 
     func updateUIViewController(_ controller: ContactsListController, context: Context) {
         controller.actions = actions
         controller.extraBottomInset = bottomInset
+        controller.topRequest = topRequest
     }
 }

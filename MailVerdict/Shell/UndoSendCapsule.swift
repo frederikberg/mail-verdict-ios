@@ -9,15 +9,18 @@ import SwiftUI
 struct UndoSendCapsule: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
+    /// How far above the usual place it sits: the shell's bar height while the bar shows.
+    let lift: CGFloat
 
     @State private var store: UndoSendStore
     @State private var accountNames: [UUID: String] = [:]
     @State private var liveSubscription: MVSubscriptionToken?
     @Environment(\.scenePhase) private var scenePhase
 
-    init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
+    init(environment: AppEnvironment, connection: AppEnvironment.Connection, lift: CGFloat = 0) {
         self.environment = environment
         self.connection = connection
+        self.lift = lift
         _store = State(initialValue: UndoSendStore(dependencies: .live(client: connection.apiClient)))
     }
 
@@ -35,7 +38,7 @@ struct UndoSendCapsule: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.bottom, 64)
+        .padding(.bottom, 64 + lift)
         .animation(.default, value: store.pending.map(\.id))
         .allowsHitTesting(!store.pending.isEmpty)
         .task {

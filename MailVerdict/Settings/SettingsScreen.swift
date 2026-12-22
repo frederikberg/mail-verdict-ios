@@ -48,6 +48,12 @@ struct SettingsScreen: View {
                 NavigationLink("Assistant", value: Route.assistantSettings)
             }
 
+            if environment.shell.showsSettingsRow {
+                Section {
+                    NavigationLink("Calendar and contacts", value: environment.shell.settingsRowRoute)
+                }
+            }
+
             if !adminCategories.isEmpty {
                 Section("Advanced") {
                     ForEach(adminCategories, id: \.rawValue) { category in
