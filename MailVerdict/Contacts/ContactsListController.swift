@@ -16,6 +16,9 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
     struct Actions {
         var open: (MVContactsItem) -> Void
         var add: ((MVContactsItem) -> Void)?
+        /// A long press on a contact starts selecting, with that contact selected.
+        var beginSelection: ((UUID) -> Void)?
+        var openContact: ((UUID) -> Void)?
     }
 
     private static let cellIdentifier = "ContactRow"
@@ -23,6 +26,7 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
     private static let flingSpeed: CGFloat = 2500
 
     private let store: MVContactsStore
+    private let selection: MVContactsSelection?
     var actions: Actions
 
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -38,9 +42,13 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
     private var isFlinging = false
     /// Rows that have drawn their photo keep it at any speed.
     private var photoShown: Set<MVContactsItem> = []
+    /// The row of faces above the list, while the book offers one.
+    private var recentHost: UIHostingController<RecentlyMailedRow>?
+    private var appliedRecent: [UUID] = []
 
-    init(store: MVContactsStore, actions: Actions) {
+    init(store: MVContactsStore, selection: MVContactsSelection? = nil, actions: Actions) {
         self.store = store
+        self.selection = selection
         self.actions = actions
         super.init(nibName: nil, bundle: nil)
     }
@@ -66,6 +74,9 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
         tableView.refreshControl = refresh
+        tableView.allowsMultipleSelectionDuringEditing = true
+        tableView.addGestureRecognizer(
+            UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:))))
         view.addSubview(tableView)
         dataSource = makeDataSource()
         observeStore()
@@ -97,6 +108,9 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
             _ = store.sections
             _ = store.recentHits
             _ = store.contacts
+            _ = store.recentlyMailed
+            _ = selection?.isActive
+            _ = selection?.selected
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -128,19 +142,30 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         let rows = Dictionary(
             items.compactMap { item in store.rowData(for: item).map { (item, $0) } },
             uniquingKeysWith: { first, _ in first })
-        guard identity != appliedIdentity || sections != appliedSections || rows != renderedRows else { return }
+        let recent = store.recentlyMailed
+        guard
+            identity != appliedIdentity || sections != appliedSections || rows != renderedRows
+                || recent.map(\.id) != appliedRecent
+        else {
+            syncSelection()
+            return
+        }
 
         let before = geometry()
         let offset = Double(tableView.contentOffset.y)
         let anchor = before.anchor(offsetY: offset, in: appliedSections)
+        // The row of faces changes the space above the first section, so positions are worked out
+        // against the list as it will be.
+        updateRecentRow(recent)
+        let after = geometry()
         var target: Double
         if identity != appliedIdentity {
             if let applied = appliedIdentity, let anchor { anchorsByIdentity[applied] = anchor }
             target =
-                anchorsByIdentity[identity].flatMap { before.offsetY(restoring: $0, in: sections) }
-                ?? before.minOffsetY()
+                anchorsByIdentity[identity].flatMap { after.offsetY(restoring: $0, in: sections) }
+                ?? after.minOffsetY()
         } else {
-            target = anchor.flatMap { before.offsetY(restoring: $0, in: sections) } ?? offset
+            target = anchor.flatMap { after.offsetY(restoring: $0, in: sections) } ?? offset
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<String, MVContactsItem>()
@@ -165,7 +190,74 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
                 tableView.contentOffset = CGPoint(x: 0, y: CGFloat(target))
             }
         }
+        syncSelection()
         publishDebugState()
+    }
+
+    /// Puts the row of faces above the list, takes it away, or refills it; its height is fixed.
+    private func updateRecentRow(_ recent: [ContactResponse]) {
+        guard recent.map(\.id) != appliedRecent || (recent.isEmpty != (tableView.tableHeaderView == nil)) else {
+            return
+        }
+        appliedRecent = recent.map(\.id)
+        guard !recent.isEmpty else {
+            tableView.tableHeaderView = nil
+            recentHost = nil
+            return
+        }
+        let faces = recent.map { RecentlyMailedRow.Face(contact: $0) }
+        let open: (UUID) -> Void = { [weak self] id in self?.actions.openContact?(id) }
+        let row = RecentlyMailedRow(faces: faces, open: open)
+        let host = recentHost ?? UIHostingController(rootView: row)
+        host.rootView = row
+        host.view.backgroundColor = .clear
+        let height = host.sizeThatFits(in: CGSize(width: tableView.bounds.width, height: .greatestFiniteMagnitude))
+            .height
+        host.view.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: ceil(height))
+        recentHost = host
+        tableView.tableHeaderView = host.view
+    }
+
+    // MARK: - Selecting several
+
+    /// The table's selection follows the store's: entering and leaving select mode, Select all, and
+    /// a failed action leaving only its contacts selected.
+    private func syncSelection() {
+        guard let selection else { return }
+        if tableView.isEditing != selection.isActive { tableView.setEditing(selection.isActive, animated: true) }
+        guard selection.isActive else { return }
+        for (sectionIndex, section) in appliedSections.enumerated() {
+            for (row, item) in section.items.enumerated() {
+                guard case .contact(let id) = item else { continue }
+                let path = IndexPath(row: row, section: sectionIndex)
+                let shouldBe = selection.selected.contains(id)
+                let isSelected = tableView.indexPathsForSelectedRows?.contains(path) ?? false
+                if shouldBe, !isSelected {
+                    tableView.selectRow(at: path, animated: false, scrollPosition: .none)
+                } else if !shouldBe, isSelected {
+                    tableView.deselectRow(at: path, animated: false)
+                }
+            }
+        }
+    }
+
+    @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, selection?.isActive != true,
+            let path = tableView.indexPathForRow(at: gesture.location(in: tableView)),
+            case .contact(let id)? = dataSource?.itemIdentifier(for: path)
+        else { return }
+        actions.beginSelection?(id)
+    }
+
+    func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+        guard tableView.isEditing else { return indexPath }
+        if case .contact? = dataSource?.itemIdentifier(for: indexPath) { return indexPath }
+        return nil
+    }
+
+    func tableView(_ tableView: UITableView, didDeselectRowAt indexPath: IndexPath) {
+        guard tableView.isEditing, case .contact(let id)? = dataSource?.itemIdentifier(for: indexPath) else { return }
+        selection?.set(id, selected: false)
     }
 
     private func geometry() -> MVContactsListGeometry {
@@ -259,8 +351,12 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
         guard let item = dataSource?.itemIdentifier(for: indexPath) else { return }
+        if tableView.isEditing {
+            if case .contact(let id) = item { selection?.set(id, selected: true) }
+            return
+        }
+        tableView.deselectRow(at: indexPath, animated: true)
         actions.open(item)
     }
 
@@ -351,13 +447,64 @@ struct ContactsSectionHeader: View {
     }
 }
 
+/// The contacts last mailed with, as a row of faces above the list; a face opens the person.
+struct RecentlyMailedRow: View {
+    struct Face: Identifiable {
+        let id: UUID
+        let name: String
+        let shortName: String
+        let photo: MVAvatarPhotoSource?
+
+        init(contact: ContactResponse) {
+            id = contact.id
+            name = MVContactNames.shownName(contact)
+            shortName = MVContactNames.shortName(contact)
+            photo = contact.photo?.avatarSource(contactId: contact.id)
+        }
+    }
+
+    let faces: [Face]
+    let open: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Recently in your mail")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(faces) { face in
+                        Button {
+                            open(face.id)
+                        } label: {
+                            VStack(spacing: 4) {
+                                AvatarView(
+                                    identity: face.id.uuidString, displayName: face.name, photo: face.photo,
+                                    diameter: 52)
+                                Text(face.shortName).font(.caption).lineLimit(1).frame(width: 64)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(face.name)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// Hosts the controller in the SwiftUI screen.
 struct ContactsListView: UIViewControllerRepresentable {
     let store: MVContactsStore
+    var selection: MVContactsSelection?
     let actions: ContactsListController.Actions
 
     func makeUIViewController(context: Context) -> ContactsListController {
-        ContactsListController(store: store, actions: actions)
+        ContactsListController(store: store, selection: selection, actions: actions)
     }
 
     func updateUIViewController(_ controller: ContactsListController, context: Context) {

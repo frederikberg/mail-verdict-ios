@@ -1,0 +1,328 @@
+import XCTest
+
+@testable import MailVerdictKit
+
+/// The contact form: how a stored name opens, what a save sends (and what it leaves alone), the
+/// save rule, and the drafts that keep what was typed.
+@MainActor
+final class ContactFormTests: XCTestCase {
+
+    private static let bookId = ContactsTestData.bookId
+
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        calendar.locale = Locale(identifier: "en_GB")
+        return calendar
+    }
+
+    private func lena(phones: [ContactPhoneIO]? = nil, name: ContactNameIO? = nil, summary: String = "Lena Hofmann")
+        -> ContactResponse
+    {
+        ContactResponse(
+            id: UUID(uuidString: "00000000-0000-4000-8000-0000000000a1")!, addressbookId: Self.bookId,
+            addressbookName: "Personal", readOnly: false, summary: summary,
+            emails: [ContactEmailIO(email: "lena@example.com", type: "INTERNET")], organization: "Studio",
+            phones: phones ?? [ContactPhoneIO(number: "+49 171 555 0142", type: "CELL")],
+            addresses: [
+                ContactAddressIO(
+                    label: "HOME", text: "Lothringerstraße 61, Aachen, 52070", street: "Lothringerstraße 61",
+                    postalCode: "52070", city: "Aachen")
+            ], birthday: "1992-03-12", categories: ["Climbing"], name: name)
+    }
+
+    private func book() -> [AddressbookSummaryResponse] {
+        [
+            AddressbookSummaryResponse(
+                id: Self.bookId, davAccountId: UUID(), davAccountName: "Home", displayName: "Personal",
+                readOnly: false, totalCount: 1)
+        ]
+    }
+
+    private func stores(_ contacts: [ContactResponse], drafts: MVMemoryContactDrafts = MVMemoryContactDrafts())
+        async -> (FakeContactsServer, MVContactsStore)
+    {
+        let server = FakeContactsServer(contacts)
+        await server.setBooks(book())
+        let store = MVContactsStore(
+            backend: server, storage: MVMemoryContactsCopy(), recentDebounce: .milliseconds(1),
+            saveDelay: .milliseconds(1))
+        await store.refresh()
+        return (server, store)
+    }
+
+    private func form(
+        _ mode: MVContactFormStore.Mode, _ contacts: MVContactsStore, _ drafts: MVMemoryContactDrafts,
+        now: Date = Date()
+    ) -> MVContactFormStore {
+        MVContactFormStore(
+            mode: mode, contacts: contacts, drafts: drafts, now: { now }, calendar: calendar,
+            draftDelay: .milliseconds(1))
+    }
+
+    // MARK: Opening
+
+    func testANameStoredWholeOpensSplitAtTheLastSpace() async {
+        let legacy = MVContactForm(
+            contact: lena(name: ContactNameIO(family: "Anna Maria Weber"), summary: "Anna Maria Weber"))
+        XCTAssertEqual([legacy.given, legacy.family], ["Anna Maria", "Weber"])
+
+        let oneWord = MVContactForm(contact: lena(name: ContactNameIO(family: "Weber"), summary: "Weber"))
+        XCTAssertEqual([oneWord.given, oneWord.family], ["", "Weber"], "one word stays the last name it was")
+
+        let noName = MVContactForm(contact: lena(name: nil, summary: "Tom Webster"))
+        XCTAssertEqual([noName.given, noName.family], ["Tom", "Webster"])
+
+        let structured = MVContactForm(
+            contact: lena(name: ContactNameIO(given: "Lena", family: "Hofmann Weber"), summary: "Lena Hofmann Weber"))
+        XCTAssertEqual([structured.given, structured.family], ["Lena", "Hofmann Weber"], "parts are never re-split")
+    }
+
+    // MARK: What a save sends
+
+    func testAnEditSendsOnlyWhatChangedAndEveryOtherEntryAsRead() async {
+        let contact = lena(
+            phones: [
+                ContactPhoneIO(number: "+49 171 555 0142", type: "CELL"),
+                ContactPhoneIO(number: "0241 1", type: "WORK"),
+            ],
+            name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (server, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+
+        store.update { $0.phones[1].value = "0241 2" }
+        let saved = await store.save()
+
+        XCTAssertNotNil(saved)
+        let updates = await server.updates
+        XCTAssertEqual(updates.count, 1)
+        let request = updates[0].request
+        XCTAssertEqual(
+            request.phones,
+            [ContactPhoneIO(number: "+49 171 555 0142", type: "CELL"), ContactPhoneIO(number: "0241 2", type: "WORK")],
+            "the untouched number goes back exactly as read, its stored type included")
+        XCTAssertEqual(
+            request, ContactUpdateRequest(phones: request.phones), "nothing else is sent, so nothing else is rewritten")
+    }
+
+    func testClearingAFieldSendsTheEmptyValueTheServerClearsWith() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (server, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+
+        store.update {
+            $0.company = ""
+            $0.phones = []
+            $0.birthday = nil
+        }
+        await store.save()
+
+        let request = await server.updates.first?.request
+        XCTAssertEqual(request?.organization, "")
+        XCTAssertEqual(request?.phones, [])
+        XCTAssertEqual(request?.birthday, "")
+    }
+
+    func testANameStoredWholeIsWrittenInPartsWhenTheContactIsSaved() async {
+        let contact = lena(name: ContactNameIO(family: "Lena Hofmann"))
+        let (server, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+
+        store.update { $0.notes = "Climbs on Saturdays" }
+        await store.save()
+
+        let request = await server.updates.first?.request
+        XCTAssertEqual(request?.name, ContactNameIO(given: "Lena", family: "Hofmann"))
+        XCTAssertNil(request?.summary, "the shown name follows from the parts")
+        XCTAssertNil(request?.addresses, "the untouched address is not sent")
+    }
+
+    func testAFieldChangedElsewhereWhileTheFormWasOpenIsNotWrittenBack() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (server, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+
+        // Another device changes the phone while the person edits the notes.
+        let elsewhere = ContactResponse(
+            id: contact.id, addressbookId: contact.addressbookId, addressbookName: "Personal", readOnly: false,
+            summary: contact.summary, emails: contact.emails, organization: contact.organization,
+            phones: [ContactPhoneIO(number: "+49 160 999", type: "CELL")], addresses: contact.addresses,
+            birthday: contact.birthday, categories: contact.categories, name: contact.name)
+        await server.setBook([elsewhere])
+        contacts.apply([.contactObjectChanged(objectId: contact.id, addressbookId: nil, op: "update")])
+        for _ in 0..<100 where contacts.contact(id: contact.id)?.phones != elsewhere.phones {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        store.update { $0.notes = "Has the key" }
+        await store.save()
+
+        let request = await server.updates.first?.request
+        XCTAssertEqual(request, ContactUpdateRequest(notes: "Has the key"))
+    }
+
+    func testANewContactSendsNameAndAddressInParts() async {
+        let (server, contacts) = await stores([])
+        let store = form(
+            .new(prefill: .newContact(name: "Tom Webster", email: "tom@example.co.uk", addressbookId: nil)), contacts,
+            MVMemoryContactDrafts())
+        await store.open()
+        store.update {
+            $0.addresses = [MVContactForm.Address(label: "home", street: "High St 1", postalCode: "AB1", city: "York")]
+        }
+        await store.save()
+
+        let created = await server.created
+        XCTAssertEqual(created.count, 1)
+        XCTAssertEqual(created.first?.addressbookId, Self.bookId, "the only writable book")
+        XCTAssertEqual(created.first?.name, ContactNameIO(given: "Tom", family: "Webster"))
+        XCTAssertNil(created.first?.summary)
+        XCTAssertEqual(created.first?.addresses.first?.street, "High St 1")
+        XCTAssertEqual(created.first?.addresses.first?.city, "York")
+        XCTAssertEqual(created.first?.emails.map(\.email), ["tom@example.co.uk"])
+    }
+
+    func testAContactNeedsANameACompanyOrAMailAddress() async {
+        let (_, contacts) = await stores([])
+        let store = form(.new(prefill: MVContactForm()), contacts, MVMemoryContactDrafts())
+        await store.open()
+        store.update { $0.phones = [MVContactForm.Entry(type: "cell", value: "+49 171 1")] }
+        XCTAssertNotNil(store.saveBlockReason, "a number alone is not enough")
+        XCTAssertFalse(store.canSave)
+        let refused = await store.save()
+        XCTAssertNil(refused)
+
+        store.update { $0.company = "Bikeshop" }
+        XCTAssertNil(store.saveBlockReason)
+        XCTAssertTrue(store.canSave)
+    }
+
+    // MARK: Drafts
+
+    func testANewContactsDraftIsTheWholeFormAndComesBackAfterTheAppWasClosed() async {
+        let (_, contacts) = await stores([])
+        let drafts = MVMemoryContactDrafts()
+        let typedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = form(.new(prefill: MVContactForm()), contacts, drafts, now: typedAt)
+        await first.open()
+        first.update {
+            $0.given = "Tom"
+            $0.notes = "Met at the climbing hall"
+        }
+        await first.flushDraft()
+
+        let reopened = form(.new(prefill: MVContactForm()), contacts, drafts, now: typedAt.addingTimeInterval(600))
+        await reopened.open()
+        XCTAssertEqual(reopened.form.given, "Tom")
+        XCTAssertEqual(reopened.form.notes, "Met at the climbing hall")
+        XCTAssertEqual(reopened.restoredLine, "Restored what you had typed at 09:00.")
+        XCTAssertTrue(reopened.isDirty, "closing it still asks")
+    }
+
+    func testAnEditsDraftIsLaidOverTheContactAsItIsNow() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (server, contacts) = await stores([contact])
+        let drafts = MVMemoryContactDrafts()
+        let typedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = form(.edit(contact.id), contacts, drafts, now: typedAt)
+        await first.open()
+        first.update { $0.notes = "Has the key" }
+        await first.flushDraft()
+
+        let kept = await drafts.load(.edit(contact.id))
+        guard case .edit(_, let changes, _) = kept?.kind else { return XCTFail("no edit draft") }
+        XCTAssertEqual(
+            changes,
+            {
+                var c = MVContactForm.Changes(); c.notes = "Has the key"; return c
+            }(), "only what changed")
+
+        // A week later the company changed on another device.
+        let changed = ContactResponse(
+            id: contact.id, addressbookId: contact.addressbookId, addressbookName: "Personal", readOnly: false,
+            summary: contact.summary, emails: contact.emails, organization: "Studio Kaltwasser", phones: contact.phones,
+            addresses: contact.addresses, birthday: contact.birthday, categories: contact.categories, name: contact.name
+        )
+        await server.setBook([changed])
+        await contacts.refresh()
+        let reopened = form(.edit(contact.id), contacts, drafts, now: typedAt.addingTimeInterval(7 * 86400))
+        await reopened.open()
+
+        XCTAssertEqual(reopened.form.company, "Studio Kaltwasser", "the other device's change shows")
+        XCTAssertEqual(reopened.form.notes, "Has the key", "the person's own change is laid over it")
+        XCTAssertEqual(
+            reopened.restoredLine,
+            "Restored what you had typed on Fri 15 Jan, 09:00. The contact changed since; your changes are laid over it."
+        )
+    }
+
+    func testARefusedSaveKeepsTheFormAndItsDraftAndSaysWhatHappened() async {
+        let (server, contacts) = await stores([])
+        let drafts = MVMemoryContactDrafts()
+        await server.setCreateRefusal(
+            MVError.detail("A contact needs a name, a company or an email address", statusCode: 422))
+        let store = form(.new(prefill: MVContactForm()), contacts, drafts)
+        await store.open()
+        store.update { $0.given = "Tom" }
+
+        let saved = await store.save()
+        XCTAssertNil(saved)
+        XCTAssertEqual(store.saveFailure, "Not saved: A contact needs a name, a company or an email address")
+        XCTAssertEqual(store.form.given, "Tom")
+        let draft = await drafts.load(.new)
+        XCTAssertNotNil(draft, "what was typed outlives the app")
+
+        await server.setCreateRefusal(URLError(.notConnectedToInternet))
+        await store.save()
+        XCTAssertEqual(
+            store.saveFailure,
+            "Not saved: the server cannot be reached. What you typed is kept on this phone; save again when you are online."
+        )
+
+        await server.setCreateRefusal(nil)
+        let accepted = await store.save()
+        XCTAssertNotNil(accepted)
+        let left = await drafts.load(.new)
+        XCTAssertNil(left, "the draft leaves once the server accepted")
+        XCTAssertNotNil(contacts.contact(id: accepted!.id), "the new contact is in the list at once")
+    }
+
+    func testDiscardingRemovesTheDraft() async {
+        let (_, contacts) = await stores([])
+        let drafts = MVMemoryContactDrafts()
+        let store = form(.new(prefill: MVContactForm()), contacts, drafts)
+        await store.open()
+        store.update { $0.given = "Tom" }
+        await store.flushDraft()
+        await store.discard()
+        // The sheet going away writes what it holds once more; a discarded form holds nothing to keep.
+        await store.flushDraft()
+        let left = await drafts.load(.new)
+        XCTAssertNil(left)
+    }
+
+    func testADraftForAContactRemovedElsewhereIsOfferedAsANewContact() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let drafts = MVMemoryContactDrafts()
+        var changes = MVContactForm.Changes()
+        changes.notes = "Has the key"
+        await drafts.save(
+            MVContactDraft(kind: .edit(contactId: contact.id, changes: changes, fingerprint: "x"), savedAt: Date()))
+
+        await drafts.contactRemoved(contact, now: Date())
+
+        let offered = await drafts.load(.new)
+        guard case .new(let form) = offered?.kind else { return XCTFail("not offered as a new contact") }
+        XCTAssertEqual([form.given, form.family, form.notes], ["Lena", "Hofmann", "Has the key"])
+        let gone = await drafts.load(.edit(contact.id))
+        XCTAssertNil(gone)
+    }
+}
+
+extension FakeContactsServer {
+    func setBooks(_ books: [AddressbookSummaryResponse]) { self.books = books }
+}
