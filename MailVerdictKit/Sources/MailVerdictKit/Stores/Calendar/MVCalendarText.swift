@@ -63,6 +63,22 @@ public struct MVCalendarClock: Equatable, Sendable {
         Self.monthNames[month.month - 1]
     }
 
+    /// "13:48", or "Mon 21 December, 13:48" when it is not `today`: when a copy on the phone was
+    /// saved.
+    public func savedTime(_ date: Date, today: MVCalendarDay) -> String {
+        let wall = MVWallClock(date, in: timeZone)
+        let time = time(minuteOfDay: wall.minuteOfDay)
+        guard wall.day != today else { return time }
+        return "\(shortWeekday(wall.day)) \(wall.day.day) \(Self.monthNames[wall.day.month - 1]), \(time)"
+    }
+
+    /// The widest words each line of the List's time column can hold on this phone, so the
+    /// column is as wide as its widest entry at the current text size and no entry is shrunk.
+    public var timeColumnSamples: (top: [String], bottom: [String]) {
+        let times = [time(minuteOfDay: 10 * 60), time(minuteOfDay: 22 * 60), time(minuteOfDay: 12 * 60)]
+        return (top: times + ["all-day", "until"], bottom: times + ["day 30/30"])
+    }
+
     /// "1 week before", "2 days before", "1 h before", "15 min before", "at the start"; `nil` for a
     /// reminder after the start or at a fixed time, which a row does not try to say in words.
     public static func reminderText(offsetMinutes: Int) -> String? {
@@ -92,19 +108,26 @@ public enum MVISOWeek {
 }
 
 /// The calendar's offline capsule: the app's one offline wording, with the events waiting on this
-/// phone added. Beside the Today pill it shortens to the saved time, so Today always fits.
+/// phone added. `savedAt` is when the month in view was saved, `nil` when that month is not on the
+/// phone, so the capsule never names a save time over a month that says it is not saved. Beside
+/// the Today pill it shortens to the saved time, so Today always fits.
 public enum MVCalendarCapsule {
     public static func text(
-        notice: MVOfflineNotice?, savedAt: Date?, waiting: Int, besideToday: Bool, now: Date = Date()
+        reachability: MVReachability, savedAt: Date?, waiting: Int, besideToday: Bool, now: Date
     )
         -> String?
     {
         let waitingText = waiting > 0 ? "\(waiting) waiting" : nil
-        if besideToday, let savedAt {
-            return ["Saved \(MVDateFormat.relativeAgo(savedAt, now: now))", waitingText].compactMap { $0 }
-                .joined(separator: " · ")
+        let saved = savedAt.map { "Saved \(MVDateFormat.relativeAgo($0, now: now))" }
+        if besideToday, let saved {
+            return [saved, waitingText].compactMap { $0 }.joined(separator: " · ")
         }
-        guard notice != nil || waitingText != nil else { return nil }
-        return [notice?.text, waitingText].compactMap { $0 }.joined(separator: " · ")
+        // Online over a saved copy (the server answers nothing while the path is up) the saved time
+        // says it all; the mail list's "Showing a saved copy" does not fit beside a waiting count.
+        let state =
+            reachability == .online
+            ? saved : MVOfflineNotice.make(reachability: reachability, savedAt: savedAt, now: now)?.text
+        let parts = [state, waitingText].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

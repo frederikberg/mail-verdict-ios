@@ -10,14 +10,13 @@ public struct MVCalendarStripDay: Equatable, Sendable, Identifiable {
     public let isSelected: Bool
     /// A day of the month before or after, in the month strip's first and last rows.
     public let isOtherMonth: Bool
-    public let isWeekend: Bool
-    /// Up to three calendar colours with an event that day, in the order the List shows them.
+    /// Up to three calendar colours with an event that day, in the order of the calendars.
     public let dots: [String]
     /// The day's month is not known: one hollow dot instead of colours, never a free day.
     public let isNotKnown: Bool
 
     public init(
-        day: MVCalendarDay, letter: String, isToday: Bool, isSelected: Bool, isOtherMonth: Bool, isWeekend: Bool,
+        day: MVCalendarDay, letter: String, isToday: Bool, isSelected: Bool, isOtherMonth: Bool,
         dots: [String], isNotKnown: Bool
     ) {
         self.day = day
@@ -25,7 +24,6 @@ public struct MVCalendarStripDay: Equatable, Sendable, Identifiable {
         self.isToday = isToday
         self.isSelected = isSelected
         self.isOtherMonth = isOtherMonth
-        self.isWeekend = isWeekend
         self.dots = dots
         self.isNotKnown = isNotKnown
     }
@@ -49,7 +47,7 @@ public struct MVCalendarStripBuilder: Sendable {
     public let selectedDay: MVCalendarDay
     public let firstWeekday: MVWeekday
     public let knownMonths: Set<MVCalendarMonth>
-    /// The colours of the calendars with a drawn event on each day, in List order.
+    /// The colours of the calendars with a drawn event on each day, in the order of the calendars.
     public let colorsByDay: [MVCalendarDay: [String]]
 
     public init(
@@ -78,7 +76,7 @@ public struct MVCalendarStripBuilder: Sendable {
             return MVCalendarStripDay(
                 day: current, letter: String(current.weekday.name.prefix(1)), isToday: current == today,
                 isSelected: current == selectedDay, isOtherMonth: month.map { current.calendarMonth != $0 } ?? false,
-                isWeekend: current.weekday == .saturday || current.weekday == .sunday, dots: dots,
+                dots: dots,
                 isNotKnown: !known)
         }
         // The ISO week of the strip's Thursday-or-later middle: the same number whichever day the

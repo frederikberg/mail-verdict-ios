@@ -11,6 +11,8 @@ final class CalendarStoreHolder {
     private var store: MVCalendarStore?
     /// The server the store reads from, which an event's page asks for the event alone.
     private(set) var backend: (any MVCalendarBackend)?
+    /// The clock the store and an event's page read: the phone's, or a fixture run's.
+    private(set) var clock: @Sendable () -> Date = { Date() }
     private weak var hub: LiveEventHub?
 
     func store(for connection: AppEnvironment.Connection, serverURL: String) -> MVCalendarStore {
@@ -18,12 +20,15 @@ final class CalendarStoreHolder {
         var backend: any MVCalendarBackend = connection.apiClient
         var storage: any MVCalendarStorage = MVCalendarDiskStorage(
             directory: MVCalendarDiskStorage.directory(base: Self.base, serverURL: serverURL))
+        var clock: @Sendable () -> Date = { Date() }
         #if DEBUG
             if MVFixtureLaunch.isEnabled() {
                 (backend, storage) = CalendarFixtures.backendAndStorage(apiClient: connection.apiClient)
+                clock = CalendarFixtures.clock
             }
         #endif
-        let made = MVCalendarStore(backend: backend, storage: storage, clock: .current())
+        let made = MVCalendarStore(backend: backend, storage: storage, clock: .current(), now: clock)
+        self.clock = clock
         made.subscribeToLive(connection.liveEventHub)
         store = made
         self.backend = backend

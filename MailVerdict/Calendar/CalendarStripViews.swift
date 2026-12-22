@@ -4,7 +4,9 @@ import SwiftUI
 /// The week strip, or open, the month strip: week numbers, the days with up to three calendar
 /// dots each (one hollow dot for a day not known yet), today's number red, the selected day in a
 /// filled circle. Swiping sideways moves a week (a month when open); pulling the week strip down
-/// opens the month, pushing the month up closes it.
+/// opens the month, pushing the month up closes it. Its type stops growing at the largest of the
+/// standard text sizes: seven day numbers and a week number have to fit one row of a phone, and
+/// the List below is where large text is read.
 struct CalendarStripView: View {
     let store: MVCalendarStore
     @Binding var showsMonth: Bool
@@ -30,6 +32,7 @@ struct CalendarStripView: View {
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 6)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 24)
@@ -65,10 +68,12 @@ struct CalendarStripWeekRow: View {
                 Button {
                     open(day.day)
                 } label: {
+                    // The whole column answers a tap, not only the number's circle.
                     CalendarStripDayCell(day: day, showsLetter: showsLetters)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -114,8 +119,9 @@ struct CalendarStripDayCell: View {
     private var numberStyle: AnyShapeStyle {
         if day.isSelected { return AnyShapeStyle(Color(uiColor: .systemBackground)) }
         if day.isToday { return AnyShapeStyle(MVPalette.calendarNow) }
+        // Grey in the strip means only "another month"; a weekend is a day like any other.
         if day.isOtherMonth { return AnyShapeStyle(.tertiary) }
-        return day.isWeekend ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+        return AnyShapeStyle(.primary)
     }
 
     private var accessibilityText: String {

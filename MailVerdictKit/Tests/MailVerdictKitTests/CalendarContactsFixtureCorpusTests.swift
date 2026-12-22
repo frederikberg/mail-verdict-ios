@@ -117,7 +117,14 @@ import XCTest
         func testTheSetHoldsTheStatesTheScreensDraw() {
             let corpus = CalendarContactsFixtureCorpus.make()
             let events = corpus.events
-            XCTAssertTrue(events.contains { $0.status == .cancelled && $0.readOnly && $0.tz == "Europe/Lisbon" })
+            // Made in another zone whatever the phone's is, so its page always shows a second time.
+            XCTAssertTrue(
+                events.contains { event in
+                    let zone = event.tz.flatMap(TimeZone.init(identifier:))
+                    return event.status == .cancelled && event.readOnly
+                        && zone?.secondsFromGMT(for: event.dtstart)
+                            != TimeZone.current.secondsFromGMT(for: event.dtstart)
+                })
             XCTAssertTrue(events.contains { $0.transparency == .transparent })
             XCTAssertTrue(events.contains { $0.allDay && $0.dtend.timeIntervalSince($0.dtstart) > 86_400 })
             XCTAssertTrue(events.contains { $0.pending })

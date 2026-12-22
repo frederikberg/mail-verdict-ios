@@ -38,7 +38,11 @@ public enum MVCalendarRowKind: String, CaseIterable, Hashable, Sendable {
     case event
     case nowLine
     case emptyDay
+    /// A month being read: its name and placeholders.
     case notLoaded
+    /// A month not saved on this phone while offline, or one the server refused: what is missing
+    /// and why, in words.
+    case missingMonth
     case edge
 }
 
@@ -74,8 +78,12 @@ public struct MVCalendarEventRow: Equatable, Sendable {
     public let day: MVCalendarDay
     /// "09:00", "all-day", "until".
     public let timeTop: String
-    /// "09:15", "day 2/3", "until Tue 02:00"; `nil` for a one-day all-day event.
+    /// "09:15", "day 2/3"; `nil` for a one-day all-day event and for the first day of an event
+    /// crossing midnight, whose end is said in `detail`.
     public let timeBottom: String?
+    /// Both on one line, for the layout that puts the time above the title at the largest text
+    /// sizes: "09:00 – 09:15", "all-day · day 2/3", "until 06:00".
+    public let timeLine: String
     public let colorHex: String
     public let bar: Bar
     public let title: String
@@ -94,12 +102,14 @@ public struct MVCalendarEventRow: Equatable, Sendable {
     public init(
         key: MVEventKey, day: MVCalendarDay, timeTop: String, timeBottom: String?, colorHex: String, bar: Bar,
         title: String, isStruck: Bool, isDimmed: Bool, isRegularWeight: Bool, detailSymbol: String?,
-        detail: String?, detailTone: DetailTone, pill: String?, pillTone: PillTone?, repeats: Bool
+        detail: String?, detailTone: DetailTone, pill: String?, pillTone: PillTone?, repeats: Bool,
+        timeLine: String? = nil
     ) {
         self.key = key
         self.day = day
         self.timeTop = timeTop
         self.timeBottom = timeBottom
+        self.timeLine = timeLine ?? [timeTop, timeBottom].compactMap { $0 }.joined(separator: " – ")
         self.colorHex = colorHex
         self.bar = bar
         self.title = title
@@ -180,7 +190,7 @@ public enum MVCalendarRow: Equatable, Sendable {
         case .event: return .event
         case .nowLine: return .nowLine
         case .emptyDay: return .emptyDay
-        case .notLoaded: return .notLoaded
+        case .notLoaded(let row): return row.state == .loading ? .notLoaded : .missingMonth
         case .edge: return .edge
         }
     }
@@ -240,7 +250,15 @@ public enum MVCalendarListBuilder {
 
         var rows: [MVCalendarRow] = [.edge(.start, text: edgeText(.start, input: input))]
         var todayIndex = 0
+        var follows: MVCalendarNotLoadedRow.Status?
         for item in items {
+            defer {
+                if case .notLoaded(let month) = item {
+                    follows = notLoaded(month, input: input, follows: nil).state
+                } else if case .month = item {
+                    follows = nil
+                }
+            }
             switch item {
             case .month(let month):
                 rows.append(.month(month, title: clock.monthTitle(month, today: today)))
@@ -263,7 +281,7 @@ public enum MVCalendarListBuilder {
                     rows.append(.nowLine(time: clock.time(input.now)))
                 }
             case .notLoaded(let month):
-                rows.append(.notLoaded(notLoaded(month, input: input)))
+                rows.append(.notLoaded(notLoaded(month, input: input, follows: follows)))
             }
         }
         rows.append(.edge(.end, text: edgeText(.end, input: input)))
@@ -282,9 +300,16 @@ public enum MVCalendarListBuilder {
         return MVCalendarDayHeaderRow(day: day, title: title, relative: relative, isToday: false)
     }
 
-    static func notLoaded(_ month: MVCalendarMonth, input: MVCalendarListInput) -> MVCalendarNotLoadedRow {
+    /// `follows` is the state of the month row just above, if the row above is one: a month not
+    /// saved right after another says so in a few words instead of repeating the whole sentence.
+    static func notLoaded(_ month: MVCalendarMonth, input: MVCalendarListInput, follows: MVCalendarNotLoadedRow.Status?)
+        -> MVCalendarNotLoadedRow
+    {
         let full = "\(input.clock.monthName(month)) \(month.year)"
         switch input.failedMonths[month] {
+        case .unreachable where follows == .notSaved:
+            return MVCalendarNotLoadedRow(
+                month: month, state: .notSaved, title: "\(full) is not saved on this phone either.", text: nil)
         case .unreachable:
             return MVCalendarNotLoadedRow(
                 month: month, state: .notSaved, title: "\(full) is not saved on this phone.",
@@ -308,9 +333,10 @@ public enum MVCalendarListBuilder {
         switch edge {
         case .start:
             return
-                "The list starts here, \(months) months before \(from). Earlier days open from the month strip above."
+                "The list starts here, \(months) months before \(from). For earlier days, open the month at the top and pick a day."
         case .end:
-            return "The list ends here, \(months) months from \(from). Later days open from the month strip above."
+            return
+                "The list ends here, \(months) months from \(from). For later days, open the month at the top and pick a day."
         }
     }
 
@@ -319,6 +345,8 @@ public enum MVCalendarListBuilder {
     {
         let key = entry.occurrence.key
         let (top, bottom) = times(entry, clock: input.clock)
+        let line = timeLine(entry, clock: input.clock)
+        let until = untilText(entry, clock: input.clock)
         if let queued = input.queued[key] {
             let calendar = input.calendars[queued.calendarId]
             let refusedReason: String? = {
@@ -331,10 +359,9 @@ public enum MVCalendarListBuilder {
                 title: title(queued.summary), isStruck: false, isDimmed: refusedReason == nil,
                 isRegularWeight: queued.free,
                 detailSymbol: refusedReason == nil ? "hourglass" : "exclamationmark.triangle",
-                detail: refusedReason.map { "Could not be saved: \($0)" }
-                    ?? "On this phone only, waiting for a connection",
+                detail: joined(until, refusedReason.map { "Not saved: \($0)" } ?? "Not sent yet · on this phone only"),
                 detailTone: refusedReason == nil ? .waiting : .refused, pill: nil, pillTone: nil,
-                repeats: queued.rrule != nil)
+                repeats: queued.rrule != nil, timeLine: line)
         }
         guard let event = input.events[key] else { return nil }
         let look = MVEventLook(event)
@@ -358,8 +385,37 @@ public enum MVCalendarListBuilder {
             key: key, day: entry.day, timeTop: top, timeBottom: bottom,
             colorHex: calendar.map(CalendarColor.resolve) ?? fallbackColor, bar: bar, title: title(event.summary),
             isStruck: look.isStruck, isDimmed: mark == .finished, isRegularWeight: look.free,
-            detailSymbol: symbol, detail: detail, detailTone: .plain, pill: pill?.0, pillTone: pill?.1,
-            repeats: look.recurring && !look.cancelled)
+            detailSymbol: until == nil ? symbol : nil, detail: joined(until, detail), detailTone: .plain,
+            pill: pill?.0, pillTone: pill?.1, repeats: look.recurring && !look.cancelled, timeLine: line)
+    }
+
+    private static func joined(_ first: String?, _ second: String?) -> String? {
+        let parts = [first, second].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// "until Tue 02:00" on the first day of an event crossing midnight: said first on the row's
+    /// second line, where it has room, not in the time column.
+    static func untilText(_ entry: MVCalendarDayEntry, clock: MVCalendarClock) -> String? {
+        guard case .starts = entry.segment else { return nil }
+        let end = MVWallClock(entry.occurrence.end, in: clock.timeZone)
+        return "until \(clock.shortWeekday(end.day)) \(clock.time(minuteOfDay: end.minuteOfDay))"
+    }
+
+    /// The time column's two lines as one, for the layout that puts the time above the title.
+    static func timeLine(_ entry: MVCalendarDayEntry, clock: MVCalendarClock) -> String {
+        switch entry.segment {
+        case .timed:
+            return "\(clock.time(minuteOfDay: entry.startMinute)) – \(clock.time(minuteOfDay: entry.endMinute))"
+        case .starts:
+            return clock.time(minuteOfDay: entry.startMinute)
+        case .continues(let index, let count):
+            return "all-day · day \(index)/\(count)"
+        case .ends:
+            return "until \(clock.time(minuteOfDay: entry.endMinute))"
+        case .allDay(let index, let count):
+            return count > 1 ? "all-day · day \(index)/\(count)" : "all-day"
+        }
     }
 
     static func title(_ summary: String) -> String {
@@ -373,11 +429,7 @@ public enum MVCalendarListBuilder {
         case .timed:
             return (clock.time(minuteOfDay: entry.startMinute), clock.time(minuteOfDay: entry.endMinute))
         case .starts:
-            let end = MVWallClock(entry.occurrence.end, in: clock.timeZone)
-            return (
-                clock.time(minuteOfDay: entry.startMinute),
-                "until \(clock.shortWeekday(end.day)) \(clock.time(minuteOfDay: end.minuteOfDay))"
-            )
+            return (clock.time(minuteOfDay: entry.startMinute), nil)
         case .continues(let index, let count):
             return ("all-day", "day \(index)/\(count)")
         case .ends:
@@ -409,7 +461,7 @@ public enum MVCalendarListBuilder {
                 symbol = "video"
                 text = "Video call"
             } else {
-                symbol = "mappin.and.ellipse"
+                symbol = "mappin"
                 text = place
             }
         } else if EventLinks.meetingLink(in: [event.description]) != nil {

@@ -117,7 +117,9 @@ final class CalendarListRowsTests: XCTestCase {
     }
 
     func testAnEventOverMidnightIsListedOnEachDayWithItsOwnTimes() throws {
-        let train = CalendarFixture.timed(9, "Night train", "2026-12-25T22:30", "2026-12-27T06:00")
+        let train = CalendarFixture.event(
+            9, "Night train", start: CalendarFixture.local("2026-12-25T22:30"),
+            end: CalendarFixture.local("2026-12-27T06:00"), location: "Aachen Hbf")
         let built = rows([train])
         let parts = built.compactMap { row -> (MVCalendarDay, String, String?)? in
             if case .event(let event) = row { return (event.day, event.timeTop, event.timeBottom) }
@@ -125,11 +127,34 @@ final class CalendarListRowsTests: XCTestCase {
         }
         XCTAssertEqual(parts.map(\.0), ["2026-12-25", "2026-12-26", "2026-12-27"].map(CalendarFixture.day))
         XCTAssertEqual(parts[0].1, "22:30")
-        XCTAssertEqual(parts[0].2, "until Sun 06:00")
+        // The end does not fit the time column: the first day says it first on its second line.
+        XCTAssertNil(parts[0].2)
+        XCTAssertEqual(eventRow(built, "Night train")?.detail, "until Sun 06:00 · Aachen Hbf")
         XCTAssertEqual(parts[1].1, "all-day")
         XCTAssertEqual(parts[1].2, "day 2/3")
         XCTAssertEqual(parts[2].1, "until")
         XCTAssertEqual(parts[2].2, "06:00")
+    }
+
+    func testARunOfMonthsNotSavedSaysSoOnceAndThenBriefly() throws {
+        let days = MVCalendarDays.bucket([], timeZone: CalendarFixture.berlin)
+        let offline: [MVCalendarMonth: MVCalendarStore.Failure] = Dictionary(
+            uniqueKeysWithValues: (1...3).map { (CalendarFixture.month(2027, $0), .unreachable) })
+        let built = MVCalendarListBuilder.rows(
+            MVCalendarListInput(
+                days: days, events: [:], queued: [:], calendars: [:], knownMonths: [CalendarFixture.month(2026, 12)],
+                failedMonths: offline, span: MVCalendarListSpan(centre: CalendarFixture.month(2026, 12)),
+                now: CalendarFixture.now, tappedDay: nil, clock: CalendarFixture.clock))
+        let missing = built.compactMap { row -> MVCalendarNotLoadedRow? in
+            if case .notLoaded(let month) = row, month.state == .notSaved { return month }
+            return nil
+        }
+        XCTAssertEqual(missing.map(\.month), (1...3).map { CalendarFixture.month(2027, $0) })
+        XCTAssertNotNil(missing[0].text, "the first says what it means")
+        XCTAssertNil(missing[1].text, "the ones right after it do not repeat it")
+        XCTAssertNil(missing[2].text)
+        XCTAssertTrue(missing[2].title.hasPrefix("March 2027"))
+        XCTAssertEqual(built.first { $0.id == .notLoaded(CalendarFixture.month(2027, 2)) }?.kind, .missingMonth)
     }
 
     func testAMonthNotKnownIsOneRowAndNeverAFreeDay() {
@@ -182,6 +207,24 @@ final class CalendarListRowsTests: XCTestCase {
             CalendarFixture.day("2026-12-20"))
         XCTAssertEqual(sunday.week(containing: CalendarFixture.day("2027-01-04")).number, 1)
         XCTAssertEqual(monday.month(CalendarFixture.month(2026, 12)).count, 5)
+    }
+
+    /// The Today pill stays away while today's month is still loading: its row is where the List
+    /// shows today.
+    func testTodaysMonthStillLoadingCountsAsTodayOnScreen() {
+        XCTAssertTrue(
+            MVCalendarListGeometry.standsForToday(
+                .notLoaded(
+                    MVCalendarNotLoadedRow(
+                        month: CalendarFixture.month(2026, 12), state: .loading, title: "Loading December…", text: nil)),
+                today: CalendarFixture.day("2026-12-21")),
+            "today's month still loading is where the List shows today")
+        XCTAssertFalse(
+            MVCalendarListGeometry.standsForToday(
+                .notLoaded(
+                    MVCalendarNotLoadedRow(
+                        month: CalendarFixture.month(2027, 1), state: .loading, title: "Loading January…", text: nil)),
+                today: CalendarFixture.day("2026-12-21")))
     }
 
     func testTimesFollowThePhonesClockStyle() {
