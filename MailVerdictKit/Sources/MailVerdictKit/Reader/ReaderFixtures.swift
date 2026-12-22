@@ -192,20 +192,41 @@
                 attachments: attachments, verdict: verdict)
         }
 
+        /// The server's own stylesheet at the head of every adapted body: the part all the vendored
+        /// `AppearanceFixtures` bodies share, up to its last rule.
+        static let serverStylesheetHead: String = {
+            let bodies = AppearanceFixtures.all.map(\.bodyHtml)
+            guard var shared = bodies.first else { return "" }
+            for body in bodies.dropFirst() { shared = String(shared.commonPrefix(with: body)) }
+            guard let end = shared.range(of: "}", options: .backwards) else { return "" }
+            return String(shared[..<end.upperBound])
+        }()
+
+        /// `html` as the server adapts a body that declares no colours of its own: its stylesheet
+        /// and wrappers around the content, which stays as written. The reader asks for adaptive
+        /// bodies, so these fixtures look the way a current server's mail does in both themes;
+        /// the newsletter stays a body as written, the server's answer for a mail it cannot adapt.
+        static func adapted(_ html: String) -> String {
+            serverStylesheetHead + #"</style><div class="mv-body">"# + html + "</div></div>"
+        }
+
         static let earlierMessage = message(
             id: conversationEarlierId, from: "Alice Martin <alice@example.org>", to: ["me@example.org"],
-            subject: "Trip to Lisbon", html: "<p>Hi! Shall we book the flights for the second week of October?</p>",
-            text: "Hi! Shall we book the flights for the second week of October?", minutesAgo: 180)
+            subject: "Trip to Lisbon",
+            html: adapted("<p>Hi! Shall we book the flights for the second week of October?</p>"),
+            appearance: .adaptive, text: "Hi! Shall we book the flights for the second week of October?",
+            minutesAgo: 180)
 
         static let replyMessage = message(
             id: conversationRowId, from: "Bob Keller <bob@example.org>", to: ["alice@example.org", "me@example.org"],
             subject: "Re: Trip to Lisbon",
-            html: """
+            html: adapted(
+                """
                 <p>Yes — the Tuesday flight is cheapest. Itinerary and a photo of the hotel attached.</p>\
                 <p>Tickets: <a href="https://example.org/booking">example.org/booking</a></p>\
                 <blockquote type="cite"><p>Hi! Shall we book the flights for the second week of October?</p></blockquote>
-                """,
-            text: "Yes — the Tuesday flight is cheapest.", minutesAgo: 25, isSeen: false,
+                """),
+            appearance: .adaptive, text: "Yes — the Tuesday flight is cheapest.", minutesAgo: 25, isSeen: false,
             verdict: VerdictResponse(
                 id: UUID(uuidString: "5B1D7E0A-3C2F-4B8E-9F10-2A6C4D8E0401")!, messageId: conversationRowId,
                 isSpam: false, modelUsed: "fixture-model", reasoning: "A reply within an existing conversation.",
@@ -231,7 +252,8 @@
 
         static let invitationMessage = message(
             id: invitationRowId, from: "Carla Diaz <carla@example.org>", to: ["me@example.org"],
-            subject: "Invitation: Project kickoff", html: "<p>Looking forward to kicking this off together.</p>",
+            subject: "Invitation: Project kickoff",
+            html: adapted("<p>Looking forward to kicking this off together.</p>"), appearance: .adaptive,
             text: "Looking forward to kicking this off together.", minutesAgo: 90,
             attachments: [
                 AttachmentSummary(
@@ -240,8 +262,8 @@
 
         static let reviewMessage = message(
             id: reviewRowId, from: "Organizer <organizer@lookalike.example>", to: ["me@example.org"],
-            subject: "Cancelled: Project kickoff", html: "<p>This meeting has been cancelled.</p>",
-            text: "This meeting has been cancelled.", minutesAgo: 400,
+            subject: "Cancelled: Project kickoff", html: adapted("<p>This meeting has been cancelled.</p>"),
+            appearance: .adaptive, text: "This meeting has been cancelled.", minutesAgo: 400,
             attachments: [
                 AttachmentSummary(
                     id: reviewAttachmentId, filename: "cancel.ics", contentType: "text/calendar", sizeBytes: 1_800)
