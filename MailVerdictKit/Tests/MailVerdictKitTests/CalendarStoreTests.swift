@@ -269,7 +269,9 @@ final class CalendarStoreTests: XCTestCase {
         await store.settle()
         let geometry = MVCalendarListGeometry(
             heights: [
-                .month: 44, .dayHeader: 40, .event: 58, .nowLine: 20, .emptyDay: 36, .notLoaded: 230, .edge: 90,
+                .month: 44, .dayHeader: 40, .event: 58, .eventWithPill: 58, .nowLine: 20, .emptyDay: 36,
+                .notLoaded: 230,
+                .edge: 90,
             ], viewportHeight: 700)
         let before = store.rows
         let todayHeader = MVCalendarRowID.day(CalendarFixture.day("2026-12-21"))
@@ -488,7 +490,8 @@ final class CalendarStoreTests: XCTestCase {
                 return false
             })
         else { return XCTFail("the waiting event is not drawn") }
-        XCTAssertTrue(row.isDimmed)
+        // Still to come and still to be worried about: drawn at full strength, unlike what is over.
+        XCTAssertFalse(row.isDimmed)
         XCTAssertEqual(row.detail, "Not sent yet · on this phone only")
         XCTAssertEqual(store.waitingCount, 1)
 
@@ -675,11 +678,18 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertEqual(away.offlineSavedAt(CalendarFixture.month(2026, 12)), CalendarFixture.now)
         // November is not on the phone: the capsule names no save time over it.
         XCTAssertNil(away.offlineSavedAt(CalendarFixture.month(2026, 11)))
-        XCTAssertEqual(
+        func capsule(_ reachability: MVReachability, _ month: MVCalendarMonth, besideToday: Bool = false) -> String? {
             MVCalendarCapsule.text(
-                reachability: .offline, savedAt: away.offlineSavedAt(CalendarFixture.month(2026, 11)), waiting: 0,
-                besideToday: false, now: CalendarFixture.now),
-            "Offline")
+                reachability: reachability, serverUnreachable: away.isServerUnreachable,
+                savedAt: away.offlineSavedAt(month), waiting: 1, besideToday: besideToday, clock: away.clock,
+                today: away.today)
+        }
+        XCTAssertEqual(capsule(.offline, CalendarFixture.month(2026, 11)), "Offline · 1 waiting")
+        XCTAssertEqual(capsule(.offline, CalendarFixture.month(2026, 12)), "Offline · saved 14:02 · 1 waiting")
+        // The network path is up, the server does not answer: the capsule says which.
+        XCTAssertEqual(
+            capsule(.online, CalendarFixture.month(2026, 12)), "Server unreachable · saved 14:02 · 1 waiting")
+        XCTAssertEqual(capsule(.offline, CalendarFixture.month(2026, 12), besideToday: true), "14:02 · 1 waiting")
         XCTAssertNil(away.refreshFailureLine(for: CalendarFixture.month(2026, 12)), "unreachable is the capsule's")
 
         let failing = MVCalendarStore(
@@ -691,8 +701,13 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertNil(failing.blockingFailure)
         XCTAssertEqual(
             failing.refreshFailureLine(for: CalendarFixture.month(2026, 12)),
-            "Could not refresh. Showing the copy from 14:02.")
-        XCTAssertEqual(failing.refreshFailureLine(for: CalendarFixture.month(2026, 11)), "Could not refresh.")
+            "Could not refresh · copy from 14:02")
+        XCTAssertEqual(failing.refreshFailureLine(for: CalendarFixture.month(2026, 11)), "Could not refresh")
+        XCTAssertNil(
+            MVCalendarCapsule.text(
+                reachability: .online, serverUnreachable: failing.isServerUnreachable, savedAt: nil, waiting: 0,
+                besideToday: false, clock: failing.clock, today: failing.today),
+            "a server that answers with an error is the failure line's, not the capsule's")
     }
 
     func testAStripDotKeepsItsCalendarsPlaceFromDayToDay() async {

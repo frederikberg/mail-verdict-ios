@@ -2,9 +2,11 @@ import MailVerdictKit
 import SwiftUI
 
 /// The calendar's main screen in its List view: the month and the two menus on top, the week
-/// strip (or the month strip) under them, the lines that say what waits or what is missing, and
-/// the List of days from the copy on the phone. The offline capsule and the Today pill share the
-/// slot at the bottom.
+/// strip (or the month strip) under them, the lines that say what waits or what failed, and the
+/// List of days from the copy on the phone. The offline capsule and the Today pill share the slot
+/// at the bottom. Nothing above the List depends on where the reader is: what belongs to one month
+/// (not saved, incomplete) is a row of the List at that month, and the open month always has six
+/// weeks, so scrolling never changes the List's height under the finger.
 struct CalendarScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -28,7 +30,7 @@ struct CalendarScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CalendarMonthHeader(title: store.title, isOpen: showsMonth) { showsMonth.toggle() }
+            CalendarMonthHeader(title: store.title(of: monthInView), isOpen: showsMonth) { showsMonth.toggle() }
             CalendarStripView(store: store, showsMonth: $showsMonth)
             lines
             Divider()
@@ -58,11 +60,13 @@ struct CalendarScreen: View {
     }
 
     private var titleText: String {
-        let title = store.title
+        let title = store.title(of: monthInView)
         return [title.month, title.year].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The month in view: the List's top row, or the selected day's before the List reported one.
+    /// The title follows it too, so it names the rows on screen also where the List cannot scroll
+    /// the opened day to the top (a day inside months not saved, at the end of what is known).
     private var monthInView: MVCalendarMonth { topMonth ?? store.selectedDay.calendarMonth }
 
     @ToolbarContentBuilder
@@ -103,10 +107,13 @@ struct CalendarScreen: View {
     }
 
     /// The fixed lines between the strip and the List, each only while it has something to say,
-    /// each one line where it can be.
+    /// each one line where it can be. None depends on the month in view; when one appears or
+    /// leaves while the reader's finger is on the List, the List keeps its rows where they are.
     @ViewBuilder
     private var lines: some View {
-        if let invitations = store.invitationsLine {
+        // Above "The calendar could not be loaded" a count of invitations reads as if something
+        // had loaded.
+        if store.blockingFailure == nil, let invitations = store.invitationsLine {
             // The invitations list is not built yet: the line counts and opens nothing.
             CalendarLine(
                 symbol: "envelope", tint: MVPalette.calendarWaits, background: MVPalette.calendarWaits.opacity(0.12),
@@ -118,19 +125,7 @@ struct CalendarScreen: View {
                 background: Color(uiColor: .secondarySystemFill),
                 bold: "Fetching your calendars.", text: "Events appear as they arrive.")
         }
-        missingLine
         failureLine
-    }
-
-    @ViewBuilder
-    private var missingLine: some View {
-        let month = monthInView
-        if let missing = store.truncationLine(for: month) {
-            CalendarLine(
-                symbol: "exclamationmark.triangle", tint: MVPalette.calendarWaits,
-                background: MVPalette.calendarWaits.opacity(0.12), bold: missing, text: nil,
-                action: ("Load again", { store.retry(month) }), actionTrails: true)
-        }
     }
 
     @ViewBuilder
@@ -188,8 +183,9 @@ struct CalendarScreen: View {
 
     private var capsuleText: String? {
         MVCalendarCapsule.text(
-            reachability: connection.reachability, savedAt: store.offlineSavedAt(monthInView),
-            waiting: store.waitingCount, besideToday: showsToday, now: store.now)
+            reachability: connection.reachability, serverUnreachable: store.isServerUnreachable,
+            savedAt: store.offlineSavedAt(monthInView), waiting: store.waitingCount, besideToday: showsToday,
+            clock: store.clock, today: store.today)
     }
 }
 
@@ -288,10 +284,10 @@ struct CalendarLine: View {
         }
         .font(.subheadline)
         .padding(.horizontal, 12)
-        .padding(.vertical, action != nil && actionTrails ? 4 : 12)
+        .padding(.vertical, action != nil && actionTrails ? 0 : 9)
         .background(background, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .padding(.bottom, 6)
     }
 
     /// Tinted and at least 44 points high, so it reads as something to press and is easy to hit.

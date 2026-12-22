@@ -94,13 +94,22 @@ public struct MVCalendarListGeometry: Equatable, Sendable {
     }
 
     /// The offset a jump to `day` writes: that day's first row at the top of the viewport; its
-    /// month's row while the month is not known; the first later row when the day has none.
+    /// month's row while the month is not known; the first later row when the day has none. In a
+    /// month the server could not finish, the month's name and its line go at the top instead
+    /// while the day still lands in the upper half of the screen, so a day opened there is not
+    /// read as free without the line that says it may not be.
     public func offsetY(jumpingTo day: MVCalendarDay, in rows: [MVCalendarRow]) -> Double? {
         let tops = tops(rows)
-        let index =
+        let found =
             rows.firstIndex { Self.stands(for: day.calendarMonth, $0) }
             ?? Self.firstIndex(atOrAfter: day, in: rows)
-        guard let index else { return nil }
+        guard var index = found else { return nil }
+        if rows.contains(where: { $0.id == .truncated(day.calendarMonth) }),
+            let monthRow = rows.firstIndex(where: { $0.id == .month(day.calendarMonth) }), monthRow < index,
+            tops[index] - tops[monthRow] <= (viewportHeight - topInset - bottomInset) / 2
+        {
+            index = monthRow
+        }
         return clamped(tops[index] - topInset, contentHeight: tops[rows.count])
     }
 
@@ -147,6 +156,7 @@ public struct MVCalendarListGeometry: Equatable, Sendable {
         case .event(let event): return event.day
         case .emptyDay(let day, _): return day
         case .notLoaded(let row): return row.month.firstDay
+        case .truncated(let month, _): return month.firstDay
         case .nowLine, .edge: return nil
         }
     }

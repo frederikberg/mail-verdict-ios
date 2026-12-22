@@ -84,15 +84,15 @@ public struct MVCalendarStripBuilder: Sendable {
         return MVCalendarStripWeek(number: MVISOWeek.number(of: start.adding(days: 3)), days: days)
     }
 
-    /// Every week touching `month`.
+    /// Every month strip has this many week rows, the weeks after the month filling the rest, so
+    /// the open month is one height whichever month it shows and the List under it never moves
+    /// when the month in view changes.
+    public static let monthWeeks = 6
+
+    /// The six weeks from the one holding `month`'s first day: every week touching the month, then
+    /// the following ones.
     public func month(_ month: MVCalendarMonth) -> [MVCalendarStripWeek] {
-        var weeks: [MVCalendarStripWeek] = []
-        var start = weekStart(of: month.firstDay)
-        while start.calendarMonth <= month || weeks.isEmpty {
-            weeks.append(week(containing: start, month: month))
-            start = start.adding(days: 7)
-            if start.calendarMonth > month { break }
-        }
-        return weeks
+        let start = weekStart(of: month.firstDay)
+        return (0..<Self.monthWeeks).map { week(containing: start.adding(days: 7 * $0), month: month) }
     }
 }

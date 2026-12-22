@@ -414,7 +414,8 @@ public final class MVCalendarStore {
             MVCalendarListInput(
                 days: days, events: cache.events, queued: queuedByKey, calendars: calendarsById,
                 knownMonths: Set(cache.months.keys),
-                failedMonths: failedMonths, span: span, now: now, tappedDay: tappedDay, clock: clock))
+                failedMonths: failedMonths, span: span, now: now, tappedDay: tappedDay, clock: clock,
+                truncatedMonths: Set(cache.months.filter(\.value.truncated).keys)))
         // Assigned only when different: an unchanged List is never redrawn.
         if built != rows { rows = built }
         // In the order of the calendars, not of the day's events: a calendar's dot keeps its place
@@ -445,9 +446,11 @@ public final class MVCalendarStore {
     }
 
     /// "December", or "January 2027" away from the current year: the month the strip shows.
-    public var title: (month: String, year: String?) {
-        let month = selectedDay.calendarMonth
-        return (clock.monthName(month), month.year == today.year ? nil : String(month.year))
+    public var title: (month: String, year: String?) { title(of: selectedDay.calendarMonth) }
+
+    /// A month's name for the top of the screen, the year added away from the current one.
+    public func title(of month: MVCalendarMonth) -> (month: String, year: String?) {
+        (clock.monthName(month), month.year == today.year ? nil : String(month.year))
     }
 
     /// "4 invitations wait for you"; `nil` when nothing waits or the server cannot say.
@@ -465,12 +468,6 @@ public final class MVCalendarStore {
     public var blockingFailure: Failure? {
         guard cache.months.isEmpty, loadingMonths.isEmpty, hasLoadedCopy else { return nil }
         return lastFailure
-    }
-
-    /// The server could not finish this month: "Some events may be missing in December".
-    public func truncationLine(for month: MVCalendarMonth) -> String? {
-        guard cache.months[month]?.truncated == true else { return nil }
-        return "Some events may be missing in \(clock.monthTitle(month, today: today))."
     }
 
     /// When the months on screen were last confirmed, for the offline capsule: set only while the
@@ -494,12 +491,17 @@ public final class MVCalendarStore {
     }
 
     /// A read failed for another reason than the server being unreachable, over a List that shows
-    /// what the phone has: that it failed, and how old the month in view is.
+    /// what the phone has: that it failed, and when the copy of the month in view was saved, in the
+    /// offline capsule's form ("Could not refresh · copy from 13:48").
     public func refreshFailureLine(for month: MVCalendarMonth) -> String? {
         guard case .failed = lastFailure, !cache.months.isEmpty else { return nil }
-        guard let savedAt = cache.months[month]?.savedAt else { return "Could not refresh." }
-        return "Could not refresh. Showing the copy from \(clock.savedTime(savedAt, today: today))."
+        guard let savedAt = cache.months[month]?.savedAt else { return "Could not refresh" }
+        return "Could not refresh · copy from \(clock.savedTime(savedAt, today: today))"
     }
+
+    /// The server could not be reached on the last read, while the network path may be up: what
+    /// the offline capsule names when the phone itself reports no problem.
+    public var isServerUnreachable: Bool { lastFailure == .unreachable }
 
     public func event(_ key: MVEventKey) -> EventInstance? { cache.events[key] }
 

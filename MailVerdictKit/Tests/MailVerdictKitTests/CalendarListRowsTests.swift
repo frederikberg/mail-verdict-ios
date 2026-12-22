@@ -170,6 +170,53 @@ final class CalendarListRowsTests: XCTestCase {
         XCTAssertEqual(MVCalendarListGeometry.months(of: runRow), (1...3).map { CalendarFixture.month(2027, $0) })
     }
 
+    /// A month the server could not finish says so under its own name, so the line scrolls with
+    /// the month instead of appearing above the List, and a free-looking day there does not claim
+    /// to be free.
+    func testAnUnfinishedMonthSaysSoUnderItsNameAndItsEmptyDaysClaimNothing() throws {
+        let days = MVCalendarDays.bucket(
+            CalendarFixture.standardEvents().map(MVCalendarOccurrence.init), timeZone: CalendarFixture.berlin)
+        func build(truncated: Set<MVCalendarMonth>, tapped: MVCalendarDay?) -> [MVCalendarRow] {
+            MVCalendarListBuilder.rows(
+                MVCalendarListInput(
+                    days: days,
+                    events: Dictionary(uniqueKeysWithValues: CalendarFixture.standardEvents().map { ($0.id, $0) }),
+                    queued: [:],
+                    calendars: Dictionary(uniqueKeysWithValues: CalendarFixture.calendars().map { ($0.id, $0) }),
+                    knownMonths: [
+                        CalendarFixture.month(2026, 12), CalendarFixture.month(2027, 1), CalendarFixture.month(2027, 2),
+                    ],
+                    failedMonths: [:], span: MVCalendarListSpan(centre: CalendarFixture.month(2026, 12)),
+                    now: CalendarFixture.now, tappedDay: tapped, clock: CalendarFixture.clock,
+                    truncatedMonths: truncated))
+        }
+        let january = CalendarFixture.month(2027, 1)
+        let february = CalendarFixture.month(2027, 2)
+        let built = build(truncated: [january, february], tapped: CalendarFixture.day("2027-01-03"))
+        let ids = built.map(\.id)
+        let line = try XCTUnwrap(ids.firstIndex(of: .truncated(january)))
+        XCTAssertEqual(ids[line - 1], .month(january), "the line sits under its month's name")
+        XCTAssertLessThan(line, try XCTUnwrap(ids.firstIndex(of: .day(CalendarFixture.day("2027-01-03")))))
+        // February lists no day at all and still says it, under its own name, before the next month.
+        let februaryLine = try XCTUnwrap(ids.firstIndex(of: .truncated(february)))
+        XCTAssertEqual(ids[februaryLine - 1], .month(february))
+        XCTAssertLessThan(februaryLine, try XCTUnwrap(ids.firstIndex(of: .notLoaded(CalendarFixture.month(2027, 3)))))
+        XCTAssertTrue(
+            built.contains(.emptyDay(CalendarFixture.day("2027-01-03"), text: "Nothing known for this day yet")))
+
+        let finished = build(truncated: [], tapped: CalendarFixture.day("2027-01-03"))
+        XCTAssertFalse(finished.contains { if case .truncated = $0 { return true } else { return false } })
+        XCTAssertTrue(finished.contains(.emptyDay(CalendarFixture.day("2027-01-03"), text: "Nothing planned")))
+
+        // A day opened near the top of such a month lands with the month's name and line above it.
+        let geometry = MVCalendarListGeometry(
+            heights: [.month: 44, .truncated: 60, .dayHeader: 40, .emptyDay: 36, .event: 58, .eventWithPill: 58],
+            viewportHeight: 700)
+        let tops = geometry.tops(built)
+        let target = try XCTUnwrap(geometry.offsetY(jumpingTo: CalendarFixture.day("2027-01-03"), in: built))
+        XCTAssertEqual(target, tops[line - 1])
+    }
+
     func testAMonthNotKnownIsOneRowAndNeverAFreeDay() {
         let built = rows(CalendarFixture.standardEvents(), known: [CalendarFixture.month(2026, 12)])
         XCTAssertTrue(built.contains { $0.id == .notLoaded(CalendarFixture.month(2027, 1)) })
@@ -221,7 +268,23 @@ final class CalendarListRowsTests: XCTestCase {
             sunday.week(containing: CalendarFixture.day("2026-12-21")).days.first?.day,
             CalendarFixture.day("2026-12-20"))
         XCTAssertEqual(sunday.week(containing: CalendarFixture.day("2027-01-04")).number, 1)
-        XCTAssertEqual(monday.month(CalendarFixture.month(2026, 12)).count, 5)
+    }
+
+    /// The open month is one height whatever month it shows, so the List under it never moves
+    /// when the month in view changes.
+    func testEveryOpenMonthHasTheSameNumberOfWeekRows() {
+        for first in [MVWeekday.monday, .sunday] {
+            let builder = MVCalendarStripBuilder(
+                today: CalendarFixture.day("2026-12-21"), selectedDay: CalendarFixture.day("2026-12-21"),
+                firstWeekday: first, knownMonths: [], colorsByDay: [:])
+            // February 2026 fills four Sunday-start weeks; August 2026 needs six of them.
+            let counts = Set(
+                (1...24).map { builder.month(CalendarFixture.month(2025 + ($0 - 1) / 12, ($0 - 1) % 12 + 1)).count })
+            XCTAssertEqual(counts.count, 1, "\(first): \(counts)")
+            let february = builder.month(CalendarFixture.month(2026, 2))
+            XCTAssertTrue(february[0].days.contains { $0.day == CalendarFixture.day("2026-02-01") })
+            XCTAssertEqual(february.last?.days.last?.isOtherMonth, true)
+        }
     }
 
     /// The Today pill stays away while today's month is still loading: its row is where the List

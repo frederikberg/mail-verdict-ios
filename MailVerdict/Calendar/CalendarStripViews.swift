@@ -3,51 +3,132 @@ import SwiftUI
 
 /// The week strip, or open, the month strip: week numbers, the days with up to three calendar
 /// dots each (one hollow dot for a day not known yet), today's number red, the selected day in a
-/// filled circle. Swiping sideways moves a week (a month when open); pulling the week strip down
-/// opens the month, pushing the month up closes it. Its type stops growing at the largest of the
-/// standard text sizes: seven day numbers and a week number have to fit one row of a phone, and
-/// the List below is where large text is read.
+/// filled circle. Swiping sideways moves a week (a month when open), the strip following the
+/// finger and settling on the next page or back; pulling the week strip down opens the month,
+/// pushing the month up closes it. The open month always has six week rows, so it never changes
+/// height under the List. Its type stops growing at the largest of the standard text sizes: seven
+/// day numbers and a week number have to fit one row of a phone, and the List below is where
+/// large text is read.
 struct CalendarStripView: View {
     let store: MVCalendarStore
     @Binding var showsMonth: Bool
 
+    /// How far the finger has pulled the pages sideways.
+    @State private var dragX: CGFloat = 0
+    /// Decided by the first movement of a drag: sideways pages, up or down opens or closes.
+    @State private var dragsSideways: Bool?
+    @State private var width: CGFloat = 0
+
     var body: some View {
-        let builder = store.strip
         VStack(spacing: 4) {
+            pager
             if showsMonth {
-                let weeks = builder.month(store.selectedDay.calendarMonth)
-                ForEach(weeks) { week in
-                    CalendarStripWeekRow(week: week, showsLetters: week.id == weeks.first?.id) { store.open($0) }
-                }
                 Capsule()
                     .fill(Color(uiColor: .tertiaryLabel))
                     .frame(width: 36, height: 4)
                     .padding(.top, 4)
                     .accessibilityHidden(true)
-            } else {
-                CalendarStripWeekRow(week: builder.week(containing: store.selectedDay), showsLetters: true) {
-                    store.open($0)
-                }
             }
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 6)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 24)
-                .onEnded { value in
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    if abs(dx) > abs(dy) {
-                        let step = dx < 0 ? 1 : -1
-                        if showsMonth { store.shift(months: step) } else { store.shift(days: 7 * step) }
-                    } else if dy > 0, !showsMonth {
-                        showsMonth = true
-                    } else if dy < 0, showsMonth {
-                        showsMonth = false
-                    }
-                })
+        .gesture(drag)
+    }
+
+    /// The page on screen between its two neighbours, moved by the finger.
+    private var pager: some View {
+        HStack(alignment: .top, spacing: 0) {
+            if width > 0 { page(-1).frame(width: width).accessibilityHidden(true) }
+            page(0).frame(width: width > 0 ? width : nil)
+            if width > 0 { page(1).frame(width: width).accessibilityHidden(true) }
+        }
+        .offset(x: width > 0 ? dragX - width : 0)
+        // `minWidth: 0` makes the frame as wide as offered, not as wide as the three pages.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            width = newWidth
+        }
+        .clipped()
+    }
+
+    /// The week (or month) `step` pages away from the selected day's.
+    private func page(_ step: Int) -> some View {
+        CalendarStripPage(store: store, showsMonth: showsMonth, step: step)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dragsSideways == nil { dragsSideways = abs(dx) > abs(dy) }
+                if dragsSideways == true { dragX = dx }
+            }
+            .onEnded { value in
+                let sideways = dragsSideways
+                dragsSideways = nil
+                if sideways == true {
+                    settle(predicted: value.predictedEndTranslation.width)
+                } else if value.translation.height > 24, !showsMonth {
+                    showsMonth = true
+                } else if value.translation.height < -24, showsMonth {
+                    showsMonth = false
+                }
+            }
+    }
+
+    /// Slides on to the neighbour the finger threw towards (or back), then makes it the page on
+    /// screen in the same frame the slide ends, so nothing jumps.
+    private func settle(predicted: CGFloat) {
+        let step: Int
+        if width > 0, predicted < -width / 3 {
+            step = 1
+        } else if width > 0, predicted > width / 3 {
+            step = -1
+        } else {
+            step = 0
+        }
+        withAnimation(.snappy(duration: 0.25)) {
+            dragX = -CGFloat(step) * width
+        } completion: {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                if step != 0 {
+                    if showsMonth { store.shift(months: step) } else { store.shift(days: 7 * step) }
+                }
+                dragX = 0
+            }
+        }
+    }
+}
+
+/// One page of the strip: the week `step` weeks from the selected day's, or open, the month
+/// `step` months from it.
+struct CalendarStripPage: View {
+    let store: MVCalendarStore
+    let showsMonth: Bool
+    let step: Int
+
+    var body: some View {
+        let builder = store.strip
+        let day = store.selectedDay
+        VStack(spacing: 4) {
+            if showsMonth {
+                let weeks = builder.month(day.calendarMonth.adding(months: step))
+                ForEach(weeks) { week in
+                    CalendarStripWeekRow(week: week, showsLetters: week.id == weeks.first?.id) { store.open($0) }
+                }
+            } else {
+                CalendarStripWeekRow(week: builder.week(containing: day.adding(days: 7 * step)), showsLetters: true) {
+                    store.open($0)
+                }
+            }
+        }
     }
 }
 
@@ -61,6 +142,8 @@ struct CalendarStripWeekRow: View {
             Text("W\(week.number)")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .frame(width: 36)
                 .padding(.top, showsLetters ? 30 : 12)
                 .accessibilityLabel("Week \(week.number)")
@@ -117,7 +200,8 @@ struct CalendarStripDayCell: View {
     }
 
     private var numberStyle: AnyShapeStyle {
-        if day.isSelected { return AnyShapeStyle(Color(uiColor: .systemBackground)) }
+        // White on today's red in light and dark alike; the dark circle of another day inverts.
+        if day.isSelected { return AnyShapeStyle(day.isToday ? Color.white : Color(uiColor: .systemBackground)) }
         if day.isToday { return AnyShapeStyle(MVPalette.calendarNow) }
         // Grey in the strip means only "another month"; a weekend is a day like any other.
         if day.isOtherMonth { return AnyShapeStyle(.tertiary) }
