@@ -113,7 +113,7 @@ public final class InvitationStore {
         -> String?
     {
         guard let current = model, let event = current.event, let identity = current.replyIdentity,
-            begin(busy)
+            current.canAnswer, begin(busy)
         else { return nil }
         model?.optimisticPartstat = MVPartstat(rawValue: reply.rawValue)
         onChange?()

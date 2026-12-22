@@ -135,7 +135,7 @@ final class InvitationStoreReplyTests: XCTestCase {
             """
     }
 
-    private func loadedStore(organizer: Bool) async throws -> InvitationStore {
+    private func loadedStore(organizer: Bool, calendarReadOnly: Bool = false) async throws -> InvitationStore {
         let invitation = Invitation(
             messageId: messageId, method: .request, status: .imported, uid: "u", summary: "Kickoff",
             dtstart: Date(timeIntervalSince1970: 1_704_099_600), dtend: Date(timeIntervalSince1970: 1_704_105_000),
@@ -143,9 +143,9 @@ final class InvitationStoreReplyTests: XCTestCase {
             calendarId: calendarId, calendarName: nil, objectId: objectId, error: nil, ownReply: nil, fromAddr: nil)
         let calendar = MVCalendar(
             id: calendarId, davAccountId: UUID(), davAccountName: "a", displayName: "Personal", color: "#22c55e",
-            colorOverride: nil, isVisible: true, isEnabled: true, readOnly: false, identityId: identityId,
-            intake: .none, holdsEvents: true, syncError: nil, initialSyncDone: true, totalCount: 0,
-            defaultReminderMinutes: nil, remindersEnabled: nil, resolvedDefaultReminderMinutes: nil)
+            colorOverride: nil, isVisible: true, isEnabled: true, readOnly: calendarReadOnly,
+            identityId: identityId, intake: .none, holdsEvents: true, syncError: nil, initialSyncDone: true,
+            totalCount: 0, defaultReminderMinutes: nil, remindersEnabled: nil, resolvedDefaultReminderMinutes: nil)
         let identity = IdentityResponse(
             id: identityId, accountId: UUID(), address: "me@example.org", displayName: nil, isDefault: true,
             createdAt: Date())
@@ -167,6 +167,16 @@ final class InvitationStoreReplyTests: XCTestCase {
     private func sentBody() throws -> [String: Any] {
         let data = try XCTUnwrap(ReaderRouteStub.recordedBody("POST", "/api/calendar/events/\(objectId)/respond"))
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// A tap on a stale link, or any other caller, still cannot write to a read-only calendar.
+    func testNothingIsSentForAnEventOfAReadOnlyCalendar() async throws {
+        let store = try await loadedStore(organizer: true, calendarReadOnly: true)
+
+        let failure = await store.respond(.accepted)
+
+        XCTAssertNil(failure)
+        XCTAssertNil(ReaderRouteStub.recordedBody("POST", "/api/calendar/events/\(objectId)/respond"))
     }
 
     func testDontSendAnswersWithoutAMail() async throws {

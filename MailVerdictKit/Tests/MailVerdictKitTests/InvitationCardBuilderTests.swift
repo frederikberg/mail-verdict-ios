@@ -21,20 +21,21 @@ final class InvitationCardBuilderTests: XCTestCase {
             error: nil, ownReply: nil, fromAddr: "spoof@lookalike.example")
     }
 
-    private func calendar(identity: UUID?, color: String = "#22c55e") -> MVCalendar {
+    private func calendar(identity: UUID?, color: String = "#22c55e", readOnly: Bool = false) -> MVCalendar {
         MVCalendar(
             id: calendarId, davAccountId: UUID(), davAccountName: "a", displayName: "Personal", color: color,
-            colorOverride: nil, isVisible: true, isEnabled: true, readOnly: false, identityId: identity, intake: .none,
+            colorOverride: nil, isVisible: true, isEnabled: true, readOnly: readOnly, identityId: identity,
+            intake: .none,
             holdsEvents: true, syncError: nil, initialSyncDone: true, totalCount: 0, defaultReminderMinutes: nil,
             remindersEnabled: nil, resolvedDefaultReminderMinutes: nil)
     }
 
-    private func event(partstat: MVPartstat?) -> EventInstance {
+    private func event(partstat: MVPartstat?, readOnly: Bool = false) -> EventInstance {
         EventInstance(
             objectId: objectId, recurrenceId: nil, calendarId: calendarId, uid: "u", summary: "Kickoff",
             dtstart: Date(), dtend: Date(), tz: nil, allDay: false, location: nil, description: nil,
             status: .confirmed, sequence: 0, rrule: nil, organizer: nil, partstat: partstat, isRecurring: false,
-            isException: false, pending: false, syncError: nil, ownReply: nil, sourceMessageId: nil, readOnly: false,
+            isException: false, pending: false, syncError: nil, ownReply: nil, sourceMessageId: nil, readOnly: readOnly,
             transparency: .opaque)
     }
 
@@ -84,6 +85,29 @@ final class InvitationCardBuilderTests: XCTestCase {
         XCTAssertTrue(html.contains("This calendar has no identity to reply from."))
         XCTAssertTrue(
             InvitationCardBuilder.html(for: importedModel(identity: true)).contains(href(.respond(.accepted))))
+    }
+
+    /// The server answers 400 to an answer in a read-only calendar, so the card does not offer it
+    /// and says why, even though the calendar has an address to reply from.
+    func testRSVPIsDisabledInAReadOnlyCalendar() {
+        var model = importedModel(identity: true)
+        model.calendars = [calendar(identity: identityId, readOnly: true)]
+
+        let html = InvitationCardBuilder.html(for: model)
+
+        XCTAssertFalse(model.canAnswer)
+        XCTAssertFalse(html.contains(href(.respond(.accepted))))
+        XCTAssertTrue(html.contains("This calendar is read-only"))
+        XCTAssertFalse(html.contains("no identity"))
+    }
+
+    /// A calendar list that does not hold the event's calendar yet still leaves the event's own
+    /// flag to decide.
+    func testTheEventsOwnReadOnlyFlagCountsWhenItsCalendarIsNotListed() {
+        var model = importedModel(identity: true)
+        model.calendars = []
+        model.event = event(partstat: .needsAction, readOnly: true)
+        XCTAssertTrue(model.eventCalendarIsReadOnly)
     }
 
     func testTappedAnswerShowsFilledBeforeTheServerAnswers() {

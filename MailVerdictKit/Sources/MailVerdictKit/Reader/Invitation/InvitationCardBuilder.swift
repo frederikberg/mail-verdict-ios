@@ -67,6 +67,17 @@ public struct InvitationCardModel: Sendable, Equatable {
         return identities.first { $0.id == identityId }
     }
 
+    /// Whether the calendar the event sits in refuses writes; an answer is a write to it, and the
+    /// server answers 400 there.
+    public var eventCalendarIsReadOnly: Bool {
+        guard let event else { return false }
+        return calendars.first(where: { $0.id == event.calendarId })?.readOnly ?? event.readOnly
+    }
+
+    public var canAnswer: Bool {
+        replyIdentity != nil && !eventCalendarIsReadOnly
+    }
+
     public var displayedPartstat: MVPartstat? {
         optimisticPartstat ?? event?.partstat
     }
@@ -318,12 +329,14 @@ public enum InvitationCardBuilder {
             let filled = model.displayedPartstat?.rawValue == reply.rawValue
             return button(
                 label, icon: glyph, link: .invitation(messageId: id, action: .respond(reply)), model: model,
-                busyAs: .responding(reply), enabled: identity != nil,
+                busyAs: .responding(reply), enabled: model.canAnswer,
                 style: filled ? "mv-btn-primary" : "mv-btn-secondary")
         }
         var parts = [#"<div class="mv-rsvp">\#(buttons.joined())</div>"#]
 
-        if identity == nil {
+        if model.eventCalendarIsReadOnly {
+            parts.append(line("This calendar is read-only, so the invitation cannot be answered."))
+        } else if identity == nil {
             parts.append(line("This calendar has no identity to reply from."))
         }
         if model.answeredSilently {
