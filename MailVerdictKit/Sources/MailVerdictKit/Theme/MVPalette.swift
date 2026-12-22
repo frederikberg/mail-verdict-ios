@@ -32,6 +32,12 @@
         public static let deadBannerBackground = Color.red.opacity(0.1)
         public static let deadBannerText = Color.red
 
+        /// Behind the words a contacts search found, in a name or the line under it.
+        public static let searchMatch = Color(light: "#f59e0b", dark: "#fbbf24").opacity(0.3)
+        /// A birthday today (red) and one in the coming week (blue): the list's two pill colours.
+        public static let birthdayToday = Color.red
+        public static let birthdaySoon = Color.blue
+
         /// `avatarColorHex(for:)` (Formatting/SenderFormatting.swift) is the source of truth for
         /// which of the twelve palette colours a given identity gets — this only turns that hex
         /// string into a `Color` for a view to use.

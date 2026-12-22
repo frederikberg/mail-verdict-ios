@@ -13,4 +13,13 @@ public enum MVCalendarContactsGate {
     ) -> Bool {
         switchIsOn && serverSupportsAreas && hasCalendarServer
     }
+
+    /// Whether a pushed destination may draw its screen. A destination outside the two areas
+    /// always may; one of theirs only while the areas are reachable, or in a fixture run, which is
+    /// how their screens are looked at before they ship. A released build has no fixture runs.
+    public static func allowsDestination(
+        _ route: Route, areasAreReachable: Bool = isOn, fixtureMode: Bool
+    ) -> Bool {
+        !route.isCalendarOrContacts || areasAreReachable || fixtureMode
+    }
 }
