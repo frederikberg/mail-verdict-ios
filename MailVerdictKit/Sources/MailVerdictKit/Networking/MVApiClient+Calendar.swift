@@ -15,6 +15,12 @@ extension MVApiClient {
         )
     }
 
+    /// How many invitation items wait for an answer, the number the calendar's line and tab show.
+    public func getInvitationCount() async throws -> Int {
+        let answer: InvitationCountResponse = try await send(path: "/api/calendar/invitations/count")
+        return answer.count
+    }
+
     public func listCalendars() async throws -> [MVCalendar] {
         try await send(path: "/api/calendars")
     }

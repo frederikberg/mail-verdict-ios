@@ -351,6 +351,8 @@ public final class LiveEventHub {
             return .calendarAccountChanged(davAccountId: json.uuid("dav_account_id"))
         case .calendarLinksChanged:
             return .calendarLinksChanged
+        case .calendarInvitations:
+            return .calendarInvitationsChanged(count: json.int("count"))
         case .contactObject:
             return .contactObjectChanged(
                 objectId: json.uuid("id"), addressbookId: json.uuid("addressbook_id"), op: json.string("op"))
@@ -363,8 +365,7 @@ public final class LiveEventHub {
             return mapAssistant(name, data: record.data)
         case .assistantNotes:
             return .assistantNotes
-        // `calendar.invitations` (the waiting invitations' count) has no reader on the phone yet.
-        case .calendarInvitations, .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
+        case .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
             return .ignored(name)
         }
     }
@@ -419,6 +420,10 @@ struct MVSseJSON {
 
     func bool(_ key: String) -> Bool? {
         object[key] as? Bool
+    }
+
+    func int(_ key: String) -> Int? {
+        object[key] as? Int
     }
 
     func date(_ key: String) -> Date? {

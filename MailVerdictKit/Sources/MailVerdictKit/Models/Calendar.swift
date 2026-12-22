@@ -160,7 +160,7 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
             sequence, rrule, organizer, attendees, partstat, isRecurring = "is_recurring",
             isException = "is_exception", pending, syncError = "sync_error",
             ownReply = "own_reply", sourceMessageId = "source_message_id", readOnly = "read_only",
-            reminders, transparency, url, reminds
+            reminders, transparency, url, reminds, mailed
     }
     public typealias CodingKeys = ContractKeys
 
@@ -200,6 +200,9 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
     /// declined, is not an unanswered invitation from mail marked as spam, and its calendar is
     /// offered and has its reminders on.
     @MVDefaulted<MVDefaultFalse> public var reminds: Bool
+    /// Who the write this instance answers mailed, by kind; `nil` on every read. The phone says
+    /// what was sent from this, never from a rule of its own.
+    public let mailed: EventMailOut?
 
     public init(
         objectId: UUID, recurrenceId: String?, calendarId: UUID, uid: String, summary: String,
@@ -209,7 +212,7 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
         isRecurring: Bool, isException: Bool, pending: Bool, syncError: String?,
         ownReply: OwnReply?, sourceMessageId: UUID?, readOnly: Bool,
         reminders: [EventReminder] = [], transparency: MVEventTransparency, url: String? = nil,
-        reminds: Bool = false
+        reminds: Bool = false, mailed: EventMailOut? = nil
     ) {
         self.objectId = objectId
         self.recurrenceId = recurrenceId
@@ -239,7 +242,29 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
         self.transparency = transparency
         self.url = url
         self.reminds = reminds
+        self.mailed = mailed
     }
+}
+
+/// Who an event write mailed, as addresses: guests added got an invitation, guests removed a
+/// cancellation, the rest an update. Empty lists when it mailed nobody.
+public struct EventMailOut: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "EventMailOut"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case invited, updated, cancelled }
+    public typealias CodingKeys = ContractKeys
+
+    public let invited: [String]
+    public let updated: [String]
+    public let cancelled: [String]
+
+    public init(invited: [String] = [], updated: [String] = [], cancelled: [String] = []) {
+        self.invited = invited
+        self.updated = updated
+        self.cancelled = cancelled
+    }
+
+    /// Everyone who got a mail of any kind.
+    public var count: Int { invited.count + updated.count + cancelled.count }
 }
 
 public struct RespondRequest: ContractModel, Codable, Sendable, Equatable {
@@ -477,7 +502,7 @@ public struct EventCreateRequest: ContractModel, Codable, Sendable, Equatable {
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case calendarId = "calendar_id", summary, dtstart, dtend, tz, allDay = "all_day", location,
             description, rrule, attendees, reminders, transparency, uid, url,
-            sourceMessageId = "source_message_id"
+            sourceMessageId = "source_message_id", notify
     }
     public typealias CodingKeys = ContractKeys
 
@@ -499,13 +524,16 @@ public struct EventCreateRequest: ContractModel, Codable, Sendable, Equatable {
     /// http or https only, at most 2048 characters.
     public let url: String?
     public let sourceMessageId: UUID?
+    /// `false` stores the event with its guests and mails nobody; `nil` leaves the server's default
+    /// (mail them).
+    public let notify: Bool?
 
     public init(
         calendarId: UUID, summary: String, dtstart: String, dtend: String, tz: String? = nil,
         allDay: Bool = false, location: String? = nil, description: String? = nil, rrule: String? = nil,
         attendees: [EventAttendeeIn]? = nil, reminders: [EventReminder]? = nil,
         transparency: MVEventTransparency? = nil, uid: String? = nil, url: String? = nil,
-        sourceMessageId: UUID? = nil
+        sourceMessageId: UUID? = nil, notify: Bool? = nil
     ) {
         self.calendarId = calendarId
         self.summary = summary
@@ -522,6 +550,7 @@ public struct EventCreateRequest: ContractModel, Codable, Sendable, Equatable {
         self.uid = uid
         self.url = url
         self.sourceMessageId = sourceMessageId
+        self.notify = notify
     }
 }
 
@@ -529,12 +558,15 @@ public struct EventCreateRequest: ContractModel, Codable, Sendable, Equatable {
 /// cleared with `""` (`rrule` and `url` included: `""` makes the event stop repeating, or drops its
 /// link) and `reminders` with
 /// `[]`. `scope` `this` needs `recurrenceId`; the other way round the server answers 400. The
-/// server refuses `attendees` and `tz` here (422), so this type carries neither.
+/// server refuses `tz` here (422), so this type does not carry it. `attendees` replaces the whole
+/// series' guest list (422 with `scope` `this`); whether the change mails anyone is the server's
+/// to decide and `notify` `false` stops it.
 public struct EventUpdateRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "EventUpdateRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case calendarId = "calendar_id", summary, dtstart, dtend, allDay = "all_day", location,
-            description, rrule, scope, recurrenceId = "recurrence_id", reminders, transparency, url
+            description, rrule, scope, recurrenceId = "recurrence_id", reminders, transparency, url,
+            attendees, notify
     }
     public typealias CodingKeys = ContractKeys
 
@@ -552,12 +584,15 @@ public struct EventUpdateRequest: ContractModel, Codable, Sendable, Equatable {
     public let reminders: [EventReminder]?
     public let transparency: MVEventTransparency?
     public let url: String?
+    public let attendees: [EventAttendeeIn]?
+    public let notify: Bool?
 
     public init(
         calendarId: UUID? = nil, summary: String? = nil, dtstart: String? = nil, dtend: String? = nil,
         allDay: Bool? = nil, location: String? = nil, description: String? = nil, rrule: String? = nil,
         scope: MVEventScope? = nil, recurrenceId: String? = nil, reminders: [EventReminder]? = nil,
-        transparency: MVEventTransparency? = nil, url: String? = nil
+        transparency: MVEventTransparency? = nil, url: String? = nil, attendees: [EventAttendeeIn]? = nil,
+        notify: Bool? = nil
     ) {
         self.calendarId = calendarId
         self.summary = summary
@@ -572,21 +607,40 @@ public struct EventUpdateRequest: ContractModel, Codable, Sendable, Equatable {
         self.reminders = reminders
         self.transparency = transparency
         self.url = url
+        self.attendees = attendees
+        self.notify = notify
+    }
+}
+
+/// `GET /api/calendar/invitations/count`: how many invitation items wait for the person, set-aside
+/// and spam ones not counted.
+public struct InvitationCountResponse: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "InvitationCountResponse"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case count }
+    public typealias CodingKeys = ContractKeys
+
+    public let count: Int
+
+    public init(count: Int) {
+        self.count = count
     }
 }
 
 /// The optional body of `DELETE /api/calendar/events/{id}`: without it the whole object goes.
 public struct EventDeleteRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "EventDeleteRequest"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case scope, recurrenceId = "recurrence_id" }
+    public enum ContractKeys: String, CodingKey, CaseIterable { case scope, recurrenceId = "recurrence_id", notify }
     public typealias CodingKeys = ContractKeys
 
     public let scope: MVEventScope?
     public let recurrenceId: String?
+    /// `false` deletes without mailing the guests a cancellation.
+    public let notify: Bool?
 
-    public init(scope: MVEventScope? = nil, recurrenceId: String? = nil) {
+    public init(scope: MVEventScope? = nil, recurrenceId: String? = nil, notify: Bool? = nil) {
         self.scope = scope
         self.recurrenceId = recurrenceId
+        self.notify = notify
     }
 }
 
