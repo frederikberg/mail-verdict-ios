@@ -5,8 +5,7 @@ import MailVerdictKit
 
     /// The calendar screens' screenshot entries, named by the design's screen ids: the List on
     /// today (c1-1; c1-3 is the same screen for the dark sweep), scrolled away from today with the
-    /// Today pill (c1-4), the month strip open (c2-1), the set-up page (c9-1), the first sync
-    /// (c9-2), offline with a waiting and a refused event (c9-3), nothing saved and the server
+    /// Today pill (c1-4), the month strip open (c2-1), the first sync (c9-2), offline with a waiting and a refused event (c9-3), nothing saved and the server
     /// failing (c9-4), a month the server could not finish with a free day opened (c9-5), a day
     /// whose month is loading (c9-7), the same offline (c9-8), the end of the List (c9-9); and the
     /// List while its first range loads (c1-loading) and after a refresh failed over the copy
@@ -40,7 +39,6 @@ import MailVerdictKit
                     store.open(store.today.adding(days: 2))
                     await landed(store)
                 }),
-            MVScreenshotEntry(id: "c9-1", destination: .route(.calendarSetup)),
             MVScreenshotEntry(
                 id: "c9-2", destination: .route(.calendar),
                 prepare: { env, conn in
