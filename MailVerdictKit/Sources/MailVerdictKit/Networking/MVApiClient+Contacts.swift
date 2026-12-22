@@ -17,8 +17,12 @@ extension MVApiClient {
         return try await send(path: "/api/contacts/photo-index", query: query)
     }
 
-    public func getContactPhoto(contactId: UUID) async throws -> (data: Data, contentType: String?) {
-        let result = try await sendRaw(path: "/api/contacts/\(contactId)/photo")
+    /// `version` names the picture wanted, so a cached answer for an older picture is never reused.
+    public func getContactPhoto(contactId: UUID, version: String? = nil) async throws -> (
+        data: Data, contentType: String?
+    ) {
+        let query = version.map { [URLQueryItem(name: "v", value: $0)] } ?? []
+        let result = try await sendRaw(path: "/api/contacts/\(contactId)/photo", query: query)
         return (result.data, result.contentType)
     }
 
@@ -35,6 +39,17 @@ extension MVApiClient {
         if let limit { items.append(URLQueryItem(name: "limit", value: String(limit))) }
         if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
         return try await send(path: "/api/contacts", query: items)
+    }
+
+    /// What changed since `token` (a first page's or the last answer's `syncToken`); throws a 410
+    /// when the book must be read whole again.
+    public func contactChanges(since token: String) async throws -> ContactChangesResponse {
+        try await send(path: "/api/contacts/changes", query: [URLQueryItem(name: "since", value: token)])
+    }
+
+    /// The contacts last mailed with, newest first.
+    public func listRecentContacts(limit: Int) async throws -> RecentContactsResponse {
+        try await send(path: "/api/contacts/recent", query: [URLQueryItem(name: "limit", value: String(limit))])
     }
 
     public func listContactGroups(addressbookId: UUID? = nil) async throws -> ContactGroupsResponse {

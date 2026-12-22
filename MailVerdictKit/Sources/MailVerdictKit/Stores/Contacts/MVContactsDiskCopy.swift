@@ -10,28 +10,40 @@ public struct MVContactsCopy: Codable, Sendable, Equatable {
     public var completedAt: Date?
     /// An unfinished read: where the next page starts and what it gathered so far.
     public var pass: Pass?
+    /// What `GET /contacts/changes` is asked from: the book on the phone is current up to it.
+    public var syncToken: String?
 
     public struct Pass: Codable, Sendable, Equatable {
         public var gathered: [ContactResponse]
         public var cursor: String?
         public var startedAt: Date
+        /// The first page's token and total, kept so a resumed read still ends with them.
+        public var syncToken: String?
+        public var total: Int?
 
-        public init(gathered: [ContactResponse] = [], cursor: String? = nil, startedAt: Date) {
+        public init(
+            gathered: [ContactResponse] = [], cursor: String? = nil, startedAt: Date, syncToken: String? = nil,
+            total: Int? = nil
+        ) {
             self.gathered = gathered
             self.cursor = cursor
             self.startedAt = startedAt
+            self.syncToken = syncToken
+            self.total = total
         }
     }
 
     public init(
         contacts: [ContactResponse] = [], groups: [ContactGroupOut] = [],
-        addressbooks: [AddressbookSummaryResponse] = [], completedAt: Date? = nil, pass: Pass? = nil
+        addressbooks: [AddressbookSummaryResponse] = [], completedAt: Date? = nil, pass: Pass? = nil,
+        syncToken: String? = nil
     ) {
         self.contacts = contacts
         self.groups = groups
         self.addressbooks = addressbooks
         self.completedAt = completedAt
         self.pass = pass
+        self.syncToken = syncToken
     }
 }
 

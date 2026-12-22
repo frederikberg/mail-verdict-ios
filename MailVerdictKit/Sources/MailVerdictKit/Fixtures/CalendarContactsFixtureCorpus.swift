@@ -381,7 +381,8 @@ import Foundation
                 _ id: UUID, _ name: String, organization: String? = nil, title: String? = nil,
                 emails: [(String, String?)] = [], phones: [(String, String?)] = [], address: String? = nil,
                 birthday: String? = nil, categories: [String] = [], urls: [String] = [], notes: String? = nil,
-                book: UUID = personalAddressbookId
+                book: UUID = personalAddressbookId, nameParts: ContactNameIO? = nil,
+                addressParts: ContactAddressIO? = nil
             ) -> ContactResponse {
                 let shared = book == sharedAddressbookId
                 return ContactResponse(
@@ -389,8 +390,10 @@ import Foundation
                     summary: name, emails: emails.map { ContactEmailIO(email: $0.0, type: $0.1) },
                     organization: organization, title: title,
                     phones: phones.map { ContactPhoneIO(number: $0.0, type: $0.1) },
-                    addresses: address.map { [ContactAddressIO(label: "home", text: $0)] } ?? [],
-                    birthday: birthday, urls: urls, notes: notes, categories: categories)
+                    addresses: addressParts.map { [$0] } ?? address.map { [ContactAddressIO(label: "home", text: $0)] }
+                        ?? [],
+                    birthday: birthday, urls: urls, notes: notes, categories: categories,
+                    name: nameParts ?? ContactNameIO(family: name))
             }
 
             var contacts: [ContactResponse] {
@@ -423,9 +426,13 @@ import Foundation
                             ("lena.hofmann@example.com", "private"), ("lena@studio-kaltwasser.example.org", "work"),
                         ],
                         phones: [("+49 171 555 0142", "mobile"), ("+49 241 555 0100", "work")],
-                        address: "Lothringerstraße 61, 52070 Aachen", birthday: "1992-03-12",
-                        categories: ["Family", "Work"], urls: ["https://lena-hofmann.example.com"],
-                        notes: "Vegetarian. Has the key to the climbing hall locker (no. 214)."),
+                        birthday: "1992-03-12", categories: ["Family", "Work"],
+                        urls: ["https://lena-hofmann.example.com"],
+                        notes: "Vegetarian. Has the key to the climbing hall locker (no. 214).",
+                        nameParts: ContactNameIO(given: "Lena", family: "Hofmann"),
+                        addressParts: ContactAddressIO(
+                            label: "home", text: "Lothringerstraße 61, Aachen, 52070, Germany",
+                            street: "Lothringerstraße 61", postalCode: "52070", city: "Aachen", country: "Germany")),
                     contact(
                         id(0x20b), "Mira Klein", organization: "Studio Kaltwasser",
                         emails: [("mira.klein@example.com", "work")], phones: [("+49 171 555 0177", "mobile")],

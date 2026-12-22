@@ -121,7 +121,7 @@ public struct MVPersonPage: Equatable, Sendable {
             addresses: addresses.map { address in
                 let url = mapsURL(address.text)
                 return Line(
-                    label: address.label.map(lowercasedLabel) ?? "address", value: addressLines(address.text),
+                    label: address.label.map(lowercasedLabel) ?? "address", value: addressLines(address),
                     tap: url, trailing: url, composeTo: nil)
             },
             birthday: birthday.map {
@@ -171,7 +171,7 @@ public struct MVPersonPage: Equatable, Sendable {
 
     private static func directionsTarget(_ address: ContactAddressIO) -> Target? {
         mapsURL(address.text).map {
-            Target(label: address.label.map(lowercasedLabel) ?? "address", value: addressLines(address.text), url: $0)
+            Target(label: address.label.map(lowercasedLabel) ?? "address", value: addressLines(address), url: $0)
         }
     }
 
@@ -210,10 +210,17 @@ public struct MVPersonPage: Equatable, Sendable {
         return shown.hasSuffix("/") ? String(shown.dropLast()) : shown
     }
 
-    /// The server joins an address's parts with ", "; the page shows them one per line.
-    static func addressLines(_ text: String) -> String {
-        text.components(separatedBy: ", ").map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }.joined(separator: "\n")
+    /// An address as written on an envelope: street, postal code and city, region, country, one per
+    /// line. An address the server holds only as text is split where its ", " joins are.
+    static func addressLines(_ address: ContactAddressIO) -> String {
+        guard address.hasParts else {
+            return address.text.components(separatedBy: ", ").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        let place = [address.postalCode, address.city].filter { !$0.isEmpty }.joined(separator: " ")
+        return [address.street, place, address.region, address.country]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            .joined(separator: "\n")
     }
 
     /// The label above a number, in the words the form offers: mobile, home, work, other.

@@ -67,7 +67,8 @@ public enum MVContactNames {
     /// a name that is a company or an address stays whole.
     public static func shortName(_ contact: ContactResponse) -> String {
         guard hasOwnName(contact) else { return shownName(contact) }
-        return shortName(forName: shownName(contact))
+        let given = contact.name?.given.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return given.isEmpty ? shortName(forName: shownName(contact)) : given
     }
 
     static func shortName(forName name: String) -> String {
