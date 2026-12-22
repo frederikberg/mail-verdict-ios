@@ -41,14 +41,17 @@ struct CalendarRowView: View {
         case .month:
             return [.month(month, title: "September 2027")]
         case .dayHeader:
-            return [
-                .dayHeader(
+            // The relative words come from the kit, at distances that give its longest forms.
+            let far: [MVCalendarRow] = [23, 45, 700].map { distance -> MVCalendarRow in
+                MVCalendarRow.dayHeader(
                     MVCalendarDayHeaderRow(
-                        day: day, title: "Wednesday 23 September 2027", relative: "in 23 days", isToday: false)),
-                .dayHeader(
-                    MVCalendarDayHeaderRow(
-                        day: day, title: "Tomorrow · Wednesday 23 September", relative: nil, isToday: false)),
-            ]
+                        day: day, title: "Wednesday 23 September 2027",
+                        relative: MVCalendarRelativeText.dayHeader(fromToday: distance), isToday: false))
+            }
+            let near = MVCalendarRow.dayHeader(
+                MVCalendarDayHeaderRow(
+                    day: day, title: "Tomorrow · Wednesday 23 September", relative: nil, isToday: false))
+            return far + [near]
         case .event:
             return [eventSample]
         case .nowLine:
@@ -90,7 +93,8 @@ struct CalendarRowView: View {
                 timeTop: "12:30 PM", timeBottom: "day 30/30", colorHex: "#2563eb", bar: .solid,
                 title: "Design review: navigation", isStruck: false, isDimmed: false, isRegularWeight: false,
                 detailSymbol: "mappin", detail: "until Tue 12:00 AM · Room Kopenhagen, 3rd floor, Büchel 12",
-                detailTone: .plain, pill: "Now, 2 h 30 min left", pillTone: .now, repeats: true,
+                detailTone: .plain, pill: MVCalendarRelativeText.pill(.running(minutesLeft: 150)), pillTone: .now,
+                repeats: true,
                 timeLine: "12:30 PM – until Tue 12:00 AM"))
     }
 }
@@ -370,7 +374,7 @@ struct CalendarNowLineRow: View {
         .padding(.vertical, 2)
         .frame(maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Now, \(time)")
+        .accessibilityLabel("Now · \(time)")
     }
 
     private var label: some View {
