@@ -1,3 +1,4 @@
+import Combine
 import MailVerdictKit
 import PhotosUI
 import SwiftUI
@@ -69,7 +70,7 @@ struct ContactFormScreen: View {
         }
         .modifier(
             ContactFormPrompts(
-                customLabelShown: Binding(get: { customLabel != nil }, set: { if !$0 { customLabel = nil } }),
+                customLabelShown: customLabelShown,
                 customLabelText: $customLabelText, useCustomLabel: applyCustomLabel, newGroupShown: $askNewGroup,
                 newGroupName: $newGroupName, addGroup: applyNewGroup)
         )
@@ -346,23 +347,33 @@ struct ContactFormScreen: View {
     private func entrySection(_ list: EntryList) -> some View {
         Section {
             ForEach(entries(list)) { entry in
-                HStack(spacing: 10) {
-                    RemoveRowButton(title: removeTitle(list)) {
-                        editEntries(list) { $0.removeAll { $0.id == entry.id } }
-                    }
-                    if list == .websites {
-                        Text("website").foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
-                    } else {
-                        labelMenu(list, entry: entry)
-                    }
-                    entryField(list, entry: entry)
-                }
+                entryRow(list, entry: entry)
             }
             AddRowButton(title: addTitle(list)) {
                 let entry = MVContactForm.Entry(type: defaultType(list), value: "")
                 editEntries(list) { $0.append(entry) }
                 focus = field(list, entry.id)
             }
+        }
+    }
+
+    private func entryRow(_ list: EntryList, entry: MVContactForm.Entry) -> some View {
+        let id = entry.id
+        return HStack(spacing: 10) {
+            RemoveRowButton(title: removeTitle(list)) {
+                editEntries(list) { rows in rows.removeAll { $0.id == id } }
+            }
+            entryLabel(list, entry: entry)
+            entryField(list, entry: entry)
+        }
+    }
+
+    @ViewBuilder
+    private func entryLabel(_ list: EntryList, entry: MVContactForm.Entry) -> some View {
+        if list == .websites {
+            Text("website").foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
+        } else {
+            labelMenu(list, entry: entry)
         }
     }
 
@@ -384,25 +395,45 @@ struct ContactFormScreen: View {
             .modifier(NextField(focus: $focus, field: id, order: order))
     }
 
+    private func labelOptions(_ list: EntryList) -> [MVContactLabels.Option] {
+        list == .phones ? MVContactLabels.phone : MVContactLabels.email
+    }
+
+    private func labelTitle(_ list: EntryList, _ type: String?) -> String {
+        list == .phones ? MVContactLabels.phoneTitle(type) : MVContactLabels.emailTitle(type)
+    }
+
+    private func customLabelTarget(_ list: EntryList, _ id: UUID) -> CustomLabelTarget {
+        list == .phones ? .phone(id) : .email(id)
+    }
+
     private func labelMenu(_ list: EntryList, entry: MVContactForm.Entry) -> some View {
-        let options = list == .phones ? MVContactLabels.phone : MVContactLabels.email
-        let title: (String?) -> String = list == .phones ? MVContactLabels.phoneTitle : MVContactLabels.emailTitle
-        let selected = MVContactLabels.selected(entry.type, in: options, title: title)
+        let options = labelOptions(list)
+        let selected = MVContactLabels.selected(entry.type, in: options) { labelTitle(list, $0) }
+        let selectedType: String? = selected?.type
+        let target = customLabelTarget(list, entry.id)
         return Menu {
             ForEach(options) { option in
-                Button {
+                labelOption(option, isSelected: option.type == selectedType) {
                     editEntries(list) { rows in
                         if let index = rows.firstIndex(where: { $0.id == entry.id }) { rows[index].type = option.type }
                     }
-                } label: {
-                    if option == selected { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
                 }
             }
-            Button("Custom…") { askCustomLabel(list == .phones ? .phone(entry.id) : .email(entry.id)) }
+            Button("Custom…") { askCustomLabel(target) }
         } label: {
-            LabelMenuTitle(title: title(entry.type))
+            LabelMenuTitle(title: labelTitle(list, entry.type))
         }
         .frame(width: 92, alignment: .leading)
+    }
+
+    /// One choice of a label menu, ticked when it is the entry's label.
+    private func labelOption(
+        _ option: MVContactLabels.Option, isSelected: Bool, choose: @escaping () -> Void
+    ) -> some View {
+        Button(action: choose) {
+            if isSelected { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
+        }
     }
 
     private func keyboard(_ list: EntryList) -> UIKeyboardType {
@@ -466,17 +497,7 @@ struct ContactFormScreen: View {
     private var addressSection: some View {
         Section("Addresses") {
             ForEach(store.form.addresses) { address in
-                AddressBlock(
-                    address: address, focus: $focus, order: order,
-                    labelMenu: { addressLabelMenu(address) },
-                    remove: { store.update { $0.addresses.removeAll { $0.id == address.id } } },
-                    change: { change in
-                        store.update { form in
-                            if let index = form.addresses.firstIndex(where: { $0.id == address.id }) {
-                                change(&form.addresses[index])
-                            }
-                        }
-                    })
+                addressRow(address)
             }
             AddRowButton(title: "Add address") {
                 let address = MVContactForm.Address(label: MVContactLabels.defaultAddressType)
@@ -486,19 +507,32 @@ struct ContactFormScreen: View {
         }
     }
 
+    private func addressRow(_ address: MVContactForm.Address) -> some View {
+        let id = address.id
+        let remove: () -> Void = { store.update { $0.addresses.removeAll { $0.id == id } } }
+        let change: (@escaping (inout MVContactForm.Address) -> Void) -> Void = { edit in
+            store.update { form in
+                if let index = form.addresses.firstIndex(where: { $0.id == id }) { edit(&form.addresses[index]) }
+            }
+        }
+        return AddressBlock(
+            address: address, focus: $focus, order: order, labelMenu: addressLabelMenu(address), remove: remove,
+            change: change)
+    }
+
     private func addressLabelMenu(_ address: MVContactForm.Address) -> some View {
-        let selected = MVContactLabels.selected(
-            address.label, in: MVContactLabels.address, title: MVContactLabels.addressTitle)
+        let selected = MVContactLabels.selected(address.label, in: MVContactLabels.address) {
+            MVContactLabels.addressTitle($0)
+        }
+        let selectedType: String? = selected?.type
         return Menu {
             ForEach(MVContactLabels.address) { option in
-                Button {
+                labelOption(option, isSelected: option.type == selectedType) {
                     store.update { form in
                         if let index = form.addresses.firstIndex(where: { $0.id == address.id }) {
                             form.addresses[index].label = option.type
                         }
                     }
-                } label: {
-                    if option == selected { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
                 }
             }
             Button("Custom…") { askCustomLabel(.address(address.id)) }
@@ -513,57 +547,75 @@ struct ContactFormScreen: View {
     private var birthdaySection: some View {
         Section {
             if let birthday = store.form.birthday {
-                HStack(spacing: 10) {
-                    RemoveRowButton(title: "Remove birthday") {
-                        birthdayOpen = false
-                        store.update {
-                            $0.birthday = nil
-                            $0.unreadBirthday = nil
-                        }
-                    }
-                    Text("Birthday").frame(width: 92, alignment: .leading)
-                    Button {
-                        birthdayOpen.toggle()
-                    } label: {
-                        Text(ContactBirthdayText.text(birthday))
-                            .foregroundStyle(birthdayOpen ? MVPalette.tint : .primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                }
-                if birthdayOpen {
-                    BirthdayWheels(birthday: birthday) { next in store.update { $0.birthday = next.clamped } }
-                    Toggle(
-                        "Year unknown",
-                        isOn: Binding(
-                            get: { store.form.birthday?.year == nil },
-                            set: { unknown in
-                                store.update { form in
-                                    form.birthday?.year =
-                                        unknown ? nil : Calendar.current.component(.year, from: Date()) - 30
-                                    form.birthday = form.birthday?.clamped
-                                }
-                            }))
-                }
+                birthdayRow(birthday)
+                if birthdayOpen { birthdayEditor(birthday) }
             } else if let unread = store.form.unreadBirthday {
-                HStack(spacing: 10) {
-                    RemoveRowButton(title: "Remove birthday") {
-                        store.update { $0.unreadBirthday = nil }
-                    }
-                    Text("Birthday").frame(width: 92, alignment: .leading)
-                    Text(unread).foregroundStyle(.secondary)
-                }
+                unreadBirthdayRow(unread)
             } else {
-                AddRowButton(title: "Add birthday") {
-                    let today = Calendar.current.dateComponents([.day, .month], from: Date())
-                    store.update {
-                        $0.birthday = MVContactForm.Birthday(day: today.day ?? 1, month: today.month ?? 1, year: nil)
-                    }
-                    birthdayOpen = true
-                }
+                AddRowButton(title: "Add birthday", action: addBirthday)
             }
         }
+    }
+
+    private func birthdayRow(_ birthday: MVContactForm.Birthday) -> some View {
+        let textColor: Color = birthdayOpen ? MVPalette.tint : .primary
+        return HStack(spacing: 10) {
+            RemoveRowButton(title: "Remove birthday", action: removeBirthday)
+            Text("Birthday").frame(width: 92, alignment: .leading)
+            Button {
+                birthdayOpen.toggle()
+            } label: {
+                Text(ContactBirthdayText.text(birthday))
+                    .foregroundStyle(textColor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+
+    @ViewBuilder
+    private func birthdayEditor(_ birthday: MVContactForm.Birthday) -> some View {
+        BirthdayWheels(birthday: birthday) { next in store.update { $0.birthday = next.clamped } }
+        Toggle("Year unknown", isOn: yearUnknown)
+    }
+
+    private var yearUnknown: Binding<Bool> {
+        Binding(
+            get: { store.form.birthday?.year == nil },
+            set: { unknown in
+                let year: Int? = unknown ? nil : Calendar.current.component(.year, from: Date()) - 30
+                store.update { form in
+                    form.birthday?.year = year
+                    form.birthday = form.birthday?.clamped
+                }
+            })
+    }
+
+    private func unreadBirthdayRow(_ unread: String) -> some View {
+        HStack(spacing: 10) {
+            RemoveRowButton(title: "Remove birthday") {
+                store.update { $0.unreadBirthday = nil }
+            }
+            Text("Birthday").frame(width: 92, alignment: .leading)
+            Text(unread).foregroundStyle(.secondary)
+        }
+    }
+
+    private func removeBirthday() {
+        birthdayOpen = false
+        store.update {
+            $0.birthday = nil
+            $0.unreadBirthday = nil
+        }
+    }
+
+    private func addBirthday() {
+        let today = Calendar.current.dateComponents([.day, .month], from: Date())
+        store.update {
+            $0.birthday = MVContactForm.Birthday(day: today.day ?? 1, month: today.month ?? 1, year: nil)
+        }
+        birthdayOpen = true
     }
 
     // MARK: Groups
@@ -572,14 +624,7 @@ struct ContactFormScreen: View {
         Section("Groups") {
             AssistantFlowLayout(spacing: 8) {
                 ForEach(store.groupChoices, id: \.self) { group in
-                    let isOn = store.form.groups.contains(group)
-                    Button {
-                        store.toggleGroup(group)
-                    } label: {
-                        GroupChip(title: group, isOn: isOn)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                    groupButton(group)
                 }
                 Button {
                     newGroupName = ""
@@ -591,6 +636,18 @@ struct ContactFormScreen: View {
             }
             .padding(.vertical, 4)
         }
+    }
+
+    private func groupButton(_ group: String) -> some View {
+        let isOn = store.form.groups.contains(group)
+        let traits: AccessibilityTraits = isOn ? .isSelected : []
+        return Button {
+            store.toggleGroup(group)
+        } label: {
+            GroupChip(title: group, isOn: isOn)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(traits)
     }
 
     // MARK: Notes, address book, delete
@@ -634,20 +691,22 @@ struct ContactFormScreen: View {
     /// Return moves through the fields in the order they are drawn.
     private var order: [FormField] {
         var fields: [FormField] = [.given, .family, .company, .jobTitle]
-        fields += store.form.phones.map { .phone($0.id) }
-        fields += store.form.emails.map { .email($0.id) }
+        fields += store.form.phones.map { FormField.phone($0.id) }
+        fields += store.form.emails.map { FormField.email($0.id) }
         for address in store.form.addresses {
-            fields += [
+            let parts: [FormField] = [
                 .street(address.id), .postalCode(address.id), .city(address.id), .region(address.id),
                 .country(address.id),
             ]
+            fields += parts
         }
-        fields += store.form.websites.map { .website($0.id) }
+        fields += store.form.websites.map { FormField.website($0.id) }
         fields.append(.notes)
         return fields
     }
 
-    private func binding(_ path: WritableKeyPath<MVContactForm, String>) -> Binding<String> {
+    // The key path is captured by the binding's sendable closures.
+    private func binding(_ path: WritableKeyPath<MVContactForm, String> & Sendable) -> Binding<String> {
         Binding(get: { store.form[keyPath: path] }, set: { value in store.update { $0[keyPath: path] = value } })
     }
 
@@ -657,6 +716,10 @@ struct ContactFormScreen: View {
         case phone(UUID)
         case email(UUID)
         case address(UUID)
+    }
+
+    private var customLabelShown: Binding<Bool> {
+        Binding(get: { customLabel != nil }, set: { if !$0 { customLabel = nil } })
     }
 
     private func askCustomLabel(_ target: CustomLabelTarget) {
@@ -766,14 +829,14 @@ private struct AddressBlock<LabelMenu: View>: View {
     let address: MVContactForm.Address
     let focus: FocusState<FormField?>.Binding
     let order: [FormField]
-    @ViewBuilder let labelMenu: () -> LabelMenu
+    let labelMenu: LabelMenu
     let remove: () -> Void
     let change: (@escaping (inout MVContactForm.Address) -> Void) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             RemoveRowButton(title: "Remove address", action: remove).padding(.top, 14)
-            labelMenu().frame(width: 92, alignment: .leading).padding(.top, 14)
+            labelMenu.frame(width: 92, alignment: .leading).padding(.top, 14)
             VStack(alignment: .leading, spacing: 8) {
                 part("Street", "Street and number", \.street, .street(address.id), .fullStreetAddress)
                 Divider()
@@ -791,7 +854,7 @@ private struct AddressBlock<LabelMenu: View>: View {
     }
 
     private func part(
-        _ label: String, _ placeholder: String, _ path: WritableKeyPath<MVContactForm.Address, String>,
+        _ label: String, _ placeholder: String, _ path: WritableKeyPath<MVContactForm.Address, String> & Sendable,
         _ field: FormField, _ contentType: UITextContentType
     ) -> some View {
         LabelledField(
@@ -907,7 +970,7 @@ private struct BirthdayWheels: View {
         .frame(height: 150)
     }
 
-    private func value(_ path: WritableKeyPath<MVContactForm.Birthday, Int>) -> Binding<Int> {
+    private func value(_ path: WritableKeyPath<MVContactForm.Birthday, Int> & Sendable) -> Binding<Int> {
         Binding(
             get: { birthday[keyPath: path] },
             set: { newValue in
@@ -926,6 +989,7 @@ enum ContactBirthdayText {
 }
 
 /// A picked photo made ready to send: cropped to a centred square, at most 512 px a side, JPEG.
+@MainActor
 enum ContactPhotoPreparation {
     static func squareJPEG(_ image: UIImage) -> (image: UIImage, jpeg: Data)? {
         let size = image.size

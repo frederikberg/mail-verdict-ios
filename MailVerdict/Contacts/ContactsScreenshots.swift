@@ -85,7 +85,7 @@ import MailVerdictKit
                 prepare: { _, _ in
                     ContactsFixtures.refuseNewContacts()
                     await openNewContactForTom()
-                    await ContactsFixtures.activeFormStore?.save()
+                    _ = await ContactsFixtures.activeFormStore?.save()
                     try? await Task.sleep(for: .milliseconds(300))
                 }),
             MVScreenshotEntry(

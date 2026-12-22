@@ -74,17 +74,7 @@ struct ContactPicker: View {
                     pick(contact)
                     dismiss()
                 } label: {
-                    HStack(spacing: 12) {
-                        AvatarView(
-                            identity: contact.id.uuidString, displayName: MVContactNames.shownName(contact),
-                            photo: contact.photo?.avatarSource(contactId: contact.id), diameter: 36)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(MVContactNames.shownName(contact)).foregroundStyle(.primary)
-                            if let line = contact.emails.first?.email ?? contact.organization {
-                                Text(line).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    row(contact)
                 }
             }
             .searchable(
@@ -95,6 +85,22 @@ struct ContactPicker: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func row(_ contact: ContactResponse) -> some View {
+        let name = MVContactNames.shownName(contact)
+        let line: String? = contact.emails.first?.email ?? contact.organization
+        return HStack(spacing: 12) {
+            AvatarView(
+                identity: contact.id.uuidString, displayName: name,
+                photo: contact.photo?.avatarSource(contactId: contact.id), diameter: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).foregroundStyle(.primary)
+                if let line {
+                    Text(line).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
         }

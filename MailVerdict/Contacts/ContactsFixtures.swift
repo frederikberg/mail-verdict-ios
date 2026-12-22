@@ -71,8 +71,8 @@ import MailVerdictKit
                             contact: $0, lastExchangedAt: Date().addingTimeInterval(TimeInterval(-index * 7200)))
                     }
                 })
-            let recentData = (try? encoder.encode(recentContacts)) ?? Data()
-            MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/recent") { recentData }
+            let recentContactsData = (try? encoder.encode(recentContacts)) ?? Data()
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/recent") { recentContactsData }
         }
 
         /// The server refusing a new contact the way it refuses one with nothing to show.

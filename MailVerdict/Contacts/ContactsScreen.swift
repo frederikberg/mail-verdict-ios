@@ -1,3 +1,4 @@
+import Combine
 import MailVerdictKit
 import SwiftUI
 
@@ -287,35 +288,7 @@ private struct ContactsSelectionActions: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .toolbar {
-                if selection.isActive {
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        let recipients = selection.mailRecipients
-                        Button {
-                            mail(recipients)
-                        } label: {
-                            Label(recipients.isEmpty ? "Mail" : "Mail \(recipients.count)", systemImage: "envelope")
-                                .labelStyle(.titleAndIcon)
-                        }
-                        .disabled(recipients.isEmpty || selection.isWorking)
-                        Spacer()
-                        Button {
-                            pickGroup = true
-                        } label: {
-                            Label("Add to group", systemImage: "tag").labelStyle(.titleAndIcon)
-                        }
-                        .disabled(selection.selected.isEmpty || selection.isWorking)
-                        Spacer()
-                        Button(role: .destructive) {
-                            askDelete = true
-                        } label: {
-                            Label("Delete", systemImage: "trash").labelStyle(.titleAndIcon)
-                        }
-                        .tint(MVPalette.destructive)
-                        .disabled(selection.selected.isEmpty || selection.isWorking)
-                    }
-                }
-            }
+            .toolbar { bottomBar }
             .confirmationDialog(
                 selection.deleteQuestion.title, isPresented: $askDelete, titleVisibility: .visible
             ) {
@@ -331,5 +304,41 @@ private struct ContactsSelectionActions: ViewModifier {
                     Task { await selection.addSelected(toGroup: group) }
                 }
             }
+    }
+
+    @ToolbarContentBuilder
+    private var bottomBar: some ToolbarContent {
+        if selection.isActive {
+            ToolbarItemGroup(placement: .bottomBar) {
+                bottomBarButtons(recipients: selection.mailRecipients)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func bottomBarButtons(recipients: [String]) -> some View {
+        let cannotAct = selection.selected.isEmpty || selection.isWorking
+        Button {
+            mail(recipients)
+        } label: {
+            Label(recipients.isEmpty ? "Mail" : "Mail \(recipients.count)", systemImage: "envelope")
+                .labelStyle(.titleAndIcon)
+        }
+        .disabled(recipients.isEmpty || selection.isWorking)
+        Spacer()
+        Button {
+            pickGroup = true
+        } label: {
+            Label("Add to group", systemImage: "tag").labelStyle(.titleAndIcon)
+        }
+        .disabled(cannotAct)
+        Spacer()
+        Button(role: .destructive) {
+            askDelete = true
+        } label: {
+            Label("Delete", systemImage: "trash").labelStyle(.titleAndIcon)
+        }
+        .tint(MVPalette.destructive)
+        .disabled(cannotAct)
     }
 }
