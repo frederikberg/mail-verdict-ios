@@ -106,7 +106,7 @@ final class CalendarListRowsTests: XCTestCase {
 
         XCTAssertTrue(try XCTUnwrap(eventRow(built, "Standup")).isDimmed)
         XCTAssertEqual(eventRow(built, "1:1 with Mira")?.pillTone, .now)
-        XCTAssertEqual(eventRow(built, "1:1 with Mira")?.pill, "Now, 28 min left")
+        XCTAssertEqual(eventRow(built, "1:1 with Mira")?.pill, "Now · 28 min left")
         XCTAssertEqual(eventRow(built, "Dentist")?.pill, "in 58 min")
         let planning = try XCTUnwrap(eventRow(built, "Quarterly planning"))
         XCTAssertEqual(planning.pillTone, .waits)

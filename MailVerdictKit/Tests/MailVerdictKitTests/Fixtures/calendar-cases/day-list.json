@@ -4,7 +4,7 @@
     "An event is objectId, an optional recurrenceId, start and end instants with their offset as the server sends them, and allDay. Its key in an expectation is objectId, or objectId|recurrenceId for an occurrence of a series. Two events with the same key are one event.",
     "A day entry is written '<key> <segment>': timed (starts and ends that day), starts (first day of a timed event that runs past midnight), continues i/n (a whole day in between, day i of n), ends (its last day), allDay i/n (day i of an all-day event's n days, named in UTC whatever the phone's zone).",
     "bucket: every day that has entries, its entries in order. list: the List's rows for the months firstMonth to lastMonth, written 'month YYYY-MM', 'day YYYY-MM-DD +n' (n days from today, 'empty' after it for a day listed without events), 'entry <entry>', 'notLoaded YYYY-MM'. today: today's entries in order, the mark of each marked entry (finished, running <minutes left>, next <minutes until>), the index of the now line among them, and the pill text of each marked entry that has one.",
-    "dayHeaders: the relative words a day header carries for a distance from today in days. durations: how a number of minutes is written in a pill."
+    "dayHeaders: the relative words a day header carries for a distance from today in days: Today, Tomorrow and Yesterday, then days up to 13 days away, whole weeks from 14 days to 56 days, whole months of 30 days beyond (rounded down, past with 'ago'). The running pill reads 'Now · <time> left'. durations: how a number of minutes is written in a pill."
   ],
   "bucket": [
     {
@@ -231,7 +231,7 @@
         "order": ["clara", "standup", "design", "mira", "dentist", "quarterly", "boulder"],
         "marks": { "standup": "finished", "design": "finished", "mira": "running 28", "dentist": "next 58" },
         "nowLine": 4,
-        "pills": { "mira": "Now, 28 min left", "dentist": "in 58 min" }
+        "pills": { "mira": "Now · 28 min left", "dentist": "in 58 min" }
       }
     },
     {
@@ -245,7 +245,7 @@
         "order": ["mira", "dentist"],
         "marks": { "mira": "running 28", "dentist": "next 58" },
         "nowLine": 1,
-        "pills": { "mira": "Now, 28 min left", "dentist": "in 58 min" }
+        "pills": { "mira": "Now · 28 min left", "dentist": "in 58 min" }
       }
     },
     {
@@ -260,7 +260,7 @@
         "order": ["a", "b", "c"],
         "marks": { "a": "finished", "b": "running 60", "c": "next 150" },
         "nowLine": 2,
-        "pills": { "b": "Now, 1 h left", "c": "in 2 h 30 min" }
+        "pills": { "b": "Now · 1 h left", "c": "in 2 h 30 min" }
       }
     },
     {
@@ -289,7 +289,7 @@
         "order": ["trip", "night"],
         "marks": { "night": "running 60" },
         "nowLine": 2,
-        "pills": { "night": "Now, 1 h left" }
+        "pills": { "night": "Now · 1 h left" }
       }
     },
     {
@@ -313,7 +313,21 @@
     { "offset": -1, "text": "Yesterday" },
     { "offset": 2, "text": "in 2 days" },
     { "offset": 3, "text": "in 3 days" },
-    { "offset": -3, "text": "3 days ago" }
+    { "offset": -3, "text": "3 days ago" },
+    { "offset": 13, "text": "in 13 days" },
+    { "offset": -13, "text": "13 days ago" },
+    { "offset": 14, "text": "in 2 weeks" },
+    { "offset": -14, "text": "2 weeks ago" },
+    { "offset": 20, "text": "in 2 weeks" },
+    { "offset": 21, "text": "in 3 weeks" },
+    { "offset": 56, "text": "in 8 weeks" },
+    { "offset": -56, "text": "8 weeks ago" },
+    { "offset": 57, "text": "in 1 month" },
+    { "offset": -57, "text": "1 month ago" },
+    { "offset": 59, "text": "in 1 month" },
+    { "offset": 60, "text": "in 2 months" },
+    { "offset": 365, "text": "in 12 months" },
+    { "offset": -400, "text": "13 months ago" }
   ],
   "durations": [
     { "minutes": 1, "text": "1 min" },
