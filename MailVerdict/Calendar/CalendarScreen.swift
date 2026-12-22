@@ -19,6 +19,7 @@ struct CalendarScreen: View {
     /// What covers the List's bottom edge from the outside: the home indicator, and the bar's
     /// row while the bar shows.
     @State private var bottomSafeArea: CGFloat = 0
+    @State private var editing = CalendarEditing.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
@@ -43,6 +44,11 @@ struct CalendarScreen: View {
         .navigationTitle(titleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
+        .sheet(item: $editing.quickSheet) { request in
+            QuickEventSheet(
+                store: request.store, connection: connection, serverURL: environment.backendURL,
+                toasts: environment.toasts)
+        }
         #if DEBUG
             .screenshotReady(route: .calendar, environment: environment, connection: connection)
         #endif
@@ -61,12 +67,20 @@ struct CalendarScreen: View {
             if phase == .active { store.tick() }
         }
         .onChange(of: environment.shell.request) { _, request in
-            // The Calendar tab tapped again: back to today. Search and create are not offered on
-            // the calendar yet (`MVRootArea.offersSearch`, `offersCreate`).
+            // The Calendar tab tapped again: back to today. The bar's + opens the quick sheet on
+            // the selected day. Search is not offered on the calendar yet (`MVRootArea.offersSearch`).
             guard let request, request.area == .calendar else { return }
             environment.shell.finish(request)
             if request.kind == .returnToTop { store.goToToday() }
+            if request.kind == .create { newEvent() }
         }
+    }
+
+    /// The quick sheet, on the day selected in the strip.
+    private func newEvent() {
+        editing.openQuick(
+            MVQuickEventStore.Context(day: store.selectedDay), connection: connection,
+            serverURL: environment.backendURL)
     }
 
     private var titleText: String {

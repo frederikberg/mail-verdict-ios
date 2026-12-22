@@ -10,23 +10,30 @@ public struct MVCalendarCopy: Codable, Sendable, Equatable {
     public var months: [String: MVCalendarMonthRecord]
     public var events: [EventInstance]
     public var invitationCount: Int?
+    /// The person's defaults for new events as last read, so a sheet opened offline still knows
+    /// them.
+    public var settings: MVCalendarSettings?
 
     public init(
         calendars: [MVCalendar] = [], links: CalendarLinksOut? = nil, months: [String: MVCalendarMonthRecord] = [:],
-        events: [EventInstance] = [], invitationCount: Int? = nil
+        events: [EventInstance] = [], invitationCount: Int? = nil, settings: MVCalendarSettings? = nil
     ) {
         self.calendars = calendars
         self.links = links
         self.months = months
         self.events = events
         self.invitationCount = invitationCount
+        self.settings = settings
     }
 
-    public init(cache: MVCalendarCache, calendars: [MVCalendar], links: CalendarLinksOut?, invitationCount: Int?) {
+    public init(
+        cache: MVCalendarCache, calendars: [MVCalendar], links: CalendarLinksOut?, invitationCount: Int?,
+        settings: MVCalendarSettings? = nil
+    ) {
         self.init(
             calendars: calendars, links: links,
             months: Dictionary(uniqueKeysWithValues: cache.months.map { ($0.key.description, $0.value) }),
-            events: Array(cache.events.values), invitationCount: invitationCount)
+            events: Array(cache.events.values), invitationCount: invitationCount, settings: settings)
     }
 
     public var cache: MVCalendarCache {

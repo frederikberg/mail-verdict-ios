@@ -31,12 +31,15 @@ import Foundation
         /// Events the server answers 404 for when asked for them alone: deleted on another device
         /// after the List read them.
         private let deletedObjectIds: Set<UUID>
+        /// Every write is refused with this reason, the server's own words for it.
+        private let writeRefusal: String?
+        private let timeZone: TimeZone
 
         /// `pageEvents` adds the events the event page's screens are drawn for (`pageEvents(now:calendar:)`).
         public init(
             base: (any MVCalendarBackend)? = nil, behaviour: Behaviour, now: Date = Date(),
             calendar: Calendar = .current, truncatedMonths: Set<MVCalendarMonth> = [], invitations: Int? = 4,
-            deletedObjectIds: Set<UUID> = [], pageEvents: Bool = false
+            deletedObjectIds: Set<UUID> = [], pageEvents: Bool = false, writeRefusal: String? = nil
         ) {
             self.base = base
             self.behaviour = behaviour
@@ -47,6 +50,8 @@ import Foundation
             self.truncatedMonths = truncatedMonths
             self.invitations = invitations
             self.deletedObjectIds = deletedObjectIds
+            self.writeRefusal = writeRefusal
+            timeZone = calendar.timeZone
         }
 
         public func calendars() async throws -> [MVCalendar] {
@@ -111,8 +116,67 @@ import Foundation
             return found
         }
 
+        /// Answers a create as the server would, with the guests it mailed; nothing is kept, so
+        /// the next read no longer has it.
         public func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
-            throw URLError(.notConnectedToInternet)
+            try checkWrite()
+            let start = CalendarTimeRules.instant(wire: request.dtstart, timeZone: timeZone) ?? Date()
+            let end = CalendarTimeRules.instant(wire: request.dtend, timeZone: timeZone) ?? start
+            let guests = request.attendees ?? []
+            return EventInstance(
+                objectId: UUID(), recurrenceId: nil, calendarId: request.calendarId,
+                uid: request.uid ?? UUID().uuidString, summary: request.summary, dtstart: start, dtend: end,
+                tz: request.tz, allDay: request.allDay, location: request.location, description: request.description,
+                status: .confirmed, sequence: 0, rrule: request.rrule,
+                organizer: guests.isEmpty ? nil : EventOrganizer(email: "sam@example.com", cn: "Sam Berger"),
+                attendees: guests.map {
+                    EventAttendee(email: $0.email, cn: $0.cn, partstat: .needsAction, role: .reqParticipant)
+                },
+                partstat: nil, isRecurring: request.rrule != nil, isException: false, pending: true, syncError: nil,
+                ownReply: nil, sourceMessageId: request.sourceMessageId, readOnly: false,
+                reminders: request.reminders ?? [], transparency: request.transparency ?? .opaque,
+                mailed: EventMailOut(invited: request.notify == false ? [] : guests.map(\.email)))
+        }
+
+        /// Answers a change with the event it was asked about, every guest told unless `notify` is
+        /// off.
+        public func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
+            try checkWrite()
+            let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: request.recurrenceId)
+            guard
+                let found = (extras + corpus.events).first(where: {
+                    $0.id == key || ($0.objectId == objectId && request.recurrenceId == nil)
+                })
+            else { throw MVError.detail("Event not found", statusCode: 404) }
+            let guests = found.attendees.map(\.email).filter { $0 != found.organizer?.email }
+            return EventInstance(
+                objectId: found.objectId, recurrenceId: found.recurrenceId,
+                calendarId: request.calendarId ?? found.calendarId,
+                uid: found.uid, summary: request.summary ?? found.summary, dtstart: found.dtstart, dtend: found.dtend,
+                tz: found.tz, allDay: found.allDay, location: request.location ?? found.location,
+                description: request.description ?? found.description, status: found.status,
+                sequence: found.sequence + 1,
+                rrule: found.rrule, organizer: found.organizer, attendees: found.attendees, partstat: found.partstat,
+                isRecurring: found.isRecurring, isException: request.scope == .this, pending: true, syncError: nil,
+                ownReply: found.ownReply, sourceMessageId: found.sourceMessageId, readOnly: false,
+                reminders: request.reminders ?? found.reminders,
+                transparency: request.transparency ?? found.transparency,
+                url: found.url, mailed: EventMailOut(updated: request.notify == false ? [] : guests))
+        }
+
+        public func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws {
+            try checkWrite()
+        }
+
+        public func calendarSettings() async throws -> MVCalendarSettings {
+            if case .unreachable = behaviour { throw URLError(.notConnectedToInternet) }
+            return MVCalendarSettings(
+                defaultEventDurationMinutes: 60, defaultCalendarId: nil, defaultReminderMinutes: 15)
+        }
+
+        private func checkWrite() throws {
+            if case .unreachable = behaviour { throw URLError(.notConnectedToInternet) }
+            if let writeRefusal { throw MVError.detail(writeRefusal, statusCode: 400) }
         }
 
         public func openInvitationCount() async throws -> Int? {

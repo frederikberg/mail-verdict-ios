@@ -27,6 +27,12 @@ public protocol MVCalendarBackend: Sendable {
     /// `timeZone`; a 404 means it no longer exists.
     func event(objectId: UUID, recurrenceId: String?, timeZone: TimeZone) async throws -> EventInstance
     func createEvent(_ request: EventCreateRequest) async throws -> EventInstance
+    /// The answer names the occurrence for `scope` `this`, else the event (a series' first
+    /// occurrence as the series), with `mailed` saying who was told.
+    func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance
+    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws
+    /// The person's defaults for new events: length, calendar, reminder.
+    func calendarSettings() async throws -> MVCalendarSettings
     /// How many invitation items wait for the person; `nil` when the server cannot say.
     func openInvitationCount() async throws -> Int?
 }
@@ -88,10 +94,18 @@ extension MVApiClient: MVCalendarBackend {
         try await getEvent(objectId: objectId, recurrenceId: recurrenceId, timeZone: timeZone)
     }
 
-    /// The server has no list of open invitations yet; until it does, the invitations line is
-    /// absent rather than counted on the phone, where a count of the loaded months would disagree
-    /// with the server's own.
+    public func calendarSettings() async throws -> MVCalendarSettings {
+        try await getCalendarSettings()
+    }
+
+    /// The server's own count. A server without the invitations list answers 404, and the line is
+    /// then absent rather than counted on the phone, where a count of the loaded months would
+    /// disagree with the server's.
     public func openInvitationCount() async throws -> Int? {
-        nil
+        do {
+            return try await getInvitationCount()
+        } catch let error as MVError where error.statusCode == 404 {
+            return nil
+        }
     }
 }

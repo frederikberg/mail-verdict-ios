@@ -29,9 +29,9 @@ public enum MVRootArea: String, Codable, Sendable, CaseIterable, Identifiable {
     /// search, which the phone does not call yet.
     public var offersSearch: Bool { self != .calendar }
 
-    /// Whether the bar's create button makes this area's thing. A new event comes from the quick
-    /// sheet, which the calendar does not have yet.
-    public var offersCreate: Bool { self != .calendar }
+    /// Whether the bar's create button makes this area's thing: a mail, a contact, a new event
+    /// from the quick sheet.
+    public var offersCreate: Bool { true }
 }
 
 extension Route {

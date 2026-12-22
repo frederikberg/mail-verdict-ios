@@ -48,6 +48,16 @@ actor HeldReadsServer: MVCalendarBackend {
         try await inner.createEvent(request)
     }
 
+    func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
+        try await inner.updateEvent(objectId: objectId, request)
+    }
+
+    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws {
+        try await inner.deleteEvent(objectId: objectId, request)
+    }
+
+    func calendarSettings() async throws -> MVCalendarSettings { try await inner.calendarSettings() }
+
     func openInvitationCount() async throws -> Int? { try await inner.openInvitationCount() }
 }
 
@@ -58,6 +68,11 @@ actor FakeCalendarServer: MVCalendarBackend {
     var createFailure: Error?
     private(set) var ranges: [ClosedRange<MVCalendarMonth>] = []
     private(set) var creates: [EventCreateRequest] = []
+    private(set) var updates: [(UUID, EventUpdateRequest)] = []
+    private(set) var deletes: [(UUID, EventDeleteRequest?)] = []
+    /// Who an answered write says it mailed.
+    var mailed: EventMailOut?
+    var writeFailure: Error?
     let timeZone: TimeZone
 
     init(events: [EventInstance], calendars: [MVCalendar], timeZone: TimeZone) {
@@ -69,6 +84,8 @@ actor FakeCalendarServer: MVCalendarBackend {
     func setEvents(_ events: [EventInstance]) { self.events = events }
     func setDown(_ down: Bool) { isDown = down }
     func setCreateFailure(_ error: Error?) { createFailure = error }
+    func setWriteFailure(_ error: Error?) { writeFailure = error }
+    func setMailed(_ mailed: EventMailOut?) { self.mailed = mailed }
     func clearRanges() { ranges = [] }
 
     func calendars() async throws -> [MVCalendar] {
@@ -113,12 +130,58 @@ actor FakeCalendarServer: MVCalendarBackend {
         creates.append(request)
         if isDown { throw URLError(.notConnectedToInternet) }
         if let createFailure { throw createFailure }
-        let start = CalendarFixture.parseLocal(request.dtstart)
-        let end = CalendarFixture.parseLocal(request.dtend)
+        let start = CalendarTimeRules.instant(wire: request.dtstart, timeZone: timeZone)!
+        let end = CalendarTimeRules.instant(wire: request.dtend, timeZone: timeZone)!
         let created = CalendarFixture.event(
-            900, request.summary, start: start, end: end, calendar: request.calendarId, uid: request.uid)
+            900 + creates.count, request.summary, start: start, end: end, calendar: request.calendarId,
+            allDay: request.allDay, rrule: request.rrule, uid: request.uid, mailed: mailed)
         events.append(created)
         return created
+    }
+
+    /// Applies the title and times it is sent to the instance named (the series' own when no
+    /// occurrence is), and answers it.
+    func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
+        updates.append((objectId, request))
+        if isDown { throw URLError(.notConnectedToInternet) }
+        if let writeFailure { throw writeFailure }
+        guard
+            let index = events.firstIndex(where: {
+                $0.objectId == objectId && (request.recurrenceId == nil || $0.recurrenceId == request.recurrenceId)
+            })
+        else { throw MVError.detail("Event not found", statusCode: 404) }
+        let found = events[index]
+        let start = request.dtstart.flatMap { CalendarTimeRules.instant(wire: $0, timeZone: timeZone) } ?? found.dtstart
+        let end = request.dtend.flatMap { CalendarTimeRules.instant(wire: $0, timeZone: timeZone) } ?? found.dtend
+        let changed = EventInstance(
+            objectId: found.objectId, recurrenceId: found.recurrenceId,
+            calendarId: request.calendarId ?? found.calendarId,
+            uid: found.uid, summary: request.summary ?? found.summary, dtstart: start, dtend: end, tz: found.tz,
+            allDay: request.allDay ?? found.allDay, location: request.location ?? found.location,
+            description: request.description ?? found.description, status: found.status, sequence: found.sequence + 1,
+            rrule: found.rrule, organizer: found.organizer, attendees: found.attendees, partstat: found.partstat,
+            isRecurring: found.isRecurring, isException: request.scope == .this, pending: false, syncError: nil,
+            ownReply: nil, sourceMessageId: nil, readOnly: false, reminders: request.reminders ?? found.reminders,
+            transparency: request.transparency ?? found.transparency, mailed: mailed)
+        events[index] = changed
+        return changed
+    }
+
+    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws {
+        deletes.append((objectId, request))
+        if isDown { throw URLError(.notConnectedToInternet) }
+        if let writeFailure { throw writeFailure }
+        if request?.scope == .this {
+            events.removeAll { $0.objectId == objectId && $0.recurrenceId == request?.recurrenceId }
+        } else {
+            events.removeAll { $0.objectId == objectId }
+        }
+    }
+
+    func calendarSettings() async throws -> MVCalendarSettings {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return MVCalendarSettings(
+            defaultEventDurationMinutes: 60, defaultCalendarId: CalendarFixture.work, defaultReminderMinutes: 15)
     }
 
     func openInvitationCount() async throws -> Int? { 2 }
@@ -174,14 +237,16 @@ enum CalendarFixture {
         _ n: Int, _ summary: String, start: Date, end: Date, calendar: UUID = personal, allDay: Bool = false,
         recurrence: String? = nil, rrule: String? = nil, organizer: EventOrganizer? = nil,
         partstat: MVPartstat? = nil, status: MVEventStatus = .confirmed, location: String? = nil,
-        transparency: MVEventTransparency = .opaque, uid: String? = nil
+        transparency: MVEventTransparency = .opaque, uid: String? = nil, attendees: [EventAttendee] = [],
+        mailed: EventMailOut? = nil
     ) -> EventInstance {
         EventInstance(
             objectId: id(n), recurrenceId: recurrence, calendarId: calendar, uid: uid ?? "\(n)@example.com",
             summary: summary, dtstart: start, dtend: end, tz: allDay ? nil : "Europe/Berlin", allDay: allDay,
             location: location, description: nil, status: status, sequence: 0, rrule: rrule, organizer: organizer,
-            partstat: partstat, isRecurring: rrule != nil, isException: false, pending: false, syncError: nil,
-            ownReply: nil, sourceMessageId: nil, readOnly: false, transparency: transparency)
+            attendees: attendees, partstat: partstat, isRecurring: rrule != nil, isException: false, pending: false,
+            syncError: nil, ownReply: nil, sourceMessageId: nil, readOnly: false, transparency: transparency,
+            mailed: mailed)
     }
 
     static func timed(_ n: Int, _ summary: String, _ from: String, _ to: String, calendar: UUID = personal)

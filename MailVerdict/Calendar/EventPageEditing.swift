@@ -1,0 +1,82 @@
+import MailVerdictKit
+import SwiftUI
+
+/// What the event page has open over it: the form (Edit, Duplicate) or the question Delete asks.
+enum EventPageEditing: Identifiable {
+    case form(EventFormRequest)
+    case delete(MVEventQuestion)
+
+    var id: String {
+        switch self {
+        case .form(let request): return "form-\(request.id)"
+        case .delete(let question): return "delete-\(question.title)"
+        }
+    }
+}
+
+/// Presents the page's form and its delete question, and says afterwards what happened: the form's
+/// message, or the deletion with who was told, then back to where the page was opened from.
+struct EventPageEditingModifier: ViewModifier {
+    @Binding var editing: EventPageEditing?
+    let page: MVEventPageStore
+    let connection: AppEnvironment.Connection
+    let serverURL: String
+    let toasts: MVToastStore
+    let leave: () -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $editing) { item in
+            sheet(item)
+        }
+        #if DEBUG
+            .onChange(of: CalendarEditing.shared.pageRequest?.id, initial: true) { _, id in
+                guard id != nil, let request = CalendarEditing.shared.pageRequest else { return }
+                CalendarEditing.shared.pageRequest = nil
+                editing = request
+            }
+            .onChange(of: CalendarEditing.shared.pageAsksDelete) { _, asks in
+                guard asks else { return }
+                CalendarEditing.shared.pageAsksDelete = false
+                if let question = page.deleteQuestion { editing = .delete(question) }
+            }
+        #endif
+    }
+
+    @ViewBuilder
+    private func sheet(_ item: EventPageEditing) -> some View {
+        switch item {
+        case .form(let request):
+            EventFormScreen(request: request, connection: connection, serverURL: serverURL) { outcome in
+                formFinished(outcome)
+            }
+        case .delete(let question):
+            EventQuestionSheet(
+                question: question,
+                onConfirm: { mail, whole in delete(mail: mail, wholeSeries: whole) },
+                onCancel: { editing = nil })
+        }
+    }
+
+    private func formFinished(_ outcome: EventFormOutcome) {
+        guard case .saved(let saved) = outcome else { return }
+        switch saved {
+        case .saved(_, let message), .queued(_, let message):
+            toasts.show(MVToast(variant: .success, message: message))
+        }
+        Task { await page.refresh() }
+    }
+
+    private func delete(mail: Bool, wholeSeries: Bool) {
+        Task {
+            let result = await page.delete(mail: mail, wholeSeries: wholeSeries)
+            editing = nil
+            switch result {
+            case .deleted(let message):
+                toasts.show(MVToast(variant: .success, message: message))
+                leave()
+            case .failed(let message):
+                toasts.show(MVToast(variant: .error, message: message))
+            }
+        }
+    }
+}

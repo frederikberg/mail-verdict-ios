@@ -123,7 +123,7 @@ import MailVerdictKit
 
         /// The key of a fixture event as the run's store will read it: dates are relative to the
         /// run, and an occurrence's key carries its start.
-        private static func event(_ objectId: UUID) -> MVEventKey {
+        static func event(_ objectId: UUID) -> MVEventKey {
             let now = CalendarFixtures.now
             let events =
                 CalendarContactsFixtureCorpus.make(now: now, calendar: .current).events
@@ -175,7 +175,7 @@ import MailVerdictKit
         }
 
         @MainActor
-        private static func settled(_ environment: AppEnvironment, _ connection: AppEnvironment.Connection) async
+        static func settled(_ environment: AppEnvironment, _ connection: AppEnvironment.Connection) async
             -> MVCalendarStore
         {
             let store = await opened(environment, connection)
@@ -185,14 +185,14 @@ import MailVerdictKit
 
         /// Until the List has written its jump, plus a turn of the main loop for the rows to lay out.
         @MainActor
-        private static func landed(_ store: MVCalendarStore) async {
+        static func landed(_ store: MVCalendarStore) async {
             _ = await poll { store.jump == nil ? true : nil }
             try? await Task.sleep(for: .milliseconds(300))
         }
 
         /// Up to five seconds, checked every 50 ms.
         @MainActor
-        private static func poll<Value>(_ probe: @MainActor () -> Value?) async -> Value? {
+        static func poll<Value>(_ probe: @MainActor () -> Value?) async -> Value? {
             for _ in 0..<100 {
                 if let value = probe() { return value }
                 try? await Task.sleep(for: .milliseconds(50))
