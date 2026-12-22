@@ -129,7 +129,8 @@ public struct MVCalendarDayHeaderRow: Equatable, Sendable {
     public let day: MVCalendarDay
     /// "Today · Monday 21 December", "Wednesday 13 January".
     public let title: String
-    /// "in 23 days", "3 days ago"; `nil` where the title already says it.
+    /// The distance from today in `MVCalendarRelativeText.dayHeader`'s words; `nil` where the
+    /// title already says it.
     public let relative: String?
     public let isToday: Bool
 
