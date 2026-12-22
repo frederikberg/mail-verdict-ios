@@ -3,15 +3,23 @@ import MailVerdictKit
 import SwiftUI
 import UIKit
 
-/// A person's page, read-only: a contact, or any mail address that is not one. The header, four
-/// buttons that hand off to the composer and the phone's own apps, the contact's lines (tap acts,
-/// long press copies), the newest mail with the person, and where events with them will be.
+/// A person's page: a contact, or any mail address that is not one. The header, four buttons that
+/// hand off to the composer and the phone's own apps, the contact's lines (tap acts, long press
+/// copies), the newest mail with the person, and where events with them will be; Edit, and in
+/// "…" Add to group, Copy to another address book and Delete. Someone who is not a contact can be
+/// added, or added to a contact; a read-only contact can be copied into the person's own book.
 struct PersonScreen: View {
     let ref: MVPersonRef
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
 
     @State private var store: MVPersonStore
+    @State private var contacts: MVContactsStore
+    @State private var formRequest: ContactFormRequest?
+    @State private var pickGroup = false
+    @State private var pickContact = false
+    @State private var askDelete = false
+    @State private var actionFailure: String?
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
 
@@ -21,6 +29,7 @@ struct PersonScreen: View {
         self.connection = connection
         let holder = ContactsStoreHolder.shared
         let contacts = holder.store(for: connection, serverURL: environment.backendURL)
+        _contacts = State(initialValue: contacts)
         _store = State(
             initialValue: MVPersonStore(
                 ref: ref, contacts: contacts, backend: holder.backend ?? connection.apiClient))
@@ -30,7 +39,32 @@ struct PersonScreen: View {
         content
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
+            .sheet(item: $formRequest) { request in
+                ContactFormScreen(request: request, connection: connection, serverURL: environment.backendURL) {
+                    outcome in
+                    switch outcome {
+                    case .deleted:
+                        dismiss()
+                    case .saved(let contact):
+                        // A new contact made from this page (added, or copied) gets its own page.
+                        if case .new = request.mode, store.contact?.id != contact.id {
+                            environment.navigationPath.append(.person(.contact(contact.id)))
+                        }
+                    case .cancelled:
+                        break
+                    }
+                }
+            }
+            .modifier(
+                PersonActions(
+                    page: store.page, contacts: contacts, pickGroup: $pickGroup, pickContact: $pickContact,
+                    askDelete: $askDelete, failure: $actionFailure, addToGroup: addToGroup,
+                    addToContact: addAddress, delete: deleteContact)
+            )
             #if DEBUG
+                .onReceive(NotificationCenter.default.publisher(for: ContactsDebugState.openForm)) { note in
+                    formRequest = note.object as? ContactFormRequest
+                }
                 .screenshotReady(route: .person(ref), environment: environment, connection: connection)
             #endif
             .task {
@@ -52,7 +86,11 @@ struct PersonScreen: View {
         } else if let page = store.page {
             PersonPageView(
                 page: page, mail: store.mail, allMail: store.allMail, compose: compose, open: { openURL($0) },
-                showGroup: showGroup)
+                showGroup: showGroup,
+                addToContacts: canAdd ? addToContacts : nil,
+                addToAContact: canAdd && !contacts.writableContacts(matching: "").isEmpty
+                    ? { pickContact = true } : nil,
+                copyToMyBook: canAdd ? copyToMyBook : nil)
         } else if store.notFound {
             ContentUnavailableView("This contact no longer exists", systemImage: "person.crop.circle.badge.xmark")
         } else if let failure = store.loadFailure {
@@ -65,10 +103,9 @@ struct PersonScreen: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if let page = store.page, !store.wasDeleted {
-            if page.canEdit {
+            if page.canEdit, let contact = store.contact {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Greyed: the app has no contact form to open.
-                    Button("Edit") {}.disabled(true)
+                    Button("Edit") { formRequest = ContactFormRequest(mode: .edit(contact.id)) }
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -76,10 +113,89 @@ struct PersonScreen: View {
                     ShareLink(item: page.shareText) {
                         Label("Share as Text", systemImage: "square.and.arrow.up")
                     }
+                    if page.canEdit {
+                        Button {
+                            pickGroup = true
+                        } label: {
+                            Label("Add to group", systemImage: "tag")
+                        }
+                    }
+                    if let contact = store.contact, !otherBooks(for: contact).isEmpty {
+                        Menu {
+                            ForEach(otherBooks(for: contact)) { book in
+                                Button(book.displayName) {
+                                    formRequest = ContactFormRequest(
+                                        mode: .new(prefill: .copy(of: contact, into: book.id)))
+                                }
+                            }
+                        } label: {
+                            Label("Copy to another address book", systemImage: "doc.on.doc")
+                        }
+                    }
+                    if page.canEdit {
+                        Button(role: .destructive) {
+                            askDelete = true
+                        } label: {
+                            Label("Delete contact", systemImage: "trash")
+                        }
+                    }
                 } label: {
                     Image(systemName: MVSymbols.options)
                 }
                 .accessibilityLabel("More")
+            }
+        }
+    }
+
+    /// Someone not in the book can be added once it has an address book to go to.
+    private var canAdd: Bool { !contacts.writableAddressbooks.isEmpty }
+
+    private func otherBooks(for contact: ContactResponse) -> [AddressbookSummaryResponse] {
+        contacts.writableAddressbooks.filter { $0.id != contact.addressbookId }
+    }
+
+    private func addToContacts() {
+        guard case .address(let email, let name) = ref else { return }
+        formRequest = ContactFormRequest(
+            mode: .new(prefill: .newContact(name: name, email: email, addressbookId: nil)))
+    }
+
+    private func copyToMyBook() {
+        guard let contact = store.contact else { return }
+        formRequest = ContactFormRequest(mode: .new(prefill: .copy(of: contact, into: nil)))
+    }
+
+    private func addToGroup(_ group: String) {
+        guard let contact = store.contact, !contact.categories.contains(group) else { return }
+        Task {
+            do {
+                _ = try await contacts.update(
+                    contact.id, ContactUpdateRequest(categories: contact.categories + [group]))
+            } catch {
+                actionFailure = "Not added to \(group): \(error.mvUserMessage)"
+            }
+        }
+    }
+
+    private func addAddress(to contact: ContactResponse) {
+        guard case .address(let email, _) = ref else { return }
+        Task {
+            do {
+                _ = try await contacts.addEmail(email, to: contact.id)
+            } catch {
+                actionFailure = "\(email) was not added to \(MVContactNames.shownName(contact)): \(error.mvUserMessage)"
+            }
+        }
+    }
+
+    private func deleteContact() {
+        guard let contact = store.contact else { return }
+        Task {
+            do {
+                try await contacts.delete(contact.id)
+                dismiss()
+            } catch {
+                actionFailure = "Not deleted: \(error.mvUserMessage)"
             }
         }
     }
@@ -111,6 +227,10 @@ struct PersonPageView: View {
     let compose: (String) -> Void
     let open: (URL) -> Void
     let showGroup: (String) -> Void
+    /// `nil` greys the button: there is no writable address book to add to.
+    var addToContacts: (() -> Void)?
+    var addToAContact: (() -> Void)?
+    var copyToMyBook: (() -> Void)?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -138,14 +258,14 @@ struct PersonPageView: View {
                 mailSection
                 eventsSection
                 if page.readOnlyBook != nil {
-                    // Greyed: copying opens the contact form, which the app does not have.
                     Button {
+                        copyToMyBook?()
                     } label: {
                         Label("Copy to my address book", systemImage: "doc.on.doc")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
-                    .disabled(true)
+                    .disabled(copyToMyBook == nil)
                 }
                 if let bookLine = page.bookLine {
                     Text(bookLine)
@@ -210,23 +330,25 @@ struct PersonPageView: View {
         }
     }
 
-    /// Greyed: adding someone opens the contact form or the contact picker, which the app does
-    /// not have.
+    /// A new contact for this address, or the address added to someone already in the book.
     private var addButtons: some View {
         HStack(spacing: 8) {
             Button {
+                addToContacts?()
             } label: {
                 Label("Add to contacts", systemImage: "person.badge.plus").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .disabled(addToContacts == nil)
             Button {
+                addToAContact?()
             } label: {
                 Text("Add to a contact…").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .disabled(addToAContact == nil)
         }
         .controlSize(.large)
-        .disabled(true)
     }
 
     // MARK: Lines
@@ -481,5 +603,43 @@ struct PersonSection<Content: View>: View {
 extension View {
     fileprivate func personCardBackground() -> some View {
         background(RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .secondarySystemGroupedBackground)))
+    }
+}
+
+/// The person page's pickers and questions: Add to group, Add to a contact…, Delete, and the
+/// sentence a failed action leaves. Kept apart from the screen's body so its presentation
+/// modifiers stay few.
+private struct PersonActions: ViewModifier {
+    let page: MVPersonPage?
+    let contacts: MVContactsStore
+    @Binding var pickGroup: Bool
+    @Binding var pickContact: Bool
+    @Binding var askDelete: Bool
+    @Binding var failure: String?
+    let addToGroup: (String) -> Void
+    let addToContact: (ContactResponse) -> Void
+    let delete: () -> Void
+
+    func body(content: Content) -> some View {
+        let question = MVContactsBulk.deleteQuestion(names: [page?.name ?? "this contact"])
+        return
+            content
+            .sheet(isPresented: $pickGroup) {
+                ContactGroupPicker(groups: contacts.categoryNames, pick: addToGroup)
+            }
+            .sheet(isPresented: $pickContact) {
+                ContactPicker(store: contacts, title: "Add to a contact", pick: addToContact)
+            }
+            .confirmationDialog(question.title, isPresented: $askDelete, titleVisibility: .visible) {
+                Button(question.confirm, role: .destructive, action: delete)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(question.message)
+            }
+            .alert(
+                failure ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            }
     }
 }

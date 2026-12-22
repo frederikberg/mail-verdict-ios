@@ -10,6 +10,8 @@ import MailVerdictKit
     enum ContactsFixtures {
         /// Set by each screen's own `.task`, so a screenshot's `prepare` finds the instance on screen.
         @MainActor static weak var activePersonStore: MVPersonStore?
+        @MainActor static weak var activeFormStore: MVContactFormStore?
+        @MainActor static weak var activeSelection: MVContactsSelection?
 
         static let lenaId = CalendarContactsFixtureCorpus.lenaContactId
         static let readOnlyId = CalendarContactsFixtureCorpus.sharedContactId
@@ -57,6 +59,27 @@ import MailVerdictKit
             MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/search") { recentData }
             let mailData = (try? encoder.encode(mailWithLena())) ?? Data()
             MVFixtureURLProtocol.register(method: "GET", path: "/api/search") { mailData }
+            // The row of faces: the contacts last mailed with, newest first.
+            let corpus = CalendarContactsFixtureCorpus.make()
+            let recentIds = [
+                lenaId, CalendarContactsFixtureCorpus.claraContactId, CalendarContactsFixtureCorpus.felixContactId,
+            ]
+            let recentContacts = RecentContactsResponse(
+                contacts: recentIds.enumerated().compactMap { index, id in
+                    corpus.contacts.first { $0.id == id }.map {
+                        RecentContactOut(
+                            contact: $0, lastExchangedAt: Date().addingTimeInterval(TimeInterval(-index * 7200)))
+                    }
+                })
+            let recentData = (try? encoder.encode(recentContacts)) ?? Data()
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/recent") { recentData }
+        }
+
+        /// The server refusing a new contact the way it refuses one with nothing to show.
+        static func refuseNewContacts() {
+            MVFixtureURLProtocol.register(method: "POST", path: "/api/contacts", status: 422) {
+                Data(#"{"detail":"A contact needs a name, a company or an email address"}"#.utf8)
+            }
         }
 
         private static func mailWithLena() -> SearchResponse {

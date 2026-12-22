@@ -41,6 +41,33 @@
             NotificationCenter.default.post(name: Self.scrollPersonToEnd, object: nil)
         }
 
+        /// Asks the contacts list or the person page on screen to open a contact form.
+        static let openForm = Notification.Name("ContactsDebugOpenForm")
+        /// Asks the contact form on screen to scroll to a section (`object` is its id: `addresses`,
+        /// `birthday`, `delete`).
+        static let scrollForm = Notification.Name("ContactsDebugScrollForm")
+        /// Asks the contact form to open its birthday wheels.
+        static let expandFormBirthday = Notification.Name("ContactsDebugExpandFormBirthday")
+        /// Asks the contact form to ask for a custom label for its first phone.
+        static let askFormCustomLabel = Notification.Name("ContactsDebugAskFormCustomLabel")
+
+        @MainActor
+        func requestForm(_ mode: MVContactFormStore.Mode) {
+            NotificationCenter.default.post(name: Self.openForm, object: ContactFormRequest(mode: mode))
+        }
+
+        func requestFormScroll(to section: String) {
+            NotificationCenter.default.post(name: Self.scrollForm, object: section)
+        }
+
+        func requestFormBirthday() {
+            NotificationCenter.default.post(name: Self.expandFormBirthday, object: nil)
+        }
+
+        func requestFormCustomLabel() {
+            NotificationCenter.default.post(name: Self.askFormCustomLabel, object: nil)
+        }
+
         private let lock = NSLock()
         private var book: (count: Int, isReading: Bool, progress: String?, failure: String?)?
         private var list:

@@ -1,0 +1,953 @@
+import MailVerdictKit
+import PhotosUI
+import SwiftUI
+import UIKit
+
+/// Which contact form to open, as a sheet's item.
+struct ContactFormRequest: Identifiable {
+    let id = UUID()
+    let mode: MVContactFormStore.Mode
+}
+
+/// How a contact form closed.
+enum ContactFormOutcome {
+    case saved(ContactResponse)
+    case deleted(UUID)
+    case cancelled
+}
+
+/// Adding or editing a contact, as a full-height sheet: photo, name, company and job title, the
+/// labelled lists, the five-field address, birthday, groups as chips, notes, the address book of a
+/// new contact, and Delete at the end of an edit. Every rule lives in `MVContactFormStore`; this
+/// view draws it and hands every change back.
+struct ContactFormScreen: View {
+    let onFinish: (ContactFormOutcome) -> Void
+
+    @State private var store: MVContactFormStore
+    @State private var askDiscard = false
+    @State private var askDelete = false
+    @State private var askNewGroup = false
+    @State private var newGroupName = ""
+    @State private var customLabel: CustomLabelTarget?
+    @State private var customLabelText = ""
+    @State private var birthdayOpen = false
+    @State private var pickingPhoto = false
+    @State private var photoItem: PhotosPickerItem?
+    @State private var photoFailure: String?
+    @State private var pickedImage: UIImage?
+    @FocusState private var focus: FormField?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(
+        request: ContactFormRequest, connection: AppEnvironment.Connection, serverURL: String,
+        onFinish: @escaping (ContactFormOutcome) -> Void
+    ) {
+        self.onFinish = onFinish
+        let holder = ContactsStoreHolder.shared
+        let contacts = holder.store(for: connection, serverURL: serverURL)
+        _store = State(initialValue: MVContactFormStore(mode: request.mode, contacts: contacts, drafts: holder.drafts))
+    }
+
+    var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle(store.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { toolbar }
+        }
+        .interactiveDismissDisabled(store.isDirty)
+        .background(DismissAttemptObserver { attemptClose() })
+        .confirmationDialog("Discard changes?", isPresented: $askDiscard, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) {
+                Task {
+                    await store.discard()
+                    close(.cancelled)
+                }
+            }
+            Button("Keep editing", role: .cancel) {}
+        }
+        .modifier(
+            ContactFormPrompts(
+                customLabelShown: Binding(get: { customLabel != nil }, set: { if !$0 { customLabel = nil } }),
+                customLabelText: $customLabelText, useCustomLabel: applyCustomLabel, newGroupShown: $askNewGroup,
+                newGroupName: $newGroupName, addGroup: applyNewGroup)
+        )
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { Task { await store.flushDraft() } }
+        }
+        .onDisappear { Task { await store.flushDraft() } }
+        .task {
+            #if DEBUG
+                ContactsFixtures.activeFormStore = store
+            #endif
+            if !store.isOpen { await store.open() }
+        }
+        #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: ContactsDebugState.expandFormBirthday)) { _ in
+                birthdayOpen = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ContactsDebugState.askFormCustomLabel)) { _ in
+                if let first = store.form.phones.first { askCustomLabel(.phone(first.id)) }
+            }
+        #endif
+    }
+
+    // MARK: - Frame
+
+    @ViewBuilder
+    private var content: some View {
+        if let failure = store.openFailure {
+            ContentUnavailableView(failure, systemImage: "person.crop.circle.badge.xmark")
+        } else if !store.isOpen {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                form
+                    #if DEBUG
+                        .onReceive(NotificationCenter.default.publisher(for: ContactsDebugState.scrollForm)) { note in
+                            if let anchor = note.object as? String {
+                                proxy.scrollTo(anchor, anchor: .top)
+                            }
+                        }
+                    #endif
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") { attemptClose() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Save") { Task { await save() } }
+                .disabled(!store.canSave)
+                .accessibilityHint(store.saveBlockReason ?? "")
+        }
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button {
+                focus = nil
+            } label: {
+                Label("Hide", systemImage: "keyboard.chevron.compact.down")
+            }
+        }
+    }
+
+    private func attemptClose() {
+        if store.isDirty {
+            askDiscard = true
+        } else {
+            Task {
+                await store.discard()
+                close(.cancelled)
+            }
+        }
+    }
+
+    private func close(_ outcome: ContactFormOutcome) {
+        onFinish(outcome)
+        dismiss()
+    }
+
+    private func save() async {
+        focus = nil
+        if let saved = await store.save() { close(.saved(saved)) }
+    }
+
+    // MARK: - The form
+
+    private var form: some View {
+        Form {
+            notices
+            photoSection.id("photo")
+            nameSection.id("name")
+            entrySection(.phones).id("phones")
+            entrySection(.emails).id("emails")
+            addressSection.id("addresses")
+            birthdaySection.id("birthday")
+            entrySection(.websites).id("websites")
+            groupsSection.id("groups")
+            notesSection.id("notes")
+            if store.isNew, store.writableAddressbooks.count > 1 { addressbookSection }
+            if !store.isNew { deleteSection.id("delete") }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        // Presentations hang on the form itself, never on a section whose rows come and go.
+        .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            photoItem = nil
+            Task { await usePhoto(item) }
+        }
+        .confirmationDialog(store.deleteQuestion.title, isPresented: $askDelete, titleVisibility: .visible) {
+            Button(store.deleteQuestion.confirm, role: .destructive) {
+                Task {
+                    if await store.delete(), case .edit(let id) = store.mode { close(.deleted(id)) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(store.deleteQuestion.message)
+        }
+    }
+
+    /// The restored-draft line and why Save cannot be pressed or did not go through, above
+    /// everything else so it is read before the fields.
+    @ViewBuilder
+    private var notices: some View {
+        if let line = store.restoredLine {
+            Section {
+                HStack(alignment: .firstTextBaseline) {
+                    Label(line, systemImage: "arrow.uturn.backward.circle")
+                        .font(.subheadline)
+                    Spacer(minLength: 8)
+                    Button("Discard") { Task { await store.discardRestored() } }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+        if let failure = store.saveFailure ?? store.deleteFailure {
+            Section {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(MVPalette.destructive)
+            }
+        } else if let reason = store.saveBlockReason, store.isDirty || !store.isNew {
+            Section {
+                Text(reason).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: Photo
+
+    private var photoSection: some View {
+        Section {
+            VStack(spacing: 8) {
+                photoView
+                Menu {
+                    Button {
+                        pickingPhoto = true
+                    } label: {
+                        Label("Choose Photo", systemImage: "photo.on.rectangle")
+                    }
+                    if hasPhoto {
+                        Button(role: .destructive) {
+                            pickedImage = nil
+                            store.update { $0.photo = .removed }
+                        } label: {
+                            Label("Remove Photo", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Text(hasPhoto ? "Change photo" : "Add photo").font(.subheadline.weight(.semibold))
+                }
+                if let photoFailure {
+                    Text(photoFailure).font(.footnote).foregroundStyle(MVPalette.destructive)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private var hasPhoto: Bool {
+        switch store.form.photo {
+        case .set: true
+        case .removed: false
+        case .unchanged: store.form.hadPhoto
+        }
+    }
+
+    @ViewBuilder
+    private var photoView: some View {
+        let name = [store.form.given, store.form.family].joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if let image = pickedImage ?? restoredImage {
+            Image(uiImage: image).resizable().scaledToFill().frame(width: 96, height: 96).clipShape(Circle())
+        } else if case .unchanged = store.form.photo, let stored = store.storedPhoto, case .edit(let id) = store.mode {
+            AvatarView(identity: id.uuidString, displayName: name, photo: stored, diameter: 96)
+        } else if name.isEmpty {
+            Image(systemName: "camera")
+                .font(.title)
+                .foregroundStyle(.secondary)
+                .frame(width: 96, height: 96)
+                .background(Circle().fill(Color(uiColor: .tertiarySystemFill)))
+        } else {
+            AvatarView(identity: name, displayName: name, photo: nil, diameter: 96)
+        }
+    }
+
+    /// A picture chosen before the app was closed, back from the draft.
+    private var restoredImage: UIImage? {
+        guard case .set(let url) = store.form.photo, let comma = url.firstIndex(of: ","),
+            let data = Data(base64Encoded: String(url[url.index(after: comma)...]))
+        else { return nil }
+        return UIImage(data: data)
+    }
+
+    private func usePhoto(_ item: PhotosPickerItem) async {
+        photoFailure = nil
+        guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
+            let prepared = ContactPhotoPreparation.squareJPEG(image)
+        else {
+            photoFailure = "This photo could not be read."
+            return
+        }
+        pickedImage = prepared.image
+        store.update { $0.photo = .set(dataURL: MVContactPhotoRules.dataURL(jpeg: prepared.jpeg)) }
+    }
+
+    // MARK: Name
+
+    private var nameSection: some View {
+        Section {
+            LabelledField(
+                label: "First name", text: binding(\.given), contentType: .givenName, focus: $focus, field: .given,
+                order: order)
+            LabelledField(
+                label: "Last name", text: binding(\.family), contentType: .familyName, focus: $focus, field: .family,
+                order: order)
+            LabelledField(
+                label: "Company", text: binding(\.company), contentType: .organizationName, focus: $focus,
+                field: .company, order: order)
+            LabelledField(
+                label: "Job title", text: binding(\.jobTitle), contentType: .jobTitle, focus: $focus,
+                field: .jobTitle, order: order)
+        }
+    }
+
+    // MARK: Phones, mail addresses, websites
+
+    enum EntryList {
+        case phones, emails, websites
+    }
+
+    private func entries(_ list: EntryList) -> [MVContactForm.Entry] {
+        switch list {
+        case .phones: store.form.phones
+        case .emails: store.form.emails
+        case .websites: store.form.websites
+        }
+    }
+
+    private func editEntries(_ list: EntryList, _ change: @escaping (inout [MVContactForm.Entry]) -> Void) {
+        store.update { form in
+            switch list {
+            case .phones: change(&form.phones)
+            case .emails: change(&form.emails)
+            case .websites: change(&form.websites)
+            }
+        }
+    }
+
+    private func entrySection(_ list: EntryList) -> some View {
+        Section {
+            ForEach(entries(list)) { entry in
+                HStack(spacing: 10) {
+                    RemoveRowButton(title: removeTitle(list)) {
+                        editEntries(list) { $0.removeAll { $0.id == entry.id } }
+                    }
+                    if list == .websites {
+                        Text("website").foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
+                    } else {
+                        labelMenu(list, entry: entry)
+                    }
+                    entryField(list, entry: entry)
+                }
+            }
+            AddRowButton(title: addTitle(list)) {
+                let entry = MVContactForm.Entry(type: defaultType(list), value: "")
+                editEntries(list) { $0.append(entry) }
+                focus = field(list, entry.id)
+            }
+        }
+    }
+
+    private func entryField(_ list: EntryList, entry: MVContactForm.Entry) -> some View {
+        let text = Binding(
+            get: { entries(list).first { $0.id == entry.id }?.value ?? "" },
+            set: { value in
+                editEntries(list) { rows in
+                    if let index = rows.firstIndex(where: { $0.id == entry.id }) { rows[index].value = value }
+                }
+            })
+        let id = field(list, entry.id)
+        return TextField(placeholder(list), text: text)
+            .keyboardType(keyboard(list))
+            .textContentType(contentType(list))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .focused($focus, equals: id)
+            .modifier(NextField(focus: $focus, field: id, order: order))
+    }
+
+    private func labelMenu(_ list: EntryList, entry: MVContactForm.Entry) -> some View {
+        let options = list == .phones ? MVContactLabels.phone : MVContactLabels.email
+        let title: (String?) -> String = list == .phones ? MVContactLabels.phoneTitle : MVContactLabels.emailTitle
+        let selected = MVContactLabels.selected(entry.type, in: options, title: title)
+        return Menu {
+            ForEach(options) { option in
+                Button {
+                    editEntries(list) { rows in
+                        if let index = rows.firstIndex(where: { $0.id == entry.id }) { rows[index].type = option.type }
+                    }
+                } label: {
+                    if option == selected { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
+                }
+            }
+            Button("Custom…") { askCustomLabel(list == .phones ? .phone(entry.id) : .email(entry.id)) }
+        } label: {
+            LabelMenuTitle(title: title(entry.type))
+        }
+        .frame(width: 92, alignment: .leading)
+    }
+
+    private func keyboard(_ list: EntryList) -> UIKeyboardType {
+        switch list {
+        case .phones: .phonePad
+        case .emails: .emailAddress
+        case .websites: .URL
+        }
+    }
+
+    private func contentType(_ list: EntryList) -> UITextContentType {
+        switch list {
+        case .phones: .telephoneNumber
+        case .emails: .emailAddress
+        case .websites: .URL
+        }
+    }
+
+    private func removeTitle(_ list: EntryList) -> String {
+        switch list {
+        case .phones: "Remove phone"
+        case .emails: "Remove mail address"
+        case .websites: "Remove website"
+        }
+    }
+
+    private func addTitle(_ list: EntryList) -> String {
+        switch list {
+        case .phones: "Add phone"
+        case .emails: "Add mail address"
+        case .websites: "Add website"
+        }
+    }
+
+    private func placeholder(_ list: EntryList) -> String {
+        switch list {
+        case .phones: "Phone"
+        case .emails: "Mail address"
+        case .websites: "Website"
+        }
+    }
+
+    private func defaultType(_ list: EntryList) -> String? {
+        switch list {
+        case .phones: MVContactLabels.defaultPhoneType
+        case .emails: MVContactLabels.defaultEmailType
+        case .websites: nil
+        }
+    }
+
+    private func field(_ list: EntryList, _ id: UUID) -> FormField {
+        switch list {
+        case .phones: .phone(id)
+        case .emails: .email(id)
+        case .websites: .website(id)
+        }
+    }
+
+    // MARK: Addresses
+
+    private var addressSection: some View {
+        Section("Addresses") {
+            ForEach(store.form.addresses) { address in
+                AddressBlock(
+                    address: address, focus: $focus, order: order,
+                    labelMenu: { addressLabelMenu(address) },
+                    remove: { store.update { $0.addresses.removeAll { $0.id == address.id } } },
+                    change: { change in
+                        store.update { form in
+                            if let index = form.addresses.firstIndex(where: { $0.id == address.id }) {
+                                change(&form.addresses[index])
+                            }
+                        }
+                    })
+            }
+            AddRowButton(title: "Add address") {
+                let address = MVContactForm.Address(label: MVContactLabels.defaultAddressType)
+                store.update { $0.addresses.append(address) }
+                focus = .street(address.id)
+            }
+        }
+    }
+
+    private func addressLabelMenu(_ address: MVContactForm.Address) -> some View {
+        let selected = MVContactLabels.selected(
+            address.label, in: MVContactLabels.address, title: MVContactLabels.addressTitle)
+        return Menu {
+            ForEach(MVContactLabels.address) { option in
+                Button {
+                    store.update { form in
+                        if let index = form.addresses.firstIndex(where: { $0.id == address.id }) {
+                            form.addresses[index].label = option.type
+                        }
+                    }
+                } label: {
+                    if option == selected { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
+                }
+            }
+            Button("Custom…") { askCustomLabel(.address(address.id)) }
+        } label: {
+            LabelMenuTitle(title: MVContactLabels.addressTitle(address.label))
+        }
+    }
+
+    // MARK: Birthday
+
+    @ViewBuilder
+    private var birthdaySection: some View {
+        Section {
+            if let birthday = store.form.birthday {
+                HStack(spacing: 10) {
+                    RemoveRowButton(title: "Remove birthday") {
+                        birthdayOpen = false
+                        store.update {
+                            $0.birthday = nil
+                            $0.unreadBirthday = nil
+                        }
+                    }
+                    Text("Birthday").frame(width: 92, alignment: .leading)
+                    Button {
+                        birthdayOpen.toggle()
+                    } label: {
+                        Text(ContactBirthdayText.text(birthday))
+                            .foregroundStyle(birthdayOpen ? MVPalette.tint : .primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                }
+                if birthdayOpen {
+                    BirthdayWheels(birthday: birthday) { next in store.update { $0.birthday = next.clamped } }
+                    Toggle(
+                        "Year unknown",
+                        isOn: Binding(
+                            get: { store.form.birthday?.year == nil },
+                            set: { unknown in
+                                store.update { form in
+                                    form.birthday?.year =
+                                        unknown ? nil : Calendar.current.component(.year, from: Date()) - 30
+                                    form.birthday = form.birthday?.clamped
+                                }
+                            }))
+                }
+            } else if let unread = store.form.unreadBirthday {
+                HStack(spacing: 10) {
+                    RemoveRowButton(title: "Remove birthday") {
+                        store.update { $0.unreadBirthday = nil }
+                    }
+                    Text("Birthday").frame(width: 92, alignment: .leading)
+                    Text(unread).foregroundStyle(.secondary)
+                }
+            } else {
+                AddRowButton(title: "Add birthday") {
+                    let today = Calendar.current.dateComponents([.day, .month], from: Date())
+                    store.update {
+                        $0.birthday = MVContactForm.Birthday(day: today.day ?? 1, month: today.month ?? 1, year: nil)
+                    }
+                    birthdayOpen = true
+                }
+            }
+        }
+    }
+
+    // MARK: Groups
+
+    private var groupsSection: some View {
+        Section("Groups") {
+            AssistantFlowLayout(spacing: 8) {
+                ForEach(store.groupChoices, id: \.self) { group in
+                    let isOn = store.form.groups.contains(group)
+                    Button {
+                        store.toggleGroup(group)
+                    } label: {
+                        GroupChip(title: group, isOn: isOn)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                }
+                Button {
+                    newGroupName = ""
+                    askNewGroup = true
+                } label: {
+                    GroupChip(title: "New group", isOn: false, symbol: "plus")
+                }
+                .buttonStyle(.borderless)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    // MARK: Notes, address book, delete
+
+    private var notesSection: some View {
+        Section("Notes") {
+            TextField("Notes", text: binding(\.notes), axis: .vertical)
+                .lineLimit(3...12)
+                .focused($focus, equals: .notes)
+        }
+    }
+
+    private var addressbookSection: some View {
+        Section("Address book") {
+            Picker(
+                "Save in",
+                selection: Binding(
+                    get: { store.form.addressbookId },
+                    set: { id in store.update { $0.addressbookId = id } })
+            ) {
+                ForEach(store.writableAddressbooks) { book in
+                    Text("\(book.displayName) · \(book.davAccountName)").tag(Optional(book.id))
+                }
+            }
+        }
+    }
+
+    private var deleteSection: some View {
+        Section {
+            Button(role: .destructive) {
+                askDelete = true
+            } label: {
+                Label("Delete contact", systemImage: "trash")
+            }
+            .disabled(store.isDeleting)
+        }
+    }
+
+    // MARK: - Focus order and bindings
+
+    /// Return moves through the fields in the order they are drawn.
+    private var order: [FormField] {
+        var fields: [FormField] = [.given, .family, .company, .jobTitle]
+        fields += store.form.phones.map { .phone($0.id) }
+        fields += store.form.emails.map { .email($0.id) }
+        for address in store.form.addresses {
+            fields += [
+                .street(address.id), .postalCode(address.id), .city(address.id), .region(address.id),
+                .country(address.id),
+            ]
+        }
+        fields += store.form.websites.map { .website($0.id) }
+        fields.append(.notes)
+        return fields
+    }
+
+    private func binding(_ path: WritableKeyPath<MVContactForm, String>) -> Binding<String> {
+        Binding(get: { store.form[keyPath: path] }, set: { value in store.update { $0[keyPath: path] = value } })
+    }
+
+    // MARK: - Prompts
+
+    enum CustomLabelTarget: Equatable {
+        case phone(UUID)
+        case email(UUID)
+        case address(UUID)
+    }
+
+    private func askCustomLabel(_ target: CustomLabelTarget) {
+        customLabelText = ""
+        customLabel = target
+    }
+
+    private func applyCustomLabel() {
+        let label = customLabelText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let target = customLabel, !label.isEmpty else { return }
+        store.update { form in
+            switch target {
+            case .phone(let id):
+                if let index = form.phones.firstIndex(where: { $0.id == id }) { form.phones[index].type = label }
+            case .email(let id):
+                if let index = form.emails.firstIndex(where: { $0.id == id }) { form.emails[index].type = label }
+            case .address(let id):
+                if let index = form.addresses.firstIndex(where: { $0.id == id }) { form.addresses[index].label = label }
+            }
+        }
+        customLabel = nil
+    }
+
+    private func applyNewGroup() {
+        store.addGroup(named: newGroupName)
+        newGroupName = ""
+    }
+}
+
+/// The two text prompts (a custom label, a new group), kept out of the screen's body so its
+/// presentation modifiers stay few.
+private struct ContactFormPrompts: ViewModifier {
+    @Binding var customLabelShown: Bool
+    @Binding var customLabelText: String
+    let useCustomLabel: () -> Void
+    @Binding var newGroupShown: Bool
+    @Binding var newGroupName: String
+    let addGroup: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Custom label", isPresented: $customLabelShown) {
+                TextField("Label", text: $customLabelText)
+                Button("Cancel", role: .cancel) {}
+                Button("Use") { useCustomLabel() }
+            }
+            .alert("New group", isPresented: $newGroupShown) {
+                TextField("Name", text: $newGroupName)
+                Button("Cancel", role: .cancel) {}
+                Button("Add") { addGroup() }
+            } message: {
+                Text("The contact goes into the new group. It is kept while at least one contact is in it.")
+            }
+    }
+}
+
+/// Every field Return can move to.
+enum FormField: Hashable {
+    case given, family, company, jobTitle, notes
+    case phone(UUID), email(UUID), website(UUID)
+    case street(UUID), postalCode(UUID), city(UUID), region(UUID), country(UUID)
+}
+
+/// Return on a field goes to the next one; the last one hides the keyboard.
+struct NextField: ViewModifier {
+    let focus: FocusState<FormField?>.Binding
+    let field: FormField
+    let order: [FormField]
+
+    func body(content: Content) -> some View {
+        content
+            .submitLabel(.next)
+            .onSubmit {
+                guard let index = order.firstIndex(of: field), index + 1 < order.count else {
+                    focus.wrappedValue = nil
+                    return
+                }
+                focus.wrappedValue = order[index + 1]
+            }
+    }
+}
+
+/// A field with its small label above the value, so two fields are never told apart by position.
+struct LabelledField: View {
+    let label: String
+    @Binding var text: String
+    var placeholder: String?
+    var contentType: UITextContentType?
+    let focus: FocusState<FormField?>.Binding
+    let field: FormField
+    let order: [FormField]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            TextField(placeholder ?? label, text: $text)
+                .textContentType(contentType)
+                .focused(focus, equals: field)
+                .modifier(NextField(focus: focus, field: field, order: order))
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The five labelled parts of one postal address, postal code and city side by side.
+private struct AddressBlock<LabelMenu: View>: View {
+    let address: MVContactForm.Address
+    let focus: FocusState<FormField?>.Binding
+    let order: [FormField]
+    @ViewBuilder let labelMenu: () -> LabelMenu
+    let remove: () -> Void
+    let change: (@escaping (inout MVContactForm.Address) -> Void) -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RemoveRowButton(title: "Remove address", action: remove).padding(.top, 14)
+            labelMenu().frame(width: 92, alignment: .leading).padding(.top, 14)
+            VStack(alignment: .leading, spacing: 8) {
+                part("Street", "Street and number", \.street, .street(address.id), .fullStreetAddress)
+                Divider()
+                HStack(spacing: 12) {
+                    part("Postal code", "Postal code", \.postalCode, .postalCode(address.id), .postalCode)
+                        .frame(maxWidth: 110)
+                    part("City", "City", \.city, .city(address.id), .addressCity)
+                }
+                Divider()
+                part("Region", "State or province", \.region, .region(address.id), .addressState)
+                Divider()
+                part("Country", "Country", \.country, .country(address.id), .countryName)
+            }
+        }
+    }
+
+    private func part(
+        _ label: String, _ placeholder: String, _ path: WritableKeyPath<MVContactForm.Address, String>,
+        _ field: FormField, _ contentType: UITextContentType
+    ) -> some View {
+        LabelledField(
+            label: label,
+            text: Binding(get: { address[keyPath: path] }, set: { value in change { $0[keyPath: path] = value } }),
+            placeholder: placeholder, contentType: contentType, focus: focus, field: field, order: order)
+    }
+}
+
+/// The red minus at the start of a removable row.
+private struct RemoveRowButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "minus.circle.fill").foregroundStyle(MVPalette.destructive).font(.title3)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
+    }
+}
+
+/// The green plus that adds a row.
+private struct AddRowButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "plus.circle.fill").foregroundStyle(.green).font(.title3)
+                Text(title)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+/// A label menu's visible part: the label and a small chevron.
+private struct LabelMenuTitle: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Text(title).lineLimit(1)
+            Image(systemName: "chevron.down").font(.caption2)
+        }
+        .foregroundStyle(MVPalette.tint)
+    }
+}
+
+/// A group chip: ticked and tinted when the contact is in the group.
+struct GroupChip: View {
+    let title: String
+    let isOn: Bool
+    var symbol: String?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if isOn {
+                Image(systemName: "checkmark").font(.caption.weight(.bold))
+            } else if let symbol {
+                Image(systemName: symbol).font(.caption.weight(.bold))
+            }
+            Text(title)
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .foregroundStyle(isOn ? MVPalette.tint : .primary)
+        .background(Capsule().fill(isOn ? MVPalette.tint.opacity(0.15) : Color(uiColor: .secondarySystemFill)))
+    }
+}
+
+/// Day, month and year as wheels under the birthday row.
+private struct BirthdayWheels: View {
+    let birthday: MVContactForm.Birthday
+    let change: (MVContactForm.Birthday) -> Void
+
+    private static let months = Calendar(identifier: .gregorian).standaloneMonthSymbols
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Picker("Day", selection: value(\.day)) {
+                ForEach(1...MVContactForm.Birthday.days(inMonth: birthday.month, year: birthday.year), id: \.self) {
+                    Text("\($0)").tag($0)
+                }
+            }
+            Picker("Month", selection: value(\.month)) {
+                ForEach(1...12, id: \.self) { Text(Self.months[$0 - 1]).tag($0) }
+            }
+            if birthday.year != nil {
+                Picker(
+                    "Year",
+                    selection: Binding(
+                        get: { birthday.year ?? 1990 },
+                        set: { year in
+                            var next = birthday
+                            next.year = year
+                            change(next)
+                        })
+                ) {
+                    ForEach((1900...Calendar.current.component(.year, from: Date())).reversed(), id: \.self) {
+                        Text(String($0)).tag($0)
+                    }
+                }
+            }
+        }
+        .pickerStyle(.wheel)
+        .frame(height: 150)
+    }
+
+    private func value(_ path: WritableKeyPath<MVContactForm.Birthday, Int>) -> Binding<Int> {
+        Binding(
+            get: { birthday[keyPath: path] },
+            set: { newValue in
+                var next = birthday
+                next[keyPath: path] = newValue
+                change(next)
+            })
+    }
+}
+
+/// "12 March 1992", or "12 March" without a year.
+enum ContactBirthdayText {
+    static func text(_ birthday: MVContactForm.Birthday) -> String {
+        MVContactBirthday(birthday.wire)?.dateText(calendar: Calendar(identifier: .gregorian)) ?? birthday.wire
+    }
+}
+
+/// A picked photo made ready to send: cropped to a centred square, at most 512 px a side, JPEG.
+enum ContactPhotoPreparation {
+    static func squareJPEG(_ image: UIImage) -> (image: UIImage, jpeg: Data)? {
+        let size = image.size
+        let side = min(size.width, size.height)
+        guard side > 0 else { return nil }
+        let target = min(side * image.scale, CGFloat(MVContactPhotoRules.maxSide))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: target, height: target), format: format)
+        let scale = target / side
+        let drawn = renderer.image { _ in
+            let origin = CGPoint(x: -(size.width - side) / 2 * scale, y: -(size.height - side) / 2 * scale)
+            image.draw(in: CGRect(origin: origin, size: CGSize(width: size.width * scale, height: size.height * scale)))
+        }
+        // A lower quality only when the picture would not fit the server's limit.
+        for quality in [0.85, 0.7, 0.5] as [CGFloat] {
+            if let jpeg = drawn.jpegData(compressionQuality: quality),
+                MVContactPhotoRules.dataURL(jpeg: jpeg).count <= MVContactPhotoRules.maxDataURLLength
+            {
+                return (drawn, jpeg)
+            }
+        }
+        return nil
+    }
+}

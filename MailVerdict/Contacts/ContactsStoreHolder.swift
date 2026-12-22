@@ -10,6 +10,8 @@ final class ContactsStoreHolder {
 
     private var store: MVContactsStore?
     private(set) var backend: (any MVContactsBackend)?
+    /// What the person typed into contact forms and has not saved, kept per server.
+    private(set) var drafts: any MVContactDraftStorage = MVMemoryContactDrafts()
     private weak var hub: LiveEventHub?
 
     func store(for connection: AppEnvironment.Connection, serverURL: String) -> MVContactsStore {
@@ -22,8 +24,19 @@ final class ContactsStoreHolder {
                 (backend, storage) = ContactsFixtures.backendAndStorage(apiClient: connection.apiClient)
             }
         #endif
+        var drafts: any MVContactDraftStorage = MVContactDiskDrafts(
+            directory: MVContactDiskDrafts.directory(base: Self.draftBase, serverURL: serverURL))
+        #if DEBUG
+            if MVFixtureLaunch.isEnabled() { drafts = MVMemoryContactDrafts() }
+        #endif
         let made = MVContactsStore(backend: backend, storage: storage)
+        // A contact removed elsewhere while an edit of it waited as a draft: the text is offered
+        // once as a new contact.
+        made.onRemoved = { [drafts] contact in
+            Task { await drafts.contactRemoved(contact, now: Date()) }
+        }
         made.subscribeToLive(connection.liveEventHub)
+        self.drafts = drafts
         store = made
         self.backend = backend
         hub = connection.liveEventHub
@@ -39,12 +52,23 @@ final class ContactsStoreHolder {
         return support.appendingPathComponent("contacts", isDirectory: true)
     }
 
-    /// Signing out leaves no contact on the phone.
+    /// Drafts are the person's own unsaved text, kept apart from the copy of the book: under
+    /// Application Support, in backups, one directory per server.
+    static var draftBase: URL {
+        let support =
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return support.appendingPathComponent("contact-drafts", isDirectory: true)
+    }
+
+    /// Signing out leaves no contact on the phone, and no draft of one.
     func signedOut() {
         if let store { Task { await store.discardCopy() } }
         store = nil
         backend = nil
         hub = nil
+        drafts = MVMemoryContactDrafts()
         MVContactsDiskCopy.removeAll(under: Self.copyBase)
+        MVContactDiskDrafts.removeAll(under: Self.draftBase)
     }
 }

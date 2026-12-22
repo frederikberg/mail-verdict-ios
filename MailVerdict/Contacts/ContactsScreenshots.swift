@@ -4,9 +4,12 @@ import MailVerdictKit
 #if DEBUG
 
     /// The contacts screens' screenshot entries, named by the design's screen ids: the list (k1-1),
-    /// a search (k1-3), the empty address book (k4-4), the first read under way, the list offline
-    /// and after a failed refresh; a person's page at its top (k2-1) and its end (k2-2), someone who
-    /// is not a contact (k2-4) and a contact of a read-only address book (k4-3).
+    /// a search (k1-3), selecting several (k1-4), the empty address book (k4-4), the first read under
+    /// way, the list offline and after a failed refresh; a person's page at its top (k2-1) and its
+    /// end (k2-2), someone who is not a contact (k2-4) and a contact of a read-only address book
+    /// (k4-3); the contact form editing (k3-1), asking for a custom label (k3-2), at its addresses
+    /// (k3-5) and its end with the birthday wheels open (k3-3), new from the mail (k3-4), with a
+    /// restored draft (k3-draft) and after the server refused a save (k3-refused).
     ///
     /// Which server each state meets is chosen when the address book store is made
     /// (`ContactsFixtures.backendAndStorage`), before the screen's first read, so no request of
@@ -52,7 +55,92 @@ import MailVerdictKit
             MVScreenshotEntry(
                 id: "k4-3", destination: .route(.person(.contact(ContactsFixtures.readOnlyId))),
                 prepare: { _, _ in await settlePerson() }),
+            MVScreenshotEntry(
+                id: "k1-4", destination: .route(.contacts),
+                prepare: { env, conn in
+                    let store = await settleList(env, conn)
+                    guard let selection = await poll({ ContactsFixtures.activeSelection }) else { return }
+                    let chosen = ["Ben Fischer", "Clara Neumann", "Felix Brandt"].compactMap { name in
+                        store.contacts.first { $0.summary == name }?.id
+                    }
+                    selection.begin(with: chosen.first)
+                    for id in chosen.dropFirst() { selection.toggle(id) }
+                    try? await Task.sleep(for: .milliseconds(400))
+                }),
+            editForm("k3-1"),
+            editForm("k3-2") { ContactsDebugState.shared.requestFormCustomLabel() },
+            editForm("k3-5") { ContactsDebugState.shared.requestFormScroll(to: "addresses") },
+            editForm("k3-3") {
+                ContactsDebugState.shared.requestFormBirthday()
+                try? await Task.sleep(for: .milliseconds(300))
+                ContactsDebugState.shared.requestFormScroll(to: "birthday")
+            },
+            MVScreenshotEntry(
+                id: "k3-4",
+                destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
+                prepare: { _, _ in await openNewContactForTom() }),
+            MVScreenshotEntry(
+                id: "k3-refused",
+                destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
+                prepare: { _, _ in
+                    ContactsFixtures.refuseNewContacts()
+                    await openNewContactForTom()
+                    await ContactsFixtures.activeFormStore?.save()
+                    try? await Task.sleep(for: .milliseconds(300))
+                }),
+            MVScreenshotEntry(
+                id: "k3-draft", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
+                prepare: { _, _ in
+                    await settlePerson()
+                    // A draft from yesterday: a new number and a changed note, begun on a version of
+                    // the contact that has changed since.
+                    var changes = MVContactForm.Changes()
+                    changes.notes = "Vegetarian. Has the key to the climbing hall locker (no. 214). Moving in March."
+                    changes.phones = [
+                        MVContactForm.Entry(type: "mobile", value: "+49 171 555 0142"),
+                        MVContactForm.Entry(type: "work", value: "+49 241 555 0100"),
+                        MVContactForm.Entry(type: "home", value: "+49 241 555 0199"),
+                    ]
+                    await ContactsStoreHolder.shared.drafts.save(
+                        MVContactDraft(
+                            kind: .edit(contactId: ContactsFixtures.lenaId, changes: changes, fingerprint: "older"),
+                            savedAt: Date().addingTimeInterval(-26 * 60 * 60)))
+                    await openForm(.edit(ContactsFixtures.lenaId))
+                }),
         ]
+
+        /// The edit form over Lena's page, then whatever the screen id still needs.
+        private static func editForm(_ id: String, then: (@MainActor @Sendable () async -> Void)? = nil)
+            -> MVScreenshotEntry
+        {
+            MVScreenshotEntry(
+                id: id, destination: .route(.person(.contact(ContactsFixtures.lenaId))),
+                prepare: { _, _ in
+                    await settlePerson()
+                    await openForm(.edit(ContactsFixtures.lenaId))
+                    if let then {
+                        await then()
+                        try? await Task.sleep(for: .milliseconds(500))
+                    }
+                })
+        }
+
+        @MainActor
+        private static func openNewContactForTom() async {
+            await settlePerson()
+            await openForm(
+                .new(prefill: .newContact(name: "Tom Webster", email: ContactsFixtures.tomEmail, addressbookId: nil)))
+        }
+
+        /// Opens the form over the screen on display and waits until it has filled itself.
+        @MainActor
+        private static func openForm(_ mode: MVContactFormStore.Mode) async {
+            ContactsFixtures.activeFormStore = nil
+            ContactsDebugState.shared.requestForm(mode)
+            _ = await poll { ContactsFixtures.activeFormStore?.isOpen == true ? true : nil }
+            // The sheet finishes sliding up.
+            try? await Task.sleep(for: .milliseconds(700))
+        }
 
         @MainActor
         @discardableResult

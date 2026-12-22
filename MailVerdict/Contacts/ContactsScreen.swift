@@ -1,27 +1,32 @@
 import MailVerdictKit
 import SwiftUI
 
-/// The contacts list: the whole address book from the copy on the phone, group chips above it,
-/// the alphabet on the right edge, and a search over every field that also finds people from the
-/// mail who are not contacts yet.
+/// The contacts list: the whole address book from the copy on the phone, the contacts last mailed
+/// with as a row of faces, group chips above it, the alphabet on the right edge, a search over
+/// every field that also finds people from the mail who are not contacts yet, and selecting
+/// several to mail, group or delete them.
 struct ContactsScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
 
     @State private var store: MVContactsStore
+    @State private var selection: MVContactsSelection
     @State private var searchText = ""
+    @State private var formRequest: ContactFormRequest?
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
         self.connection = connection
-        _store = State(
-            initialValue: ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL))
+        let store = ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
+        _store = State(initialValue: store)
+        _selection = State(initialValue: MVContactsSelection(contacts: store))
     }
 
     var body: some View {
         content
-            .navigationTitle("Contacts")
-            .navigationSubtitle(subtitle)
+            .navigationTitle(selection.isActive ? selection.title : "Contacts")
+            .navigationSubtitle(selection.isActive ? "" : subtitle)
+            .navigationBarBackButtonHidden(selection.isActive)
             .safeAreaInset(edge: .top, spacing: 0) { topBar }
             .overlay(alignment: .top) {
                 if let notice = MVOfflineNotice.make(reachability: connection.reachability, savedAt: store.savedCopyAt)
@@ -37,21 +42,27 @@ struct ContactsScreen: View {
             .onChange(of: store.query, initial: true) { _, query in
                 if query != searchText { searchText = query }
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            Task { await store.refresh() }
-                        } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
-                        }
-                    } label: {
-                        Image(systemName: MVSymbols.options)
+            .toolbar { toolbar }
+            .modifier(
+                ContactsSelectionActions(
+                    selection: selection, groups: store.categoryNames,
+                    mail: { recipients in
+                        guard environment.presentedCompose == nil else { return }
+                        environment.presentedCompose = ComposeIntent(kind: .mailto(MailtoLink(to: recipients)))
+                    })
+            )
+            .sheet(item: $formRequest) { request in
+                ContactFormScreen(request: request, connection: connection, serverURL: environment.backendURL) {
+                    outcome in
+                    if case .saved(let contact) = outcome, case .new = request.mode {
+                        environment.navigationPath.append(.person(.contact(contact.id)))
                     }
-                    .accessibilityLabel("More")
                 }
             }
             #if DEBUG
+                .onReceive(NotificationCenter.default.publisher(for: ContactsDebugState.openForm)) { note in
+                    formRequest = note.object as? ContactFormRequest
+                }
                 .screenshotReady(route: .contacts, environment: environment, connection: connection)
                 .onChange(of: debugSummary, initial: true) {
                     ContactsDebugState.shared.recordBook(
@@ -59,7 +70,52 @@ struct ContactsScreen: View {
                         failure: store.lastFailure.map { "\($0)" })
                 }
             #endif
-            .task { await store.load() }
+            .task {
+                #if DEBUG
+                    ContactsFixtures.activeSelection = selection
+                #endif
+                await store.load()
+            }
+            .onChange(of: store.filter) { _, _ in selection.clearOutcome() }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if selection.isActive {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(selection.allShownSelected ? "Deselect all" : "Select all") {
+                    if selection.allShownSelected { selection.begin() } else { selection.selectAll() }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Done") { selection.end() }.fontWeight(.semibold)
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
+                    } label: {
+                        Label("New Contact", systemImage: "person.badge.plus")
+                    }
+                    .disabled(store.writableAddressbooks.isEmpty)
+                    Button {
+                        selection.begin()
+                    } label: {
+                        Label("Select", systemImage: "checkmark.circle")
+                    }
+                    .disabled(store.contacts.isEmpty)
+                    Button {
+                        Task { await store.refresh() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                } label: {
+                    Image(systemName: MVSymbols.options)
+                }
+                .accessibilityLabel("More")
+            }
+        }
     }
 
     /// "318 contacts", or how far the first read has come.
@@ -79,12 +135,17 @@ struct ContactsScreen: View {
     private var content: some View {
         if !store.contacts.isEmpty || (store.isSearching && !store.sections.isEmpty) {
             // One list for browsing and searching, so it keeps where the reader was in each.
-            ContactsListView(store: store, actions: ContactsListController.Actions(open: open, add: nil))
-                .overlay {
-                    if store.isSearching && store.sections.isEmpty {
-                        ContentUnavailableView.search(text: searchText)
-                    }
+            ContactsListView(
+                store: store, selection: selection,
+                actions: ContactsListController.Actions(
+                    open: open, add: add, beginSelection: { id in selection.begin(with: id) },
+                    openContact: { id in environment.navigationPath.append(.person(.contact(id))) })
+            )
+            .overlay {
+                if store.isSearching && store.sections.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
                 }
+            }
         } else if store.isEmptyBook {
             emptyBook
         } else if let failure = store.lastFailure, !store.isReading {
@@ -103,6 +164,13 @@ struct ContactsScreen: View {
                 ContactsChipsBar(chips: store.chips, selected: store.filter) { filter in
                     Task { await store.setFilter(filter) }
                 }
+            }
+            if let outcome = selection.outcome {
+                Text(outcome)
+                    .font(.footnote)
+                    .foregroundStyle(MVPalette.destructive)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
             }
             if let line = store.refreshFailureLine ?? store.groupFailure {
                 HStack(spacing: 6) {
@@ -123,13 +191,13 @@ struct ContactsScreen: View {
         } description: {
             Text(store.emptyBookText)
         } actions: {
-            // Greyed: the app has no contact form to open.
             Button {
+                formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
             } label: {
                 Label("Add a contact", systemImage: "person.badge.plus")
             }
             .buttonStyle(.borderedProminent)
-            .disabled(true)
+            .disabled(store.writableAddressbooks.isEmpty)
         }
     }
 
@@ -146,6 +214,16 @@ struct ContactsScreen: View {
             }
         case .failed(let message):
             ErrorStateView(message: message) { Task { await store.refresh() } }
+        }
+    }
+
+    /// Add on someone from the mail: a new contact with their name split and their address.
+    private var add: (MVContactsItem) -> Void {
+        { item in
+            guard case .recent(let email) = item else { return }
+            let hit = store.recentHit(email)
+            formRequest = ContactFormRequest(
+                mode: .new(prefill: .newContact(name: hit?.name, email: hit?.email ?? email, addressbookId: nil)))
         }
     }
 
@@ -195,5 +273,63 @@ struct ContactsChipsBar: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
+    }
+}
+
+/// Select mode's bar and questions: Mail to everyone selected, Add to group, Delete with its
+/// question. Kept apart from the screen's body so its presentation modifiers stay few.
+private struct ContactsSelectionActions: ViewModifier {
+    let selection: MVContactsSelection
+    let groups: [String]
+    let mail: ([String]) -> Void
+    @State private var askDelete = false
+    @State private var pickGroup = false
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                if selection.isActive {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        let recipients = selection.mailRecipients
+                        Button {
+                            mail(recipients)
+                        } label: {
+                            Label(recipients.isEmpty ? "Mail" : "Mail \(recipients.count)", systemImage: "envelope")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .disabled(recipients.isEmpty || selection.isWorking)
+                        Spacer()
+                        Button {
+                            pickGroup = true
+                        } label: {
+                            Label("Add to group", systemImage: "tag").labelStyle(.titleAndIcon)
+                        }
+                        .disabled(selection.selected.isEmpty || selection.isWorking)
+                        Spacer()
+                        Button(role: .destructive) {
+                            askDelete = true
+                        } label: {
+                            Label("Delete", systemImage: "trash").labelStyle(.titleAndIcon)
+                        }
+                        .tint(MVPalette.destructive)
+                        .disabled(selection.selected.isEmpty || selection.isWorking)
+                    }
+                }
+            }
+            .confirmationDialog(
+                selection.deleteQuestion.title, isPresented: $askDelete, titleVisibility: .visible
+            ) {
+                Button(selection.deleteQuestion.confirm, role: .destructive) {
+                    Task { await selection.deleteSelected() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(selection.deleteQuestion.message)
+            }
+            .sheet(isPresented: $pickGroup) {
+                ContactGroupPicker(groups: groups) { group in
+                    Task { await selection.addSelected(toGroup: group) }
+                }
+            }
     }
 }

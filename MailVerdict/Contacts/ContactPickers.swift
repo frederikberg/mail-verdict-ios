@@ -1,0 +1,102 @@
+import MailVerdictKit
+import SwiftUI
+
+/// "Add to group": the groups of the book, and a new one by name. Picking one closes the sheet.
+struct ContactGroupPicker: View {
+    let groups: [String]
+    let pick: (String) -> Void
+
+    @State private var newName = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        TextField("New group", text: $newName)
+                            .submitLabel(.done)
+                            .onSubmit(addNew)
+                        Button("Add", action: addNew)
+                            .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                if !groups.isEmpty {
+                    Section("Groups") {
+                        ForEach(groups, id: \.self) { group in
+                            Button {
+                                choose(group)
+                            } label: {
+                                Label(group, systemImage: "tag").foregroundStyle(.primary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Add to group")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func addNew() {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        // A name that exists in another case is that group, not a second one.
+        choose(groups.first { $0.lowercased() == name.lowercased() } ?? name)
+    }
+
+    private func choose(_ group: String) {
+        pick(group)
+        dismiss()
+    }
+}
+
+/// "Add to a contact…": the person's writable contacts, searched as typed; picking one adds the
+/// address to it.
+struct ContactPicker: View {
+    let store: MVContactsStore
+    let title: String
+    let pick: (ContactResponse) -> Void
+
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(store.writableContacts(matching: query)) { contact in
+                Button {
+                    pick(contact)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        AvatarView(
+                            identity: contact.id.uuidString, displayName: MVContactNames.shownName(contact),
+                            photo: contact.photo?.avatarSource(contactId: contact.id), diameter: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(MVContactNames.shownName(contact)).foregroundStyle(.primary)
+                            if let line = contact.emails.first?.email ?? contact.organization {
+                                Text(line).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(
+                text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, mail, phone"
+            )
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+}
