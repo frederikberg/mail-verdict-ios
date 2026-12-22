@@ -38,6 +38,18 @@
         public static let birthdayToday = Color.red
         public static let birthdaySoon = Color.blue
 
+        /// The calendar's marks, one meaning each: red is now (the running event's pill, the now
+        /// line, today), blue is later today, amber is something waiting for the person (an
+        /// answer, the invitations line). A calendar's own colour is never one of these marks.
+        public static let calendarNow = Color.red
+        public static let calendarSoon = Color.blue
+        public static let calendarWaits = Color(light: "#b45309", dark: "#fbbf24")
+
+        /// A calendar's colour, as `CalendarColor.resolve` names it.
+        public static func calendarColor(hex: String) -> Color {
+            Color(hex: hex)
+        }
+
         /// `avatarColorHex(for:)` (Formatting/SenderFormatting.swift) is the source of truth for
         /// which of the twelve palette colours a given identity gets — this only turns that hex
         /// string into a `Color` for a view to use.
