@@ -64,12 +64,19 @@ public enum MVContactNames {
     }
 
     /// How "Mail with Lena" addresses the contact: the given name when the card has one, else the
-    /// whole shown name. A card stored as one name cannot tell "Studio front desk" from a person,
-    /// so its first word is never taken for a first name.
+    /// whole shown name without a title before it ("Petra Weber" for "Dr. Petra Weber"). A card
+    /// stored as one name cannot tell "Studio front desk" from a person, so its first word is never
+    /// taken for a first name.
     public static func shortName(_ contact: ContactResponse) -> String {
-        guard hasOwnName(contact) else { return shownName(contact) }
-        let given = contact.name?.given.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return given.isEmpty ? shownName(contact) : given
+        let given = hasOwnName(contact) ? contact.name?.given.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" : ""
+        return given.isEmpty ? withoutTitle(shownName(contact)) : given
+    }
+
+    /// A name with the titles before it left out; the name as it is when nothing else is left.
+    public static func withoutTitle(_ name: String) -> String {
+        let words = name.split(separator: " ")
+        let rest = words.drop { nameTitleWords.contains($0.lowercased()) }
+        return rest.isEmpty ? name : rest.joined(separator: " ")
     }
 
     /// The colour of a contact's avatar follows its first mail address, as a mail from that address

@@ -157,7 +157,7 @@ public struct MVPersonPage: Equatable, Sendable {
                 Action(kind: .directions, targets: []),
             ],
             phones: [], emails: [], addresses: [], birthday: nil, websites: [], notes: nil, groups: [], bookLine: nil,
-            shortName: shown, mailAddresses: [email],
+            shortName: MVContactNames.withoutTitle(shown), mailAddresses: [email],
             canEdit: false)
     }
 

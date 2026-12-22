@@ -69,12 +69,12 @@ final class PersonPageTests: XCTestCase {
     }
 
     /// "Mail with Lena" for a card with a given name; a card stored as one name is never cut to its
-    /// first word, which would make "Studio front desk" a person called Studio.
+    /// first word, which would make "Studio front desk" a person called Studio, but loses its title.
     func testThePageAddressesAPersonByGivenNameAndAnythingElseWhole() {
         let desk = page(ContactsTestData.contact(1, "Studio front desk", emails: ["desk@example.org"]))
         XCTAssertEqual(desk.shortName, "Studio front desk")
         let doctor = page(ContactsTestData.contact(2, "Dr. Petra Weber", phones: ["+49 241 555"]))
-        XCTAssertEqual(doctor.shortName, "Dr. Petra Weber")
+        XCTAssertEqual(doctor.shortName, "Petra Weber")
     }
 
     /// One person, one colour: the avatar follows the first mail address, as the mail list's does.
@@ -136,6 +136,24 @@ final class PersonPageTests: XCTestCase {
         XCTAssertNil(MVContactBirthday("2004-04-31"))
         XCTAssertEqual(MVContactBirthday.monthNames.first, "January", "the form's wheel names months in words")
         XCTAssertEqual(MVContactBirthday.monthNames.count, 12)
+    }
+
+    /// A birthday saved without its year, in either way a server passes it on: Apple's year 1604
+    /// or `--MM-DD`. Neither has an age, on the page or in the list.
+    func testABirthdayWithoutItsYearHasNoAge() throws {
+        let now = day(2026, 12, 22)
+        for raw in ["1604-03-12", "--03-12"] {
+            let birthday = try XCTUnwrap(MVContactBirthday(raw), raw)
+            XCTAssertNil(birthday.year, raw)
+            XCTAssertEqual(birthday.dateText(calendar: calendar), "12 March", raw)
+            XCTAssertEqual(birthday.pagePill(now: now, calendar: calendar), "in 80 days", raw)
+        }
+        let soon = try XCTUnwrap(MVContactBirthday("1604-12-24"))
+        XCTAssertEqual(soon.listPill(now: now, calendar: calendar), "Thu")
+        XCTAssertEqual(soon.pagePill(now: now, calendar: calendar), "in 2 days")
+        let form = MVContactForm(contact: ContactsTestData.contact(1, "Ada", birthday: "1604-03-12"))
+        XCTAssertEqual(
+            form.birthday, MVContactForm.Birthday(day: 12, month: 3, year: nil), "the form says Year unknown")
     }
 
     // MARK: Notes
