@@ -67,6 +67,9 @@ public final class MVCalendarStore {
     public private(set) var hasLoadedCopy = false
     public private(set) var now: Date
     public private(set) var rows: [MVCalendarRow] = []
+    /// Every drawn and queued event's part on each day it touches, in List order: what the time
+    /// grids and the month view draw, from the same bucketing as the List's rows.
+    public private(set) var days: [MVCalendarDay: [MVCalendarDayEntry]] = [:]
     /// The colours of the calendars with an event on each day, for the strips.
     public private(set) var colorsByDay: [MVCalendarDay: [String]] = [:]
     public var showsDeclined = false {
@@ -207,6 +210,20 @@ public final class MVCalendarStore {
             else { continue }
             read(range, force: false)
         }
+    }
+
+    /// A time grid or the month view shows these months. Those views have no edge, so a month
+    /// beyond the List's 24 months moves the span onto them first; then they are read like the
+    /// List's months.
+    public func show(months: Set<MVCalendarMonth>) {
+        guard let first = months.min(), let last = months.max() else { return }
+        if !span.contains(first) || !span.contains(last) {
+            span = MVCalendarListSpan(centre: first.adding(months: last.months(since: first) / 2))
+            failedMonths = [:]
+            unconfirmedMonths = []
+            rebuild()
+        }
+        ensureLoaded(months)
     }
 
     /// Reads the month again after it failed, or after the server said it could not finish it.
@@ -448,6 +465,7 @@ public final class MVCalendarStore {
         let occurrences =
             drawn.map(MVCalendarOccurrence.init) + queue.map(\.occurrence) + shownBirthdays.values.map(\.occurrence)
         let days = MVCalendarDays.bucket(occurrences, timeZone: clock.timeZone)
+        if days != self.days { self.days = days }
         let calendarsById = Dictionary(calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let built = MVCalendarListBuilder.rows(
             MVCalendarListInput(

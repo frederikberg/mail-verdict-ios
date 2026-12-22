@@ -1,0 +1,484 @@
+import Foundation
+
+/// The arithmetic of the time grids (Day, 3 Days, Week): every position is a function of the hour
+/// height, which is fixed, so the whole day's height is known before anything is drawn and one
+/// vertical offset serves every page.
+public struct MVCalendarGridGeometry: Equatable, Sendable {
+    public static let hourHeight = 48.0
+    /// Room above 00:00 and below 24:00, so the first and last hour's labels are drawn whole.
+    public static let edgePadding = 10.0
+
+    public init() {}
+
+    public var hourHeight: Double { Self.hourHeight }
+    public var contentHeight: Double { 2 * Self.edgePadding + 24 * hourHeight }
+
+    /// Where minute `minute` of a day (0 to 1440) is drawn, from the top of the grid's content.
+    public func y(minute: Double) -> Double { Self.edgePadding + minute / 60 * hourHeight }
+
+    /// The minute of the day at `y`, not clamped.
+    public func minute(y: Double) -> Double { (y - Self.edgePadding) / hourHeight * 60 }
+
+    /// The column under `x` of a page `width` wide holding `columns` days, 0 to `columns - 1`.
+    public func column(x: Double, width: Double, columns: Int) -> Int {
+        guard width > 0, columns > 0 else { return 0 }
+        return min(max(Int(x / (width / Double(columns))), 0), columns - 1)
+    }
+
+    /// Where a block sits across its day column `columnWidth` wide: side by side with what it
+    /// overlaps, reaching the right edge when nothing there overlaps it; a lifted block takes the
+    /// whole column.
+    public func blockSpan(_ block: MVCalendarGridBlock, columnWidth: Double) -> (x: Double, width: Double) {
+        guard block.phase != .lifted else { return (0, columnWidth) }
+        let share = columnWidth / Double(max(block.columns, 1))
+        let x = share * Double(block.column)
+        return (x, block.expandable ? columnWidth - x : share)
+    }
+
+    /// The block a finger at `x` (within the column) and `minute` touches: the one drawn on top.
+    public func block(
+        in column: MVCalendarGridColumn, x: Double, minute: Double, columnWidth: Double
+    ) -> MVCalendarGridBlock? {
+        column.blocks.last { block in
+            let span = blockSpan(block, columnWidth: columnWidth)
+            return block.phase != .ghost && Double(block.startMinute) <= minute && minute < Double(block.endMinute)
+                && span.x <= x && x < span.x + span.width
+        }
+    }
+
+    /// The offset a grid opens at: `minute` a third of the way down what is visible between the
+    /// insets, kept inside the content.
+    public func openingOffset(minute: Int, viewportHeight: Double, topInset: Double, bottomInset: Double) -> Double {
+        let visible = max(viewportHeight - topInset - bottomInset, 0)
+        let wanted = y(minute: Double(minute)) - visible / 3 - topInset
+        let lowest = -topInset
+        let highest = max(contentHeight + bottomInset - viewportHeight, lowest)
+        return min(max(wanted, lowest), highest)
+    }
+
+    /// The minute a grid opens on: now on today, 08:00 on any other day.
+    public static func openingMinute(showsToday: Bool, now: Date, timeZone: TimeZone) -> Int {
+        showsToday ? MVWallClock(now, in: timeZone).minuteOfDay : 8 * 60
+    }
+}
+
+/// One event's block in a day column.
+public struct MVCalendarGridBlock: Equatable, Sendable, Identifiable {
+    /// The block: tinted with a strong left edge (yours, or accepted), outlined (not answered),
+    /// striped (Tentative), pale without the strong edge (marked Free, does not block time).
+    public enum Style: Equatable, Sendable {
+        case solid
+        case outlined
+        case striped
+        case free
+    }
+
+    public enum Phase: Equatable, Sendable {
+        case normal
+        /// Drawn faded where it was while it is being moved.
+        case ghost
+        /// Being moved: drawn where it would land, with its new times.
+        case lifted
+    }
+
+    /// The lifted block and its ghost are one event drawn twice.
+    public var id: String { phase == .lifted ? "\(key) lifted" : key.description }
+    public let key: MVEventKey
+    public let day: MVCalendarDay
+    /// The part drawn in this day's column, in minutes from its midnight; never shorter than
+    /// `minimumMinutes`, so a short event still shows its title.
+    public let startMinute: Int
+    public let endMinute: Int
+    /// Side by side with what it overlaps: the column within its group and how many there are.
+    public let column: Int
+    public let columns: Int
+    /// Nothing to its right overlaps it, so it reaches the column's right edge.
+    public let expandable: Bool
+    public let title: String
+    /// The second line when the block has room: the place, "Video call", who invited, who
+    /// cancelled; the new times while lifted; "Not sent yet" or the refusal for an event on this
+    /// phone only.
+    public let detail: String?
+    public let colorHex: String
+    public let style: Style
+    public let isStruck: Bool
+    /// Over already today.
+    public let isDimmed: Bool
+    /// Made on this phone and not on the server yet (`isRefused`: the server refused it).
+    public let isQueued: Bool
+    public let isRefused: Bool
+    public let phase: Phase
+    /// What VoiceOver says: "Dentist, 15:00 to 15:45, Personal".
+    public let accessibilityLabel: String
+
+    public static let minimumMinutes = 20
+}
+
+/// One day column of a grid page.
+public struct MVCalendarGridColumn: Equatable, Sendable, Identifiable {
+    /// What is known of the day: never shown as free unless its month was read.
+    public enum Known: Equatable, Sendable {
+        case known
+        case loading
+        /// Offline, and the month was never saved on this phone.
+        case notSaved
+        case failed
+    }
+
+    public var id: MVCalendarDay { day }
+    public let day: MVCalendarDay
+    public let isToday: Bool
+    public let isSelected: Bool
+    public let known: Known
+    /// Said in the column when its day is not known.
+    public let unknownText: String?
+    public let blocks: [MVCalendarGridBlock]
+    /// The now line's minute, on today's column only.
+    public let nowMinute: Int?
+}
+
+/// An all-day event, or a timed event's whole days between its first and last, in the row above
+/// the grid: one bar across the days it covers on the page.
+public struct MVCalendarAllDayItem: Equatable, Sendable, Identifiable {
+    public var id: MVEventKey { key }
+    public let key: MVEventKey
+    public let startColumn: Int
+    public let endColumn: Int
+    public let lane: Int
+    public let title: String
+    public let colorHex: String
+    public let style: MVCalendarGridBlock.Style
+    public let isStruck: Bool
+    public let accessibilityLabel: String
+}
+
+/// One page of a time grid: its day columns, the all-day row above them, and the now line.
+public struct MVCalendarGridPage: Equatable, Sendable {
+    /// Rows of the all-day row: the same on every page, so nothing above the grid changes height
+    /// when it pages.
+    public static let allDayLanes = 2
+
+    public let firstDay: MVCalendarDay
+    public let columns: [MVCalendarGridColumn]
+    public let allDay: [MVCalendarAllDayItem]
+    /// Per column, how many all-day items do not fit the row ("+3"); a fold takes the second
+    /// lane, so the row never grows.
+    public let foldedPerColumn: [Int]
+    /// "14:02" while today is on the page.
+    public let nowText: String?
+    public let nowMinute: Int?
+
+    public var days: [MVCalendarDay] { columns.map(\.day) }
+}
+
+/// A lifted event being dragged, or a new block being placed: where it would land now.
+public struct MVCalendarDragPreview: Equatable, Sendable {
+    public let key: MVEventKey
+    public let start: Date
+    public let end: Date
+
+    public init(key: MVEventKey, start: Date, end: Date) {
+        self.key = key
+        self.start = start
+        self.end = end
+    }
+}
+
+/// Everything a grid page is drawn from: the calendar store's buckets and what it knows, events
+/// dropped and still being saved, and the event being dragged.
+public struct MVCalendarGridInput: Sendable {
+    public var days: [MVCalendarDay: [MVCalendarDayEntry]]
+    public var events: [MVEventKey: EventInstance]
+    public var queued: [MVEventKey: MVQueuedEvent]
+    public var calendars: [UUID: MVCalendar]
+    public var knownMonths: Set<MVCalendarMonth>
+    public var loadingMonths: Set<MVCalendarMonth>
+    public var failedMonths: [MVCalendarMonth: MVCalendarStore.Failure]
+    public var selectedDay: MVCalendarDay
+    public var now: Date
+    public var clock: MVCalendarClock
+    public var placed: [MVEventKey: MVCalendarOccurrence]
+    public var drag: MVCalendarDragPreview?
+
+    public init(
+        days: [MVCalendarDay: [MVCalendarDayEntry]], events: [MVEventKey: EventInstance],
+        queued: [MVEventKey: MVQueuedEvent], calendars: [UUID: MVCalendar], knownMonths: Set<MVCalendarMonth>,
+        loadingMonths: Set<MVCalendarMonth>, failedMonths: [MVCalendarMonth: MVCalendarStore.Failure],
+        selectedDay: MVCalendarDay, now: Date, clock: MVCalendarClock, placed: [MVEventKey: MVCalendarOccurrence] = [:],
+        drag: MVCalendarDragPreview? = nil
+    ) {
+        self.days = days
+        self.events = events
+        self.queued = queued
+        self.calendars = calendars
+        self.knownMonths = knownMonths
+        self.loadingMonths = loadingMonths
+        self.failedMonths = failedMonths
+        self.selectedDay = selectedDay
+        self.now = now
+        self.clock = clock
+        self.placed = placed
+        self.drag = drag
+    }
+
+    /// The calendar store as it is now, with the moves under way.
+    @MainActor
+    public init(
+        store: MVCalendarStore, placed: [MVEventKey: MVCalendarOccurrence] = [:], drag: MVCalendarDragPreview? = nil
+    ) {
+        self.init(
+            days: store.days, events: store.cache.events,
+            queued: Dictionary(store.queue.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first }),
+            calendars: Dictionary(store.calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            knownMonths: Set(store.cache.months.keys), loadingMonths: store.loadingMonths,
+            failedMonths: store.failedMonths, selectedDay: store.selectedDay, now: store.now, clock: store.clock,
+            placed: placed, drag: drag)
+    }
+
+    public var today: MVCalendarDay { MVWallClock(now, in: clock.timeZone).day }
+}
+
+/// Builds the grid's pages: what each day column draws, worked out here so the view only places
+/// it.
+public enum MVCalendarGridBuilder {
+    public static func page(firstDay: MVCalendarDay, columns count: Int, input: MVCalendarGridInput)
+        -> MVCalendarGridPage
+    {
+        let pageDays = (0..<count).map { firstDay.adding(days: $0) }
+        let (days, landing) = placedDays(pageDays, input: input)
+        let today = input.today
+        let clock = input.clock
+        let nowMinute = MVWallClock(input.now, in: clock.timeZone).minuteOfDay
+        let marks = MVCalendarDays.todayMarks(input.days[today] ?? [], now: input.now)
+
+        let columns = pageDays.map { day -> MVCalendarGridColumn in
+            let entries = (days[day] ?? []).filter { !$0.segment.isAllDayRow }
+            let (known, text) = knownState(day, input: input)
+            let blocks =
+                known == .known
+                ? blocks(entries, landing: landing[day] ?? [], input: input, marks: day == today ? marks : nil) : []
+            return MVCalendarGridColumn(
+                day: day, isToday: day == today, isSelected: day == input.selectedDay, known: known,
+                unknownText: text, blocks: blocks, nowMinute: day == today ? nowMinute : nil)
+        }
+
+        let (allDay, folded) = allDayRow(pageDays, days: days, input: input)
+        let showsToday = pageDays.contains(today)
+        return MVCalendarGridPage(
+            firstDay: firstDay, columns: columns, allDay: allDay, foldedPerColumn: folded,
+            nowText: showsToday ? clock.time(minuteOfDay: nowMinute) : nil, nowMinute: showsToday ? nowMinute : nil)
+    }
+
+    /// The page's days with the dropped events where they were dropped; and apart from them,
+    /// where the dragged event would land (its own parts stay among the days, as ghosts).
+    static func placedDays(_ pageDays: [MVCalendarDay], input: MVCalendarGridInput) -> (
+        days: [MVCalendarDay: [MVCalendarDayEntry]], landing: [MVCalendarDay: [MVCalendarDayEntry]]
+    ) {
+        var days: [MVCalendarDay: [MVCalendarDayEntry]] = [:]
+        let moved = Set(input.placed.keys)
+        for day in pageDays {
+            days[day] = (input.days[day] ?? []).filter { !moved.contains($0.occurrence.key) }
+        }
+        let timeZone = input.clock.timeZone
+        for (day, entries) in MVCalendarDays.bucket(Array(input.placed.values), timeZone: timeZone)
+        where days[day] != nil {
+            days[day, default: []].append(contentsOf: entries)
+        }
+        var landing: [MVCalendarDay: [MVCalendarDayEntry]] = [:]
+        if let drag = input.drag {
+            let occurrence = MVCalendarOccurrence(key: drag.key, start: drag.start, end: drag.end, allDay: false)
+            for (day, entries) in MVCalendarDays.bucket([occurrence], timeZone: timeZone) where days[day] != nil {
+                landing[day] = entries
+            }
+        }
+        return (days, landing)
+    }
+
+    static func knownState(_ day: MVCalendarDay, input: MVCalendarGridInput) -> (MVCalendarGridColumn.Known, String?) {
+        let month = day.calendarMonth
+        if input.knownMonths.contains(month) { return (.known, nil) }
+        let name = input.clock.monthName(month)
+        switch input.failedMonths[month] {
+        case .unreachable:
+            return (.notSaved, "\(name) \(month.year) is not saved on this phone. It loads when there is a connection.")
+        case .failed:
+            return (.failed, "\(name) \(month.year) could not be loaded.")
+        case nil:
+            return (.loading, "Loading \(name)…")
+        }
+    }
+
+    /// Timed parts of one day: side by side where they overlap, the lifted one on top of the rest
+    /// and as wide as the column.
+    static func blocks(
+        _ entries: [MVCalendarDayEntry], landing: [MVCalendarDayEntry], input: MVCalendarGridInput,
+        marks: MVTodayMarks?
+    ) -> [MVCalendarGridBlock] {
+        let draggedKey = input.drag?.key
+        let placements = MVCalendarGridLayout.columns(
+            entries.map(MVCalendarGridLayout.TimedItem.init), minimumMinutes: MVCalendarGridBlock.minimumMinutes)
+        var blocks: [MVCalendarGridBlock] = []
+        for entry in entries {
+            let placement = placements[entry.occurrence.key]
+            let phase: MVCalendarGridBlock.Phase = entry.occurrence.key == draggedKey ? .ghost : .normal
+            if let block = block(
+                entry, placement: placement, phase: phase, input: input, mark: marks?.marks[entry.occurrence.key])
+            {
+                blocks.append(block)
+            }
+        }
+        for entry in landing where !entry.segment.isAllDayRow {
+            if let block = block(entry, placement: nil, phase: .lifted, input: input, mark: nil) {
+                blocks.append(block)
+            }
+        }
+        return blocks
+    }
+
+    static func block(
+        _ entry: MVCalendarDayEntry, placement: MVCalendarGridLayout.Placement?, phase: MVCalendarGridBlock.Phase,
+        input: MVCalendarGridInput, mark: MVTodayMarks.Mark?
+    ) -> MVCalendarGridBlock? {
+        let key = entry.occurrence.key
+        let clock = input.clock
+        let start = entry.startMinute
+        let end = min(max(entry.endMinute, start + MVCalendarGridBlock.minimumMinutes), 1440)
+        let times = "\(clock.time(minuteOfDay: entry.startMinute)) – \(clock.time(minuteOfDay: entry.endMinute))"
+        let liftedTimes: String? = {
+            guard phase == .lifted else { return nil }
+            let from = MVWallClock(entry.occurrence.start, in: clock.timeZone)
+            let to = MVWallClock(entry.occurrence.end, in: clock.timeZone)
+            return "\(clock.time(minuteOfDay: from.minuteOfDay)) – \(clock.time(minuteOfDay: to.minuteOfDay))"
+        }()
+        let column = placement?.column ?? 0
+        let columns = placement?.columns ?? 1
+        let expandable = placement?.expandable ?? true
+
+        if let queued = input.queued[key] {
+            let calendar = input.calendars[queued.calendarId]
+            let refused: Bool = {
+                if case .refused = queued.state { return true }
+                return false
+            }()
+            let title = MVCalendarListBuilder.title(queued.summary)
+            return MVCalendarGridBlock(
+                key: key, day: entry.day, startMinute: start, endMinute: end, column: column, columns: columns,
+                expandable: expandable, title: title, detail: refused ? "Not saved" : "Not sent yet",
+                colorHex: calendar.map(CalendarColor.resolve) ?? MVCalendarListBuilder.fallbackColor,
+                style: queued.free ? .free : .solid, isStruck: false, isDimmed: false, isQueued: true,
+                isRefused: refused, phase: phase,
+                accessibilityLabel: label(
+                    title, times: times, calendar: calendar, state: refused ? "not saved" : "not sent yet"))
+        }
+        guard let event = input.events[key] else { return nil }
+        let look = MVEventLook(event)
+        let calendar = input.calendars[event.calendarId]
+        let title = MVCalendarListBuilder.title(event.summary)
+        let style: MVCalendarGridBlock.Style =
+            switch look.presence {
+            case .hollow: .outlined
+            case .hatched: .striped
+            case .solid, .declined: look.free ? .free : .solid
+            }
+        let words: String? = {
+            if look.cancelled { return "cancelled" }
+            switch look.presence {
+            case .hollow: return "not answered"
+            case .hatched: return "tentative"
+            case .declined: return "declined"
+            case .solid: return look.free ? "free" : nil
+            }
+        }()
+        return MVCalendarGridBlock(
+            key: key, day: entry.day, startMinute: start, endMinute: end, column: column, columns: columns,
+            expandable: expandable, title: title,
+            detail: liftedTimes ?? MVCalendarListBuilder.detailLine(event, look: look).1,
+            colorHex: calendar.map(CalendarColor.resolve) ?? MVCalendarListBuilder.fallbackColor, style: style,
+            isStruck: look.isStruck, isDimmed: mark == .finished && phase == .normal, isQueued: false, isRefused: false,
+            phase: phase,
+            accessibilityLabel: label(title, times: liftedTimes ?? times, calendar: calendar, state: words))
+    }
+
+    static func label(_ title: String, times: String, calendar: MVCalendar?, state: String?) -> String {
+        [title, times.replacingOccurrences(of: " – ", with: " to "), calendar?.displayName, state]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The all-day row: up to two rows of bars; when a day holds more, one row of bars and the
+    /// second row says how many more ("+3"), so the row is always two rows high.
+    static func allDayRow(
+        _ pageDays: [MVCalendarDay], days: [MVCalendarDay: [MVCalendarDayEntry]], input: MVCalendarGridInput
+    ) -> ([MVCalendarAllDayItem], [Int]) {
+        guard let first = pageDays.first, let last = pageDays.last else { return ([], []) }
+        var spans: [MVEventKey: MVCalendarGridLayout.SpanItem] = [:]
+        for day in pageDays {
+            for entry in days[day] ?? [] where entry.segment.isAllDayRow {
+                let key = entry.occurrence.key
+                guard spans[key] == nil else { continue }
+                // A timed event's all-day part covers only its whole days in between.
+                let firstDay = entry.occurrence.allDay ? entry.firstDay : entry.firstDay.adding(days: 1)
+                let lastDay = entry.occurrence.allDay ? entry.lastDay : entry.lastDay.adding(days: -1)
+                spans[key] = MVCalendarGridLayout.SpanItem(
+                    key: key, firstDay: firstDay, lastDay: lastDay, allDay: entry.occurrence.allDay, startMinute: 0)
+            }
+        }
+        let items = Array(spans.values)
+        var lanes = MVCalendarGridLayout.lanes(
+            items, from: first, through: last, maxRows: MVCalendarGridPage.allDayLanes)
+        var folds = false
+        if !lanes.hidden.isEmpty {
+            lanes = MVCalendarGridLayout.lanes(
+                items, from: first, through: last, maxRows: MVCalendarGridPage.allDayLanes - 1)
+            folds = true
+        }
+        let clock = input.clock
+        let allDay = items.compactMap { span -> MVCalendarAllDayItem? in
+            guard let lane = lanes.lanes[span.key] else { return nil }
+            let startColumn = max(span.firstDay, first).days(since: first)
+            let endColumn = min(span.lastDay, last).days(since: first)
+            let dayCount = span.lastDay.days(since: span.firstDay) + 1
+            let range =
+                dayCount > 1
+                ? "all-day, \(clock.dayTitle(span.firstDay, today: input.today)) to \(clock.dayTitle(span.lastDay, today: input.today))"
+                : "all-day"
+            if let queued = input.queued[span.key] {
+                let calendar = input.calendars[queued.calendarId]
+                let title = MVCalendarListBuilder.title(queued.summary)
+                return MVCalendarAllDayItem(
+                    key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: title,
+                    colorHex: calendar.map(CalendarColor.resolve) ?? MVCalendarListBuilder.fallbackColor,
+                    style: queued.free ? .free : .solid, isStruck: false,
+                    accessibilityLabel: [title, range, calendar?.displayName, "not sent yet"].compactMap { $0 }
+                        .joined(separator: ", "))
+            }
+            guard let event = input.events[span.key] else { return nil }
+            let look = MVEventLook(event)
+            let calendar = input.calendars[event.calendarId]
+            let title = MVCalendarListBuilder.title(event.summary)
+            let style: MVCalendarGridBlock.Style =
+                switch look.presence {
+                case .hollow: .outlined
+                case .hatched: .striped
+                case .solid, .declined: look.free ? .free : .solid
+                }
+            return MVCalendarAllDayItem(
+                key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: title,
+                colorHex: calendar.map(CalendarColor.resolve) ?? MVCalendarListBuilder.fallbackColor, style: style,
+                isStruck: look.isStruck,
+                accessibilityLabel: [title, range, calendar?.displayName].compactMap { $0 }.joined(separator: ", "))
+        }
+        .sorted { ($0.lane, $0.startColumn, $0.key) < ($1.lane, $1.startColumn, $1.key) }
+        let folded = pageDays.map { folds ? lanes.hiddenPerDay[$0] ?? 0 : 0 }
+        return (allDay, folded)
+    }
+}
+
+extension MVCalendarClock {
+    /// An hour in a grid's hour column: "08:00", or "8 AM" on a 12-hour phone ("Noon" at 12).
+    public func hourLabel(_ hour: Int) -> String {
+        if uses24Hour { return String(format: "%02d:00", hour % 24) }
+        let shown = hour % 12 == 0 ? 12 : hour % 12
+        if hour % 24 == 12 { return "Noon" }
+        return "\(shown) \(hour % 24 < 12 ? "AM" : "PM")"
+    }
+}

@@ -113,6 +113,7 @@ public enum ContractRegistry {
         EventCreateRequest.self,
         EventUpdateRequest.self,
         EventDeleteRequest.self,
+        EventRevertRequest.self,
         InvitationCountResponse.self,
         EventListResponse.self,
         CalendarCreateRequest.self,
