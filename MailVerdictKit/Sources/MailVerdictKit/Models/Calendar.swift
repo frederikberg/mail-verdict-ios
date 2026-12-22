@@ -160,7 +160,7 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
             sequence, rrule, organizer, attendees, partstat, isRecurring = "is_recurring",
             isException = "is_exception", pending, syncError = "sync_error",
             ownReply = "own_reply", sourceMessageId = "source_message_id", readOnly = "read_only",
-            reminders, transparency, url, reminds, mailed
+            reminders, transparency, url, reminds, mailed, overlaps
     }
     public typealias CodingKeys = ContractKeys
 
@@ -203,6 +203,10 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
     /// Who the write this instance answers mailed, by kind; `nil` on every read. The phone says
     /// what was sent from this, never from a rule of its own.
     public let mailed: EventMailOut?
+    /// Up to three other events this one overlaps, worked out by the server: busy, timed, not
+    /// declined or cancelled, in shown calendars. A list (possibly empty) only while the person's
+    /// own answer is "no answer" or Tentative, `nil` otherwise.
+    public let overlaps: [EventOverlap]?
 
     public init(
         objectId: UUID, recurrenceId: String?, calendarId: UUID, uid: String, summary: String,
@@ -212,7 +216,8 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
         isRecurring: Bool, isException: Bool, pending: Bool, syncError: String?,
         ownReply: OwnReply?, sourceMessageId: UUID?, readOnly: Bool,
         reminders: [EventReminder] = [], transparency: MVEventTransparency, url: String? = nil,
-        reminds: Bool = false, mailed: EventMailOut? = nil
+        reminds: Bool = false, mailed: EventMailOut? = nil,
+        overlaps: [EventOverlap]? = nil
     ) {
         self.objectId = objectId
         self.recurrenceId = recurrenceId
@@ -243,6 +248,33 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
         self.url = url
         self.reminds = reminds
         self.mailed = mailed
+        self.overlaps = overlaps
+    }
+}
+
+/// Another event an invitation overlaps, as the server names it.
+public struct EventOverlap: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "EventOverlapOut"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case objectId = "object_id", recurrenceId = "recurrence_id", summary, start, end,
+            calendarId = "calendar_id"
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let objectId: UUID
+    public let recurrenceId: String?
+    public let summary: String
+    public let start: Date
+    public let end: Date
+    public let calendarId: UUID
+
+    public init(objectId: UUID, recurrenceId: String?, summary: String, start: Date, end: Date, calendarId: UUID) {
+        self.objectId = objectId
+        self.recurrenceId = recurrenceId
+        self.summary = summary
+        self.start = start
+        self.end = end
+        self.calendarId = calendarId
     }
 }
 
@@ -271,7 +303,7 @@ public struct RespondRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "RespondRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case identityId = "identity_id", partstat, comment, recurrenceId = "recurrence_id"
-        case sendReply = "send_reply"
+        case sendReply = "send_reply", reminders
     }
     public typealias CodingKeys = ContractKeys
 
@@ -288,15 +320,21 @@ public struct RespondRequest: ContractModel, Codable, Sendable, Equatable {
     public let recurrenceId: String?
     /// `false` records the answer without mailing the organizer.
     @MVDefaulted<MVDefaultTrue> public var sendReply: Bool
+    /// The person's own reminders, written to their copy and never into the reply: `nil` leaves
+    /// the event's reminders as they are, `[]` removes them. With `recurrenceId` they go on that
+    /// occurrence, else on the series.
+    public let reminders: [EventReminder]?
 
     public init(
-        identityId: UUID, partstat: Reply, comment: String? = nil, recurrenceId: String? = nil, sendReply: Bool = true
+        identityId: UUID, partstat: Reply, comment: String? = nil, recurrenceId: String? = nil, sendReply: Bool = true,
+        reminders: [EventReminder]? = nil
     ) {
         self.identityId = identityId
         self.partstat = partstat
         self.comment = comment
         self.recurrenceId = recurrenceId
         self.sendReply = sendReply
+        self.reminders = reminders
     }
 }
 

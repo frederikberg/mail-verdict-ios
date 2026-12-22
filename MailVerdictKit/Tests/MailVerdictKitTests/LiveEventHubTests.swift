@@ -167,6 +167,8 @@ final class LiveEventHubMappingTests: XCTestCase {
         XCTAssertEqual(
             LiveEventHub.mapRecord(record("calendar.invitations", #"{"count": 3}"#)),
             .calendarInvitationsChanged(count: 3))
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(record("calendar.invitations", "{}")), .calendarInvitationsChanged(count: nil))
     }
 
     func testContactObjectAndCollectionEvents() {

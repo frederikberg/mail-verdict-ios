@@ -104,6 +104,7 @@ public enum ContractRegistry {
         EventReminder.self,
         EventInstance.self,
         EventMailOut.self,
+        EventOverlap.self,
         RespondRequest.self,
         ImportInvitationRequest.self,
         Invitation.self,
