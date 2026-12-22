@@ -5,8 +5,10 @@ import SwiftUI
 /// The contacts list: the whole address book from the copy on the phone, the contacts last mailed
 /// with as a row of faces, group chips above it, the alphabet on the right edge, a search over
 /// every field that also finds people from the mail who are not contacts yet, and selecting
-/// several to mail, group or delete them. What lies over the list (offline, a failed refresh, the
-/// outcome of acting on several) sits in one slot at the bottom, never on the chips or rows.
+/// several to mail, group or delete them. What lies over the list (the first read under way,
+/// offline, a failed refresh, the outcome of acting on several) sits in one slot at the bottom,
+/// never on the chips or rows. The book's size is on the All chip, not under the title: a large
+/// title with a line under it is cut at its top wherever the bar has no scroll view to grow with.
 struct ContactsScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -16,6 +18,9 @@ struct ContactsScreen: View {
     @State private var searchText = ""
     @State private var formRequest: ContactFormRequest?
     @State private var bottomSlotHeight: CGFloat = 0
+    /// The screen's bottom safe area under the list: the home indicator, and the shell's bar row
+    /// while it shows.
+    @State private var bottomSafeArea: CGFloat = 0
     @State private var askDeleteSelected = false
     @State private var pickGroupForSelected = false
     @State private var searchPresented = false
@@ -33,7 +38,6 @@ struct ContactsScreen: View {
     var body: some View {
         content
             .navigationTitle(selection.isActive ? selection.title : "Contacts")
-            .navigationSubtitle(selection.isActive ? "" : subtitle)
             .navigationBarBackButtonHidden(selection.isActive)
             .overlay(alignment: .bottom) {
                 bottomSlot.onGeometryChange(for: CGFloat.self) {
@@ -55,7 +59,7 @@ struct ContactsScreen: View {
             .modifier(
                 ContactsSelectionActions(
                     selection: selection, groups: store.categoryNames, askDelete: $askDeleteSelected,
-                    pickGroup: $pickGroupForSelected)
+                    pickGroup: $pickGroupForSelected, added: announce)
             )
             .sheet(item: $formRequest) { request in
                 ContactFormScreen(request: request, connection: connection, serverURL: environment.backendURL) {
@@ -122,6 +126,7 @@ struct ContactsScreen: View {
         } else {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    mailGroupItem
                     Button {
                         formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
                     } label: {
@@ -147,11 +152,31 @@ struct ContactsScreen: View {
         }
     }
 
-    /// "318 contacts", or how far the first read has come.
-    private var subtitle: String {
-        if let progress = store.progressLine { return progress }
-        guard store.completedAt != nil || !store.contacts.isEmpty else { return "" }
-        return store.contacts.count == 1 ? "1 contact" : "\(store.contacts.count) contacts"
+    /// "Mail Climbing" first in "…" while a group's chip is chosen: one mail to everyone in it.
+    @ViewBuilder
+    private var mailGroupItem: some View {
+        if let group = store.chosenCategory, !store.mailRecipients(group: group).isEmpty {
+            Button {
+                mailSelected(store.mailRecipients(group: group))
+            } label: {
+                Label("Mail \(group)", systemImage: "envelope")
+            }
+        }
+    }
+
+    /// "Added 3 to Family", in the slot for a few seconds, with Undo.
+    private func announce(_ addition: MVContactsSelection.GroupAddition) {
+        let toasts = environment.toasts
+        let selection = selection
+        let undo: @Sendable () -> Void = {
+            Task { @MainActor in
+                if let failure = await selection.undo(addition) {
+                    toasts.show(MVToast(variant: .error, message: failure))
+                }
+            }
+        }
+        environment.toasts.show(
+            MVToast(variant: .success, message: addition.message, duration: 6, actionTitle: "Undo", action: undo))
     }
 
     #if DEBUG
@@ -165,12 +190,17 @@ struct ContactsScreen: View {
         if !store.contacts.isEmpty || (store.isSearching && !store.sections.isEmpty) {
             // One list for browsing and searching, so it keeps where the reader was in each.
             ContactsListView(
-                store: store, selection: selection, actions: listActions, bottomInset: bottomSlotHeight,
-                topRequest: topRequest
+                store: store, selection: selection, actions: listActions,
+                bottomInset: bottomSafeArea + bottomSlotHeight, topRequest: topRequest
             )
-            // Under the bars and the home indicator: the table's own insets keep its first and
-            // last rows clear of them, and rows scroll on behind them.
+            // Under the bars and the home indicator, rows scrolling on behind them: the last one
+            // scrolls clear of the home indicator, the bar and the slot together, as the calendar's.
             .ignoresSafeArea()
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.safeAreaInsets.bottom
+            } action: { inset in
+                bottomSafeArea = inset
+            }
             .overlay { searchState }
         } else if store.isEmptyBook {
             emptyBook
@@ -208,15 +238,7 @@ struct ContactsScreen: View {
     private var bottomSlot: some View {
         VStack(spacing: 0) {
             ShellSlot(toasts: environment.toasts) { _ in
-                VStack(spacing: 8) {
-                    if let outcome = selection.outcome { slotText(outcome, tint: MVPalette.destructive) }
-                    if let line = store.refreshFailureLine ?? store.groupFailure { failureLine(line) }
-                    if let notice = MVOfflineNotice.make(
-                        reachability: connection.reachability, savedAt: store.savedCopyAt)
-                    {
-                        OfflineCapsule(notice: notice)
-                    }
-                }
+                slotLines
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
@@ -224,6 +246,18 @@ struct ContactsScreen: View {
                 ContactsSelectionBar(
                     selection: selection, mail: mailSelected, addToGroup: { pickGroupForSelected = true },
                     delete: { askDeleteSelected = true })
+            }
+        }
+    }
+
+    private var slotLines: some View {
+        VStack(spacing: 8) {
+            if let outcome = selection.outcome { slotText(outcome, tint: MVPalette.destructive) }
+            if selection.isActive, let line = selection.notShownLine { slotText(line, tint: .secondary) }
+            if let progress = store.progressLine, !store.contacts.isEmpty { slotText(progress, tint: .secondary) }
+            if let line = store.refreshFailureLine ?? store.groupFailure { failureLine(line) }
+            if let capsule = store.offlineCapsuleText(reachability: connection.reachability) {
+                ContactsOfflineCapsule(text: capsule)
             }
         }
     }
@@ -354,6 +388,21 @@ struct ContactsChipsBar: View {
     }
 }
 
+/// The offline capsule over the list: the app's offline look, with the time by the phone's clock.
+private struct ContactsOfflineCapsule: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: MVSymbols.offline)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(2)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .allowsHitTesting(false)
+    }
+}
+
 /// Select mode's questions: Delete with its question, and the group picker. Kept apart from the
 /// screen's body so its presentation modifiers stay few.
 private struct ContactsSelectionActions: ViewModifier {
@@ -361,6 +410,8 @@ private struct ContactsSelectionActions: ViewModifier {
     let groups: [String]
     @Binding var askDelete: Bool
     @Binding var pickGroup: Bool
+    /// Told when every selected contact went into the group, for the line with Undo.
+    let added: (MVContactsSelection.GroupAddition) -> Void
 
     func body(content: Content) -> some View {
         content
@@ -376,7 +427,9 @@ private struct ContactsSelectionActions: ViewModifier {
             }
             .sheet(isPresented: $pickGroup) {
                 ContactGroupPicker(groups: groups) { group in
-                    Task { await selection.addSelected(toGroup: group) }
+                    Task {
+                        if let addition = await selection.addSelected(toGroup: group) { added(addition) }
+                    }
                 }
             }
     }
@@ -411,7 +464,9 @@ private struct ContactsSelectionBar: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: symbol).font(.title3)
-                Text(title).font(.caption.weight(.medium)).lineLimit(1)
+                // Two lines at the large sizes rather than "Add to gr…".
+                Text(title).font(.caption.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())

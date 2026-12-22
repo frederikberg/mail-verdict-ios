@@ -4,6 +4,10 @@ import Foundation
 /// contact's draft is the whole form; an edit's holds only the fields the person changed and the
 /// fingerprint of the contact as it was when the draft began, so reopening lays those fields over
 /// the contact as it is now, never last week's state over this week's.
+///
+/// A new contact begun from someone (Add on a person from the mail, a copy of a contact) keeps its
+/// own draft apart from the one of the empty form, so adding one person never opens, or replaces,
+/// another person's unfinished contact.
 public struct MVContactDraft: Codable, Equatable, Sendable {
     public enum Kind: Codable, Equatable, Sendable {
         case new(MVContactForm)
@@ -12,30 +16,47 @@ public struct MVContactDraft: Codable, Equatable, Sendable {
 
     public var kind: Kind
     public var savedAt: Date
+    /// Whom a new contact was begun from (`MVContactForm.prefillSlot`); `nil` for the empty form.
+    public var slot: String?
 
-    public init(kind: Kind, savedAt: Date) {
+    public init(kind: Kind, savedAt: Date, slot: String? = nil) {
         self.kind = kind
         self.savedAt = savedAt
+        self.slot = slot
     }
 
     /// Which form the draft belongs to.
     public var key: MVContactDraftKey {
         switch kind {
-        case .new: .new
+        case .new: slot.map(MVContactDraftKey.prefilled) ?? .new
         case .edit(let id, _, _): .edit(id)
         }
     }
 }
 
 public enum MVContactDraftKey: Hashable, Sendable {
+    /// The empty new-contact form.
     case new
+    /// A new contact begun from someone, by `MVContactForm.prefillSlot`.
+    case prefilled(String)
     case edit(UUID)
 
     var fileName: String {
         switch self {
         case .new: "new.json"
+        case .prefilled(let slot): "new-\(MVContactDraftKey.digest(slot)).json"
         case .edit(let id): "edit-\(id.uuidString.lowercased()).json"
         }
+    }
+
+    /// A file name for any slot text (a mail address may hold characters a file name cannot).
+    static func digest(_ text: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return String(hash, radix: 16)
     }
 }
 

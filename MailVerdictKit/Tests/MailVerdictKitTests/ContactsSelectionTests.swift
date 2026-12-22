@@ -95,6 +95,33 @@ final class ContactsSelectionTests: XCTestCase {
         XCTAssertFalse(selection.isActive)
     }
 
+    func testUndoOfAddToGroupTakesOutOnlyThoseItPutIn() async throws {
+        let (_, store, selection) = await setUp(book)
+        selection.begin(with: book[0].id)
+        selection.toggle(book[1].id)
+
+        let addition = await selection.addSelected(toGroup: "Climbing")
+        XCTAssertEqual(addition?.added, [book[0].id])
+        XCTAssertEqual(addition?.message, "Added 2 to Climbing", "the line counts everyone the person chose")
+
+        let failure = await selection.undo(try XCTUnwrap(addition))
+        XCTAssertNil(failure)
+        XCTAssertEqual(store.contact(id: book[0].id)?.categories, [])
+        XCTAssertEqual(store.contact(id: book[1].id)?.categories, ["Climbing"], "Clara was in it before and stays")
+    }
+
+    func testSelectedContactsOutOfSightAreSaid() async {
+        let (_, store, selection) = await setUp(book)
+        selection.begin(with: book[0].id)
+        selection.toggle(book[1].id)
+        selection.toggle(book[2].id)
+        XCTAssertNil(selection.notShownLine)
+
+        await store.setFilter(.group("category:Climbing"))
+        XCTAssertEqual(selection.title, "3 selected")
+        XCTAssertEqual(selection.notShownLine, "2 of the selected are not in this list")
+    }
+
     func testMailGoesToEachSelectedPersonsFirstAddress() async {
         let (_, _, selection) = await setUp(book)
         selection.begin(with: book[0].id)

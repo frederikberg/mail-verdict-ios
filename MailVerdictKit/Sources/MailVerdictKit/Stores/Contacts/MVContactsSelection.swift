@@ -83,6 +83,23 @@ public final class MVContactsSelection {
         return count == 0 ? "Select contacts" : "\(count) selected"
     }
 
+    /// Selected contacts the list does not show (another chip or search was chosen meanwhile), said
+    /// over the list so an action never hits someone out of sight unsaid: "2 of the selected are
+    /// not in this list". `nil` when every selected contact is on screen.
+    public var notShownLine: String? {
+        let shown = Set(shownIds)
+        let hidden = selectedContacts.filter { !shown.contains($0.id) }.count
+        guard hidden > 0 else { return nil }
+        return hidden == 1 ? "1 of the selected is not in this list" : "\(hidden) of the selected are not in this list"
+    }
+
+    private var shownIds: [UUID] {
+        contacts.sections.flatMap(\.items).compactMap { item -> UUID? in
+            guard case .contact(let id) = item else { return nil }
+            return id
+        }
+    }
+
     public func begin(with id: UUID? = nil) {
         isActive = true
         outcome = nil
@@ -105,19 +122,12 @@ public final class MVContactsSelection {
 
     /// Selects every contact the list shows now (the chip or search in force).
     public func selectAll() {
-        selected = Set(
-            contacts.sections.flatMap(\.items).compactMap { item -> UUID? in
-                guard case .contact(let id) = item else { return nil }
-                return id
-            })
+        selected = Set(shownIds)
     }
 
     /// Whether every contact the list shows is selected, which turns Select all into Deselect all.
     public var allShownSelected: Bool {
-        let shown = contacts.sections.flatMap(\.items).compactMap { item -> UUID? in
-            if case .contact(let id) = item { return id }
-            return nil
-        }
+        let shown = shownIds
         return !shown.isEmpty && shown.allSatisfy(selected.contains)
     }
 
@@ -166,14 +176,27 @@ public final class MVContactsSelection {
 
     // MARK: - Add to group
 
-    /// Puts every selected contact into `group`; one already in it is left alone.
-    public func addSelected(toGroup raw: String) async {
+    /// Contacts just put into a group, for the line that says so and its Undo.
+    public struct GroupAddition: Equatable, Sendable {
+        public let group: String
+        /// Only those this action put in: one already in the group stays in it on Undo.
+        public let added: [UUID]
+        /// "Added 3 to Family".
+        public let message: String
+    }
+
+    /// Puts every selected contact into `group`; one already in it is left alone. When every one
+    /// went in, the selection ends and the answer says so, for a line with Undo; a partial failure
+    /// keeps the failed ones selected with `outcome` naming them.
+    @discardableResult
+    public func addSelected(toGroup raw: String) async -> GroupAddition? {
         let group = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let targets = selectedContacts
-        guard !group.isEmpty, !targets.isEmpty else { return }
+        guard !group.isEmpty, !targets.isEmpty else { return nil }
         isWorking = true
         defer { isWorking = false }
         var failures: [(id: UUID, name: String, reason: String)] = []
+        var added: [UUID] = []
         for contact in targets where !contact.categories.contains(group) {
             if contact.readOnly {
                 failures.append((contact.id, MVContactNames.shownName(contact), Self.readOnlyReason(contact)))
@@ -182,6 +205,7 @@ public final class MVContactsSelection {
             do {
                 _ = try await contacts.update(
                     contact.id, ContactUpdateRequest(categories: contact.categories + [group]))
+                added.append(contact.id)
             } catch {
                 failures.append((contact.id, MVContactNames.shownName(contact), Self.reason(error)))
             }
@@ -191,6 +215,24 @@ public final class MVContactsSelection {
             text: MVContactsBulk.outcome(
                 done: "Added", failedVerb: "added to \(group)", total: targets.count,
                 failures: failures.map { ($0.name, $0.reason) }))
+        guard failures.isEmpty else { return nil }
+        let name = targets.count == 1 ? MVContactNames.shownName(targets[0]) : nil
+        return GroupAddition(
+            group: group, added: added, message: Self.addedMessage(targets.count, to: group, name: name))
+    }
+
+    /// "Added Lena Hofmann to Family", "Added 3 to Family".
+    public static func addedMessage(_ count: Int, to group: String, name: String? = nil) -> String {
+        if count == 1, let name { return "Added \(name) to \(group)" }
+        return "Added \(count) to \(group)"
+    }
+
+    /// Undo of an addition: those it put in leave the group again. The answer is what to say when
+    /// some could not be taken out.
+    public func undo(_ addition: GroupAddition) async -> String? {
+        let failed = await contacts.removeFromGroup(addition.group, ids: addition.added)
+        guard !failed.isEmpty else { return nil }
+        return "\(MVContactsBulk.list(failed)) could not be taken out of \(addition.group) again."
     }
 
     private func finish(_ failures: [(id: UUID, name: String, reason: String)], total: Int, text: String?) {

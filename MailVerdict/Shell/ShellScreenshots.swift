@@ -4,7 +4,9 @@ import MailVerdictKit
 #if DEBUG
 
     /// The shell's screenshot entries: the bar on each root (s1-1 Mailboxes, s1-calendar,
-    /// s1-contacts), the bar gone while selecting contacts (s1-contacts-select), the first time it
+    /// s1-contacts), the contacts root scrolled to its end over the bar (s1-contacts-end) and with
+    /// the server unreachable, its capsule over the bar (s1-contacts-offline), the bar gone while
+    /// selecting contacts (s1-contacts-select), the first time it
     /// shows with its toast (s1-toast), the set-up row on Mailboxes without a calendar server
     /// (s1-10), the set-up page with the assistant and with the web (c9-1-assistant, c9-1-web), and
     /// the calendar servers' section with a healthy, a reconnecting and a failing server
@@ -34,6 +36,16 @@ import MailVerdictKit
                 prepare: { env, conn in await loadCalendar(env, conn) }),
             MVScreenshotEntry(
                 id: "s1-contacts", destination: .area(.contacts),
+                prepare: { env, conn in _ = await settleContacts(env, conn) }),
+            MVScreenshotEntry(
+                id: "s1-contacts-end", destination: .area(.contacts),
+                prepare: { env, conn in
+                    _ = await settleContacts(env, conn)
+                    ContactsDebugState.shared.requestListScroll(to: nil)
+                    try? await Task.sleep(for: .milliseconds(400))
+                }),
+            MVScreenshotEntry(
+                id: "s1-contacts-offline", destination: .area(.contacts),
                 prepare: { env, conn in _ = await settleContacts(env, conn) }),
             MVScreenshotEntry(
                 id: "s1-contacts-select", destination: .area(.contacts),
@@ -77,7 +89,8 @@ import MailVerdictKit
             case "s1-1": (area, servers) = (.mail, .corpus)
             case "s1-toast": (area, servers, announced) = (.mail, .corpus, false)
             case "s1-calendar": (area, servers) = (.calendar, .corpus)
-            case "s1-contacts", "s1-contacts-select": (area, servers) = (.contacts, .corpus)
+            case "s1-contacts", "s1-contacts-select", "s1-contacts-end", "s1-contacts-offline":
+                (area, servers) = (.contacts, .corpus)
             case "s1-10", "c9-1-assistant": (area, servers) = (.mail, .empty)
             case "c9-1-web":
                 (area, servers) = (.mail, .empty)

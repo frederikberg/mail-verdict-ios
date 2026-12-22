@@ -2,7 +2,7 @@ import MailVerdictKit
 import SwiftUI
 
 /// The calendar servers as a section of a settings form: each server's state in words, Sync now,
-/// and Change password on a server in error. Adding, pausing and removing a server happen on the
+/// and on a server in error Try again and Change password, the likelier one first. Adding, pausing and removing a server happen on the
 /// web. A form that embeds the section also applies `CalendarServersPasswordSheet` to itself,
 /// since a sheet hung on a section belongs to its rows and goes with them.
 struct CalendarServersSection: View {
@@ -27,7 +27,7 @@ struct CalendarServersSection: View {
                     row: row, working: store.working == row.id, failure: store.actionFailure[row.id]
                 ) { action in
                     switch action {
-                    case .syncNow: Task { await store.syncNow(row.id) }
+                    case .syncNow, .tryAgain: Task { await store.syncNow(row.id) }
                     case .changePassword: sheet.changingPassword = row
                     }
                 }
@@ -84,17 +84,26 @@ private struct CalendarServerRowView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The remedies one under the other, the first in the tint's weight.
     @ViewBuilder
     private var trailing: some View {
         if working {
             ProgressView()
-        } else if let action = row.action {
-            Button(action.title) { act(action) }
-                .buttonStyle(.borderless)
-                .fontWeight(.medium)
-                .multilineTextAlignment(.trailing)
-                .frame(minHeight: 44)
+        } else if !row.actions.isEmpty {
+            VStack(alignment: .trailing, spacing: 0) {
+                ForEach(Array(row.actions.enumerated()), id: \.offset) { index, action in
+                    actionButton(action, primary: index == 0)
+                }
+            }
         }
+    }
+
+    private func actionButton(_ action: MVCalendarServerRow.Action, primary: Bool) -> some View {
+        Button(action.title) { act(action) }
+            .buttonStyle(.borderless)
+            .fontWeight(primary ? .semibold : .regular)
+            .multilineTextAlignment(.trailing)
+            .frame(minHeight: 44)
     }
 
     private var symbol: String {

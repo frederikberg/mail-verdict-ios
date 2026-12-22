@@ -210,20 +210,74 @@ public struct MVContactForm: Codable, Equatable, Sendable {
         )
     }
 
+    // MARK: - Who the form is about
+
+    /// The name as typed, first name first.
+    public var typedName: String {
+        [given, family].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    /// The first mail address typed, lower-cased.
+    var firstEmail: String? {
+        emails.lazy.map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.first {
+            !$0.isEmpty
+        }
+    }
+
+    /// Whom a new contact's form was begun from, which its draft is kept under: their mail address,
+    /// else their name, else what the form holds. `nil` for the empty form.
+    public var prefillSlot: String? {
+        var blank = MVContactForm()
+        blank.addressbookId = addressbookId
+        guard !sameContent(as: blank) else { return nil }
+        if let firstEmail { return "mail:\(firstEmail)" }
+        if !typedName.isEmpty { return "name:\(typedName.lowercased())" }
+        return "form:\(fingerprint)"
+    }
+
+    /// Whether two forms are about the same person: a mail address in common, or the same name
+    /// where neither has an address.
+    public func isAboutTheSamePerson(as other: MVContactForm) -> Bool {
+        let mine = Set(emails.map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+            .subtracting([""])
+        let theirs = Set(other.emails.map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+            .subtracting([""])
+        if !mine.isEmpty, !theirs.isEmpty { return !mine.isDisjoint(with: theirs) }
+        return !typedName.isEmpty && typedName.lowercased() == other.typedName.lowercased()
+    }
+
+    /// What colours a new contact's avatar, as the list will once it is saved
+    /// (`MVContactNames.avatarIdentity`): the first mail address, else the name typed.
+    public var avatarIdentity: String {
+        emails.lazy.map { $0.value.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? typedName
+    }
+
     // MARK: - The save rule
 
     private static func filled(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Whether the server keeps a contact that is only a phone number. It does not yet (it needs a
+    /// name, a company or a mail address to show the contact by); this is the one place the
+    /// phone's rule follows that from.
+    static let serverKeepsANumberAlone = false
+
     /// Why the form cannot be saved yet, or `nil`: a contact needs a name, a company or a mail
-    /// address, and a new one an address book to go to.
+    /// address (or a phone number, once the server keeps one alone), and a new one an address book
+    /// to go to. A number typed alone is told the way out rather than met with the general rule.
     public func saveBlockReason(isNew: Bool) -> String? {
         if isNew, addressbookId == nil { return "There is no address book this contact can be saved in." }
         let hasName = Self.filled(given) || Self.filled(family)
         let hasEmail = emails.contains { Self.filled($0.value) }
-        guard hasName || Self.filled(company) || hasEmail else {
-            return "Add a name, a company or a mail address to save this contact."
+        let hasPhone = phones.contains { Self.filled($0.value) }
+        let isShownBy = hasName || Self.filled(company) || hasEmail || (Self.serverKeepsANumberAlone && hasPhone)
+        guard isShownBy else {
+            if hasPhone { return "Add a name to save this number." }
+            return Self.serverKeepsANumberAlone
+                ? "Add a name, a company, a mail address or a phone number to save this contact."
+                : "Add a name, a company or a mail address to save this contact."
         }
         if case .set(let url) = photo, url.count > MVContactPhotoRules.maxDataURLLength {
             return "The photo is too large to save. Choose a smaller one."

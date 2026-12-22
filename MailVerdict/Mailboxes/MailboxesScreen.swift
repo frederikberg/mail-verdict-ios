@@ -135,6 +135,7 @@ struct MailboxesScreen: View {
                 }
 
                 assistantSection
+                calendarSetupSection
                 unifiedSection
                 ForEach(store.accountSections) { section in
                     accountSection(section)
@@ -170,6 +171,27 @@ struct MailboxesScreen: View {
                 }
                 .accessibilityIdentifier("mailboxes-assistant")
                 .modifier(TopRowAnchor(active: !environment.shell.mailboxesKeepsItsBar))
+            }
+        }
+    }
+
+    // MARK: - Calendar and contacts
+
+    /// The way in for a person without a calendar server, on the first screen under the
+    /// assistant, where it is seen: a long Mailboxes would bury it before Settings. It leaves
+    /// once a server exists or "Not interested" was chosen.
+    @ViewBuilder
+    private var calendarSetupSection: some View {
+        if environment.shell.showsSetupRow {
+            Section {
+                NavigationLink(value: Route.calendarSetup) {
+                    HStack {
+                        Label("Calendar and contacts", systemImage: "calendar")
+                        Spacer()
+                        Text("Set up").foregroundStyle(MVPalette.tint)
+                    }
+                }
+                .accessibilityIdentifier("mailboxes-calendar-setup")
             }
         }
     }
@@ -340,16 +362,6 @@ struct MailboxesScreen: View {
             }
             NavigationLink(value: Route.accounts) {
                 Label("Accounts", systemImage: MVSymbols.accounts)
-            }
-            if environment.shell.showsSetupRow {
-                NavigationLink(value: Route.calendarSetup) {
-                    HStack {
-                        Label("Calendar and contacts", systemImage: "calendar")
-                        Spacer()
-                        Text("Set up").foregroundStyle(MVPalette.tint)
-                    }
-                }
-                .accessibilityIdentifier("mailboxes-calendar-setup")
             }
             NavigationLink(value: Route.settings) {
                 Label("Settings", systemImage: MVSymbols.settings)

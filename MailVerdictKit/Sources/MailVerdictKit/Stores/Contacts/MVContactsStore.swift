@@ -13,7 +13,8 @@ public enum MVContactsFilter: Hashable, Sendable {
 public struct MVContactsChip: Equatable, Sendable, Identifiable {
     public let filter: MVContactsFilter
     public let title: String
-    /// `nil` for All, which the title's own count already says.
+    /// How many contacts the chip shows; `nil` while that is not known yet (All during the first
+    /// read of a server that names no total).
     public let count: Int?
     /// A group card of the server, or a read-only address book: shown, never changed here.
     public let isLocked: Bool
@@ -448,6 +449,31 @@ public final class MVContactsStore {
         return try await update(id, ContactUpdateRequest(phones: contact.phones + [ContactPhoneIO(number: written)]))
     }
 
+    /// Undo of "Add to a contact…": the address leaves that contact again, every other one left as
+    /// stored. An address the contact no longer has is nothing to undo.
+    public func removeEmail(_ email: String, from id: UUID) async throws {
+        guard let contact = byId[id] else { return }
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let kept = contact.emails.filter { $0.email.lowercased() != address }
+        guard kept.count != contact.emails.count else { return }
+        _ = try await update(id, ContactUpdateRequest(emails: kept))
+    }
+
+    /// Undo of putting contacts into a group: each leaves it again, the rest of its groups as they
+    /// are. Those this phone could not take out are named in the answer.
+    public func removeFromGroup(_ group: String, ids: [UUID]) async -> [String] {
+        var failed: [String] = []
+        for id in ids {
+            guard let contact = byId[id], contact.categories.contains(group) else { continue }
+            do {
+                _ = try await update(id, ContactUpdateRequest(categories: contact.categories.filter { $0 != group }))
+            } catch {
+                failed.append(MVContactNames.shownName(contact))
+            }
+        }
+        return failed
+    }
+
     /// The contacts a person can be added to, matching what is typed: writable ones only, best
     /// match first; every writable contact while nothing is typed.
     public func writableContacts(matching query: String) -> [ContactResponse] {
@@ -637,6 +663,21 @@ public final class MVContactsStore {
         Self.letterSections(contacts.filter { $0.categories.contains(name) })
     }
 
+    /// The group whose chip is chosen, when it is one the person keeps (a category, not a group
+    /// card of the server).
+    public var chosenCategory: String? {
+        guard case .group(let id) = filter, id.hasPrefix("category:") else { return nil }
+        return String(id.dropFirst("category:".count))
+    }
+
+    /// One new mail to a whole group: each member's first mail address, in list order. Members
+    /// without one are left out, so the button says how many it writes to.
+    public func mailRecipients(group name: String) -> [String] {
+        contacts.filter { $0.categories.contains(name) }.compactMap { contact in
+            contact.emails.lazy.map { $0.email.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        }
+    }
+
     /// Recent correspondents whose address no contact on the phone carries, once each.
     private var visibleRecentHits: [ContactSearchHitOut] {
         var seen = Set<String>()
@@ -652,7 +693,10 @@ public final class MVContactsStore {
 
     /// The chips: All, every group with its count, and the address books when there are several.
     public var chips: [MVContactsChip] {
-        var result = [MVContactsChip(filter: .all, title: "All", count: nil, isLocked: false)]
+        // All carries the book's size: the whole book once read, the server's total while the
+        // first read is under way, never a count of what has arrived so far.
+        let allCount = completedAt == nil ? pass?.total : contacts.count
+        var result = [MVContactsChip(filter: .all, title: "All", count: allCount, isLocked: false)]
         for group in groups {
             let count: Int
             if group.isGroupCard {
@@ -730,7 +774,7 @@ public final class MVContactsStore {
             photo: contact.photo?.avatarSource(contactId: contact.id), isRecent: false)
     }
 
-    /// The line under the title while the first read of the book is under way.
+    /// The quiet line in the slot over the list while the first read of the book is under way.
     public var progressLine: String? {
         guard isReading, completedAt == nil else { return nil }
         return MVContactsProgress.text(fetched: fetchedInPass, total: pass?.total)
@@ -740,6 +784,22 @@ public final class MVContactsStore {
     /// only while the server cannot be reached.
     public var savedCopyAt: Date? {
         lastFailure == .unreachable ? completedAt : nil
+    }
+
+    /// The offline capsule over the list: what is wrong and when the list on screen was saved, by
+    /// the phone's clock ("Offline · saved 13:48", "Server unreachable · saved Mon 21 Dec, 13:48").
+    /// `nil` while the server answers.
+    public func offlineCapsuleText(reachability: MVReachability) -> String? {
+        let state: String
+        switch reachability {
+        case .offline: state = "Offline"
+        case .serverUnreachable: state = "Server unreachable"
+        case .online:
+            guard lastFailure == .unreachable else { return nil }
+            state = "Server unreachable"
+        }
+        let saved = savedCopyAt.map { "saved \(MVContactsClock.moment($0, now: now(), calendar: calendar))" }
+        return [state, saved].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A failed read that is not the server being unreachable, over a list still on screen.
@@ -794,7 +854,7 @@ extension MVContactSearchIndex.Field {
 }
 
 /// "Fetching contacts, 400 of 1,180": the count gathered by the first read and the total its first
-/// page named; without a total, the count alone.
+/// page named; without a total, "Fetching contacts… 200 so far", so the number carries its noun.
 public enum MVContactsProgress {
     public static func text(fetched: Int, total: Int?) -> String {
         let formatter = NumberFormatter()
@@ -804,7 +864,7 @@ public enum MVContactsProgress {
         formatter.groupingSeparator = ","
         let shown = formatter.string(from: NSNumber(value: fetched)) ?? String(fetched)
         guard fetched > 0 else { return "Fetching contacts…" }
-        guard let total else { return "Fetching contacts, \(shown)" }
+        guard let total else { return "Fetching contacts… \(shown) so far" }
         let all = formatter.string(from: NSNumber(value: total)) ?? String(total)
         return "Fetching contacts, \(shown) of \(all)"
     }
