@@ -246,17 +246,10 @@ struct CalendarEventPage: View {
         Task { await page.discardQueued(uid: uid) }
     }
 
-    /// Back to the List, on the event's day.
+    /// The Calendar area on the event's day.
     private func showInCalendar(_ day: MVCalendarDay) {
         store.open(day)
-        var path = environment.navigationPath
-        if let list = path.lastIndex(of: .calendar) {
-            path = Array(path.prefix(through: list))
-        } else {
-            path.removeLast()
-            path.append(.calendar)
-        }
-        environment.navigationPath = path
+        environment.navigationPath = environment.shell.showCalendar(from: environment.navigationPath)
     }
 
     private func leave() {

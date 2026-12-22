@@ -420,4 +420,34 @@ final class CalendarAnsweringTests: XCTestCase {
         store.apply([.calendarInvitationsChanged(count: 7)])
         XCTAssertEqual(store.invitationsLine, "7 invitations wait for you")
     }
+
+    /// The Calendar tab's badge reads the count while the List has never been opened, and the
+    /// saved months are not overwritten by the empty store meanwhile.
+    func testTheCountFollowsTheServerBeforeTheListOpensAndLeavesTheCopyAlone() async {
+        let server = FakeCalendarServer(
+            events: [], calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+        let storage = MVMemoryCalendarStorage()
+        let store = MVCalendarStore(
+            backend: server, storage: storage, clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        store.refreshInvitationCount()
+        for _ in 0..<200 where store.invitationCount == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(store.invitationCount, 2, "read without the List")
+
+        store.apply([.calendarInvitationsChanged(count: 5)])
+        XCTAssertEqual(store.invitationCount, 5)
+        store.apply([.calendarInvitationsChanged(count: 0)])
+        XCTAssertEqual(store.invitationCount, 0)
+        store.apply([
+            .calendarObjectChanged(
+                MVCalendarObjectChange(
+                    objectId: CalendarFixture.id(1), calendarId: CalendarFixture.personal, op: "update"))
+        ])
+        for _ in 0..<200 where store.invitationCount != 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(store.invitationCount, 2, "an answer elsewhere is read again")
+
+        try? await Task.sleep(for: .milliseconds(30))
+        let saves = await storage.copySaves
+        XCTAssertEqual(saves, 0, "no copy is written before the saved one was read")
+    }
 }

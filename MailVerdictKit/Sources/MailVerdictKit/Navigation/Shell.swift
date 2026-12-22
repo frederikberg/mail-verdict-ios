@@ -251,6 +251,15 @@ public final class MVShell {
         return []
     }
 
+    /// "Show in calendar" on an event's page: the Calendar area with nothing above it, wherever
+    /// the page was opened, a mail included. While the areas are not reachable (a fixture run
+    /// with the switch off) the stack goes back to the List it holds, or the List replaces the page.
+    public func showCalendar(from path: [Route]) -> [Route] {
+        if areasAreReachable { return land(on: [.calendar]) }
+        if let list = path.lastIndex(of: .calendar) { return Array(path.prefix(through: list)) }
+        return path.dropLast() + [.calendar]
+    }
+
     /// A path someone set that starts with an area's root (`.calendar`, `.contacts`) shows that
     /// area instead of pushing its root a second time. `nil` when the path stays as it is.
     public func normalized(_ path: [Route]) -> [Route]? {

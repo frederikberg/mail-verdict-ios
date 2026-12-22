@@ -22,92 +22,93 @@ import MailVerdictKit
     /// Which server each state meets is chosen when the store is made
     /// (`CalendarFixtures.backendAndStorage`), before the screen's first read.
     enum CalendarScreenshots {
-        static let entries: [MVScreenshotEntry] = [
-            list("c1-1"),
-            list("c1-3"),
-            MVScreenshotEntry(
-                id: "c1-4", destination: .route(.calendar),
-                prepare: { env, conn in
-                    let store = await settled(env, conn)
-                    store.open(store.today.adding(days: 23))
-                    await landed(store)
-                }),
-            MVScreenshotEntry(
-                id: "c2-1", destination: .route(.calendar),
-                prepare: { env, conn in
-                    let store = await settled(env, conn)
-                    store.open(store.today.adding(days: 2))
-                    await landed(store)
-                }),
-            MVScreenshotEntry(
-                id: "c9-2", destination: .route(.calendar),
-                prepare: { env, conn in
-                    let store = await opened(env, conn)
-                    _ = await poll { store.cache.months.isEmpty || !store.isFirstSyncRunning ? nil : true }
-                    await landed(store)
-                }),
-            list("c9-3"),
-            MVScreenshotEntry(
-                id: "c9-4", destination: .route(.calendar),
-                prepare: { env, conn in
-                    let store = await opened(env, conn)
-                    _ = await poll { store.blockingFailure == nil ? nil : true }
-                }),
-            MVScreenshotEntry(
-                id: "c9-5", destination: .route(.calendar),
-                prepare: { env, conn in
-                    let store = await settled(env, conn)
-                    store.open(CalendarFixtures.freeSunday(from: store.today))
-                    await landed(store)
-                }),
-            MVScreenshotEntry(
-                id: "c9-7", destination: .route(.calendar),
-                prepare: { env, conn in
-                    let store = await opened(env, conn)
-                    _ = await poll { store.cache.months.isEmpty ? nil : true }
-                    store.open(monthAhead(store, 3))
-                    try? await Task.sleep(for: .milliseconds(400))
-                }),
-            MVScreenshotEntry(
-                id: "c9-8", destination: .route(.calendar),
-                prepare: { env, conn in
-                    let store = await settled(env, conn)
-                    let day = monthAhead(store, 3)
-                    store.open(day)
-                    _ = await poll { store.failedMonths[day.calendarMonth] == nil ? nil : true }
-                    await landed(store)
-                }),
-            MVScreenshotEntry(
-                id: "c9-9", destination: .route(.calendar),
-                prepare: { env, conn in
-                    let store = await settled(env, conn)
-                    store.open(edgeDay(store))
-                    await store.settle()
-                    await landed(store)
-                }),
-            MVScreenshotEntry(
-                id: "c1-loading", destination: .route(.calendar),
-                prepare: { env, conn in
-                    _ = await opened(env, conn)
-                    try? await Task.sleep(for: .milliseconds(400))
-                }),
-            list("c1-failed"),
-            page("c6-1", event(CalendarContactsFixtureCorpus.designReviewObjectId)),
-            // The invitation that overlaps the Dentist, one occurrence of its series, as drawn.
-            page("c6-2", MVCalendarAnswerFixtureBackend.planningKey(now: CalendarFixtures.now, calendar: .current)),
-            page("c6-3", event(MVCalendarFixtureBackend.trainObjectId)),
-            page("c6-4", event(CalendarContactsFixtureCorpus.cancelledObjectId)),
-            page("c6-5", event(MVCalendarFixtureBackend.familyDinnerObjectId)),
-            page("c6-6", event(MVCalendarFixtureBackend.trainObjectId)),
-            page("c6-queued", refusedQueuedEvent()),
-            page("c6-deleted", event(CalendarContactsFixtureCorpus.nextObjectId)),
-            MVScreenshotEntry(
-                id: "c6-loading",
-                destination: .route(.calendarEvent(event(CalendarContactsFixtureCorpus.nextObjectId))),
-                prepare: { _, _ in try? await Task.sleep(for: .milliseconds(400)) }),
-            page("c6-no-copy", event(CalendarContactsFixtureCorpus.nextObjectId)),
-            page("c6-failed", event(CalendarContactsFixtureCorpus.nextObjectId)),
-        ] + CalendarAnsweringScreenshots.entries
+        static let entries: [MVScreenshotEntry] =
+            [
+                list("c1-1"),
+                list("c1-3"),
+                MVScreenshotEntry(
+                    id: "c1-4", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await settled(env, conn)
+                        store.open(store.today.adding(days: 23))
+                        await landed(store)
+                    }),
+                MVScreenshotEntry(
+                    id: "c2-1", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await settled(env, conn)
+                        store.open(store.today.adding(days: 2))
+                        await landed(store)
+                    }),
+                MVScreenshotEntry(
+                    id: "c9-2", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await opened(env, conn)
+                        _ = await poll { store.cache.months.isEmpty || !store.isFirstSyncRunning ? nil : true }
+                        await landed(store)
+                    }),
+                list("c9-3"),
+                MVScreenshotEntry(
+                    id: "c9-4", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await opened(env, conn)
+                        _ = await poll { store.blockingFailure == nil ? nil : true }
+                    }),
+                MVScreenshotEntry(
+                    id: "c9-5", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await settled(env, conn)
+                        store.open(CalendarFixtures.freeSunday(from: store.today))
+                        await landed(store)
+                    }),
+                MVScreenshotEntry(
+                    id: "c9-7", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await opened(env, conn)
+                        _ = await poll { store.cache.months.isEmpty ? nil : true }
+                        store.open(monthAhead(store, 3))
+                        try? await Task.sleep(for: .milliseconds(400))
+                    }),
+                MVScreenshotEntry(
+                    id: "c9-8", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await settled(env, conn)
+                        let day = monthAhead(store, 3)
+                        store.open(day)
+                        _ = await poll { store.failedMonths[day.calendarMonth] == nil ? nil : true }
+                        await landed(store)
+                    }),
+                MVScreenshotEntry(
+                    id: "c9-9", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await settled(env, conn)
+                        store.open(edgeDay(store))
+                        await store.settle()
+                        await landed(store)
+                    }),
+                MVScreenshotEntry(
+                    id: "c1-loading", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        _ = await opened(env, conn)
+                        try? await Task.sleep(for: .milliseconds(400))
+                    }),
+                list("c1-failed"),
+                page("c6-1", event(CalendarContactsFixtureCorpus.designReviewObjectId)),
+                // The invitation that overlaps the Dentist, one occurrence of its series, as drawn.
+                page("c6-2", MVCalendarAnswerFixtureBackend.planningKey(now: CalendarFixtures.now, calendar: .current)),
+                page("c6-3", event(MVCalendarFixtureBackend.trainObjectId)),
+                page("c6-4", event(CalendarContactsFixtureCorpus.cancelledObjectId)),
+                page("c6-5", event(MVCalendarFixtureBackend.familyDinnerObjectId)),
+                page("c6-6", event(MVCalendarFixtureBackend.trainObjectId)),
+                page("c6-queued", refusedQueuedEvent()),
+                page("c6-deleted", event(CalendarContactsFixtureCorpus.nextObjectId)),
+                MVScreenshotEntry(
+                    id: "c6-loading",
+                    destination: .route(.calendarEvent(event(CalendarContactsFixtureCorpus.nextObjectId))),
+                    prepare: { _, _ in try? await Task.sleep(for: .milliseconds(400)) }),
+                page("c6-no-copy", event(CalendarContactsFixtureCorpus.nextObjectId)),
+                page("c6-failed", event(CalendarContactsFixtureCorpus.nextObjectId)),
+            ] + CalendarAnsweringScreenshots.entries
 
         /// An event's page, once its own read has ended (shown, deleted or unavailable).
         private static func page(_ id: String, _ key: MVEventKey) -> MVScreenshotEntry {

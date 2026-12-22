@@ -189,6 +189,23 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(shell.shownArea, .contacts)
     }
 
+    func testShowInCalendarOpensTheCalendarAreaFromAMailAsFromTheCalendar() async {
+        let reader = Route.reader(ReaderContext(source: .list(folder), messageId: UUID()))
+        let fromMail: [Route] = [.list(folder, aroundMessageId: nil), reader, event]
+        let shell = makeShell(on: true, servers: true)
+        XCTAssertEqual(shell.showCalendar(from: fromMail), [], "nothing stays above the List")
+        XCTAssertEqual(shell.shownArea, .calendar)
+        shell.select(.contacts)
+        XCTAssertEqual(shell.showCalendar(from: [event]), [])
+        XCTAssertEqual(shell.shownArea, .calendar)
+
+        // Without the areas (a fixture run with the switch off) the List is pushed in the page's place.
+        let off = makeShell(on: false, servers: true)
+        XCTAssertEqual(off.showCalendar(from: fromMail), [.list(folder, aroundMessageId: nil), reader, .calendar])
+        XCTAssertEqual(off.showCalendar(from: [.calendar, event]), [.calendar])
+        XCTAssertEqual(off.shownArea, .mail)
+    }
+
     func testTheLastServerGoneMovesAPersonOutOfTheAreasAndOffTheirPages() async {
         let inCalendar = makeShell(on: true, servers: true)
         inCalendar.select(.calendar)
