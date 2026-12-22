@@ -122,6 +122,15 @@ final class ContractTests: XCTestCase {
         }
     }
 
+    /// A server value this client lacks decodes as `plain` (`MVBodyAppearance`), so a new one
+    /// would be drawn as written without anyone noticing; this is where it is noticed.
+    func testBodyAppearanceCasesMatchTheSnapshot() throws {
+        let properties = Self.schemas["MessageDetail"]?["properties"] as? [String: Any]
+        let field = try XCTUnwrap(
+            properties?["body_appearance"] as? [String: Any], "no body_appearance in the snapshot")
+        XCTAssertEqual(Set(field["enum"] as? [String] ?? []), Set(MVBodyAppearance.allCases.map(\.rawValue)))
+    }
+
     // MARK: - SSE event names
 
     /// Both directions: an event `SSEEventName` carries that the backend has stopped sending

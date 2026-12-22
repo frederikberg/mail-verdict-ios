@@ -50,6 +50,8 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
     /// Blocks that arrived while the document was still loading — `reader.js` only exists once it
     /// has, so they are swapped in then rather than lost.
     private var pendingBlocks: [(id: String, html: String)] = []
+    /// Scheme changes for body hosts, held the same way until the document has loaded.
+    private var pendingFlows: [(id: String, scheme: String)] = []
     private var pinnedEdges: Set<MVZoomEdgeHandoff.Edge> = []
     private var handoff: (edge: MVZoomEdgeHandoff.Edge, distance: CGFloat)?
 
@@ -136,6 +138,12 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
                 // The script's result is discarded: a task's value must be `Sendable`, and it is `Any?`.
                 Task { _ = try? await call(.replaceBlock, ["id": id, "html": html]) }
             }
+        case .setFlow(let id, let scheme):
+            if !isLoaded {
+                pendingFlows.append((id, scheme.rawValue))
+            } else {
+                Task { _ = try? await call(.setFlow, ["id": id, "scheme": scheme.rawValue]) }
+            }
         }
     }
 
@@ -146,6 +154,7 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
         placeholder.startAnimating()
         // The new document is built from the latest state, so held blocks are already in it.
         pendingBlocks = []
+        pendingFlows = []
         self.revealsOpened = revealsOpened
         anchorToRestore = nil
         savedPosition = nil
@@ -306,6 +315,11 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
             for block in held {
                 _ = try? await call(.replaceBlock, ["id": block.id, "html": block.html])
             }
+            let flows = pendingFlows
+            pendingFlows = []
+            for flow in flows {
+                _ = try? await call(.setFlow, ["id": flow.id, "scheme": flow.scheme])
+            }
             delegate?.pageDidFinishLoading(self)
         }
     }
@@ -440,6 +454,13 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
         /// process paints anything.
         func debugIsPainted() async -> Bool {
             ((try? await call(.isPainted)) as? NSNumber)?.boolValue ?? false
+        }
+
+        /// Runs a function body that returns a string (`ReaderAppearanceProbe.script`) in the
+        /// reader's client content world.
+        func debugEvaluate(_ functionBody: String) async -> String? {
+            (try? await webView.callAsyncJavaScript(functionBody, arguments: [:], in: nil, contentWorld: .defaultClient))
+                as? String
         }
     #endif
 }

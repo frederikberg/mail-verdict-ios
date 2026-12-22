@@ -56,7 +56,7 @@ final class ReaderListSyncTests: XCTestCase {
             context: context, api: client, ledger: ledger, placeResolver: MVMessagePlaceResolver(apiClient: client),
             theme: .light,
             registry: registry, tracker: MVExplicitUnreadTracker(),
-            canvasStore: MVCanvasPreferenceStore(defaults: defaults),
+            schemeStore: MVMessageSchemeStore(defaults: defaults),
             cacheDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         session.didSettle(on: opening)
         await waitUntil { session.conversation(for: opening) != nil }
@@ -183,7 +183,7 @@ final class ReaderListSyncTests: XCTestCase {
         let session = ReaderSession(
             context: ReaderContext(source: .spamReview, messageId: first), api: client, ledger: ledger,
             placeResolver: MVMessagePlaceResolver(apiClient: client), theme: .light, registry: ReaderSourceRegistry(),
-            tracker: MVExplicitUnreadTracker(), canvasStore: MVCanvasPreferenceStore(defaults: defaults),
+            tracker: MVExplicitUnreadTracker(), schemeStore: MVMessageSchemeStore(defaults: defaults),
             cacheDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
             threadCache: threadCache)
         session.ensureLoaded(first)

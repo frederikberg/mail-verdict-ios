@@ -1,13 +1,15 @@
 import Foundation
 
-/// Makes a message's own `prefers-color-scheme` rules answer to the canvas it is drawn on rather
-/// than to the operating system — port of `alignColorSchemeQueries` in `email-renderer.tsx`.
+/// Makes a body as written answer its own `prefers-color-scheme` rules for the white canvas it is
+/// drawn on rather than for the page — port of `alignColorSchemeQueries` in `email-renderer.tsx`.
 ///
-/// The web rewrites each query through the browser's parsed stylesheet; message pages here run no
-/// script, so `MessageMarkupWriter` applies the same rewrite to the text of each `<style>` block
-/// and its `media` attribute as it writes the body. Only the colour-scheme feature is replaced,
-/// with a media feature whose answer never changes while a message is on screen, so the rest of
-/// the query keeps meaning what the sender wrote.
+/// Only a body as written needs this: an adaptive one carries no colour-scheme query (the server
+/// removed them). The page follows the app theme, so in the dark theme a sender's dark rules would
+/// otherwise switch on over white. The web rewrites each query through the browser's parsed
+/// stylesheet; message pages here run no script, so `MessageMarkupWriter` applies the same rewrite
+/// to the text of each `<style>` block and its `media` attribute as it writes the body. Only the
+/// colour-scheme feature is replaced, with a media feature whose answer never changes while a
+/// message is on screen, so the rest of the query keeps meaning what the sender wrote.
 public enum ColorSchemeQueryAligner {
 
     static let alwaysMatchingFeature = "(min-width: 0px)"

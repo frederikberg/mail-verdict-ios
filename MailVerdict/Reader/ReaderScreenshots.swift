@@ -67,6 +67,16 @@
                     return
                 }
             },
+            // The first adaptive fixture body; `Tooling/probes/mail-appearance.sh` pages through the
+            // rest from here, measuring and photographing each in both schemes.
+            MVScreenshotEntry(
+                id: "reader-appearance", destination: .route(.reader(ReaderFixtures.appearanceContext()))
+            ) { _, _ in
+                guard await ReaderDebugHook.waitUntilLoaded() else {
+                    await neverReady()
+                    return
+                }
+            },
             // A glaciered message with an attachment: the provenance banner, the body still
             // rendering, and the bottom bar reading Delete Forever rather than Delete.
             MVScreenshotEntry(id: "reader-glacier", destination: .route(.reader(ReaderFixtures.glacierContext()))) {

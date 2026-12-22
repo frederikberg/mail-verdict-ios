@@ -18,6 +18,9 @@ public enum ReaderPageUpdate: Sendable, Equatable {
     case rebuild
     /// One block swapped in place — scroll, zoom and find all survive.
     case replaceBlock(elementId: String, html: String)
+    /// An adaptive body's host takes another scheme (`--mv-flow`): only colours change, so nothing
+    /// moves and find survives.
+    case setFlow(elementId: String, scheme: MVCanvas)
 }
 
 /// What the screen does after an action on the current message.
@@ -28,7 +31,7 @@ public enum ReaderActionOutcome: Sendable, Equatable {
 }
 
 /// Everything behind a reader screen that is not a view: the conversation per page, the
-/// reference data, the per-message canvas choices and invitation cards, the rules that run when a
+/// reference data, the per-message scheme choices and invitation cards, the rules that run when a
 /// page settles, every message action, and live updates. Actions are intents on the connection's
 /// `MVIntentLedger`, and every conversation is read through it, so the reader and the list it came
 /// from show the same state from the same place.
@@ -38,9 +41,13 @@ public final class ReaderSession {
     public let context: ReaderContext
     public let paging: ReaderPagingStore
     public private(set) var pages: [UUID: ReaderPageState] = [:]
+    /// The app's theme: the page's own chrome and plain-text bodies follow it.
     public private(set) var theme: MVCanvas
+    /// Whether the dark theme also draws mail dark (Settings > Appearance); off, every mail keeps
+    /// its original colours unless switched one by one.
+    public private(set) var darkensMail: Bool
     /// Changes whenever something the Options menu or the bars read changes — read and star
-    /// state, a folder's role, a canvas.
+    /// state, a folder's role, a message's scheme.
     public private(set) var revision = 0
     /// Pages showing the offline cache's copy because the server could not be reached, with when
     /// each copy was saved. A page leaves once the server answers for it.
@@ -64,9 +71,8 @@ public final class ReaderSession {
     @ObservationIgnored private weak var source: (any ReaderListSource)?
     @ObservationIgnored private let registry: ReaderSourceRegistry
     @ObservationIgnored private let tracker: MVExplicitUnreadTracker
-    @ObservationIgnored private let canvasStore: MVCanvasPreferenceStore
-    @ObservationIgnored private var canvasChoices: MVCanvasChoices
-    @ObservationIgnored private var canvases: [UUID: MVCanvas] = [:]
+    @ObservationIgnored private let schemeStore: MVMessageSchemeStore
+    @ObservationIgnored private var schemeChoices: MVMessageSchemeChoices
     @ObservationIgnored private var folderRoles: [UUID: String] = [:]
     @ObservationIgnored private var avatarSources: [UUID: [String: String]] = [:]
     @ObservationIgnored private var invitations: [UUID: InvitationStore] = [:]
@@ -89,8 +95,8 @@ public final class ReaderSession {
 
     public init(
         context: ReaderContext, api: MVApiClient, ledger: MVIntentLedger, placeResolver: MVMessagePlaceResolver,
-        theme: MVCanvas, registry: ReaderSourceRegistry = .shared,
-        tracker: MVExplicitUnreadTracker = .shared, canvasStore: MVCanvasPreferenceStore = MVCanvasPreferenceStore(),
+        theme: MVCanvas, darkensMail: Bool = true, registry: ReaderSourceRegistry = .shared,
+        tracker: MVExplicitUnreadTracker = .shared, schemeStore: MVMessageSchemeStore = MVMessageSchemeStore(),
         cacheDirectory: URL = FileManager.default.temporaryDirectory, threadCache: MVThreadCache? = nil,
         referenceCache: MVReferenceCache? = nil, offlineCache: MVOfflineCache? = nil,
         savedCopyRetryDelays: [TimeInterval] = MVSavedCopyRetry.defaultDelays
@@ -100,10 +106,11 @@ public final class ReaderSession {
         self.ledger = ledger
         self.placeResolver = placeResolver
         self.theme = theme
+        self.darkensMail = darkensMail
         self.registry = registry
         self.tracker = tracker
-        self.canvasStore = canvasStore
-        self.canvasChoices = canvasStore.load()
+        self.schemeStore = schemeStore
+        self.schemeChoices = schemeStore.load()
         self.threadCache = threadCache
         self.offlineCache = offlineCache
         self.savedCopyRetry = MVSavedCopyRetry(delays: savedCopyRetryDelays)
@@ -201,17 +208,35 @@ public final class ReaderSession {
             isInTrash: role == "trash", isInJunk: role == "junk", isInGlacier: message.isGlacier,
             verdict: message.verdict.map { MVMessageVerdictContext(isSpam: $0.isSpam, modelUsed: $0.modelUsed) },
             hasBlockedImages: !message.isTruncated && message.hasBlockedImages && !message.imagesAllowed,
-            canvasIsDark: canvases[message.id] == .dark)
+            scheme: schemeContext(of: message))
+    }
+
+    /// What an adaptive body shows in without a choice of its own: dark when the theme is dark and
+    /// darkens mail.
+    public var themeScheme: MVCanvas {
+        theme == .dark && darkensMail ? .dark : .light
+    }
+
+    /// The scheme `message`'s body shows in, when it is an adaptive body the reader draws.
+    func adaptiveScheme(of message: MessageDetail) -> MVCanvas? {
+        guard isDrawnHTML(message), message.bodyAppearance == .adaptive else { return nil }
+        return schemeChoices.choice(for: message.id) ?? themeScheme
+    }
+
+    private func isDrawnHTML(_ message: MessageDetail) -> Bool {
+        !(message.bodyHtml ?? "").isEmpty && !message.isTruncated
+    }
+
+    private func schemeContext(of message: MessageDetail) -> MVMessageSchemeContext {
+        if let scheme = adaptiveScheme(of: message) { return .adaptive(scheme) }
+        // `nil` is a copy from before the server said (a saved page), not a body it could not adapt.
+        if isDrawnHTML(message), message.bodyAppearance == .plain, themeScheme == .dark { return .originalOnly }
+        return .none
     }
 
     /// Whether a page may show remote images at all — the content rule list it loads under.
     public func imagesAllowed(for rowId: UUID) -> Bool {
         conversation(for: rowId)?.messages.contains { $0.imagesAllowed } ?? false
-    }
-
-    /// Whether the current message's body is HTML — the canvas toggle only applies then.
-    public var currentHasHTMLBody: Bool {
-        currentPrimary.map { !($0.bodyHtml ?? "").isEmpty && !$0.isTruncated } ?? false
     }
 
     // MARK: Pages
@@ -269,7 +294,17 @@ public final class ReaderSession {
     public func setTheme(_ newTheme: MVCanvas) {
         guard newTheme != theme else { return }
         theme = newTheme
-        canvases = [:]
+        redrawAllPages()
+    }
+
+    public func setDarkensMail(_ darkens: Bool) {
+        guard darkens != darkensMail else { return }
+        darkensMail = darkens
+        redrawAllPages()
+    }
+
+    private func redrawAllPages() {
+        revision += 1
         for rowId in pages.keys {
             emit(
                 rowId,
@@ -301,7 +336,7 @@ public final class ReaderSession {
     /// Through the thread cache when there is one, joining a prefetch already in flight and
     /// keeping the answer for the next open.
     private func fetchThread(_ rowId: UUID) async throws -> ThreadResponse {
-        guard let threadCache else { return try await api.getThread(messageId: rowId) }
+        guard let threadCache else { return try await api.getThread(messageId: rowId, appearance: .adaptive) }
         return try await threadCache.thread(for: rowId)
     }
 
@@ -453,14 +488,13 @@ public final class ReaderSession {
 
     private func options(for rowId: UUID) -> ReaderDocumentOptions {
         var options = ReaderDocumentOptions(
-            theme: theme, avatarSources: avatarSources[rowId] ?? [:], now: Date())
+            theme: theme, themeScheme: themeScheme, avatarSources: avatarSources[rowId] ?? [:], now: Date())
         if let conversation = conversation(for: rowId) {
             for message in conversation.messages {
-                if let choice = canvasChoices.choice(for: message.id) { options.canvasChoices[message.id] = choice }
+                if let choice = schemeChoices.choice(for: message.id) { options.schemeChoices[message.id] = choice }
                 if let card = invitations[message.id], card.model != nil {
                     options.invitationCards[message.id] = card.slotHTML
                 }
-                canvases[message.id] = ConversationDocumentBuilder.rendering(for: message, options: options).canvas
             }
         }
         return options
@@ -644,7 +678,7 @@ public final class ReaderSession {
     public func loadImagesOnce(messageId: UUID) async {
         guard let rowId = row(containing: messageId) else { return }
         do {
-            let detail = try await api.getMessage(id: messageId, loadImages: true)
+            let detail = try await api.getMessage(id: messageId, loadImages: true, appearance: .adaptive)
             if detail.hasBlockedImages && !detail.imagesAllowed {
                 onToast?(
                     MVToast(
@@ -679,21 +713,17 @@ public final class ReaderSession {
         }
     }
 
-    public func toggleCanvas(messageId: UUID) {
+    /// The per-message switch: the message's adaptive body in the other scheme, remembered for
+    /// that message only while it differs from what the theme shows.
+    public func toggleScheme(messageId: UUID) {
         guard let rowId = row(containing: messageId),
-            let message = conversation(for: rowId)?.messages.first(where: { $0.id == messageId })
+            let message = conversation(for: rowId)?.messages.first(where: { $0.id == messageId }),
+            let next = adaptiveScheme(of: message)?.toggled
         else { return }
-        let next = (canvases[messageId] ?? theme).toggled
-        canvasChoices.set(next, for: messageId)
-        canvasStore.save(canvasChoices)
-        let rendering = ConversationDocumentBuilder.rendering(for: message, options: options(for: rowId))
-        canvases[messageId] = rendering.canvas
+        schemeChoices.set(next == themeScheme ? nil : next, for: messageId)
+        schemeStore.save(schemeChoices)
         revision += 1
-        emit(
-            rowId,
-            .replaceBlock(
-                elementId: ConversationDocumentBuilder.bodyElementId(messageId),
-                html: ConversationDocumentBuilder.bodyHost(messageId, rendering: rendering)))
+        emit(rowId, .setFlow(elementId: ConversationDocumentBuilder.bodyElementId(messageId), scheme: next))
     }
 
     /// Reply, Reply All and Forward answer the conversation's open message — the one `openMessage`
@@ -856,7 +886,7 @@ public final class ReaderSession {
             let readAt = self.ledger.sequence
             let thread: ThreadResponse
             do {
-                thread = try await self.api.getThread(messageId: rowId)
+                thread = try await self.api.getThread(messageId: rowId, appearance: .adaptive)
             } catch {
                 // A live page keeps what it shows until the next change says otherwise; a saved
                 // copy of a message the server says no longer exists leaves the screen.

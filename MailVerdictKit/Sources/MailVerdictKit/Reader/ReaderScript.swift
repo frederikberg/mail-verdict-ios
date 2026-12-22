@@ -11,6 +11,7 @@ public enum ReaderScript {
         case highlight
         case clearFind
         case replaceBlock
+        case setFlow
         case messageOffsets
         case openMessageIds
         case scrollToAnchor

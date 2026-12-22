@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Mail follows the theme without guessing: the reader asks the server for each mail with its own
+  colours paired with dark counterparts, so in the dark theme a mail is drawn dark with its text kept
+  readable, dark and brightly coloured parts (a navy header, a red button) stay as the sender
+  made them, and nothing moves when it switches. A mail the server cannot draw in dark, or one
+  from an older server, is shown in its original colours on white.
+- The Options menu's switch reads Show Original Colours or Show in Dark and changes that one mail
+  in place; choices made with the earlier Light Background and Dark Background switch are not
+  carried over. A mail that can only be shown in its original colours says so there instead.
+
+### Added
+
+- Settings → Appearance → Dark Theme Also Darkens Mail, on by default: off, every mail keeps its
+  original colours in the dark theme, and any one of them can still be switched.
+
 ## [0.27.0] - 2026-12-15
 
 ### Added

@@ -6,6 +6,11 @@
     /// `/reader/state`: the reader on screen as the app itself sees it — the current row and its
     /// neighbours, the page's zoom, whether the pager can scroll, the find count, and the page's
     /// content width against its own width (equal at rest zoom when a wide newsletter was fitted).
+    ///
+    /// `/reader/turn?direction=older|newer` turns the page like the chevrons do;
+    /// `/reader/scheme/toggle` performs the Options menu's per-message switch on the current
+    /// message; `/reader/appearance/measure` starts `ReaderAppearanceProbe` on the current page and
+    /// `/reader/appearance` answers its last report (404 until there is one).
     enum ReaderDebugRoutes {
         static let register: @Sendable (inout DebugRouter) -> Void = { router in
             router.register("GET", "/reader/state") { _ in
@@ -15,6 +20,40 @@
                 }
                 guard let state else { return .message("no reader on screen", status: 404) }
                 return .encoding(state)
+            }
+            router.register("GET", "/reader/turn") { request in
+                let direction: MVAutoAdvanceDirection = request.query["direction"] == "newer" ? .newer : .older
+                let turned = DispatchQueue.main.sync {
+                    MainActor.assumeIsolated { () -> Bool in
+                        guard let reader = ReaderDebugHook.active else { return false }
+                        reader.turn(direction)
+                        return true
+                    }
+                }
+                return turned ? .message("turning") : .message("no reader on screen", status: 404)
+            }
+            router.register("GET", "/reader/scheme/toggle") { _ in
+                let title = DispatchQueue.main.sync {
+                    MainActor.assumeIsolated { ReaderDebugHook.active?.toggleCurrentScheme() }
+                }
+                guard let title else { return .message("no per-message switch on screen", status: 404) }
+                return .message(title)
+            }
+            router.register("GET", "/reader/appearance/measure") { _ in
+                let started = DispatchQueue.main.sync {
+                    MainActor.assumeIsolated { () -> Bool in
+                        guard let reader = ReaderDebugHook.active else { return false }
+                        ReaderDebugHook.appearanceReport = nil
+                        Task { ReaderDebugHook.appearanceReport = await reader.measureAppearance() }
+                        return true
+                    }
+                }
+                return started ? .message("measuring") : .message("no reader on screen", status: 404)
+            }
+            router.register("GET", "/reader/appearance") { _ in
+                let report = DispatchQueue.main.sync { MainActor.assumeIsolated { ReaderDebugHook.appearanceReport } }
+                guard let report else { return .message("no report yet", status: 404) }
+                return DebugRouter.Response(json: Data(report.utf8))
             }
         }
     }
@@ -36,6 +75,8 @@
     @MainActor
     enum ReaderDebugHook {
         static weak var active: ReaderViewController?
+        /// The last `/reader/appearance/measure` report, as JSON.
+        static var appearanceReport: String?
 
         /// Waits until the current page shows its conversation, has actually painted a frame
         /// (not merely finished navigation — see `MessagePageView.debugIsPainted`), and, when

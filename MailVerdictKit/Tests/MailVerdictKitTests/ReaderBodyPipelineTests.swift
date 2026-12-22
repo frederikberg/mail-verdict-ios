@@ -100,7 +100,7 @@ final class ReaderBodyPipelineTests: XCTestCase {
     func testStyleMediaAttributeIsAlignedToo() {
         let rendering = MessageBodyRenderer.render(
             bodyHTML: #"<style media="(prefers-color-scheme: dark)">p{color:#fff}</style><p>x</p>"#, bodyText: nil,
-            theme: .light, manualCanvas: nil)
+            appearance: .plain, scheme: .dark, theme: .dark)
         XCTAssertTrue(rendering.shadowContent.contains(#"media="(max-width: 0px)""#))
     }
 
@@ -127,7 +127,7 @@ final class ReaderBodyPipelineTests: XCTestCase {
             "path helper")
         let rendering = MessageBodyRenderer.render(
             bodyHTML: #"<p><img src="/api/messages/\#(message)/attachments/\#(attachment)"></p>"#, bodyText: nil,
-            theme: .light, manualCanvas: nil)
+            appearance: .adaptive, scheme: .light, theme: .light)
         XCTAssertTrue(
             rendering.shadowContent.contains(
                 "mv-attachment://\(message.uuidString.lowercased())/\(attachment.uuidString.lowercased())"),
@@ -135,17 +135,74 @@ final class ReaderBodyPipelineTests: XCTestCase {
     }
 
     func testPlainTextFollowsTheTheme() {
-        let rendering = MessageBodyRenderer.render(bodyHTML: nil, bodyText: "hi", theme: .dark, manualCanvas: .light)
-        XCTAssertEqual(rendering.canvas, .dark)
-        XCTAssertFalse(rendering.isHTML)
+        let rendering = MessageBodyRenderer.render(
+            bodyHTML: nil, bodyText: "hi", appearance: nil, scheme: .light, theme: .dark)
+        XCTAssertEqual(rendering.drawing, .canvas(.dark))
     }
 
-    func testManualCanvasOverridesThePicker() {
+    // MARK: Appearance
+
+    /// A body as written is drawn on white in either theme, with the sender's dark rules answered
+    /// for white: the page follows the app theme, so in the dark theme they would switch on over
+    /// a white canvas. It is the path an older server, a saved page, or a body the server could not
+    /// adapt takes, and it must always be readable.
+    func testABodyAsWrittenIsDrawnOnWhiteWithItsDarkRulesOff() {
         let html = "<style>@media (prefers-color-scheme: dark) { p { color: #fff } }</style><p>x</p>"
-        XCTAssertEqual(
-            MessageBodyRenderer.render(bodyHTML: html, bodyText: nil, theme: .dark, manualCanvas: nil).canvas, .dark)
-        XCTAssertEqual(
-            MessageBodyRenderer.render(bodyHTML: html, bodyText: nil, theme: .dark, manualCanvas: .light).canvas, .light
-        )
+        for appearance in [MVBodyAppearance.plain, nil] {
+            let rendering = MessageBodyRenderer.render(
+                bodyHTML: html, bodyText: nil, appearance: appearance, scheme: .dark, theme: .dark)
+            XCTAssertEqual(rendering.drawing, .canvas(.light), "\(String(describing: appearance))")
+            XCTAssertTrue(rendering.shadowContent.contains("@media (max-width: 0px)"), rendering.shadowContent)
+            XCTAssertTrue(rendering.shadowContent.contains("background: #ffffff"))
+        }
+    }
+
+    /// An adaptive body is drawn in the scheme it is given and its markup is not rewritten for one.
+    func testAnAdaptiveBodyFollowsTheSchemeItIsGiven() {
+        let html = #"<div class="mv-root"><p style="--mv-c:light-dark(#000000,#f4f4f4);color:var(--mv-c)">x</p></div>"#
+        let dark = MessageBodyRenderer.render(
+            bodyHTML: html, bodyText: nil, appearance: .adaptive, scheme: .dark, theme: .light)
+        XCTAssertEqual(dark.drawing, .adaptive(flow: .dark))
+        XCTAssertTrue(dark.shadowContent.contains("color-scheme: var(--mv-flow, light)"))
+        XCTAssertTrue(dark.shadowContent.contains(#"style="--mv-c:light-dark(#000000,#f4f4f4);color:var(--mv-c)""#))
+        let light = MessageBodyRenderer.render(
+            bodyHTML: html, bodyText: nil, appearance: .adaptive, scheme: .light, theme: .dark)
+        XCTAssertEqual(light.drawing, .adaptive(flow: .light))
+        XCTAssertEqual(light.shadowContent, dark.shadowContent, "the scheme is the host's variable, not the markup")
+    }
+
+    /// Every fixture body the server adapted keeps everything its two drawings depend on through
+    /// the reader's own sanitizer: every colour pair, the classes the server's stylesheet selects,
+    /// and the legacy colour attributes its zero-specificity rules match.
+    func testEveryAdaptedFixtureBodySurvivesTheReadersSanitizer() throws {
+        XCTAssertEqual(AppearanceFixtures.all.count, 18, "the vendored fixture corpus did not decode")
+        for fixture in AppearanceFixtures.all {
+            let shadow = MessageBodyRenderer.render(
+                bodyHTML: fixture.bodyHtml, bodyText: nil, appearance: .adaptive, scheme: .dark, theme: .dark
+            ).shadowContent
+            // The reader's own stylesheet comes first; the rest is the body as written out.
+            let out = String(shadow[try XCTUnwrap(shadow.range(of: "</style>")).upperBound...])
+            for token in ["light-dark(", "color-scheme:var(--mv-", "--mv-c:", #"class="mv-root"#, #"class="mv-body"#] {
+                XCTAssertEqual(
+                    Self.count(token, in: out), Self.count(token, in: fixture.bodyHtml), "\(fixture.name): \(token)")
+            }
+            for match in Self.matches(#"bgcolor="[^"]*""#, in: fixture.bodyHtml) {
+                XCTAssertTrue(out.contains(match), "\(fixture.name) lost \(match)")
+            }
+            XCTAssertNil(
+                out.range(of: "prefers-color-scheme", options: .caseInsensitive), "\(fixture.name) kept a scheme query")
+        }
+    }
+
+    private static func count(_ token: String, in text: String) -> Int {
+        text.components(separatedBy: token).count - 1
+    }
+
+    private static func matches(_ pattern: String, in text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map {
+            ns.substring(with: $0.range)
+        }
     }
 }

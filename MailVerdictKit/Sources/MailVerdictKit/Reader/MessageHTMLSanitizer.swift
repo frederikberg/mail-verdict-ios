@@ -20,7 +20,7 @@ public enum MessageHTMLSanitizer {
     ]
 
     static let allowedAttributes: Set<String> = [
-        "align", "alt", "background", "border", "cellpadding", "cellspacing", "class", "color",
+        "align", "alt", "background", "bgcolor", "border", "cellpadding", "cellspacing", "class", "color",
         "colspan", "dir", "face", "height", "href", "hspace", "id", "lang", "media", "role",
         "rowspan", "size", "src", "style", "summary", "target", "title", "type", "valign",
         "vspace", "width",
@@ -84,7 +84,8 @@ public enum MessageHTMLSanitizer {
 struct MessageMarkupOptions {
     /// Wrap the first reply quote in a collapsed `<details>` (`QuoteCollapser`).
     var collapsesReplyQuote = false
-    /// Rewrite the message's own colour-scheme queries for this canvas (`ColorSchemeQueryAligner`).
+    /// Answer the message's own colour-scheme queries for this canvas (`ColorSchemeQueryAligner`);
+    /// only a body as written has any.
     var alignsColorSchemeTo: MVCanvas?
     /// Point the backend's inline-attachment paths at the reader's own scheme.
     var rewritesAttachmentURLs = false

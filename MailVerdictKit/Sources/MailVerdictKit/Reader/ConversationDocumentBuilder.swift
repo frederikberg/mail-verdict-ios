@@ -23,8 +23,12 @@ public struct ReaderConversation: Sendable, Equatable {
 
 /// Per-page inputs beyond the conversation itself.
 public struct ReaderDocumentOptions: Sendable, Equatable {
+    /// The app's theme, which the page's own chrome and plain-text bodies follow.
     public var theme: MVCanvas
-    public var canvasChoices: [UUID: MVCanvas]
+    /// What an adaptive body shows in without a choice of its own (`ReaderSession.themeScheme`).
+    public var themeScheme: MVCanvas
+    /// The reader's own scheme per message, where it differs from `themeScheme`.
+    public var schemeChoices: [UUID: MVCanvas]
     /// A rendered invitation card (`InvitationCardBuilder`) per message, once its invitation loaded.
     public var invitationCards: [UUID: String]
     /// Lower-cased sender address → avatar image URL.
@@ -34,11 +38,13 @@ public struct ReaderDocumentOptions: Sendable, Equatable {
     public var now: Date
 
     public init(
-        theme: MVCanvas, canvasChoices: [UUID: MVCanvas] = [:], invitationCards: [UUID: String] = [:],
-        avatarSources: [String: String] = [:], expandedIds: Set<UUID>? = nil, now: Date = Date()
+        theme: MVCanvas, themeScheme: MVCanvas? = nil, schemeChoices: [UUID: MVCanvas] = [:],
+        invitationCards: [UUID: String] = [:], avatarSources: [String: String] = [:], expandedIds: Set<UUID>? = nil,
+        now: Date = Date()
     ) {
         self.theme = theme
-        self.canvasChoices = canvasChoices
+        self.themeScheme = themeScheme ?? theme
+        self.schemeChoices = schemeChoices
         self.invitationCards = invitationCards
         self.avatarSources = avatarSources
         self.expandedIds = expandedIds
@@ -68,8 +74,8 @@ public enum ConversationDocumentBuilder {
 
     public static func rendering(for message: MessageDetail, options: ReaderDocumentOptions) -> MessageBodyRendering {
         MessageBodyRenderer.render(
-            bodyHTML: message.bodyHtml, bodyText: message.bodyText, theme: options.theme,
-            manualCanvas: options.canvasChoices[message.id])
+            bodyHTML: message.bodyHtml, bodyText: message.bodyText, appearance: message.bodyAppearance,
+            scheme: options.schemeChoices[message.id] ?? options.themeScheme, theme: options.theme)
     }
 
     // MARK: Documents
@@ -212,8 +218,12 @@ public enum ConversationDocumentBuilder {
         return #"<div class="mv-content" id="\#(contentElementId(message.id))">\#(parts.joined())</div>"#
     }
 
+    /// An adaptive body's scheme is the host's `--mv-flow`, set here so the first paint is already
+    /// right; `reader.js`'s `setFlow` changes it in place.
     public static func bodyHost(_ messageId: UUID, rendering: MessageBodyRendering) -> String {
-        #"<div class="mv-body" id="\#(bodyElementId(messageId))"><template shadowrootmode="open">"#
+        let flow =
+            rendering.drawing.isAdaptive ? #" style="--mv-flow: \#(rendering.drawing.scheme.rawValue)""# : ""
+        return #"<div class="mv-body" id="\#(bodyElementId(messageId))"\#(flow)><template shadowrootmode="open">"#
             + rendering.shadowContent + "</template></div>"
     }
 
@@ -299,18 +309,22 @@ public enum ConversationDocumentBuilder {
     static let snowflakeGlyph =
         #"<svg class="mv-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/></svg>"#
 
-    /// The chrome's own stylesheet — iOS system colours per theme, Dynamic Type text styles, and
+    /// The chrome's own stylesheet — iOS system colours, Dynamic Type text styles, and
     /// `overflow-x: hidden` at the root so that at rest zoom the page never scrolls sideways and
-    /// every horizontal drag belongs to the pager.
+    /// every horizontal drag belongs to the pager. Each colour is one light/dark pair resolved by
+    /// the page's `color-scheme`, which the theme class sets: the header, banners and invitation
+    /// card follow the theme the same way an adaptive body follows `--mv-flow`.
     static let chromeCSS = """
-        :root.theme-light { color-scheme: light; --bg: #ffffff; --label: #000000; --secondary: rgba(60,60,67,.6);
-          --separator: rgba(60,60,67,.29); --fill: rgba(120,120,128,.08); --fill-strong: rgba(120,120,128,.16);
-          --tint: #007aff; --destructive: #ff3b30; --amber-bg: rgba(245,158,11,.1); --amber-border: rgba(245,158,11,.4);
-          --amber-text: #b45309; --unread: #0ea5e9; }
-        :root.theme-dark { color-scheme: dark; --bg: #000000; --label: #ffffff; --secondary: rgba(235,235,245,.6);
-          --separator: rgba(84,84,88,.65); --fill: rgba(120,120,128,.18); --fill-strong: rgba(120,120,128,.32);
-          --tint: #0a84ff; --destructive: #ff453a; --amber-bg: rgba(251,191,36,.1); --amber-border: rgba(251,191,36,.4);
-          --amber-text: #fbbf24; --unread: #38bdf8; }
+        :root { color-scheme: light; --bg: light-dark(#ffffff, #000000); --label: light-dark(#000000, #ffffff);
+          --secondary: light-dark(rgba(60,60,67,.6), rgba(235,235,245,.6));
+          --separator: light-dark(rgba(60,60,67,.29), rgba(84,84,88,.65));
+          --fill: light-dark(rgba(120,120,128,.08), rgba(120,120,128,.18));
+          --fill-strong: light-dark(rgba(120,120,128,.16), rgba(120,120,128,.32));
+          --tint: light-dark(#007aff, #0a84ff); --destructive: light-dark(#ff3b30, #ff453a);
+          --amber-bg: light-dark(rgba(245,158,11,.1), rgba(251,191,36,.1));
+          --amber-border: light-dark(rgba(245,158,11,.4), rgba(251,191,36,.4));
+          --amber-text: light-dark(#b45309, #fbbf24); --unread: light-dark(#0ea5e9, #38bdf8); }
+        :root.theme-dark { color-scheme: dark; }
         html, body { overflow-x: hidden; }
         html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
         body { margin: 0; background: var(--bg); color: var(--label); font: -apple-system-body; }

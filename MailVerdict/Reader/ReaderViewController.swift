@@ -435,6 +435,23 @@ final class ReaderViewController: UIViewController, UIScrollViewDelegate, Messag
             model.optionsPreview = true
         }
 
+        /// `ReaderAppearanceProbe` on the current page, as JSON.
+        func measureAppearance() async -> String? {
+            await currentPage?.debugEvaluate(ReaderAppearanceProbe.script)
+        }
+
+        /// What the Options menu's per-message switch does for the current message, through the
+        /// same action the menu performs; the action's title, or nil when the menu offers none.
+        func toggleCurrentScheme() -> String? {
+            guard let context = session.optionsContext() else { return nil }
+            let action = MessageActionSet.actions(for: context).flatMap(\.actions).first {
+                $0 == .showInDark || $0 == .showOriginalColours
+            }
+            guard let action else { return nil }
+            model.perform(action)
+            return action.title
+        }
+
         func debugState() -> ReaderDebugState {
             ReaderDebugState(
                 currentId: paging.currentId.uuidString, olderId: paging.olderId?.uuidString,

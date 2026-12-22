@@ -209,7 +209,8 @@ public struct MessageDetail: ContractModel, Codable, Sendable, Equatable, Identi
             isTruncated = "is_truncated", messageId = "message_id", ccAddrs = "cc_addrs",
             bccAddrs = "bcc_addrs", replyTo = "reply_to", envelopeSender = "envelope_sender",
             inReplyTo = "in_reply_to",
-            references, bodyText = "body_text", bodyHtml = "body_html", sizeBytes = "size_bytes",
+            references, bodyText = "body_text", bodyHtml = "body_html", bodyAppearance = "body_appearance",
+            sizeBytes = "size_bytes",
             keywords, hasBlockedImages = "has_blocked_images", imagesAllowed = "images_allowed",
             createdAt = "created_at", isGlacier = "is_glacier",
             originFolderName = "origin_folder_name", tags, attachments, verdict
@@ -241,6 +242,8 @@ public struct MessageDetail: ContractModel, Codable, Sendable, Equatable, Identi
     public let references: [String]?
     public let bodyText: String?
     public let bodyHtml: String?
+    /// The form `bodyHtml` is in. `nil` when the server did not say, which reads as `.plain`.
+    public let bodyAppearance: MVBodyAppearance?
     public let sizeBytes: Int?
     @MVDefaulted<MVDefaultEmptyArray<String>> public var keywords: [String]
     @MVDefaulted<MVDefaultFalse> public var hasBlockedImages: Bool
@@ -261,7 +264,8 @@ public struct MessageDetail: ContractModel, Codable, Sendable, Equatable, Identi
         snippet: String?, pendingSync: Bool = false, isTruncated: Bool = false,
         messageId: String?, ccAddrs: MVJSONValue?, bccAddrs: MVJSONValue?, replyTo: String?,
         envelopeSender: String? = nil, inReplyTo: String?, references: [String]?, bodyText: String?, bodyHtml: String?,
-        sizeBytes: Int?, keywords: [String] = [], hasBlockedImages: Bool = false,
+        bodyAppearance: MVBodyAppearance? = nil, sizeBytes: Int?, keywords: [String] = [],
+        hasBlockedImages: Bool = false,
         imagesAllowed: Bool = false, createdAt: Date, isGlacier: Bool = false,
         originFolderName: String? = nil, tags: [TagResponse] = [],
         attachments: [AttachmentSummary] = [], verdict: VerdictResponse?
@@ -290,6 +294,7 @@ public struct MessageDetail: ContractModel, Codable, Sendable, Equatable, Identi
         self.references = references
         self.bodyText = bodyText
         self.bodyHtml = bodyHtml
+        self.bodyAppearance = bodyAppearance
         self.sizeBytes = sizeBytes
         self.keywords = keywords
         self.hasBlockedImages = hasBlockedImages
@@ -300,6 +305,21 @@ public struct MessageDetail: ContractModel, Codable, Sendable, Equatable, Identi
         self.tags = tags
         self.attachments = attachments
         self.verdict = verdict
+    }
+}
+
+/// How `MessageDetail.bodyHtml` is to be drawn, and what the reader asks for with the
+/// `appearance` parameter of `GET /messages/{id}` and `.../thread`. `plain` is the body as
+/// written, drawn on white. `adaptive` pairs every colour the sender declared with a dark
+/// counterpart; the container chooses the scheme with one CSS variable, `--mv-flow`, set to
+/// `light` or `dark`. A value this client does not know decodes as `plain`, the form that is
+/// always readable.
+public enum MVBodyAppearance: String, Sendable, Equatable, Codable, CaseIterable {
+    case plain
+    case adaptive
+
+    public init(from decoder: Decoder) throws {
+        self = MVBodyAppearance(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .plain
     }
 }
 

@@ -59,10 +59,17 @@ final class AppEnvironment {
     let toasts = MVToastStore()
 
     /// Device-local, applied to the whole window (Settings > Appearance) — `nil` means "follow
-    /// the system", which is also the default before anyone has ever changed it.
+    /// the system", which is also the default before anyone has ever changed it. Stored rather
+    /// than read through from `UserDefaults`, so the window and the picker see a change.
     var colorScheme: ColorScheme? {
-        get { Self.colorScheme(from: defaults.string(forKey: Self.colorSchemeKey)) }
-        set { defaults.set(Self.string(from: newValue), forKey: Self.colorSchemeKey) }
+        didSet { defaults.set(Self.string(from: colorScheme), forKey: Self.colorSchemeKey) }
+    }
+
+    /// Whether the dark theme also draws mail dark (Settings > Appearance > Dark Theme Also
+    /// Darkens Mail) — device-local beside the theme, on until switched off. Off, every mail is
+    /// shown in its original colours, which the reader's per-message switch can still change.
+    var darkensMail: Bool {
+        didSet { defaults.set(darkensMail, forKey: Self.darkensMailKey) }
     }
 
     private let defaults: UserDefaults
@@ -136,6 +143,7 @@ final class AppEnvironment {
     /// reads it from `MailVerdictApp.init()`, which runs before any actor context exists.
     nonisolated static let backendURLKey = "backendURL"
     private static let colorSchemeKey = "colorScheme"
+    private static let darkensMailKey = "darkensMail"
 
     init(
         defaults: UserDefaults = .standard,
@@ -144,6 +152,8 @@ final class AppEnvironment {
         self.defaults = defaults
         self.credentials = credentials
         self.backendURL = defaults.string(forKey: Self.backendURLKey) ?? ""
+        self.colorScheme = Self.colorScheme(from: defaults.string(forKey: Self.colorSchemeKey))
+        self.darkensMail = defaults.object(forKey: Self.darkensMailKey) as? Bool ?? true
         self.router = Router(gate: .needsConfiguration)
         self.navigationPath = MVPersistedPath.load(from: defaults)
 
@@ -362,7 +372,8 @@ final class AppEnvironment {
         MailboxesDiskCache.removeSnapshot(in: Self.cachesDirectory)
         let offlineCache = Self.offlineCache(serverURL: backendURL)
         let referenceCache = MVReferenceCache(backend: client, offlineCache: offlineCache)
-        let threadCache = MVThreadCache(fetch: { try await client.getThread(messageId: $0) })
+        // The cache feeds the reader alone, which draws adaptive bodies.
+        let threadCache = MVThreadCache(fetch: { try await client.getThread(messageId: $0, appearance: .adaptive) })
         // Held weakly by the hub; the connection owns both for as long as it exists.
         liveEventHub.subscribe(referenceCache)
         liveEventHub.subscribe(threadCache)

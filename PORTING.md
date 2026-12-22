@@ -661,3 +661,10 @@ Needs a device because: the screens are app-target UI reached only in a fixture 
 
 ### The calendar's List, first look on a device — web anchor: `ui/src/components/calendar/agenda-list.tsx`
 Needs a device because: the screen is app-target UI reached only in a fixture run until the calendar and contacts areas are switched on. The range reading, the three day states, the live updates, the offline copy, the queue of events made offline, the rows and the strips are covered by `CalendarStoreTests` and `CalendarListRowsTests`; `/calendar/state` reports each row kind's height, the row at the top of the viewport and the largest difference between a visible row's own height and its kind's. Confirm with a calendar of a few hundred events a month: the List opens on today, from the copy after a relaunch and in flight mode with the capsule; scrolling up into months not read yet never moves the row being read when they arrive; a fling a year back and forth shows "Loading …" rows turning into days without a jump; the week strip follows the finger and swiping it moves a week; pulling it down opens the month and tapping a day lands that day at the top in one move; Today comes back in one move from two years away; the now line and the pills move on the minute; a large text size keeps every row whole.
+
+### Adaptive mail colours in the real reader: every fixture body readable in both schemes, the switch, the setting — web anchor: ui/src/components/mail/email-renderer.tsx (getEmailStyles adaptive, useMessageScheme)
+Needs a device because: the measurement (`Tooling/probes/mail-appearance.sh`, `/reader/appearance`)
+runs in the simulator with remote images blocked, so a dark logo on a darkened region, a real
+display's brightness and the switch's feel in a real Options menu are unseen. Confirm on the phone
+with images loaded: a newsletter in the dark theme, Show Original Colours and back, and the setting
+switched off while a mail is open.
