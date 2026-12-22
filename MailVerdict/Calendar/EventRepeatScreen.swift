@@ -49,7 +49,8 @@ struct EventRepeatScreen: View {
 }
 
 /// Every n days, weeks on chosen weekdays, months on the day or the nth weekday, or years; ending
-/// never, on a date, or after a number of times. The rule is said in words on top as it is built.
+/// never, on a date, or after a number of times. The rule is said in words on top as it is built,
+/// and every change reaches the form at once, so Back keeps it as Done does.
 private struct EventCustomRepeatScreen: View {
     let store: MVEventFormStore
     let onDone: () -> Void
@@ -112,15 +113,21 @@ private struct EventCustomRepeatScreen: View {
         }
         .navigationTitle("Custom")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: rule) { _, _ in apply() }
+        .onChange(of: monthlyByWeekday) { _, _ in apply() }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") {
-                    let value = built.rrule(allDay: store.form.allDay, timeZone: clock.timeZone)
-                    store.update { $0.rrule = value }
+                    apply()
                     onDone()
                 }
             }
         }
+    }
+
+    private func apply() {
+        let value = built.rrule(allDay: store.form.allDay, timeZone: clock.timeZone)
+        store.update { $0.rrule = value }
     }
 
     private var unitName: String {

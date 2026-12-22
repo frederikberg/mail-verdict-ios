@@ -41,12 +41,27 @@ public final class MVEventFormStore {
     public private(set) var event: EventInstance?
     /// A line just taken out of the form, which Undo puts back where it was.
     public private(set) var removal: Removal?
+    /// A draft of a new event that waited when the form opened with something else to show:
+    /// "Earlier draft: …, Use". Nothing typed is thrown away by opening the form.
+    public private(set) var earlierDraft: MVEventDraft?
 
-    /// A reminder or a guest removed from the form, and where it stood.
+    /// The earlier draft's title, for its line: "Earlier draft: Book club".
+    public var earlierDraftTitle: String? {
+        guard case .new(let saved, _) = earlierDraft?.kind else { return nil }
+        let title = saved.trimmedTitle
+        return title.isEmpty ? "an event without a title" : title
+    }
+
+    /// A reminder or a guest removed from the form, and where it stood; the restored draft
+    /// discarded; or the reminders swapped for all-day ones.
     public struct Removal: Equatable, Sendable {
         public enum Item: Equatable, Sendable {
             case reminder(MVEventForm.Reminder)
             case guest(MVEventForm.Guest)
+            /// The restored draft, discarded: the form as it was and the line that said so.
+            case restoredDraft(MVEventForm, line: String)
+            /// The reminders before switching to all-day, which a timed reminder does not fit.
+            case reminders([MVEventForm.Reminder])
         }
 
         public let item: Item
@@ -117,14 +132,25 @@ public final class MVEventFormStore {
                 form.calendarId = defaults.calendar?.id
                 base.calendarId = form.calendarId
             }
+            earlierDraft = await drafts.loadSetAside().first
             if let draft = await drafts.load(.new), case .new(var saved, let savedUid) = draft.kind {
-                // The waiting draft wins over the prefill: it is what the person typed last time.
                 if calendar(saved.calendarId) == nil { saved.calendarId = form.calendarId }
-                if saved.differs(from: form) {
+                if !saved.differs(from: form) {
+                    // Already what the form shows.
+                } else if form.trimmedTitle.isEmpty {
+                    // Nothing new to show: what the person typed last time comes back.
                     form = saved
                     uid = savedUid
                     restoredLine = Self.restoredText(
                         savedAt: draft.savedAt, changedSince: false, now: now(), clock: calendarStore.clock)
+                } else {
+                    // Opened with something just typed (the quick sheet's line, a copy): that is
+                    // shown, and the older draft is set aside and offered, never overwritten.
+                    var aside = await drafts.loadSetAside()
+                    aside.insert(draft, at: 0)
+                    await drafts.saveSetAside(aside)
+                    await drafts.remove(.new)
+                    earlierDraft = draft
                 }
             }
         case .edit(let key):
@@ -142,7 +168,7 @@ public final class MVEventFormStore {
                 draftStartedFingerprint = fingerprint
                 restoredLine = Self.restoredText(
                     savedAt: draft.savedAt, changedSince: fingerprint != base.fingerprint, now: now(),
-                    clock: calendarStore.clock)
+                    clock: calendarStore.clock, fields: form.changedFields(from: base))
             }
         }
         isOpen = true
@@ -169,20 +195,66 @@ public final class MVEventFormStore {
         }
     }
 
-    /// "Restored what you had typed at 13:52." or "… on Tue 15 Dec, 13:52."; with "The event
-    /// changed since; your changes are laid over it." when it did.
-    static func restoredText(savedAt: Date, changedSince: Bool, now: Date, clock: MVCalendarClock) -> String {
+    /// "Restored what you had typed at 13:52." or "… on Tue 15 Dec, 13:52."; for an edit, which
+    /// fields: "Restored your changes to the notes and the reminders from 13:52."; with "The
+    /// event changed since; your changes are laid over it." when it did.
+    static func restoredText(
+        savedAt: Date, changedSince: Bool, now: Date, clock: MVCalendarClock, fields: Set<MVEventForm.Field> = []
+    ) -> String {
         let saved = MVWallClock(savedAt, in: clock.timeZone)
         let today = MVWallClock(now, in: clock.timeZone).day
         let time = clock.time(minuteOfDay: saved.minuteOfDay)
-        let when = saved.day == today ? "at \(time)" : "on \(MVEventPage.shortDay(saved.day, today: today)), \(time)"
-        let line = "Restored what you had typed \(when)."
+        let day = saved.day == today ? "" : "\(MVEventPage.shortDay(saved.day, today: today)), "
+        let line: String
+        if fields.isEmpty {
+            line = "Restored what you had typed \(day.isEmpty ? "at" : "on") \(day)\(time)."
+        } else {
+            let names = MVEventForm.Field.allCases.filter(fields.contains).map(\.spoken)
+            line = "Restored your changes to \(MVEventQuestion.list(names)) from \(day)\(time)."
+        }
         return changedSince ? "\(line) The event changed since; your changes are laid over it." : line
+    }
+
+    /// "Use" on the earlier draft: it comes into the form, and what the form held takes its place
+    /// among the drafts set aside when it holds anything.
+    public func useEarlierDraft() async {
+        var aside = await drafts.loadSetAside()
+        guard !aside.isEmpty, case .new(var saved, let savedUid) = aside.removeFirst().kind else { return }
+        draftTask?.cancel()
+        if form.differs(from: base) || !form.trimmedTitle.isEmpty {
+            aside.insert(MVEventDraft(kind: .new(form, uid: uid), savedAt: now()), at: 0)
+        }
+        await drafts.saveSetAside(aside)
+        if calendar(saved.calendarId) == nil { saved.calendarId = form.calendarId }
+        form = saved
+        uid = savedUid
+        earlierDraft = aside.first
+        restoredLine = nil
+        removal = nil
+        saveFailure = nil
+        await writeDraft()
     }
 
     // MARK: - Typing
 
     public var isDirty: Bool { form.differs(from: base) }
+
+    /// The title as typed. A line break is Return, which confirms the title instead of starting a
+    /// second line: it is left out, and `true` says the keyboard can go.
+    @discardableResult
+    public func setTitle(_ text: String) -> Bool {
+        let line = text.replacingOccurrences(of: "\n", with: "")
+        update { $0.title = line }
+        return line != text
+    }
+
+    /// The place as typed; a line break is Return, as in the title.
+    @discardableResult
+    public func setPlace(_ text: String) -> Bool {
+        let line = text.replacingOccurrences(of: "\n", with: "")
+        update { $0.place = line }
+        return line != text
+    }
 
     /// Changes the form; the draft follows shortly after.
     public func update(_ change: (inout MVEventForm) -> Void) {
@@ -213,6 +285,12 @@ public final class MVEventFormStore {
     /// Puts the last removed line back where it stood; other changes made since stay.
     public func undoRemoval() {
         guard let removal else { return }
+        if case .restoredDraft(let restored, let line) = removal.item {
+            update { $0 = restored }
+            restoredLine = line
+            self.removal = nil
+            return
+        }
         update { form in
             switch removal.item {
             case .reminder(let reminder):
@@ -221,6 +299,10 @@ public final class MVEventFormStore {
                 if !form.guests.contains(where: { $0.id == guest.id }) {
                     form.guests.insert(guest, at: min(removal.index, form.guests.count))
                 }
+            case .reminders(let reminders):
+                form.reminders = reminders
+            case .restoredDraft:
+                break
             }
         }
         self.removal = nil
@@ -238,16 +320,41 @@ public final class MVEventFormStore {
         }
     }
 
-    /// Switches all-day; a new event's untouched default reminder follows (none for all-day).
+    /// Switches all-day; a new event's untouched default reminder follows (none for all-day). A
+    /// reminder some minutes or hours before a timed start would ring the evening before an
+    /// all-day event, so each becomes "On the day at 09:00", said in the bottom line with Undo.
     public func setAllDay(_ on: Bool) {
+        let before = form.reminders
+        var swapped = false
         update { form in
             let calendar = self.calendar(form.calendarId)
             let wasDefault = form.reminders == self.newDefaults.reminders(calendar: calendar, allDay: form.allDay)
             form.setAllDay(on)
             if self.isNew, wasDefault {
                 form.reminders = self.newDefaults.reminders(calendar: calendar, allDay: on)
+            } else if on {
+                let fitted = Self.allDayReminders(form.reminders)
+                swapped = fitted != form.reminders
+                form.reminders = fitted
             }
         }
+        if swapped {
+            removal = Removal(
+                item: .reminders(before), index: 0, message: "Reminders set to fit an all-day event")
+        }
+    }
+
+    /// A reminder less than a day before a timed start, as on the day at 09:00; the rest kept.
+    static func allDayReminders(_ reminders: [MVEventForm.Reminder]) -> [MVEventForm.Reminder] {
+        var result: [MVEventForm.Reminder] = []
+        for reminder in reminders {
+            var fitted = reminder
+            if let offset = reminder.offsetMinutes, offset <= 0, offset > -1440 {
+                fitted = MVEventForm.Reminder(offsetMinutes: 9 * 60)
+            }
+            if !result.contains(fitted) { result.append(fitted) }
+        }
+        return result
     }
 
     private func scheduleDraft() {
@@ -269,6 +376,8 @@ public final class MVEventFormStore {
     private func writeDraft() async {
         guard isOpen, openFailure == nil, !isFinished else { return }
         guard isDirty else {
+            // A discarded draft stays on disk while its Undo shows: the form has not closed.
+            if case .restoredDraft = removal?.item { return }
             await drafts.remove(draftKey)
             return
         }
@@ -285,14 +394,15 @@ public final class MVEventFormStore {
         }
     }
 
-    /// "Discard" on the restored line: the form goes back to the event (or the prefill) and the
-    /// draft is gone.
-    public func discardRestored() async {
-        draftTask?.cancel()
-        form = base
+    /// "Discard" on the restored line: the form goes back to the event (or the prefill). The
+    /// bottom line offers Undo, and the draft is kept until the form closes, so a slip costs
+    /// nothing.
+    public func discardRestored() {
+        guard let line = restoredLine else { return }
+        let restored = form
+        update { $0 = base }
         restoredLine = nil
-        draftStartedFingerprint = nil
-        await drafts.remove(draftKey)
+        removal = Removal(item: .restoredDraft(restored, line: line), index: 0, message: "Restored changes discarded")
     }
 
     /// The person confirmed Discard when closing: nothing of this form is kept.
@@ -338,6 +448,25 @@ public final class MVEventFormStore {
         return "This calendar has no address to send invitations from."
     }
 
+    /// What Starts and Ends say, each a day and a time the person taps to change: "Mon 21 Dec"
+    /// and "11:00"; no time for an all-day event, whose Ends is its last day.
+    public struct WhenText: Equatable, Sendable {
+        public let startDay: String
+        public let startTime: String?
+        public let endDay: String
+        public let endTime: String?
+    }
+
+    public var whenText: WhenText {
+        let clock = calendarStore.clock
+        let today = MVWallClock(now(), in: clock.timeZone).day
+        return WhenText(
+            startDay: MVEventPage.shortDay(form.startDay, today: today),
+            startTime: form.allDay ? nil : clock.time(minuteOfDay: form.startMinute),
+            endDay: MVEventPage.shortDay(form.endDay, today: today),
+            endTime: form.allDay ? nil : clock.time(minuteOfDay: form.endMinute))
+    }
+
     /// The reminder choices for the event as it is now: the presets that fit timed or all-day.
     public var reminderPresets: [Int] { MVReminderPresets.offsets(allDay: form.allDay) }
 
@@ -358,7 +487,10 @@ public final class MVEventFormStore {
         return form.saveBlockReason(calendar: calendar(form.calendarId))
     }
 
-    public var canSave: Bool { isOpen && openFailure == nil && saveBlockReason == nil && !isSaving && question == nil }
+    /// An edit with nothing changed has nothing to save.
+    public var canSave: Bool {
+        isOpen && openFailure == nil && saveBlockReason == nil && !isSaving && question == nil && (isNew || isDirty)
+    }
 
     /// Save was pressed: asks the one question when the save would mail someone or could apply to
     /// several events, else saves. Returns how the save ended, or `nil` while a question is open
@@ -370,7 +502,7 @@ public final class MVEventFormStore {
                 question = asked
                 return nil
             }
-            return await commit(notify: nil, wholeSeries: false)
+            return await commit(notify: false, wholeSeries: false)
         }
         guard let event else { return nil }
         let fields = form.changedFields(from: base)
@@ -385,16 +517,18 @@ public final class MVEventFormStore {
             question = asked
             return nil
         }
-        // Nothing to ask: either only the person's own side changed, which mails nobody, or the
-        // event has nobody to mail.
-        return await commit(notify: fields.isSubset(of: MVEventForm.ownSideFields) ? false : nil, wholeSeries: false)
+        // Nothing was asked, so nobody is mailed: the phone never leaves that to the server's
+        // default, which mails whenever its own copy has guests.
+        return await commit(notify: false, wholeSeries: false)
     }
 
     /// The question's answer: `mail` the guests or not, for this occurrence or the whole series.
+    /// Mail goes only where the question offered the switch.
     public func answer(mail: Bool, wholeSeries: Bool) async -> Outcome? {
-        guard question != nil else { return nil }
-        question = nil
-        return await commit(notify: mail, wholeSeries: wholeSeries)
+        guard let question else { return nil }
+        self.question = nil
+        return await commit(
+            notify: question.notify(mail: mail), wholeSeries: question.forcesWholeSeries || wholeSeries)
     }
 
     /// Cancel on the question: back to the form, nothing sent.
@@ -402,7 +536,7 @@ public final class MVEventFormStore {
         question = nil
     }
 
-    private func commit(notify: Bool?, wholeSeries: Bool) async -> Outcome? {
+    private func commit(notify: Bool, wholeSeries: Bool) async -> Outcome? {
         isSaving = true
         saveFailure = nil
         defer { isSaving = false }
@@ -414,7 +548,7 @@ public final class MVEventFormStore {
                 guard let request = form.createRequest(timeZone: timeZone, uid: uid, notify: notify) else { return nil }
                 do {
                     let created = try await calendarStore.create(request)
-                    outcome = .saved(key: created.id, message: MVEventWriteMessage.added(created))
+                    outcome = .saved(key: created.id, message: MVEventWriteMessage.added(created, mailChosen: notify))
                 } catch let error where error.mvIsServerUnreachable {
                     guard form.guests.isEmpty else {
                         saveFailure = MVEventWriteMessage.guestsNeedConnection
@@ -437,14 +571,15 @@ public final class MVEventFormStore {
                 let updated = try await calendarStore.update(key, objectId: event.objectId, request)
                 outcome = .saved(
                     key: updated.id,
-                    message: MVEventWriteMessage.changed(updated, moved: form.changedFields(from: base).contains(.when))
-                )
+                    message: MVEventWriteMessage.changed(
+                        updated, moved: form.changedFields(from: base).contains(.when), mailChosen: notify))
             }
             isFinished = true
             draftTask?.cancel()
             await drafts.remove(draftKey)
             base = form
             restoredLine = nil
+            removal = nil
             return outcome
         } catch {
             saveFailure = Self.failureText(error)
@@ -455,7 +590,7 @@ public final class MVEventFormStore {
     /// Only what the person changed, so a field changed on another device while the form was
     /// open is not written back. A field is cleared with `""` or `[]`, which the server reads as
     /// "clear"; `nil` leaves a field as stored.
-    func updateRequest(event: EventInstance, notify: Bool?, wholeSeries: Bool) async throws -> EventUpdateRequest {
+    func updateRequest(event: EventInstance, notify: Bool, wholeSeries: Bool) async throws -> EventUpdateRequest {
         let fields = form.changedFields(from: base)
         let isOccurrence = event.isRecurring && event.recurrenceId != nil
         let whole = !isOccurrence || wholeSeries || !fields.isDisjoint(with: MVEventForm.wholeSeriesFields)
@@ -511,6 +646,9 @@ public final class MVEventFormStore {
             return
                 "Not saved: the server cannot be reached. What you entered is kept on this phone; save again when you are online."
         }
-        return "Not saved: \(error.mvUserMessage)"
+        let reason = error.mvUserMessage
+        // The phone's copy said the calendar can be written; the next step is another calendar.
+        if reason.lowercased().contains("read-only") { return "Not saved: \(reason). Pick another calendar." }
+        return "Not saved: \(reason)"
     }
 }

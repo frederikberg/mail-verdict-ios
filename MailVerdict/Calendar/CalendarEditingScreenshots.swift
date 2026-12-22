@@ -13,6 +13,12 @@ import MailVerdictKit
     /// one question: a changed repeating event with guests (c7-2), deleting it (c7-3), a new event
     /// with guests (c7-4).
     ///
+    /// And the states a still picture otherwise misses: Starts' time wheel open under its row
+    /// (c5-time), the event switched to all-day with its reminder fitted and Undo (c5-allday), the
+    /// restored draft discarded with Undo (c5-discarded), More opening over an older draft of a new
+    /// event (c5-earlier), Repeat set to Never on one occurrence of a series with guests (c7-series),
+    /// and the guest picker over the quick sheet (c4-guests).
+    ///
     /// Which server each state meets is chosen when the store is made
     /// (`CalendarFixtures.backendAndStorage`), and which drafts it starts with by
     /// `CalendarFixtures.drafts`.
@@ -93,6 +99,36 @@ import MailVerdictKit
                 sheet.setLine("Workshop tomorrow 10:00 /work")
                 sheet.setGuests(guests)
                 await sheet.add()
+            },
+            form("c5-time", .edit(CalendarScreenshots.event(CalendarContactsFixtureCorpus.designReviewObjectId))) { _ in
+                CalendarEditing.shared.formOpensStartTime = true
+            },
+            form("c5-allday", .edit(CalendarScreenshots.event(CalendarContactsFixtureCorpus.designReviewObjectId))) {
+                form in
+                form.setAllDay(true)
+            },
+            form("c5-discarded", .edit(CalendarScreenshots.event(CalendarContactsFixtureCorpus.designReviewObjectId))) {
+                form in
+                form.discardRestored()
+            },
+            quick("c5-earlier") { sheet in
+                sheet.setLine("Lunch with Lena tomorrow 12:30 at Pizzeria Roma")
+                CalendarEditing.shared.activeFormStore = nil
+                try? await Task.sleep(for: .milliseconds(700))
+                CalendarEditing.shared.quickOpensMore = true
+                _ = await CalendarScreenshots.poll {
+                    CalendarEditing.shared.activeFormStore?.isOpen == true ? true : nil
+                }
+            },
+            form("c7-series", .edit(CalendarScreenshots.event(CalendarContactsFixtureCorpus.designReviewObjectId))) {
+                form in
+                form.update { $0.rrule = nil }
+                _ = await form.save()
+            },
+            quick("c4-guests") { sheet in
+                sheet.setLine("Workshop tomorrow 10:00 /work")
+                CalendarEditing.shared.quickShowsGuests = true
+                try? await Task.sleep(for: .milliseconds(700))
             },
         ]
 

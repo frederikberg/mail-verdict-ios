@@ -170,7 +170,12 @@ final class CalendarEventPageTests: XCTestCase {
         XCTAssertEqual(
             troubled.statusLines.map(\.kind),
             [.offline, .cancelled, .changeNotKept, .answerNotSent, .declined])
-        XCTAssertEqual(troubled.statusLines.first?.text, "Showing the copy saved at 13:48.")
+        let today = MVWallClock(CalendarFixture.now, in: CalendarFixture.berlin).day
+        let listWords = MVCalendarCapsule.text(
+            reachability: .offline, serverUnreachable: false, savedAt: CalendarFixture.local("2026-12-21T13:48"),
+            waiting: 0, besideToday: false, clock: CalendarFixture.clock, today: today)
+        XCTAssertEqual(troubled.statusLines.first?.lead, listWords, "the page says it in the List's words")
+        XCTAssertEqual(troubled.statusLines.first?.lead, "Offline · saved 13:48")
     }
 
     func testDecliningSaysTheEventIsHiddenOnlyWhileDeclinedEventsAre() {

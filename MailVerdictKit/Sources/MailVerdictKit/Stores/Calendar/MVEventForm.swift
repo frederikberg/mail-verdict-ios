@@ -53,6 +53,21 @@ public struct MVEventForm: Codable, Equatable, Sendable {
     /// The parts of the form, each changed and kept in an edit's draft as a whole.
     public enum Field: String, Codable, CaseIterable, Sendable {
         case title, when, repeatRule, calendar, place, guests, reminders, showAs, notes
+
+        /// The field in a sentence: "the time", "the reminders".
+        public var spoken: String {
+            switch self {
+            case .title: return "the title"
+            case .when: return "the time"
+            case .repeatRule: return "repeat"
+            case .calendar: return "the calendar"
+            case .place: return "the place"
+            case .guests: return "the guests"
+            case .reminders: return "the reminders"
+            case .showAs: return "Busy or Free"
+            case .notes: return "the notes"
+            }
+        }
     }
 
     public var title: String
@@ -234,7 +249,8 @@ public struct MVEventForm: Codable, Equatable, Sendable {
     private var trimmedPlace: String { place.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// A new event's request. `uid` is made on the phone, so sending it twice creates one event.
-    public func createRequest(timeZone: TimeZone, uid: String, notify: Bool?) -> EventCreateRequest? {
+    /// `notify` is sent as given: `false` whenever the person was not asked about mail.
+    public func createRequest(timeZone: TimeZone, uid: String, notify: Bool) -> EventCreateRequest? {
         guard let calendarId, !trimmedTitle.isEmpty else { return nil }
         let times = createTimes(timeZone: timeZone)
         return EventCreateRequest(
@@ -243,7 +259,7 @@ public struct MVEventForm: Codable, Equatable, Sendable {
             description: notes.isEmpty ? nil : notes, rrule: rrule,
             attendees: guests.isEmpty ? nil : guests.map { EventAttendeeIn(email: $0.email, cn: $0.name) },
             reminders: reminders.isEmpty ? nil : reminders.map(\.wire), transparency: free ? .transparent : nil,
-            uid: uid, notify: guests.isEmpty ? nil : notify)
+            uid: uid, notify: notify)
     }
 
     /// The fields that differ from `base`.

@@ -127,14 +127,23 @@ final class CalendarContactsApiTests: XCTestCase {
     func testDeletingOneOccurrenceSendsItsScopeAsTheBody() async throws {
         answer("", status: 204)
 
-        try await makeClient().deleteEvent(
+        let mailed = try await makeClient().deleteEvent(
             objectId: UUID(), EventDeleteRequest(scope: .this, recurrenceId: "20261221T090000Z"))
+        XCTAssertNil(mailed, "a server answering without a body says nothing about mail")
 
         let request = try XCTUnwrap(MVStubURLProtocol.capturedRequest)
         XCTAssertEqual(request.httpMethod, "DELETE")
         let sent = try XCTUnwrap(request.httpBody ?? request.httpBodyStream.map(Self.readAll))
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
         XCTAssertEqual(body["scope"] as? String, "this")
+    }
+
+    func testADeleteAnswersWhoWasSentACancellation() async throws {
+        answer(#"{"mailed":{"invited":[],"updated":[],"cancelled":["ben@example.com","ada@example.org"]}}"#)
+
+        let mailed = try await makeClient().deleteEvent(objectId: UUID(), EventDeleteRequest(notify: true))
+
+        XCTAssertEqual(mailed?.cancelled, ["ben@example.com", "ada@example.org"])
     }
 
     func testDeletingACalendarCarriesTheEventCountItConfirms() async throws {

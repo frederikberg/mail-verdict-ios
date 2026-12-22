@@ -554,8 +554,7 @@ public final class MVCalendarStore {
     /// offline capsule's form ("Could not refresh · copy from 13:48").
     public func refreshFailureLine(for month: MVCalendarMonth) -> String? {
         guard case .failed = lastFailure, !cache.months.isEmpty else { return nil }
-        guard let savedAt = cache.months[month]?.savedAt else { return "Could not refresh" }
-        return "Could not refresh · copy from \(clock.savedTime(savedAt, today: today))"
+        return MVCalendarCapsule.refreshFailed(savedAt: cache.months[month]?.savedAt, clock: clock, today: today)
     }
 
     /// The server could not be reached on the last read, while the network path may be up: what
@@ -749,8 +748,12 @@ public final class MVCalendarStore {
 
     /// Deletes an event, or one occurrence with `scope` `this`, on the server; it leaves the List
     /// at once, and a read that left before the delete cannot bring it back.
-    public func delete(_ key: MVEventKey, objectId: UUID, _ request: EventDeleteRequest?) async throws {
-        try await backend.deleteEvent(objectId: objectId, request)
+    /// Answers who the server says it mailed a cancellation to, `nil` when it did not say.
+    @discardableResult
+    public func delete(_ key: MVEventKey, objectId: UUID, _ request: EventDeleteRequest?) async throws
+        -> EventMailOut?
+    {
+        let mailed = try await backend.deleteEvent(objectId: objectId, request)
         let months = Set(cache.months.filter { $0.value.keys.contains(key) }.map(\.key))
         removalSerial += 1
         if request?.scope == .this {
@@ -762,6 +765,7 @@ public final class MVCalendarStore {
         rebuild()
         saveSoon()
         reread(months)
+        return mailed
     }
 
     /// One event or occurrence (`recurrenceId` `nil`: a series as a whole) as the server has it

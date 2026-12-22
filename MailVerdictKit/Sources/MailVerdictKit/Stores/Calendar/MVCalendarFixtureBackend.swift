@@ -167,8 +167,15 @@ import Foundation
                 url: found.url, mailed: EventMailOut(updated: request.notify == false ? [] : guests))
         }
 
-        public func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws {
+        /// Answers a delete with every guest sent a cancellation unless `notify` is off.
+        public func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws -> EventMailOut? {
             try checkWrite()
+            guard request?.notify != false,
+                let found = (extras + corpus.events).first(where: { $0.objectId == objectId })
+            else {
+                return EventMailOut()
+            }
+            return EventMailOut(cancelled: found.attendees.map(\.email).filter { $0 != found.organizer?.email })
         }
 
         public func calendarSettings() async throws -> MVCalendarSettings {

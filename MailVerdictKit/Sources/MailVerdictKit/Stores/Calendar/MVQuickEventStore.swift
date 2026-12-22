@@ -68,14 +68,23 @@ public final class MVQuickEventStore {
 
     /// A piece of the preview; one read from the line carries the text the x takes back.
     public struct PreviewPart: Equatable, Sendable {
+        /// What the piece is, which decides its symbol: a pin for a place, the repeat symbol for a
+        /// rule, the calendar's own colour for a calendar.
+        public enum Kind: Equatable, Sendable {
+            case when, place, repeatRule
+            case calendar(colorHex: String?)
+        }
+
         public let text: String
         public let takeBack: String?
         public let isQuiet: Bool
+        public let kind: Kind
 
-        init(_ text: String, takeBack: String? = nil, isQuiet: Bool = false) {
+        init(_ text: String, takeBack: String? = nil, isQuiet: Bool = false, kind: Kind = .when) {
             self.text = text
             self.takeBack = takeBack
             self.isQuiet = isQuiet
+            self.kind = kind
         }
     }
 
@@ -89,7 +98,8 @@ public final class MVQuickEventStore {
         public let guests: String?
     }
 
-    /// The confirmation after a Return, with Undo while it can still be taken back.
+    /// The confirmation after a Return, with Undo for as long as it stands in the sheet (and
+    /// for `undoSeconds` as a toast once the sheet is closed).
     public struct Added: Equatable, Sendable {
         public let message: String
         public let key: MVEventKey?
@@ -97,8 +107,9 @@ public final class MVQuickEventStore {
         public let queuedUid: String?
         /// Nothing that mailed someone can be undone.
         public let canUndo: Bool
-        public let until: Date
-        let line: String
+        /// Everything the event was made from (the words, what was taken back, the chips' picks),
+        /// which Undo puts back.
+        let draft: MVQuickEventDraft
     }
 
     public private(set) var line = ""
@@ -117,6 +128,8 @@ public final class MVQuickEventStore {
     public private(set) var isOpen = false
     /// A draft set aside when the sheet opened with another context: "Earlier draft: …, Use".
     public var earlierDraft: MVQuickEventDraft? { earlier.first }
+    /// The earlier draft just put away with its x, which Undo brings back.
+    public private(set) var dismissedEarlier: MVQuickEventDraft?
 
     private let calendarStore: MVCalendarStore
     private let drafts: any MVEventDraftStorage
@@ -126,6 +139,7 @@ public final class MVQuickEventStore {
     private var lastCalendarId: UUID?
     private var draftTask: Task<Void, Never>?
 
+    /// How long Undo stays as a toast after the sheet closed.
     public static let undoSeconds: TimeInterval = 6
 
     public init(
@@ -192,6 +206,21 @@ public final class MVQuickEventStore {
         restore(chosen)
         notice = nil
         titleMissing = false
+        dismissedEarlier = nil
+        scheduleDraft()
+    }
+
+    /// The x on the earlier draft: put away, with Undo in its place until the next one.
+    public func dismissEarlierDraft() {
+        guard !earlier.isEmpty else { return }
+        dismissedEarlier = earlier.removeFirst()
+        scheduleDraft()
+    }
+
+    public func undoDismissEarlier() {
+        guard let dismissedEarlier else { return }
+        earlier.insert(dismissedEarlier, at: 0)
+        self.dismissedEarlier = nil
         scheduleDraft()
     }
 
@@ -259,6 +288,21 @@ public final class MVQuickEventStore {
     }
 
     // MARK: - Chips
+
+    /// A chip pressed: its picker shows, or hides when it already did. The time wheel opened on
+    /// an all-day event shows 09:00, and what it shows is the time: the event is timed from that
+    /// moment, and "All day" above the wheel is the way back.
+    public func toggleChip(_ chip: Chip) {
+        if activeChip == chip {
+            activeChip = nil
+            return
+        }
+        activeChip = chip
+        if chip == .time, form.allDay { pickTime(minute: timeWheelMinute) }
+    }
+
+    /// Where the time wheel stands: the event's start, or 09:00 for an all-day event.
+    public var timeWheelMinute: Int { form.allDay ? 9 * 60 : form.startMinute }
 
     /// A chip's choice replaces what the line said for that kind: the words are taken out of the
     /// line, so the line and the preview never disagree.
@@ -499,24 +543,27 @@ public final class MVQuickEventStore {
                 when.append(PreviewPart("all-day"))
             }
         } else {
+            // The range already says the length; it gets a part of its own only while it waits
+            // for a time (above).
             let range = "\(clock.time(minuteOfDay: form.startMinute)) – \(clock.time(minuteOfDay: form.endMinute))"
             when.append(PreviewPart(range, takeBack: readings[.time]))
-            if let typed = readings[.duration] {
-                when.append(PreviewPart(Self.lengthText(form.lengthMinutes), takeBack: typed))
-            }
             if result.earlierToday, choices.minute == nil { when.append(PreviewPart("earlier today", isQuiet: true)) }
         }
         var extra: [PreviewPart] = []
-        if !form.place.isEmpty { extra.append(PreviewPart(form.place, takeBack: readings[.place])) }
+        if !form.place.isEmpty { extra.append(PreviewPart(form.place, takeBack: readings[.place], kind: .place)) }
         if form.rrule != nil {
-            extra.append(PreviewPart(form.repeatText(timeZone: clock.timeZone), takeBack: readings[.repeat]))
+            extra.append(
+                PreviewPart(
+                    form.repeatText(timeZone: clock.timeZone), takeBack: readings[.repeat], kind: .repeatRule))
         }
         if let typed = readings[.calendar], let calendar {
-            extra.append(PreviewPart(calendar.displayName, takeBack: typed))
+            extra.append(
+                PreviewPart(
+                    calendar.displayName, takeBack: typed, kind: .calendar(colorHex: CalendarColor.resolve(calendar))))
         }
         var uninvited: String?
         if let person = context.person, !form.guests.contains(where: { $0.id == person.id }) {
-            uninvited = "\(person.shown) gets no invitation"
+            uninvited = "\(person.shown) is not a guest"
         }
         let title = result.title.isEmpty ? placeholder : result.title
         return Preview(
@@ -527,6 +574,9 @@ public final class MVQuickEventStore {
 
     /// Everything so far, for "More": the full form opens with it.
     public var prefill: MVEventForm { form }
+
+    /// The Add button beside the line: off while there is no title or an add is on its way.
+    public var canAdd: Bool { !isAdding && question == nil && !form.trimmedTitle.isEmpty }
 
     // MARK: - Adding
 
@@ -547,7 +597,7 @@ public final class MVQuickEventStore {
             question = asked
             return
         }
-        await commit(form, notify: nil)
+        await commit(form, notify: false)
     }
 
     /// The address invitations would go from: the one linked to the chosen calendar.
@@ -561,29 +611,39 @@ public final class MVQuickEventStore {
     }
 
     public func answer(mail: Bool) async {
-        guard question != nil else { return }
-        question = nil
-        await commit(form, notify: mail)
+        guard let question else { return }
+        self.question = nil
+        await commit(form, notify: question.notify(mail: mail))
     }
 
     public func cancelQuestion() { question = nil }
 
-    private func commit(_ form: MVEventForm, notify: Bool?) async {
+    private func commit(_ form: MVEventForm, notify: Bool) async {
         isAdding = true
         defer { isAdding = false }
         let uid = UUID().uuidString.lowercased()
         guard let request = form.createRequest(timeZone: clock.timeZone, uid: uid, notify: notify) else { return }
+        // What the event is made of, as it was when Return was pressed: the person may type on
+        // while the add is on its way.
         let typed = line
+        let typedChoices = choices
+        let sent = MVQuickEventDraft(
+            line: line, takenBack: takenBack, choices: choices, contextDay: context.day, readAt: readAt, savedAt: now)
         let what = "\(form.trimmedTitle), \(addedWhen(form))"
         do {
             let created = try await calendarStore.create(request)
-            let mailed = !(created.mailed?.invited.isEmpty ?? true)
+            let invited = created.mailed?.invited.count ?? 0
+            let message: String
+            if invited > 0 {
+                message = "Added and invited \(MVEventQuestion.guests(invited)): \(what)"
+            } else if notify {
+                message = "Added: \(what). \(MVEventWriteMessage.notMailed)"
+            } else {
+                message = "Added: \(what)"
+            }
             added = Added(
-                message: mailed
-                    ? "Added and invited \(MVEventQuestion.guests(created.mailed?.invited.count ?? 0)): \(what)"
-                    : "Added: \(what)",
-                key: created.id, objectId: created.objectId, queuedUid: nil, canUndo: !mailed,
-                until: now.addingTimeInterval(Self.undoSeconds), line: typed)
+                message: message, key: created.id, objectId: created.objectId, queuedUid: nil, canUndo: invited == 0,
+                draft: sent)
         } catch let error where error.mvIsServerUnreachable {
             guard form.guests.isEmpty else {
                 notice = MVEventWriteMessage.guestsNeedConnection
@@ -598,8 +658,8 @@ public final class MVQuickEventStore {
                     end: times.end, location: request.location, rrule: request.rrule,
                     reminderOffsets: form.reminders.compactMap(\.offsetMinutes), createdAt: now))
             added = Added(
-                message: MVEventWriteMessage.queued, key: nil, objectId: nil, queuedUid: uid, canUndo: true,
-                until: now.addingTimeInterval(Self.undoSeconds), line: typed)
+                message: MVEventWriteMessage.queued, key: nil, objectId: nil, queuedUid: uid, canUndo: true, draft: sent
+            )
         } catch {
             notice = "Not added: \(error.mvUserMessage). What you typed is kept."
             await writeDraft()
@@ -609,7 +669,7 @@ public final class MVQuickEventStore {
             lastCalendarId = calendarId
             await drafts.setLastCalendarId(calendarId)
         }
-        clearLine()
+        clearLine(sent: typed, choices: typedChoices)
         await writeDraft()
     }
 
@@ -620,10 +680,20 @@ public final class MVQuickEventStore {
     }
 
     /// The line empties for the next event; the day the sheet opened with stays its default.
-    private func clearLine() {
-        line = ""
-        takenBack = []
-        choices = MVQuickEventChoices()
+    /// Anything typed after `sent` was taken (while the add was on its way) stays in the line:
+    /// what followed the sent words when they still begin the line, else the whole line.
+    private func clearLine(sent: String? = nil, choices sentChoices: MVQuickEventChoices? = nil) {
+        if let sent, line != sent {
+            if line.hasPrefix(sent) {
+                line = String(line.dropFirst(sent.count)).trimmingCharacters(in: .whitespaces)
+            }
+            takenBack.removeAll { !line.lowercased().contains($0.lowercased()) }
+            if choices == sentChoices { choices = MVQuickEventChoices() }
+        } else {
+            line = ""
+            takenBack = []
+            choices = MVQuickEventChoices()
+        }
         titleMissing = false
         notice = nil
         question = nil
@@ -636,14 +706,13 @@ public final class MVQuickEventStore {
         await writeDraft()
     }
 
-    /// Whether Undo still applies at `moment`.
-    public func canUndo(at moment: Date) -> Bool {
-        guard let added, added.canUndo else { return false }
-        return moment < added.until
-    }
+    /// Whether the confirmation in the sheet offers Undo: as long as it stands, unless the add
+    /// mailed someone.
+    public var canUndo: Bool { added?.canUndo ?? false }
 
     /// Takes the last added event back: removes it (no one was mailed, so no one is told) and
-    /// puts its line back when the line is empty.
+    /// puts back what it was made of: in the line when the line is empty, else as the earlier
+    /// draft offered above it.
     public func undo() async {
         guard let added, added.canUndo else { return }
         self.added = nil
@@ -653,11 +722,12 @@ public final class MVQuickEventStore {
             } else if let key = added.key, let objectId = added.objectId {
                 try await calendarStore.delete(key, objectId: objectId, EventDeleteRequest(notify: false))
             }
-            if line.isEmpty {
-                line = added.line
-                readAt = now
-                scheduleDraft()
+            if line.isEmpty, choices == MVQuickEventChoices() {
+                restore(added.draft)
+            } else {
+                earlier.insert(added.draft, at: 0)
             }
+            scheduleDraft()
         } catch {
             notice = "Could not undo: \(error.mvUserMessage). The event stays in the calendar."
         }

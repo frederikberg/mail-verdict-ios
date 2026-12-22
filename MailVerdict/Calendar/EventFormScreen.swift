@@ -20,6 +20,8 @@ struct EventFormScreen: View {
     @State private var askDiscard = false
     @State private var customReminder = false
     @State private var repeatOpen = false
+    /// Which of Starts' and Ends' wheels shows under its row.
+    @State private var openPicker: WhenPicker?
     @FocusState private var titleFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -166,6 +168,7 @@ struct EventFormScreen: View {
                 TextField("Title", text: titleBinding, axis: .vertical)
                     .font(.title3.weight(.semibold))
                     .focused($titleFocused)
+                    .submitLabel(.done)
             }
             whenSection
             whereSection
@@ -175,7 +178,7 @@ struct EventFormScreen: View {
                     Text("Busy").tag(false)
                     Text("Free").tag(true)
                 } label: {
-                    Label("Show as", systemImage: "briefcase")
+                    rowLabel("Show as", symbol: "briefcase")
                 }
             }
             Section {
@@ -196,22 +199,48 @@ struct EventFormScreen: View {
                     repeatOpen = true
                 }
             }
+            .onChange(of: CalendarEditing.shared.formOpensStartTime) { _, open in
+                if open {
+                    CalendarEditing.shared.formOpensStartTime = false
+                    openPicker = .startTime
+                }
+            }
         #endif
     }
 
-    /// The restored draft, above everything else so it is read before the fields.
+    /// Every row's symbol in one quiet colour: the symbols tell the rows apart, colour is kept
+    /// for what carries meaning.
+    private func rowLabel(_ title: String, symbol: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+        }
+    }
+
+    /// The restored draft and an earlier one waiting, above everything else so they are read
+    /// before the fields. Discard has Undo in the bottom line.
     @ViewBuilder
     private var notices: some View {
         if let line = store.restoredLine {
             Section {
-                HStack(alignment: .firstTextBaseline) {
-                    Label(line, systemImage: "arrow.uturn.backward.circle").font(.subheadline)
-                    Spacer(minLength: 8)
-                    Button("Discard") { Task { await store.discardRestored() } }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
-                }
+                noticeRow(line, action: "Discard") { store.discardRestored() }
             }
+        }
+        if let title = store.earlierDraftTitle {
+            Section {
+                noticeRow("Earlier draft: \(title)", action: "Use") { Task { await store.useEarlierDraft() } }
+            }
+        }
+    }
+
+    private func noticeRow(_ text: String, action: String, perform: @escaping () -> Void) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Label(text, systemImage: "arrow.uturn.backward.circle").font(.subheadline)
+            Spacer(minLength: 8)
+            Button(action, action: perform)
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
         }
     }
 
@@ -221,13 +250,23 @@ struct EventFormScreen: View {
     @ViewBuilder
     private var footer: some View {
         if let removal = store.removal {
-            footerLine(removal.message, symbol: "trash", tint: .secondary, action: ("Undo", { store.undoRemoval() }))
+            footerLine(
+                removal.message, symbol: Self.symbol(for: removal.item), tint: .secondary,
+                action: ("Undo", { store.undoRemoval() }))
         } else if let failure = store.saveFailure {
             footerLine(failure, symbol: "exclamationmark.triangle", tint: MVPalette.destructive, action: nil)
         } else if let reason = store.saveBlockReason,
             reason != "Add a title" || !store.form.title.isEmpty || !store.isNew
         {
-            footerLine("Save is off: \(reason)", symbol: "info.circle", tint: .secondary, action: nil)
+            footerLine("Cannot save yet: \(reason)", symbol: "info.circle", tint: .secondary, action: nil)
+        }
+    }
+
+    private static func symbol(for item: MVEventFormStore.Removal.Item) -> String {
+        switch item {
+        case .reminder, .guest: return "trash"
+        case .restoredDraft: return "arrow.uturn.backward.circle"
+        case .reminders: return "bell"
         }
     }
 
@@ -254,10 +293,12 @@ struct EventFormScreen: View {
     private var whenSection: some View {
         Section {
             Toggle(isOn: allDayBinding) {
-                Label("All day", systemImage: "clock")
+                rowLabel("All day", symbol: "clock")
             }
             startsRow
+            if openPicker == .startDay || openPicker == .startTime { wheel }
             endsRow
+            if openPicker == .endDay || openPicker == .endTime { wheel }
             if let zone = store.otherZoneName {
                 LabeledContent("Time zone") {
                     Text("Times shown here are yours; the event keeps \(zone)'s")
@@ -266,73 +307,112 @@ struct EventFormScreen: View {
                         .multilineTextAlignment(.trailing)
                 }
             }
-            Button {
-                repeatOpen = true
-            } label: {
-                LabeledContent {
-                    HStack(spacing: 6) {
-                        Text(store.form.repeatText(timeZone: clock.timeZone)).lineLimit(2)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                } label: {
-                    Label("Repeat", systemImage: "repeat")
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            repeatRow
         }
+    }
+
+    private var repeatRow: some View {
+        Button {
+            repeatOpen = true
+        } label: {
+            LabeledContent {
+                HStack(spacing: 6) {
+                    Text(store.form.repeatText(timeZone: clock.timeZone)).lineLimit(2)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            } label: {
+                rowLabel("Repeat", symbol: "repeat")
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var startsRow: some View {
-        let form = store.form
-        return HStack {
-            Text("Starts").padding(.leading, 40)
-            Spacer(minLength: 8)
-            CalendarDatePicker(
-                day: form.startDay, minute: form.startMinute, mode: .date, style: .compact, timeZone: clock.timeZone
-            ) { day, _ in
-                store.update { $0.setStart(day: day, minute: $0.startMinute) }
-            }
-            .fixedSize()
-            if !form.allDay {
-                CalendarDatePicker(
-                    day: form.startDay, minute: form.startMinute, mode: .time, style: .compact,
-                    timeZone: clock.timeZone
-                ) { _, minute in
-                    store.update { $0.setStart(day: $0.startDay, minute: minute) }
-                }
-                .fixedSize()
-            }
-        }
+        let text = store.whenText
+        return whenRow("Starts", day: text.startDay, time: text.startTime, dayPicker: .startDay, timePicker: .startTime)
     }
 
     private var endsRow: some View {
-        let form = store.form
+        let text = store.whenText
         return VStack(alignment: .trailing, spacing: 4) {
-            HStack {
-                Text("Ends").padding(.leading, 40)
-                Spacer(minLength: 8)
-                CalendarDatePicker(
-                    day: form.endDay, minute: form.endMinute, mode: .date, style: .compact, timeZone: clock.timeZone
-                ) { day, _ in
-                    store.update { $0.setEnd(day: day, minute: $0.endMinute) }
-                }
-                .fixedSize()
-                if !form.allDay {
-                    CalendarDatePicker(
-                        day: form.endDay, minute: form.endMinute, mode: .time, style: .compact,
-                        timeZone: clock.timeZone
-                    ) { _, minute in
-                        store.update { $0.setEnd(day: $0.endDay, minute: minute) }
-                    }
-                    .fixedSize()
-                }
-            }
-            if form.endsBeforeStart {
+            whenRow("Ends", day: text.endDay, time: text.endTime, dayPicker: .endDay, timePicker: .endTime)
+            if store.form.endsBeforeStart {
                 Text("Ends before it starts")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(MVPalette.destructive)
             }
+        }
+    }
+
+    /// "Starts", then its day and its time, each a chip that opens its wheel under the row. When
+    /// the chips do not fit beside the word (large text), they go under it.
+    private func whenRow(
+        _ label: String, day: String, time: String?, dayPicker: WhenPicker, timePicker: WhenPicker
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(label).padding(.leading, 40)
+                Spacer(minLength: 8)
+                whenChips(day: day, time: time, dayPicker: dayPicker, timePicker: timePicker)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(label).padding(.leading, 40)
+                whenChips(day: day, time: time, dayPicker: dayPicker, timePicker: timePicker)
+                    .padding(.leading, 40)
+            }
+        }
+    }
+
+    private func whenChips(day: String, time: String?, dayPicker: WhenPicker, timePicker: WhenPicker) -> some View {
+        HStack(spacing: 8) {
+            whenChip(day, picker: dayPicker)
+            if let time { whenChip(time, picker: timePicker) }
+        }
+    }
+
+    private func whenChip(_ text: String, picker: WhenPicker) -> some View {
+        let isOpen = openPicker == picker
+        return Button {
+            withAnimation(.snappy) { openPicker = isOpen ? nil : picker }
+        } label: {
+            Text(text)
+                .monospacedDigit()
+                .foregroundStyle(isOpen ? MVPalette.tint : Color.primary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(
+                    isOpen ? MVPalette.tint.opacity(0.14) : Color(uiColor: .tertiarySystemFill), in: Capsule())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+    }
+
+    /// The open chip's wheel, full width under its row.
+    @ViewBuilder
+    private var wheel: some View {
+        if let openPicker {
+            let form = store.form
+            let starts = openPicker == .startDay || openPicker == .startTime
+            CalendarDatePicker(
+                day: starts ? form.startDay : form.endDay, minute: starts ? form.startMinute : form.endMinute,
+                mode: openPicker == .startDay || openPicker == .endDay ? .date : .time, style: .wheels,
+                timeZone: clock.timeZone
+            ) { day, minute in
+                pick(openPicker, day: day, minute: minute)
+            }
+            .frame(maxWidth: .infinity)
+            // A day wheel and a time wheel are different pickers, not one picker changing mode.
+            .id(openPicker)
+        }
+    }
+
+    private func pick(_ picker: WhenPicker, day: MVCalendarDay, minute: Int) {
+        switch picker {
+        case .startDay: store.update { $0.setStart(day: day, minute: $0.startMinute) }
+        case .startTime: store.update { $0.setStart(day: $0.startDay, minute: minute) }
+        case .endDay: store.update { $0.setEnd(day: day, minute: $0.endMinute) }
+        case .endTime: store.update { $0.setEnd(day: $0.endDay, minute: minute) }
         }
     }
 
@@ -345,9 +425,10 @@ struct EventFormScreen: View {
             } label: {
                 calendarLabel
             }
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 Image(systemName: "mappin").foregroundStyle(.secondary).frame(width: 28)
-                TextField("Place", text: placeBinding)
+                TextField("Place", text: placeBinding, axis: .vertical)
+                    .submitLabel(.done)
             }
             guestsRow
         }
@@ -365,7 +446,7 @@ struct EventFormScreen: View {
                 Text("None")
             }
         } label: {
-            Label("Calendar", systemImage: "calendar")
+            rowLabel("Calendar", symbol: "calendar")
         }
     }
 
@@ -373,7 +454,7 @@ struct EventFormScreen: View {
     private var guestsRow: some View {
         if let reason = store.guestsBlockReason, store.form.guests.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                Label("Guests", systemImage: "person.2").foregroundStyle(.secondary)
+                rowLabel("Guests", symbol: "person.2").foregroundStyle(.secondary)
                 Text(reason).font(.footnote).foregroundStyle(.secondary).padding(.leading, 40)
             }
         } else {
@@ -388,7 +469,7 @@ struct EventFormScreen: View {
                 LabeledContent {
                     Text(guestsText)
                 } label: {
-                    Label("Guests", systemImage: "person.2")
+                    rowLabel("Guests", symbol: "person.2")
                 }
             }
         }
@@ -465,12 +546,22 @@ struct EventFormScreen: View {
 
     // MARK: - Bindings
 
+    /// Return in the title or the place confirms it: the line break is left out and the
+    /// keyboard goes.
     private var titleBinding: Binding<String> {
-        Binding(get: { store.form.title }, set: { value in store.update { $0.title = value } })
+        Binding(
+            get: { store.form.title },
+            set: { value in
+                if store.setTitle(value) { hideKeyboard() }
+            })
     }
 
     private var placeBinding: Binding<String> {
-        Binding(get: { store.form.place }, set: { value in store.update { $0.place = value } })
+        Binding(
+            get: { store.form.place },
+            set: { value in
+                if store.setPlace(value) { hideKeyboard() }
+            })
     }
 
     private var notesBinding: Binding<String> {
@@ -478,12 +569,22 @@ struct EventFormScreen: View {
     }
 
     private var allDayBinding: Binding<Bool> {
-        Binding(get: { store.form.allDay }, set: { value in store.setAllDay(value) })
+        Binding(
+            get: { store.form.allDay },
+            set: { value in
+                store.setAllDay(value)
+                if value, openPicker == .startTime || openPicker == .endTime { openPicker = nil }
+            })
     }
 
     private var freeBinding: Binding<Bool> {
         Binding(get: { store.form.free }, set: { value in store.update { $0.free = value } })
     }
+}
+
+/// Which of Starts' and Ends' wheels is open.
+private enum WhenPicker: Hashable {
+    case startDay, startTime, endDay, endTime
 }
 
 /// The calendars an event can be in, the current one ticked.

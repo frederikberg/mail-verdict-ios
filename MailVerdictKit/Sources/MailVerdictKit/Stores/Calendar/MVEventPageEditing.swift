@@ -31,7 +31,8 @@ extension MVEventPageStore {
     public var deleteQuestion: MVEventQuestion? {
         guard let event = shownEvent else { return nil }
         return MVEventQuestion.forDelete(
-            event: event, guests: otherGuests, organizedBySelf: organizedBySelf, clock: calendarStore.clock,
+            event: event, guests: otherGuests, organizedBySelf: organizedBySelf,
+            from: calendarStore.drawRules.addressByCalendar[event.calendarId], clock: calendarStore.clock,
             now: calendarStore.now)
     }
 
@@ -42,19 +43,21 @@ extension MVEventPageStore {
         case failed(String)
     }
 
-    /// Deletes the event (or this occurrence) as the question was answered.
+    /// Deletes the event (or this occurrence) as the question was answered; the message says who
+    /// the server reports it sent a cancellation to.
     public func delete(mail: Bool, wholeSeries: Bool) async -> DeleteResult {
         guard let event = shownEvent, let question = deleteQuestion else {
             return .failed("This event cannot be deleted here.")
         }
         let occurrence = question.scope != nil && !wholeSeries
-        let mails = question.mail != nil && mail
+        let mails = question.notify(mail: mail)
         let request = EventDeleteRequest(
             scope: question.scope == nil ? nil : (occurrence ? .this : .all),
             recurrenceId: occurrence ? event.recurrenceId : nil, notify: mails)
+        let guests = otherGuests.count
         do {
-            try await calendarStore.delete(key, objectId: event.objectId, request)
-            return .deleted(MVEventWriteMessage.deleted(guestsTold: mails ? otherGuests.count : 0))
+            let mailed = try await calendarStore.delete(key, objectId: event.objectId, request)
+            return .deleted(MVEventWriteMessage.deleted(mailed: mailed, mailChosen: mails, guests: guests))
         } catch {
             if error.mvIsServerUnreachable {
                 return .failed("Not deleted: the server cannot be reached. Delete again when you are online.")

@@ -41,9 +41,13 @@ final class CalendarEditing {
         var pageRequest: EventPageEditing?
         /// A screenshot asks the open form to show its Repeat list.
         var formShowsRepeat = false
+        /// A screenshot asks the open form to show the wheel under Starts' time.
+        var formOpensStartTime = false
         /// A screenshot asks the page on screen for its delete question.
         var pageAsksDelete = false
         /// A screenshot presses More in the quick sheet.
         var quickOpensMore = false
+        /// A screenshot presses the quick sheet's Guests chip.
+        var quickShowsGuests = false
     #endif
 }

@@ -52,7 +52,7 @@ actor HeldReadsServer: MVCalendarBackend {
         try await inner.updateEvent(objectId: objectId, request)
     }
 
-    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws {
+    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws -> EventMailOut? {
         try await inner.deleteEvent(objectId: objectId, request)
     }
 
@@ -73,6 +73,8 @@ actor FakeCalendarServer: MVCalendarBackend {
     /// Who an answered write says it mailed.
     var mailed: EventMailOut?
     var writeFailure: Error?
+    /// How long a create takes to answer: the person may type on meanwhile.
+    var createDelay: Duration?
     let timeZone: TimeZone
 
     init(events: [EventInstance], calendars: [MVCalendar], timeZone: TimeZone) {
@@ -86,6 +88,7 @@ actor FakeCalendarServer: MVCalendarBackend {
     func setCreateFailure(_ error: Error?) { createFailure = error }
     func setWriteFailure(_ error: Error?) { writeFailure = error }
     func setMailed(_ mailed: EventMailOut?) { self.mailed = mailed }
+    func setCreateDelay(_ delay: Duration?) { createDelay = delay }
     func clearRanges() { ranges = [] }
 
     func calendars() async throws -> [MVCalendar] {
@@ -128,6 +131,7 @@ actor FakeCalendarServer: MVCalendarBackend {
 
     func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
         creates.append(request)
+        if let createDelay { try await Task.sleep(for: createDelay) }
         if isDown { throw URLError(.notConnectedToInternet) }
         if let createFailure { throw createFailure }
         let start = CalendarTimeRules.instant(wire: request.dtstart, timeZone: timeZone)!
@@ -167,7 +171,7 @@ actor FakeCalendarServer: MVCalendarBackend {
         return changed
     }
 
-    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws {
+    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws -> EventMailOut? {
         deletes.append((objectId, request))
         if isDown { throw URLError(.notConnectedToInternet) }
         if let writeFailure { throw writeFailure }
@@ -176,6 +180,7 @@ actor FakeCalendarServer: MVCalendarBackend {
         } else {
             events.removeAll { $0.objectId == objectId }
         }
+        return mailed
     }
 
     func calendarSettings() async throws -> MVCalendarSettings {

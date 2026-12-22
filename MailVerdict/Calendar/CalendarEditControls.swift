@@ -37,6 +37,17 @@ struct CalendarDatePicker: UIViewRepresentable {
         if abs(picker.date.timeIntervalSince(date)) >= 1 { picker.date = date }
     }
 
+    /// The picker's own size at the width offered: a hosted `UIDatePicker` otherwise reports a
+    /// size taken before its contents are laid out.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIDatePicker, context: Context) -> CGSize? {
+        let width = proposal.width ?? UIView.layoutFittingCompressedSize.width
+        let fitted = uiView.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: proposal.width == nil ? .fittingSizeLevel : .required,
+            verticalFittingPriority: .fittingSizeLevel)
+        return CGSize(width: proposal.width ?? fitted.width, height: fitted.height)
+    }
+
     @MainActor
     final class Coordinator: NSObject {
         var onChange: (MVCalendarDay, Int) -> Void
@@ -55,45 +66,87 @@ struct CalendarDatePicker: UIViewRepresentable {
 }
 
 /// The one question before a save or a delete that would mail someone or touch several events,
-/// as a sheet from the bottom: which events, whether the guests are told, and a button that says
-/// the outcome.
+/// as a sheet from the bottom: which events (or that it is all of them), whether the guests are
+/// told, and a button that says the outcome. The buttons stay in sight at the bottom; what is
+/// above them scrolls when it does not fit.
 struct EventQuestionSheet: View {
     let question: MVEventQuestion
+    /// The answer is on its way: the buttons wait for it, so a second press sends nothing.
+    var isBusy = false
     let onConfirm: (_ mail: Bool, _ wholeSeries: Bool) -> Void
     let onCancel: () -> Void
 
     @State private var wholeSeries = false
     @State private var mail = true
-    @State private var height: CGFloat = 420
+    @State private var bodyHeight: CGFloat = 240
+    @State private var buttonsHeight: CGFloat = 120
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                if let scope = question.scope { scopeCard(scope) }
-                if let part = question.mail, question.kind != .sendInvitations { mailCard(part) }
-                buttons
-            }
-            .padding(20)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { value in
-                height = value
-            }
+            questionBody
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { value in
+                    bodyHeight = value
+                }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .presentationDetents([.height(height + 24)])
+        .safeAreaInset(edge: .bottom, spacing: 0) { buttonBar }
+        .presentationDetents([.height(bodyHeight + buttonsHeight)])
         .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(isBusy)
+    }
+
+    private var questionBody: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            if let scope = question.scope { scopeCard(scope) }
+            if let note = question.seriesNote { noteCard(note, symbol: "repeat") }
+            if let part = question.mail, question.kind != .sendInvitations { mailCard(part) }
+            if let note = question.mailNote { noteCard(note, symbol: "envelope.badge.shield.half.filled") }
+        }
+    }
+
+    private var buttonBar: some View {
+        VStack(spacing: 10) {
+            buttons
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .disabled(isBusy)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { value in
+            buttonsHeight = value
+        }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(question.title).font(.title3.weight(.bold))
+            if let change = question.change {
+                Text(change).font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let message = question.message {
                 Text(message).font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// A sentence where a choice would be when there is none to make.
+    private func noteCard(_ text: String, symbol: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func scopeCard(_ scope: MVEventQuestion.ScopeChoice) -> some View {
@@ -162,7 +215,11 @@ struct EventQuestionSheet: View {
         return Group {
             if prominent {
                 Button(action: action) {
-                    Text(title).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 32)
+                    HStack(spacing: 8) {
+                        if isBusy { ProgressView() }
+                        Text(title).fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 32)
                 }
                 .buttonStyle(.borderedProminent)
             } else {
@@ -179,31 +236,26 @@ struct EventQuestionSheet: View {
 
 /// Picking guests: the chosen ones as chips, a field that searches contacts first and then the
 /// people from the mail, an address that is not known added as typed, and from which address
-/// invitations go. Nothing is mailed here: that is asked when the event is saved.
+/// invitations go. Every pick reaches the event at once (`MVGuestPicker`), so Back and a swipe
+/// keep it; Done adds an address still in the field and goes back. Nothing is mailed here: that
+/// is asked when the event is saved.
 struct EventGuestPicker: View {
-    let initial: [MVEventForm.Guest]
     let from: String?
     let calendarName: String?
-    let connection: AppEnvironment.Connection
-    let onDone: ([MVEventForm.Guest]) -> Void
 
-    @State private var guests: [MVEventForm.Guest]
+    @State private var picker: MVGuestPicker
     @State private var query = ""
-    /// The guest just removed and where they stood, for Undo.
-    @State private var removed: (guest: MVEventForm.Guest, index: Int)?
     @State private var suggestions: RecipientSuggestionStore
     @FocusState private var focused: Bool
+    @Environment(\.dismiss) private var dismiss
 
     init(
         guests: [MVEventForm.Guest], from: String?, calendarName: String?, connection: AppEnvironment.Connection,
-        onDone: @escaping ([MVEventForm.Guest]) -> Void
+        onChange: @escaping ([MVEventForm.Guest]) -> Void
     ) {
-        initial = guests
         self.from = from
         self.calendarName = calendarName
-        self.connection = connection
-        self.onDone = onDone
-        _guests = State(initialValue: guests)
+        _picker = State(initialValue: MVGuestPicker(guests: guests, onChange: onChange))
         let client = connection.apiClient
         _suggestions = State(
             initialValue: RecipientSuggestionStore { query in
@@ -215,13 +267,7 @@ struct EventGuestPicker: View {
         List {
             Section {
                 chosen
-                if let removed {
-                    HStack {
-                        Text("\(removed.guest.shown) removed").font(.subheadline).foregroundStyle(.secondary)
-                        Spacer(minLength: 8)
-                        Button("Undo") { undoRemoval() }.font(.subheadline.weight(.semibold))
-                    }
-                }
+                removedLine
                 TextField("Name or address", text: $query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -246,7 +292,7 @@ struct EventGuestPicker: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { onDone(guests) }
+                Button("Done") { done() }
             }
         }
         .onAppear { focused = true }
@@ -259,25 +305,40 @@ struct EventGuestPicker: View {
     }
 
     @ViewBuilder
+    private var removedLine: some View {
+        if let removed = picker.removed {
+            HStack {
+                Text("\(removed.guest.shown) removed").font(.subheadline).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Undo") { picker.undoRemoval() }.font(.subheadline.weight(.semibold))
+            }
+        }
+    }
+
+    @ViewBuilder
     private var chosen: some View {
-        if !guests.isEmpty {
+        if !picker.guests.isEmpty {
             CalendarFlowLayout(spacing: 6) {
-                ForEach(guests) { guest in
-                    Button {
-                        remove(guest)
-                    } label: {
-                        Label(guest.shown, systemImage: "xmark.circle.fill")
-                            .labelStyle(TrailingIconLabelStyle())
-                            .font(.subheadline)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(MVPalette.tint.opacity(0.12), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Remove \(guest.shown)")
+                ForEach(picker.guests) { guest in
+                    guestChip(guest)
                 }
             }
         }
+    }
+
+    private func guestChip(_ guest: MVEventForm.Guest) -> some View {
+        Button {
+            picker.remove(guest)
+        } label: {
+            Label(guest.shown, systemImage: "xmark.circle.fill")
+                .labelStyle(TrailingIconLabelStyle())
+                .font(.subheadline)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(MVPalette.tint.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove \(guest.shown)")
     }
 
     @ViewBuilder
@@ -308,38 +369,28 @@ struct EventGuestPicker: View {
         .contentShape(Rectangle())
     }
 
+    private var known: [String] { suggestions.results.map(\.email) }
+
     /// What was typed, when it reads as an address no suggestion holds.
-    private var typedAddress: String? {
-        let text = query.trimmingCharacters(in: .whitespaces)
-        guard text.contains("@"), text.contains("."), !text.contains(" "),
-            !suggestions.results.contains(where: { $0.email.lowercased() == text.lowercased() })
-        else { return nil }
-        return text
-    }
-
-    private func remove(_ guest: MVEventForm.Guest) {
-        guard let index = guests.firstIndex(where: { $0.id == guest.id }) else { return }
-        guests.remove(at: index)
-        removed = (guest, index)
-    }
-
-    private func undoRemoval() {
-        guard let removed else { return }
-        if !guests.contains(where: { $0.id == removed.guest.id }) {
-            guests.insert(removed.guest, at: min(removed.index, guests.count))
-        }
-        self.removed = nil
-    }
+    private var typedAddress: String? { MVGuestPicker.typedAddress(query, known: known) }
 
     private func addTyped() {
-        if let typed = typedAddress { add(MVEventForm.Guest(email: typed)) }
+        if picker.finish(query: query, known: known) { clearQuery() }
     }
 
     private func add(_ guest: MVEventForm.Guest) {
-        if !guests.contains(where: { $0.id == guest.id }) { guests.append(guest) }
-        removed = nil
+        picker.add(guest)
+        clearQuery()
+    }
+
+    private func clearQuery() {
         query = ""
         suggestions.clear()
+    }
+
+    private func done() {
+        picker.finish(query: query, known: known)
+        dismiss()
     }
 }
 

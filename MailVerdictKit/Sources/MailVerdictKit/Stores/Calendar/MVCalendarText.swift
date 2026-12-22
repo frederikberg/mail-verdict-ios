@@ -135,4 +135,11 @@ public enum MVCalendarCapsule {
             besideToday ? [saved ?? state, waitingText] : [state, saved.map { "saved \($0)" }, waitingText]
         return parts.compactMap { $0 }.joined(separator: " · ")
     }
+
+    /// A read failed for another reason than the server being unreachable, over a copy saved at
+    /// `savedAt`: "Could not refresh · copy from 13:48"; without a saved time only what failed.
+    public static func refreshFailed(savedAt: Date?, clock: MVCalendarClock, today: MVCalendarDay) -> String {
+        guard let savedAt else { return "Could not refresh" }
+        return "Could not refresh · copy from \(clock.savedTime(savedAt, today: today))"
+    }
 }

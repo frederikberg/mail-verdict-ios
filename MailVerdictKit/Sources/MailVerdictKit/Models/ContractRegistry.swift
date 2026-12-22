@@ -114,6 +114,8 @@ public enum ContractRegistry {
         EventUpdateRequest.self,
         EventDeleteRequest.self,
         EventRevertRequest.self,
+        // CalendarDelete.swift
+        EventDeleteResponse.self,
         InvitationCountResponse.self,
         EventListResponse.self,
         CalendarCreateRequest.self,

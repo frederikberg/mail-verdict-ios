@@ -159,7 +159,7 @@ final class CalendarEditingTests: XCTestCase {
         let withLena = await quick(store, drafts: drafts, context: .init(person: lena))
         XCTAssertEqual(withLena.line, "with Lena")
         XCTAssertEqual(withLena.earlierDraft?.line, "Call plumber fri")
-        XCTAssertEqual(withLena.preview?.uninvited, "Lena Hofmann gets no invitation", "her name invites nobody")
+        XCTAssertEqual(withLena.preview?.uninvited, "Lena Hofmann is not a guest", "her name invites nobody")
         XCTAssertEqual(withLena.form.guests, [])
 
         withLena.useEarlierDraft()
@@ -236,8 +236,7 @@ final class CalendarEditingTests: XCTestCase {
         let sheet = await quick(store)
         sheet.setLine("Lunch 12:30")
         await sheet.add()
-        XCTAssertTrue(sheet.canUndo(at: CalendarFixture.now))
-        XCTAssertFalse(sheet.canUndo(at: CalendarFixture.now.addingTimeInterval(7)))
+        XCTAssertTrue(sheet.canUndo)
 
         await sheet.undo()
         let deletes = await server.deletes
@@ -256,6 +255,7 @@ final class CalendarEditingTests: XCTestCase {
         await sheet.add()
         await sheet.answer(mail: true)
         XCTAssertEqual(sheet.added?.canUndo, false)
+        XCTAssertFalse(sheet.canUndo)
         await sheet.undo()
         let deletes = await server.deletes
         XCTAssertTrue(deletes.isEmpty)
@@ -353,7 +353,7 @@ final class CalendarEditingTests: XCTestCase {
         editor.update { $0.title = "Dentist!" }
         let outcome = await editor.save()
         XCTAssertNil(outcome)
-        XCTAssertEqual(editor.saveFailure, "Not saved: This calendar is read-only")
+        XCTAssertEqual(editor.saveFailure, "Not saved: This calendar is read-only. Pick another calendar.")
         XCTAssertEqual(editor.form.title, "Dentist!")
     }
 
@@ -396,7 +396,8 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertEqual(reopened.form.place, "Praxis Dr. Klein", "the event as it is now, never last week's")
         XCTAssertEqual(
             reopened.restoredLine,
-            "Restored what you had typed on Mon 21 Dec, 14:02. The event changed since; your changes are laid over it.")
+            "Restored your changes to the title from Mon 21 Dec, 14:02. The event changed since; your changes are laid over it."
+        )
     }
 
     // MARK: - The one question
@@ -452,10 +453,11 @@ final class CalendarEditingTests: XCTestCase {
             $0.guests.append(MVEventForm.Guest(email: "lena@example.com", name: "Lena Hofmann"))
         }
         XCTAssertNil(listChanged?.scope, "a guest list belongs to the whole series")
+        XCTAssertNotNil(listChanged?.seriesNote, "and the question says so")
         XCTAssertEqual(
             listChanged?.mail?.lines,
             ["Lena Hofmann gets an invitation", "Ben Fischer gets a cancellation", "2 guests get an update"])
-        XCTAssertEqual(listChanged?.confirmTitle(mail: true, wholeSeries: true), "Save and mail 4 guests")
+        XCTAssertEqual(listChanged?.confirmTitle(mail: true, wholeSeries: false), "Save all and mail 4 guests")
 
         let firstGuest = await question(for: single) { $0.guests = [MVEventForm.Guest(email: "lena@example.com")] }
         XCTAssertEqual(firstGuest?.kind, .sendInvitations, "the first guest of an event is invited, not updated")
@@ -536,5 +538,244 @@ final class CalendarEditingTests: XCTestCase {
             key: event.id, calendarStore: store, backend: server(), now: { CalendarFixture.now })
         XCTAssertEqual(page.deleteQuestion?.title, "Delete this event?")
         XCTAssertEqual(page.deleteQuestion?.confirmTitle(mail: false, wholeSeries: false), "Delete event")
+    }
+
+    // MARK: - Nobody else's calendar or inbox is touched unasked
+
+    func testAChangeFromOneOccurrenceThatReachesTheWholeSeriesAlwaysAsksAndSaysSo() async {
+        let series = Self.review(attendees: [], recurring: true)
+        let server = server([series])
+        let editor = await form(await calendarStore(server), .edit(series.id))
+        editor.update { $0.rrule = nil }
+        _ = await editor.save()
+
+        let updatesBefore = await server.updates
+        XCTAssertTrue(updatesBefore.isEmpty, "Repeat: Never on one occurrence is not saved without asking")
+        let asked = editor.question
+        XCTAssertNotNil(asked)
+        XCTAssertNil(asked?.scope, "there is nothing to choose: the rule belongs to every event")
+        XCTAssertTrue(asked?.seriesNote?.contains("only the first event of the series stays") == true)
+        XCTAssertEqual(asked?.confirmTitle(mail: true, wholeSeries: false), "Save for all events")
+
+        _ = await editor.answer(mail: true, wholeSeries: false)
+        let request = await server.updates.first?.1
+        XCTAssertEqual(request?.scope, .all)
+        XCTAssertEqual(request?.rrule, "")
+        XCTAssertEqual(request?.notify, false, "no mail switch was shown, so nobody is mailed")
+
+        let moved = await question(for: series) { $0.calendarId = CalendarFixture.personal }
+        XCTAssertNotNil(moved?.seriesNote, "moving one occurrence's calendar moves the series, so it asks")
+        XCTAssertNil(moved?.mail, "and mails nobody: the calendar is the person's own side")
+    }
+
+    func testANewTimeTogetherWithASeriesWideChangeSaysItReachesEveryEvent() async {
+        let asked = await question(for: Self.review(attendees: Self.threeGuests, recurring: true)) {
+            $0.setStart(day: $0.startDay, minute: 12 * 60)
+            $0.guests.append(MVEventForm.Guest(email: "lena@example.com", name: "Lena Hofmann"))
+        }
+        XCTAssertTrue(asked?.seriesNote?.contains("the new time applies to every event too") == true)
+        XCTAssertEqual(asked?.change, "Moves to Mon 21 Dec, 12:00 – 13:30")
+        XCTAssertNotNil(asked?.mail)
+    }
+
+    func testASaveThatAskedNothingTellsTheServerToMailNobody() async {
+        // The phone's copy has no guests; the server's may have, from another device.
+        let single = Self.review(attendees: [], recurring: false)
+        let server = server([single])
+        let editor = await form(await calendarStore(server), .edit(single.id))
+        editor.update { $0.title = "Design review, moved online" }
+        _ = await editor.save()
+        XCTAssertNil(editor.question)
+        let request = await server.updates.first?.1
+        XCTAssertEqual(request?.notify, false, "never left to the server's default, which mails")
+
+        let creator = await form(
+            await calendarStore(server),
+            .new(prefill: MVEventForm(title: "Gym", startDay: CalendarFixture.day("2026-12-21"))))
+        _ = await creator.save()
+        let create = await server.creates.first
+        XCTAssertEqual(create?.notify, false)
+
+        let scopeOnly = Self.review(attendees: [], recurring: true)
+        let seriesServer = self.server([scopeOnly])
+        let seriesEditor = await form(await calendarStore(seriesServer), .edit(scopeOnly.id))
+        seriesEditor.update { $0.title = "Design review 2" }
+        _ = await seriesEditor.save()
+        XCTAssertNil(seriesEditor.question?.mail)
+        _ = await seriesEditor.answer(mail: true, wholeSeries: false)
+        let scoped = await seriesServer.updates.first?.1
+        XCTAssertEqual(scoped?.notify, false, "a question without a mail switch mails nobody")
+    }
+
+    func testMailChosenAndNobodyMailedIsSaidSo() async {
+        let event = Self.review(attendees: Self.threeGuests, recurring: false)
+        let server = server([event])
+        await server.setMailed(EventMailOut())
+        let editor = await form(await calendarStore(server), .edit(event.id))
+        editor.update { $0.title = "Design review, round three" }
+        _ = await editor.save()
+        let outcome = await editor.answer(mail: true, wholeSeries: false)
+        guard case .saved(_, let message) = outcome else { return XCTFail("not saved") }
+        XCTAssertEqual(message, "Saved. The guests were not mailed.")
+    }
+
+    func testACalendarWithoutASendingAddressOffersNoMailSwitch() async {
+        var event = Self.review(attendees: Self.threeGuests, recurring: false)
+        event = EventInstance(
+            objectId: event.objectId, recurrenceId: nil, calendarId: CalendarFixture.personal, uid: event.uid,
+            summary: event.summary, dtstart: event.dtstart, dtend: event.dtend, tz: event.tz, allDay: false,
+            location: nil, description: nil, status: .confirmed, sequence: 0, rrule: nil, organizer: nil,
+            attendees: Self.threeGuests, partstat: nil, isRecurring: false, isException: false, pending: false,
+            syncError: nil, ownReply: nil, sourceMessageId: nil, readOnly: false, transparency: .opaque)
+        let server = server([event])
+        let editor = await form(await calendarStore(server), .edit(event.id))
+        editor.update { $0.title = "Design review, round three" }
+        _ = await editor.save()
+        XCTAssertNil(editor.question?.mail, "a switch would promise mail that cannot go")
+        XCTAssertNotNil(editor.question?.mailNote)
+        _ = await editor.answer(mail: true, wholeSeries: false)
+        let request = await server.updates.first?.1
+        XCTAssertEqual(request?.notify, false)
+    }
+
+    func testTheDeleteMessageSaysWhoTheServerSentACancellationTo() async {
+        let event = Self.review(attendees: Self.threeGuests, recurring: false)
+        let server = server([event])
+        let store = await calendarStore(server)
+        await server.setMailed(EventMailOut(cancelled: ["mira.klein@example.com", "ben@example.com"]))
+        let page = MVEventPageStore(key: event.id, calendarStore: store, backend: server, now: { CalendarFixture.now })
+        let told = await page.delete(mail: true, wholeSeries: false)
+        XCTAssertEqual(told, .deleted("Event deleted, 2 guests told"), "the server's count, not the three asked")
+
+        let second = Self.review(attendees: Self.threeGuests, recurring: true)
+        let silentServer = self.server([second])
+        await silentServer.setMailed(EventMailOut())
+        let silentPage = MVEventPageStore(
+            key: second.id, calendarStore: await calendarStore(silentServer), backend: silentServer,
+            now: { CalendarFixture.now })
+        let none = await silentPage.delete(mail: true, wholeSeries: true)
+        XCTAssertEqual(none, .deleted("Event deleted. The guests were not mailed."))
+    }
+
+    // MARK: - Nothing typed is lost
+
+    func testTypingDuringASlowAddStaysInTheLine() async {
+        let server = server()
+        await server.setCreateDelay(.milliseconds(200))
+        let sheet = await quick(await calendarStore(server))
+        sheet.setLine("Dentist wed 15:00")
+        let adding = Task { await sheet.add() }
+        try? await Task.sleep(for: .milliseconds(50))
+        sheet.setLine("Dentist wed 15:00 Lunch fri")
+        await adding.value
+        let creates = await server.creates
+        XCTAssertEqual(creates.map(\.summary), ["Dentist"])
+        XCTAssertEqual(sheet.line, "Lunch fri", "the next line, typed while the first was on its way")
+
+        sheet.setLine("Call Ben")
+        let second = Task { await sheet.add() }
+        try? await Task.sleep(for: .milliseconds(50))
+        sheet.setLine("Something else entirely")
+        await second.value
+        XCTAssertEqual(sheet.line, "Something else entirely")
+    }
+
+    func testGuestsPickedReachTheEventAtOnceAndDoneKeepsATypedAddress() async {
+        var seen: [[MVEventForm.Guest]] = []
+        let picker = MVGuestPicker(guests: []) { seen.append($0) }
+        picker.add(MVEventForm.Guest(email: "lena@example.com", name: "Lena Hofmann"))
+        XCTAssertEqual(seen.last?.map(\.email), ["lena@example.com"], "Back after this keeps Lena")
+
+        picker.remove(MVEventForm.Guest(email: "lena@example.com"))
+        XCTAssertEqual(seen.last, [])
+        picker.undoRemoval()
+        XCTAssertEqual(seen.last?.map(\.email), ["lena@example.com"])
+
+        XCTAssertTrue(picker.finish(query: " ben@example.com ", known: []))
+        XCTAssertEqual(seen.last?.map(\.email), ["lena@example.com", "ben@example.com"])
+        XCTAssertFalse(picker.finish(query: "Ben Fisch", known: []), "a name is no address")
+    }
+
+    func testDiscardingTheRestoredDraftCanBeUndoneAndKeepsItUntilTheFormCloses() async {
+        let server = server([Self.dentist()])
+        let store = await calendarStore(server)
+        let drafts = MVMemoryEventDrafts()
+        let first = await form(store, .edit(Self.dentist().id), drafts: drafts)
+        first.update { $0.notes = "Ask about the crown" }
+        await first.flushDraft()
+
+        let reopened = await form(store, .edit(Self.dentist().id), drafts: drafts)
+        reopened.discardRestored()
+        XCTAssertEqual(reopened.form.notes, "Bring the card")
+        await reopened.flushDraft()
+        let kept = await drafts.load(.edit(Self.dentist().id))
+        XCTAssertNotNil(kept, "a slip costs nothing, even if the app leaves now")
+
+        reopened.undoRemoval()
+        XCTAssertEqual(reopened.form.notes, "Ask about the crown")
+        XCTAssertNotNil(reopened.restoredLine)
+    }
+
+    func testMoreShowsTheLineJustTypedAndOffersTheOlderDraft() async {
+        let store = await calendarStore(server())
+        let drafts = MVMemoryEventDrafts()
+        let older = await form(
+            store, .new(prefill: MVEventForm(startDay: CalendarFixture.day("2026-12-21"))), drafts: drafts)
+        older.update { $0.title = "Book club" }
+        await older.flushDraft()
+
+        let prefill = MVEventForm(title: "Lunch with Lena", startDay: CalendarFixture.day("2026-12-22"))
+        let more = await form(store, .new(prefill: prefill), drafts: drafts)
+        XCTAssertEqual(more.form.title, "Lunch with Lena")
+        XCTAssertEqual(more.earlierDraftTitle, "Book club")
+        await more.flushDraft()
+        let aside = await drafts.loadSetAside()
+        XCTAssertEqual(aside.count, 1, "the older draft is not overwritten by the new form's")
+
+        await more.useEarlierDraft()
+        XCTAssertEqual(more.form.title, "Book club")
+        XCTAssertEqual(more.earlierDraftTitle, "Lunch with Lena", "what the form held is kept in turn")
+    }
+
+    func testUndoAfterAnAddBringsBackTheChoicesAndNeverOverwritesANewLine() async {
+        let server = server()
+        let sheet = await quick(await calendarStore(server))
+        sheet.setLine("Lunch")
+        sheet.pickTime(minute: 13 * 60)
+        await sheet.add()
+        await sheet.undo()
+        XCTAssertEqual(sheet.line, "Lunch")
+        XCTAssertEqual(sheet.form.startMinute, 13 * 60, "the time picked on the wheel comes back too")
+
+        await sheet.add()
+        sheet.setLine("Dinner")
+        await sheet.undo()
+        XCTAssertEqual(sheet.line, "Dinner", "the line being typed stays")
+        XCTAssertEqual(sheet.earlierDraft?.line, "Lunch", "the undone event is offered, not lost")
+    }
+
+    func testOpeningTheTimeWheelOnAnAllDayEventMakesWhatItShowsTheTime() async {
+        let sheet = await quick(await calendarStore(server()))
+        sheet.setLine("Dentist wed")
+        XCTAssertTrue(sheet.form.allDay)
+        sheet.toggleChip(.time)
+        XCTAssertFalse(sheet.form.allDay)
+        XCTAssertEqual(sheet.form.startMinute, sheet.timeWheelMinute)
+    }
+
+    func testReturnInTheTitleConfirmsIt() async {
+        let editor = await form(await calendarStore(server([Self.dentist()])), .edit(Self.dentist().id))
+        XCTAssertTrue(editor.setTitle("Dentist\n"))
+        XCTAssertEqual(editor.form.title, "Dentist")
+    }
+
+    func testSwitchingAnEditToAllDayFitsATimedReminderAndOffersUndo() async {
+        let editor = await form(await calendarStore(server([Self.dentist()])), .edit(Self.dentist().id))
+        editor.setAllDay(true)
+        XCTAssertEqual(editor.form.reminders, [MVEventForm.Reminder(offsetMinutes: 9 * 60)])
+        XCTAssertNotNil(editor.removal)
+        editor.undoRemoval()
+        XCTAssertEqual(editor.form.reminders, [MVEventForm.Reminder(offsetMinutes: -30)])
+        XCTAssertTrue(editor.form.allDay)
     }
 }

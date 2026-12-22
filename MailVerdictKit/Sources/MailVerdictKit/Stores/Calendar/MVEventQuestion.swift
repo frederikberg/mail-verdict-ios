@@ -36,15 +36,48 @@ public struct MVEventQuestion: Equatable, Sendable {
     public let kind: Kind
     public let title: String
     public let message: String?
+    /// What the change does, so a slip is caught before anyone is mailed: "Moves to Mon 21 Dec,
+    /// 12:00 – 13:30".
+    public let change: String?
     public let scope: ScopeChoice?
+    /// Said in place of the scope choice when the change can only apply to every event of the
+    /// series: "This changes all events of the series: …".
+    public let seriesNote: String?
     public let mail: MailPart?
+    /// Said in place of the mail switch when the guests cannot be told at all.
+    public let mailNote: String?
+
+    init(
+        kind: Kind, title: String, message: String?, change: String? = nil, scope: ScopeChoice?,
+        seriesNote: String? = nil, mail: MailPart?, mailNote: String? = nil
+    ) {
+        self.kind = kind
+        self.title = title
+        self.message = message
+        self.change = change
+        self.scope = scope
+        self.seriesNote = seriesNote
+        self.mail = mail
+        self.mailNote = mailNote
+    }
 
     public var isDestructive: Bool { kind == .delete }
+
+    /// The change reaches every event of the series whatever is picked.
+    public var forcesWholeSeries: Bool { seriesNote != nil }
+
+    /// What is sent as `notify`: mail only when the question offered the switch and it is on;
+    /// `false` in every other case, so the server's own default (mail) never decides.
+    public func notify(mail: Bool) -> Bool { self.mail != nil && mail }
 
     /// The button that repeats what will happen, with the switch and the scope as they are set.
     public func confirmTitle(mail mails: Bool, wholeSeries: Bool) -> String {
         let verb = kind == .delete ? "Delete" : "Save"
         if kind == .sendInvitations { return mails ? "Save and send" : "Save without sending" }
+        if forcesWholeSeries {
+            guard let mail else { return "Save for all events" }
+            return mails ? "Save all and mail \(Self.guests(mail.count))" : "Save all without mailing"
+        }
         if let mail {
             return mails ? "\(verb) and mail \(Self.guests(mail.count))" : "\(verb) without mailing"
         }
@@ -76,20 +109,29 @@ public struct MVEventQuestion: Equatable, Sendable {
 
     /// The question before saving a change to `event`, or `nil` when nothing needs asking.
     /// `organizedBySelf`: the person's calendar organizes the event, so a change can mail its
-    /// guests at all.
+    /// guests at all. A change made from one occurrence that can only apply to the whole series
+    /// (its repeat rule, its guests, its calendar) always asks, and says so.
     public static func forChange(
         event: EventInstance, form: MVEventForm, base: MVEventForm, organizedBySelf: Bool, from address: String?,
         clock: MVCalendarClock, now: Date
     ) -> MVEventQuestion? {
         let fields = form.changedFields(from: base)
-        guard !fields.isEmpty, !fields.isSubset(of: MVEventForm.ownSideFields) else { return nil }
-        if organizedBySelf, base.guests.isEmpty, !form.guests.isEmpty {
+        guard !fields.isEmpty else { return nil }
+        let occurrence = event.isRecurring && event.recurrenceId != nil
+        let seriesWide = occurrence && !fields.isDisjoint(with: MVEventForm.wholeSeriesFields)
+        guard seriesWide || !fields.isSubset(of: MVEventForm.ownSideFields) else { return nil }
+        if organizedBySelf, base.guests.isEmpty, !form.guests.isEmpty, !seriesWide {
             return sendInvitations(guests: form.guests, from: address)
         }
-        let scope = scopeChoice(event: event, fields: fields, clock: clock, now: now)
+        let scope = seriesWide ? nil : scopeChoice(event: event, fields: fields, clock: clock, now: now)
+        let seriesNote = seriesWide ? seriesNote(fields: fields, form: form, base: base) : nil
         var mail: MailPart?
-        if organizedBySelf, !(base.guests.isEmpty && form.guests.isEmpty) {
-            if fields.contains(.guests) {
+        var mailNote: String?
+        let hasGuests = !(base.guests.isEmpty && form.guests.isEmpty)
+        if organizedBySelf, hasGuests, !fields.isSubset(of: MVEventForm.ownSideFields) {
+            if address == nil {
+                mailNote = noSenderNote
+            } else if fields.contains(.guests) {
                 mail = changedListPart(before: base.guests, after: form.guests)
             } else {
                 mail = MailPart(
@@ -97,24 +139,74 @@ public struct MVEventQuestion: Equatable, Sendable {
                     detail: detail(form.guests, from: address), lines: [])
             }
         }
-        guard scope != nil || mail != nil else { return nil }
-        let message = scope != nil ? repeatMessage(event: event, base: base, clock: clock) : nil
-        return MVEventQuestion(kind: .change, title: "Save this change?", message: message, scope: scope, mail: mail)
+        guard scope != nil || seriesNote != nil || mail != nil || mailNote != nil else { return nil }
+        let message = occurrence ? repeatMessage(event: event, base: base, clock: clock) : nil
+        let today = MVWallClock(now, in: clock.timeZone).day
+        return MVEventQuestion(
+            kind: .change, title: seriesWide ? "Change all events?" : "Save this change?", message: message,
+            change: changeLine(fields: fields, form: form, clock: clock, today: today), scope: scope,
+            seriesNote: seriesNote, mail: mail, mailNote: mailNote)
+    }
+
+    /// The calendar has no address to send from: the server mails nobody, so the switch would
+    /// promise what cannot happen.
+    static let noSenderNote = "This calendar has no address to send from, so the guests are not told."
+
+    /// "This changes all events of the series: …", naming what belongs to all of them and what
+    /// else goes along.
+    private static func seriesNote(fields: Set<MVEventForm.Field>, form: MVEventForm, base: MVEventForm) -> String {
+        var reasons: [String] = []
+        if fields.contains(.repeatRule) {
+            reasons.append(
+                (form.rrule ?? "").isEmpty
+                    ? "with Repeat set to Never only the first event of the series stays, every other one is removed"
+                    : "the new repeat rule replaces the old one for every event")
+        }
+        if fields.contains(.guests) { reasons.append("the guest list is the same for every event") }
+        if fields.contains(.calendar) { reasons.append("every event moves to the other calendar") }
+        let others = fields.subtracting(MVEventForm.wholeSeriesFields)
+        if others.contains(.when) {
+            reasons.append("the new time applies to every event too")
+        } else if !others.isEmpty {
+            reasons.append("your other changes apply to every event too")
+        }
+        return "This changes all events of the series: \(list(reasons))."
+    }
+
+    /// "Moves to Mon 21 Dec, 12:00 – 13:30" when the time changed; `nil` otherwise.
+    private static func changeLine(
+        fields: Set<MVEventForm.Field>, form: MVEventForm, clock: MVCalendarClock, today: MVCalendarDay
+    ) -> String? {
+        guard fields.contains(.when) else { return nil }
+        let day = MVEventPage.shortDay(form.startDay, today: today)
+        if form.allDay {
+            let last = form.endDay > form.startDay ? " – \(MVEventPage.shortDay(form.endDay, today: today))" : ""
+            return "Moves to \(day)\(last), all day"
+        }
+        let range = "\(clock.time(minuteOfDay: form.startMinute)) – \(clock.time(minuteOfDay: form.endMinute))"
+        return "Moves to \(day), \(range)"
     }
 
     /// The question before deleting `event`: always asked, since nothing brings it back.
     public static func forDelete(
-        event: EventInstance, guests: [MVEventForm.Guest], organizedBySelf: Bool, clock: MVCalendarClock, now: Date
+        event: EventInstance, guests: [MVEventForm.Guest], organizedBySelf: Bool, from address: String?,
+        clock: MVCalendarClock, now: Date
     ) -> MVEventQuestion {
         let scope = scopeChoice(event: event, fields: [], clock: clock, now: now)
         var mail: MailPart?
+        var mailNote: String?
         if organizedBySelf, !guests.isEmpty {
-            mail = MailPart(
-                count: guests.count, switchTitle: "Tell \(the(guests.count)) by mail",
-                detail: "A cancellation to \(guests.map(\.shown).joined(separator: ", "))", lines: [])
+            if address == nil {
+                mailNote = noSenderNote
+            } else {
+                mail = MailPart(
+                    count: guests.count, switchTitle: "Tell \(the(guests.count)) by mail",
+                    detail: "A cancellation to \(guests.map(\.shown).joined(separator: ", "))", lines: [])
+            }
         }
         return MVEventQuestion(
-            kind: .delete, title: "Delete this event?", message: "This cannot be undone.", scope: scope, mail: mail)
+            kind: .delete, title: "Delete this event?", message: "This cannot be undone.", scope: scope, mail: mail,
+            mailNote: mailNote)
     }
 
     /// An occurrence of a series asks which events, unless the change can only apply to the whole
@@ -133,14 +225,23 @@ public struct MVEventQuestion: Equatable, Sendable {
             allLabel: "All events of the series")
     }
 
-    /// "Design review repeats every 2 weeks on Monday."
+    /// "Design review repeats every 2 weeks on Monday.", a long title shortened so the sentence
+    /// stays a line or two.
     private static func repeatMessage(event: EventInstance, base: MVEventForm, clock: MVCalendarClock) -> String? {
         guard
             let sentence = RecurrenceSentence.describe(
                 rrule: event.rrule, start: event.dtstart, timeZone: clock.timeZone)
         else { return nil }
         let rest = sentence.prefix(1).lowercased() + sentence.dropFirst()
-        return "\(MVCalendarListBuilder.title(event.summary)) repeats \(rest)."
+        return "\(shortTitle(MVCalendarListBuilder.title(event.summary))) repeats \(rest)."
+    }
+
+    /// At most 40 characters, cut at a word with "…".
+    static func shortTitle(_ title: String) -> String {
+        guard title.count > 40 else { return title }
+        let cut = title.prefix(40)
+        let word = cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut
+        return "\(word.trimmingCharacters(in: .punctuationCharacters))…"
     }
 
     private static func changedListPart(before: [MVEventForm.Guest], after: [MVEventForm.Guest]) -> MailPart {
@@ -181,23 +282,33 @@ extension MVEventForm {
 /// What a save or a delete tells the person afterwards, read from what the server reports it
 /// mailed, never from a rule repeated on the phone.
 public enum MVEventWriteMessage {
-    /// "Event added", "Event added, 3 guests invited".
-    public static func added(_ event: EventInstance) -> String {
+    /// Said when the person chose to mail and the server mailed nobody.
+    public static let notMailed = "The guests were not mailed."
+
+    /// "Event added", "Event added, 3 guests invited"; with mail chosen and none sent, "Event
+    /// added. The guests were not mailed."
+    public static func added(_ event: EventInstance, mailChosen: Bool) -> String {
         let invited = event.mailed?.invited.count ?? 0
-        return invited > 0 ? "Event added, \(MVEventQuestion.guests(invited)) invited" : "Event added"
+        if invited > 0 { return "Event added, \(MVEventQuestion.guests(invited)) invited" }
+        return mailChosen ? "Event added. \(notMailed)" : "Event added"
     }
 
-    /// "Saved", "Moved, 3 guests told".
-    public static func changed(_ event: EventInstance, moved: Bool) -> String {
+    /// "Saved", "Moved, 3 guests told"; with mail chosen and none sent, "Moved. The guests were
+    /// not mailed."
+    public static func changed(_ event: EventInstance, moved: Bool, mailChosen: Bool) -> String {
         let told = event.mailed?.count ?? 0
         let verb = moved ? "Moved" : "Saved"
-        return told > 0 ? "\(verb), \(MVEventQuestion.guests(told)) told" : verb
+        if told > 0 { return "\(verb), \(MVEventQuestion.guests(told)) told" }
+        return mailChosen ? "\(verb). \(notMailed)" : verb
     }
 
-    /// A delete's answer carries no body, so this says what the person chose: the server sends the
-    /// cancellation whenever it is asked to and the event has guests.
-    public static func deleted(guestsTold: Int) -> String {
-        guestsTold > 0 ? "Event deleted, \(MVEventQuestion.guests(guestsTold)) told" : "Event deleted"
+    /// "Event deleted, 3 guests told", read from who the server says it sent a cancellation to.
+    /// `mailed` is `nil` only from a server that answers a delete without a body; then the words
+    /// follow what the person chose.
+    public static func deleted(mailed: EventMailOut?, mailChosen: Bool, guests: Int) -> String {
+        let told = mailed.map { $0.cancelled.count } ?? (mailChosen ? guests : 0)
+        if told > 0 { return "Event deleted, \(MVEventQuestion.guests(told)) told" }
+        return mailChosen ? "Event deleted. \(notMailed)" : "Event deleted"
     }
 
     public static let queued = "Saved on this phone, waiting for a connection"

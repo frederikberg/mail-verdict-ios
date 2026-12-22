@@ -470,22 +470,22 @@ extension MVEventPage {
 
     // MARK: - Parts
 
+    /// The List's words for the same state ("Offline · saved 13:48"), from the one function both
+    /// read.
     private static func offlineLine(_ saved: Date, input: MVEventPageInput) -> StatusLine {
-        let clock = input.clock
-        let savedDay = MVWallClock(saved, in: clock.timeZone).day
-        let today = MVWallClock(input.now, in: clock.timeZone).day
-        let at = savedDay == today ? clock.time(saved) : "\(shortDay(savedDay, today: today)), \(clock.time(saved))"
-        return StatusLine(.offline, symbol: "wifi.slash", lead: "Offline.", text: "Showing the copy saved at \(at).")
+        let today = MVWallClock(input.now, in: input.clock.timeZone).day
+        let text =
+            MVCalendarCapsule.text(
+                reachability: .offline, serverUnreachable: false, savedAt: saved, waiting: 0, besideToday: false,
+                clock: input.clock, today: today) ?? "Offline"
+        return StatusLine(.offline, symbol: "wifi.slash", lead: text)
     }
 
     private static func refreshFailedLine(_ saved: Date, input: MVEventPageInput) -> StatusLine {
-        let clock = input.clock
-        let savedDay = MVWallClock(saved, in: clock.timeZone).day
-        let today = MVWallClock(input.now, in: clock.timeZone).day
-        let at = savedDay == today ? clock.time(saved) : "\(shortDay(savedDay, today: today)), \(clock.time(saved))"
+        let today = MVWallClock(input.now, in: input.clock.timeZone).day
         return StatusLine(
-            .offline, symbol: "exclamationmark.arrow.triangle.2.circlepath", lead: "Could not refresh.",
-            text: "Showing the copy from \(at).")
+            .offline, symbol: "exclamationmark.arrow.triangle.2.circlepath",
+            lead: MVCalendarCapsule.refreshFailed(savedAt: saved, clock: input.clock, today: today))
     }
 
     static func firstDay(start: Date, allDay: Bool, timeZone: TimeZone) -> MVCalendarDay {

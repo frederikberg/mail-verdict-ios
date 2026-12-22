@@ -87,6 +87,10 @@ public protocol MVEventDraftStorage: Sendable {
     func remove(_ key: MVEventDraftKey) async
     func loadQuick() async -> MVQuickEventDrafts
     func saveQuick(_ drafts: MVQuickEventDrafts) async
+    /// Drafts of new events set aside when the form opened with something else to show, newest
+    /// first: offered again, never overwritten.
+    func loadSetAside() async -> [MVEventDraft]
+    func saveSetAside(_ drafts: [MVEventDraft]) async
     /// The calendar a new event went to last on this phone, which the next one goes to first.
     func lastCalendarId() async -> UUID?
     func setLastCalendarId(_ id: UUID) async
@@ -157,6 +161,18 @@ public actor MVEventDiskDrafts: MVEventDraftStorage {
         }
     }
 
+    public func loadSetAside() -> [MVEventDraft] {
+        read([MVEventDraft].self, from: url("new-set-aside.json")) ?? []
+    }
+
+    public func saveSetAside(_ drafts: [MVEventDraft]) {
+        if drafts.isEmpty {
+            try? FileManager.default.removeItem(at: url("new-set-aside.json"))
+        } else {
+            write(drafts, to: url("new-set-aside.json"))
+        }
+    }
+
     public func lastCalendarId() -> UUID? {
         read(UUID.self, from: url("last-calendar.json"))
     }
@@ -195,6 +211,7 @@ public actor MVMemoryEventDrafts: MVEventDraftStorage {
     private var drafts: [MVEventDraftKey: MVEventDraft]
     private var quick: MVQuickEventDrafts
     private var lastCalendar: UUID?
+    private var setAside: [MVEventDraft] = []
     public private(set) var quickSaves = 0
 
     public init(
@@ -215,6 +232,8 @@ public actor MVMemoryEventDrafts: MVEventDraftStorage {
         quickSaves += 1
     }
 
+    public func loadSetAside() -> [MVEventDraft] { setAside }
+    public func saveSetAside(_ drafts: [MVEventDraft]) { setAside = drafts }
     public func lastCalendarId() -> UUID? { lastCalendar }
     public func setLastCalendarId(_ id: UUID) { lastCalendar = id }
 }
