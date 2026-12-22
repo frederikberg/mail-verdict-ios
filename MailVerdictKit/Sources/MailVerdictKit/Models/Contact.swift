@@ -419,9 +419,10 @@ public struct ContactGroupsResponse: ContractModel, Codable, Sendable, Equatable
     }
 }
 
-/// `POST /api/contacts`. A contact needs a name, a company or a mail address; without `summary`
-/// the server shows the name's parts joined, else the company, else the first address. The photo
-/// travels as a data URL of at most 1,400,000 characters.
+/// `POST /api/contacts`. A contact needs a name, a company, a mail address or a phone number;
+/// without `summary` the server shows the name's parts joined, else the company, else the first
+/// address, else the first phone number. The photo travels as a data URL of at most 1,400,000
+/// characters.
 public struct ContactCreateRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "ContactCreateRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {

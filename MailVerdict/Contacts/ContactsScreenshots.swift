@@ -10,8 +10,8 @@ import MailVerdictKit
     /// (k4-3); the contact form editing (k3-1), asking for a custom label (k3-2), at its addresses
     /// (k3-5) and its end with the birthday wheels open (k3-3), new from the mail (k3-4), with a
     /// restored draft (k3-draft), that draft discarded with its Undo (k3-discarded), after the server
-    /// refused a save (k3-refused), with a phone line just removed and its Undo (k3-removed), with a
-    /// number alone and the reason Save is off pinned under the bar (k3-saveoff), and a new contact
+    /// refused a save (k3-refused), with a phone line just removed and its Undo (k3-removed), with only
+    /// a note typed and the reason Save is off pinned under the bar (k3-saveoff), and a new contact
     /// for one person while another's waits unfinished (k3-waiting); a group's contacts
     /// opened from a person's page (k1-group); the contact with a photo (in k1-1's first rows and
     /// row of faces, its page k2-photo), the one with a very long name (its row k1-long, its page
@@ -126,12 +126,8 @@ import MailVerdictKit
                     prepare: { _, _ in
                         await settlePerson()
                         await openForm(.new(prefill: MVContactForm()))
-                        ContactsFixtures.activeFormStore?.update {
-                            $0.phones = [
-                                MVContactForm.Entry(type: MVContactLabels.defaultPhoneType, value: "0171 555 0199")
-                            ]
-                            $0.notes = "Called about the flat on Monday."
-                        }
+                        // Only a note: nothing to show the contact by, so Save is off and says why.
+                        ContactsFixtures.activeFormStore?.update { $0.notes = "Called about the flat on Monday." }
                         ContactsDebugState.shared.requestFormScroll(to: "notes")
                         try? await Task.sleep(for: .milliseconds(500))
                     }),

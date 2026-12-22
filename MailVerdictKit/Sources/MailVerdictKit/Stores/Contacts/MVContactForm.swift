@@ -259,25 +259,16 @@ public struct MVContactForm: Codable, Equatable, Sendable {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Whether the server keeps a contact that is only a phone number. It does not yet (it needs a
-    /// name, a company or a mail address to show the contact by); this is the one place the
-    /// phone's rule follows that from.
-    static let serverKeepsANumberAlone = false
-
-    /// Why the form cannot be saved yet, or `nil`: a contact needs a name, a company or a mail
-    /// address (or a phone number, once the server keeps one alone), and a new one an address book
-    /// to go to. A number typed alone is told the way out rather than met with the general rule.
+    /// Why the form cannot be saved yet, or `nil`: a contact needs something the server can show it
+    /// by (a name, a company, a mail address or a phone number, the server's own rule), and a new
+    /// one an address book to go to.
     public func saveBlockReason(isNew: Bool) -> String? {
         if isNew, addressbookId == nil { return "There is no address book this contact can be saved in." }
         let hasName = Self.filled(given) || Self.filled(family)
         let hasEmail = emails.contains { Self.filled($0.value) }
         let hasPhone = phones.contains { Self.filled($0.value) }
-        let isShownBy = hasName || Self.filled(company) || hasEmail || (Self.serverKeepsANumberAlone && hasPhone)
-        guard isShownBy else {
-            if hasPhone { return "Add a name to save this number." }
-            return Self.serverKeepsANumberAlone
-                ? "Add a name, a company, a mail address or a phone number to save this contact."
-                : "Add a name, a company or a mail address to save this contact."
+        guard hasName || Self.filled(company) || hasEmail || hasPhone else {
+            return "Add a name, a company, a mail address or a phone number to save this contact."
         }
         if case .set(let url) = photo, url.count > MVContactPhotoRules.maxDataURLLength {
             return "The photo is too large to save. Choose a smaller one."

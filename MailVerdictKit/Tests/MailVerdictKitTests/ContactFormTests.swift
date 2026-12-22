@@ -186,21 +186,25 @@ final class ContactFormTests: XCTestCase {
         XCTAssertEqual(created.first?.emails.map(\.email), ["tom@example.co.uk"])
     }
 
-    func testAContactNeedsANameACompanyOrAMailAddress() async {
-        let (_, contacts) = await stores([])
+    func testAContactNeedsSomethingToBeShownBy() async {
+        let (server, contacts) = await stores([])
         let store = form(.new(prefill: MVContactForm()), contacts, MVMemoryContactDrafts())
         await store.open()
-        store.update { $0.phones = [MVContactForm.Entry(type: "cell", value: "+49 171 1")] }
-        XCTAssertEqual(
-            store.saveBlockReason, "Add a name to save this number.",
-            "a number alone, which the server does not keep yet, is told the way out")
+        store.update { $0.notes = "Called about the flat" }
+        XCTAssertNotNil(store.saveBlockReason, "notes alone show the contact by nothing")
         XCTAssertFalse(store.canSave)
         let refused = await store.save()
         XCTAssertNil(refused)
+        let none = await server.created
+        XCTAssertTrue(none.isEmpty)
 
-        store.update { $0.company = "Bikeshop" }
-        XCTAssertNil(store.saveBlockReason)
+        store.update { $0.phones = [MVContactForm.Entry(type: "cell", value: "+49 171 1")] }
+        XCTAssertNil(store.saveBlockReason, "a number alone is a contact, shown by that number")
         XCTAssertTrue(store.canSave)
+        await store.save()
+        let created = await server.created
+        XCTAssertEqual(created.first?.phones.map(\.number), ["+49 171 1"])
+        XCTAssertNil(created.first?.summary, "the server shows it by the number")
     }
 
     func testAnEditNothingWasChangedInHasNothingToSave() async {
@@ -335,14 +339,15 @@ final class ContactFormTests: XCTestCase {
         let (server, contacts) = await stores([])
         let drafts = MVMemoryContactDrafts()
         await server.setCreateRefusal(
-            MVError.detail("A contact needs a name, a company or an email address", statusCode: 422))
+            MVError.detail("A contact needs a name, a company, an email address or a phone number", statusCode: 422))
         let store = form(.new(prefill: MVContactForm()), contacts, drafts)
         await store.open()
         store.update { $0.given = "Tom" }
 
         let saved = await store.save()
         XCTAssertNil(saved)
-        XCTAssertEqual(store.saveFailure, "Not saved: A contact needs a name, a company or an email address")
+        XCTAssertEqual(
+            store.saveFailure, "Not saved: A contact needs a name, a company, an email address or a phone number")
         XCTAssertEqual(store.form.given, "Tom")
         let draft = await drafts.load(.new)
         XCTAssertNotNil(draft, "what was typed outlives the app")
