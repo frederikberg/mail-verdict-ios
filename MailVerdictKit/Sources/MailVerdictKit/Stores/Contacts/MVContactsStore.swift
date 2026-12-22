@@ -1,0 +1,682 @@
+import Foundation
+import Observation
+
+/// What the contacts list is narrowed to: everything, one group, or one address book.
+public enum MVContactsFilter: Hashable, Sendable {
+    case all
+    /// A `ContactGroupOut.id`: `category:<name>` or `group_card:<id>`.
+    case group(String)
+    case addressbook(UUID)
+}
+
+/// One chip above the list.
+public struct MVContactsChip: Equatable, Sendable, Identifiable {
+    public let filter: MVContactsFilter
+    public let title: String
+    /// `nil` for All, which the title's own count already says.
+    public let count: Int?
+    /// A group card of the server, or a read-only address book: shown, never changed here.
+    public let isLocked: Bool
+
+    public var id: MVContactsFilter { filter }
+}
+
+/// One row of the list: a stored contact, or someone from the person's mail who is not one.
+public enum MVContactsItem: Hashable, Sendable {
+    case contact(UUID)
+    /// A recent correspondent, by lower-cased address.
+    case recent(String)
+}
+
+public struct MVContactsSection: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    /// The letter on the alphabet edge; `nil` for search results, which have none.
+    public let indexTitle: String?
+    public let items: [MVContactsItem]
+}
+
+/// Everything one row draws. The row's height never depends on it: every row has the same two
+/// lines' room, filled or not.
+public struct MVContactRowData: Equatable, Sendable {
+    public let item: MVContactsItem
+    /// The tint and initials of the avatar follow this, so a person keeps one colour.
+    public let avatarIdentity: String
+    public let title: String
+    public let titleSegments: [MVTextSegment]
+    public let subtitleSegments: [MVTextSegment]
+    /// A symbol before the second line naming the field a search matched in; `nil` otherwise.
+    public let subtitleSymbol: String?
+    public let birthdayPill: String?
+    public let birthdayIsToday: Bool
+    public let photo: MVAvatarPhotoSource?
+    /// A recent correspondent, whose row offers Add.
+    public let isRecent: Bool
+}
+
+/// The whole address book, kept on the phone and current: read page by page from the server in
+/// the background, kept under Application Support, updated by the live stream, searched and
+/// sectioned on the phone.
+///
+/// The server parts that make keeping it cheap are not in this contract yet; each has one place
+/// here that changes when they arrive:
+/// - a stable cursor and a total on the first page: `runPass` (re-reads once when a contact was
+///   added or removed mid-read, because the offset cursor shifts) and `progressLine` (no total);
+/// - changes since the last sync, removals included: `startPass`, called on reconnect, resync and
+///   an address book change, re-reads every page and finds removals by comparison;
+/// - the contacts last mailed with: `recentlyMailed` is always empty;
+/// - structured names: `MVContactNames` orders and splits the one stored name.
+@Observable
+@MainActor
+public final class MVContactsStore {
+    /// The book as the list shows it, in list order.
+    public private(set) var contacts: [ContactResponse] = []
+    public private(set) var groups: [ContactGroupOut] = []
+    public private(set) var addressbooks: [AddressbookSummaryResponse] = []
+    /// When the server last confirmed the whole book; `nil` until the first read finished.
+    public private(set) var completedAt: Date?
+    public private(set) var isReading = false
+    /// Contacts gathered by the read under way.
+    public private(set) var fetchedInPass = 0
+    public private(set) var lastFailure: Failure?
+    public private(set) var hasLoadedCopy = false
+
+    public private(set) var filter: MVContactsFilter = .all
+    public private(set) var query = ""
+    public private(set) var sections: [MVContactsSection] = []
+    public private(set) var recentHits: [ContactSearchHitOut] = []
+    /// The members of each group card, read from the server when its chip is chosen.
+    public private(set) var groupCardMembers: [String: Set<UUID>] = [:]
+    public private(set) var isLoadingGroup = false
+    /// A group card's members could not be read.
+    public private(set) var groupFailure: String?
+
+    /// The contacts the person last exchanged mail with, for the row of faces. Needs a server
+    /// route that does not exist yet; until then the row is absent.
+    public var recentlyMailed: [ContactResponse] { [] }
+
+    public enum Failure: Equatable, Sendable {
+        /// No network or no server: what the saved copy stands in for.
+        case unreachable
+        case failed(String)
+    }
+
+    public static let pageSize = 200
+    /// An unfinished read older than this starts over instead of resuming: what it gathered is
+    /// too old to trust to have missed nothing.
+    static let resumeWindow: TimeInterval = 60 * 60
+
+    private let backend: any MVContactsBackend
+    private let storage: any MVContactsCopyStorage
+    private let now: @Sendable () -> Date
+    private let calendar: Calendar
+    private let recentDebounce: Duration
+    private let saveDelay: Duration
+
+    private var byId: [UUID: ContactResponse] = [:]
+    private var byEmail: [String: UUID] = [:]
+    private var index = MVContactSearchIndex([])
+    private var matches: [UUID: MVContactMatch] = [:]
+    private var pass: MVContactsCopy.Pass?
+    private var passTask: Task<Void, Never>?
+    private var passRequestedAgain = false
+    private var touchedDuringPass: Set<UUID> = []
+    /// Removed by the live stream while a read ran: never brought back by a page read earlier.
+    private var removedDuringPass: Set<UUID> = []
+    private var bookShiftedDuringPass = false
+    private var loadTask: Task<Void, Never>?
+    private var recentTask: Task<Void, Never>?
+    private var recentGeneration = 0
+    private var saveTask: Task<Void, Never>?
+    private var liveToken: MVSubscriptionToken?
+    private var wasConnected: Bool?
+
+    public init(
+        backend: any MVContactsBackend, storage: any MVContactsCopyStorage,
+        now: @escaping @Sendable () -> Date = { Date() }, calendar: Calendar = .current,
+        recentDebounce: Duration = .milliseconds(250), saveDelay: Duration = .milliseconds(500)
+    ) {
+        self.backend = backend
+        self.storage = storage
+        self.now = now
+        self.calendar = calendar
+        self.recentDebounce = recentDebounce
+        self.saveDelay = saveDelay
+    }
+
+    // MARK: - Reading
+
+    /// Opens the saved copy and starts reading the book from the server in the background.
+    /// Called by every screen that shows contacts; only the first call reads the copy, and every
+    /// call returns once it is on screen, never waiting for the server.
+    public func load() async {
+        if let loadTask { return await loadTask.value }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let copy = await self.storage.load() {
+                self.groups = copy.groups
+                self.addressbooks = copy.addressbooks
+                self.completedAt = copy.completedAt
+                if let pass = copy.pass, self.now().timeIntervalSince(pass.startedAt) < Self.resumeWindow {
+                    self.pass = pass
+                }
+                // A first read cut short shows what it had gathered.
+                let shown = copy.completedAt == nil ? (self.pass?.gathered ?? []) : copy.contacts
+                self.replaceContacts(shown)
+            }
+            self.hasLoadedCopy = true
+            self.startPass()
+        }
+        loadTask = task
+        await task.value
+    }
+
+    /// Reads the whole book again and waits for it; when a read is already under way, one more
+    /// follows it.
+    public func refresh() async {
+        let opening = loadTask == nil
+        await load()
+        if opening { return await settle() }
+        await startPass().value
+    }
+
+    /// Waits for the read under way, if any.
+    public func settle() async {
+        await passTask?.value
+    }
+
+    /// Single flight: a request while a read runs asks for one more read after it.
+    @discardableResult
+    func startPass() -> Task<Void, Never> {
+        if let passTask {
+            passRequestedAgain = true
+            return passTask
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var runs = 0
+            repeat {
+                self.passRequestedAgain = false
+                await self.runPass()
+                runs += 1
+                // A contact added or removed mid-read moves every later offset, so one row may have
+                // been skipped: read once more. The stable cursor the server is getting removes this.
+                if self.bookShiftedDuringPass, runs == 1, self.lastFailure == nil {
+                    self.passRequestedAgain = true
+                }
+            } while self.passRequestedAgain && self.lastFailure == nil && runs < 3
+            self.passTask = nil
+        }
+        passTask = task
+        return task
+    }
+
+    private func runPass() async {
+        isReading = true
+        lastFailure = nil
+        touchedDuringPass = []
+        removedDuringPass = []
+        bookShiftedDuringPass = false
+        defer { isReading = false }
+
+        do {
+            let books = try await backend.addressbooks()
+            addressbooks = books
+            groups = try await backend.contactGroups().groups
+        } catch {
+            fail(error)
+            return
+        }
+
+        var current = pass ?? MVContactsCopy.Pass(startedAt: now())
+        fetchedInPass = current.gathered.count
+        while true {
+            let page: ContactListResponse
+            do {
+                page = try await backend.contactsPage(group: nil, cursor: current.cursor, limit: Self.pageSize)
+            } catch {
+                pass = current
+                fail(error)
+                // Kept at once: the app may be closed before it reads on, and the next read resumes here.
+                await saveNow()
+                return
+            }
+            current.gathered = Self.merged(current.gathered, page.contacts)
+            current.cursor = page.nextCursor
+            pass = current
+            fetchedInPass = current.gathered.count
+            if completedAt == nil { replaceContacts(withLiveChanges(current.gathered)) }
+            saveSoon()
+            if !page.hasMore || page.nextCursor == nil { break }
+        }
+
+        // The finished read replaces the book whole: a contact it did not return was removed.
+        replaceContacts(withLiveChanges(current.gathered))
+        pass = nil
+        completedAt = now()
+        fetchedInPass = 0
+        // A change announced while the read was under way may have landed on a page already read;
+        // reading those contacts again confirms what the live stream already showed.
+        let touched = touchedDuringPass
+        touchedDuringPass = []
+        removedDuringPass = []
+        for id in touched { await reread(id) }
+        await saveNow()
+    }
+
+    /// What a read gathered, with what the live stream changed meanwhile laid over it, so a contact
+    /// changed or removed during a read never shows its older state again. The contacts reread
+    /// after the read settle on the same state; this keeps the older one from showing in between.
+    private func withLiveChanges(_ gathered: [ContactResponse]) -> [ContactResponse] {
+        let kept = gathered.filter { !removedDuringPass.contains($0.id) }
+        return Self.merged(kept, touchedDuringPass.compactMap { byId[$0] })
+    }
+
+    private func fail(_ error: Error) {
+        guard !error.mvIsCancellation else { return }
+        lastFailure = error.mvIsServerUnreachable ? .unreachable : .failed(error.mvUserMessage)
+    }
+
+    /// A page's contacts replace the gathered ones with the same id; new ones are added.
+    static func merged(_ gathered: [ContactResponse], _ page: [ContactResponse]) -> [ContactResponse] {
+        var result = gathered
+        var position = Dictionary(gathered.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for contact in page {
+            if let at = position[contact.id] {
+                result[at] = contact
+            } else {
+                position[contact.id] = result.count
+                result.append(contact)
+            }
+        }
+        return result
+    }
+
+    // MARK: - Single contacts
+
+    public func contact(id: UUID) -> ContactResponse? { byId[id] }
+
+    /// The contact carrying this mail address, as the book on the phone knows it.
+    public func contact(forEmail email: String) -> ContactResponse? {
+        byEmail[email.lowercased()].flatMap { byId[$0] }
+    }
+
+    /// Reads one contact again and puts the answer in the book; a 404 removes it.
+    func reread(_ id: UUID) async {
+        do {
+            let fresh = try await backend.contact(id: id)
+            upsert(fresh)
+        } catch  where error.mvIsNotFound {
+            remove(id)
+        } catch {
+            // Left as it is; the next full read settles it.
+        }
+    }
+
+    private func upsert(_ contact: ContactResponse) {
+        guard byId[contact.id] != contact else { return }
+        // A contact new to the book moves the offsets of a read under way, as a removal does.
+        if isReading, byId[contact.id] == nil { bookShiftedDuringPass = true }
+        var all = contacts.filter { $0.id != contact.id }
+        all.append(contact)
+        replaceContacts(all)
+        saveSoon()
+    }
+
+    private func remove(_ id: UUID) {
+        guard byId[id] != nil else { return }
+        if isReading {
+            removedDuringPass.insert(id)
+            bookShiftedDuringPass = true
+        }
+        replaceContacts(contacts.filter { $0.id != id })
+        saveSoon()
+    }
+
+    private func replaceContacts(_ list: [ContactResponse]) {
+        var seen = Set<UUID>()
+        contacts = MVContactNames.sorted(list.filter { seen.insert($0.id).inserted })
+        byId = Dictionary(contacts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var emails: [String: UUID] = [:]
+        for contact in contacts {
+            for email in contact.emails where emails[email.email.lowercased()] == nil {
+                emails[email.email.lowercased()] = contact.id
+            }
+        }
+        byEmail = emails
+        index = MVContactSearchIndex(contacts)
+        rebuildSections()
+    }
+
+    // MARK: - Saving
+
+    private var currentCopy: MVContactsCopy {
+        MVContactsCopy(
+            contacts: completedAt == nil ? [] : contacts, groups: groups, addressbooks: addressbooks,
+            completedAt: completedAt, pass: pass)
+    }
+
+    /// Changes in quick succession (pages, a burst of live updates) are written once.
+    private func saveSoon() {
+        saveTask?.cancel()
+        saveTask = Task { @MainActor [weak self, saveDelay] in
+            try? await Task.sleep(for: saveDelay)
+            guard !Task.isCancelled, let self else { return }
+            await self.storage.save(self.currentCopy)
+        }
+    }
+
+    /// Signing out: deletes the copy, and every save still on its way is ignored.
+    public func discardCopy() async {
+        saveTask?.cancel()
+        saveTask = nil
+        await storage.discard()
+    }
+
+    private func saveNow() async {
+        saveTask?.cancel()
+        saveTask = nil
+        await storage.save(currentCopy)
+    }
+
+    // MARK: - What the list shows
+
+    public func setFilter(_ filter: MVContactsFilter) async {
+        guard filter != self.filter else { return }
+        self.filter = filter
+        rebuildSections()
+        guard case .group(let id) = filter, id.hasPrefix("group_card:"), groupCardMembers[id] == nil else { return }
+        isLoadingGroup = true
+        groupFailure = nil
+        defer { isLoadingGroup = false }
+        var members: Set<UUID> = []
+        var cursor: String?
+        do {
+            repeat {
+                let page = try await backend.contactsPage(group: id, cursor: cursor, limit: Self.pageSize)
+                members.formUnion(page.contacts.map(\.id))
+                cursor = page.hasMore ? page.nextCursor : nil
+            } while cursor != nil
+            groupCardMembers[id] = members
+            rebuildSections()
+        } catch {
+            if !error.mvIsCancellation { groupFailure = error.mvUserMessage }
+        }
+    }
+
+    /// Takes what the search field shows. The contacts on the phone are searched at once; the
+    /// server's recent correspondents follow when typing pauses.
+    public func setQuery(_ text: String) {
+        guard text != query else { return }
+        query = text
+        rebuildSections()
+        recentTask?.cancel()
+        recentGeneration += 1
+        let generation = recentGeneration
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            if !recentHits.isEmpty {
+                recentHits = []
+                rebuildSections()
+            }
+            return
+        }
+        recentTask = Task { @MainActor [weak self, recentDebounce, backend] in
+            try? await Task.sleep(for: recentDebounce)
+            guard !Task.isCancelled else { return }
+            let hits = (try? await backend.recentCorrespondents(query: trimmed)) ?? []
+            guard let self, generation == self.recentGeneration else { return }
+            self.recentHits = hits
+            self.rebuildSections()
+        }
+    }
+
+    public var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The contacts the chosen chip leaves.
+    private var filtered: [ContactResponse] {
+        switch filter {
+        case .all:
+            return contacts
+        case .addressbook(let id):
+            return contacts.filter { $0.addressbookId == id }
+        case .group(let id):
+            if id.hasPrefix("category:") {
+                let name = String(id.dropFirst("category:".count))
+                return contacts.filter { $0.categories.contains(name) }
+            }
+            let members = groupCardMembers[id] ?? []
+            return contacts.filter { members.contains($0.id) }
+        }
+    }
+
+    private func rebuildSections() {
+        if isSearching {
+            let found = index.search(query, in: contacts.map(\.id))
+            matches = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var result: [MVContactsSection] = []
+            if !found.isEmpty {
+                result.append(
+                    MVContactsSection(
+                        id: "contacts", title: "Contacts · \(found.count)", indexTitle: nil,
+                        items: found.map { .contact($0.id) }))
+            }
+            let recent = visibleRecentHits
+            if !recent.isEmpty {
+                result.append(
+                    MVContactsSection(
+                        id: "recent", title: "From your mail, not in Contacts · \(recent.count)", indexTitle: nil,
+                        items: recent.map { .recent($0.email.lowercased()) }))
+            }
+            sections = result
+            return
+        }
+        matches = [:]
+        var order: [String] = []
+        var grouped: [String: [MVContactsItem]] = [:]
+        for contact in filtered {
+            let key = MVContactNames.sectionKey(contact)
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(.contact(contact.id))
+        }
+        sections = order.map { MVContactsSection(id: $0, title: $0, indexTitle: $0, items: grouped[$0] ?? []) }
+    }
+
+    /// Recent correspondents whose address no contact on the phone carries, once each.
+    private var visibleRecentHits: [ContactSearchHitOut] {
+        var seen = Set<String>()
+        return recentHits.filter { hit in
+            let email = hit.email.lowercased()
+            return byEmail[email] == nil && seen.insert(email).inserted
+        }
+    }
+
+    public func recentHit(_ email: String) -> ContactSearchHitOut? {
+        recentHits.first { $0.email.lowercased() == email }
+    }
+
+    /// The chips: All, every group with its count, and the address books when there are several.
+    public var chips: [MVContactsChip] {
+        var result = [MVContactsChip(filter: .all, title: "All", count: nil, isLocked: false)]
+        for group in groups {
+            let count: Int
+            if group.isGroupCard {
+                count =
+                    groupCardMembers[group.id].map { members in contacts.filter { members.contains($0.id) }.count }
+                    ?? group.count
+            } else {
+                count = contacts.filter { $0.categories.contains(group.name) }.count
+            }
+            result.append(
+                MVContactsChip(filter: .group(group.id), title: group.name, count: count, isLocked: group.isGroupCard))
+        }
+        if addressbooks.count > 1 {
+            for book in addressbooks {
+                result.append(
+                    MVContactsChip(
+                        filter: .addressbook(book.id), title: book.displayName,
+                        count: contacts.filter { $0.addressbookId == book.id }.count, isLocked: book.readOnly))
+            }
+        }
+        return result
+    }
+
+    public func rowData(for item: MVContactsItem) -> MVContactRowData? {
+        switch item {
+        case .contact(let id):
+            guard let contact = byId[id] else { return nil }
+            return Self.rowData(contact, match: matches[id], now: now(), calendar: calendar)
+        case .recent(let email):
+            guard let hit = recentHit(email) else { return nil }
+            let name = hit.name.trimmingCharacters(in: .whitespaces).isEmpty ? hit.email : hit.name
+            let words = MVContactSearchIndex.words(of: query)
+            let last = hit.lastExchangedAt.map {
+                "last mail \(MVDateFormat.relativeDate($0, now: now(), calendar: calendar))"
+            }
+            let line = [hit.email, last].compactMap { $0 }.joined(separator: " · ")
+            return MVContactRowData(
+                item: item, avatarIdentity: email, title: name, titleSegments: MVHighlight.segments(name, words: words),
+                subtitleSegments: MVHighlight.segments(line, words: words), subtitleSymbol: nil, birthdayPill: nil,
+                birthdayIsToday: false, photo: nil, isRecent: true)
+        }
+    }
+
+    static func rowData(
+        _ contact: ContactResponse, match: MVContactMatch?, now: Date, calendar: Calendar
+    ) -> MVContactRowData {
+        let title = MVContactNames.shownName(contact)
+        let words = match?.words ?? []
+        let subtitle: [MVTextSegment]
+        let symbol: String?
+        if let match, match.field != .name, let segments = match.lineSegments {
+            subtitle = segments
+            symbol = match.field.symbol
+        } else {
+            let line =
+                [contact.organization ?? "", contact.emails.first?.email ?? "", contact.phones.first?.number ?? ""]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty && $0 != title } ?? ""
+            subtitle = line.isEmpty ? [] : MVHighlight.segments(line, words: words)
+            symbol = nil
+        }
+        let birthday = MVContactBirthday(contact.birthday)
+        return MVContactRowData(
+            item: .contact(contact.id), avatarIdentity: contact.id.uuidString, title: title,
+            titleSegments: MVHighlight.segments(title, words: words), subtitleSegments: subtitle,
+            subtitleSymbol: symbol, birthdayPill: birthday?.listPill(now: now, calendar: calendar),
+            birthdayIsToday: birthday?.nearness(now: now, calendar: calendar) == .today,
+            photo: contact.photo?.avatarSource(contactId: contact.id), isRecent: false)
+    }
+
+    /// The line under the title while the first read of the book is under way.
+    public var progressLine: String? {
+        guard isReading, completedAt == nil else { return nil }
+        return MVContactsProgress.text(fetched: fetchedInPass, total: nil)
+    }
+
+    /// When the list on screen was last confirmed by the server, for the offline capsule: set
+    /// only while the server cannot be reached.
+    public var savedCopyAt: Date? {
+        lastFailure == .unreachable ? completedAt : nil
+    }
+
+    /// A failed read that is not the server being unreachable, over a list still on screen.
+    public var refreshFailureLine: String? {
+        guard case .failed = lastFailure, !contacts.isEmpty else { return nil }
+        return "Could not refresh."
+    }
+
+    /// What the empty address book says, naming the book when there is one to add to.
+    public var emptyBookText: String {
+        let writable = addressbooks.filter { !$0.readOnly }
+        let place =
+            writable.count == 1
+            ? "Your address book “\(writable[0].displayName)” on \(writable[0].davAccountName) is empty."
+            : "Your address books are empty."
+        return
+            "\(place) Add someone here, or use Add on a person found by the search, which also looks through your mail."
+    }
+
+    /// The book holds nothing at all, as the server confirmed.
+    public var isEmptyBook: Bool {
+        completedAt != nil && contacts.isEmpty
+    }
+}
+
+extension MVContactSearchIndex.Field {
+    /// The SF Symbol naming this field before a search hit's second line.
+    public var symbol: String? {
+        switch self {
+        case .name: nil
+        case .organization: "building.2"
+        case .title: "briefcase"
+        case .email: "envelope"
+        case .phone: "phone"
+        case .address: "mappin.and.ellipse"
+        case .url: "link"
+        case .notes: "note.text"
+        case .group: "tag"
+        }
+    }
+}
+
+/// "Fetching contacts, 400": the count gathered by the first read. The server's list does not say
+/// how many there are in all yet; once its first page carries a total, `total` makes it "400 of 1,180".
+public enum MVContactsProgress {
+    public static func text(fetched: Int, total: Int?) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.usesGroupingSeparator = true
+        formatter.groupingSeparator = ","
+        let shown = formatter.string(from: NSNumber(value: fetched)) ?? String(fetched)
+        guard fetched > 0 else { return "Fetching contacts…" }
+        guard let total else { return "Fetching contacts, \(shown)" }
+        let all = formatter.string(from: NSNumber(value: total)) ?? String(total)
+        return "Fetching contacts, \(shown) of \(all)"
+    }
+}
+
+extension MVContactsStore: LiveEventSubscriber {
+    public func apply(_ invalidations: [MVLiveInvalidation]) {
+        for invalidation in invalidations {
+            switch invalidation {
+            case .contactObjectChanged(let id, _, let op):
+                guard let id else {
+                    startPass()
+                    continue
+                }
+                if isReading {
+                    touchedDuringPass.insert(id)
+                    if op == "insert" || op == "delete" { bookShiftedDuringPass = true }
+                }
+                if op == "delete" {
+                    remove(id)
+                } else {
+                    Task { await self.reread(id) }
+                }
+            case .contactCollectionChanged, .resync:
+                guard hasLoadedCopy else { continue }
+                startPass()
+            default:
+                continue
+            }
+        }
+    }
+
+    /// The stream coming back after a drop may have missed changes: read the book again.
+    public func setConnected(_ connected: Bool) {
+        defer { wasConnected = connected }
+        guard connected, wasConnected == false, hasLoadedCopy else { return }
+        startPass()
+    }
+
+    public func networkPathRestored() {
+        guard lastFailure == .unreachable else { return }
+        startPass()
+    }
+
+    public func subscribeToLive(_ hub: LiveEventHub) {
+        guard liveToken == nil else { return }
+        liveToken = hub.subscribe(self)
+    }
+}
