@@ -435,6 +435,19 @@ public final class MVContactsStore {
         return try await update(id, ContactUpdateRequest(emails: contact.emails + [ContactEmailIO(email: address)]))
     }
 
+    /// A number found in a mail, given to a contact: it goes to the end of their numbers, every
+    /// other one left as stored. A number they already have, written any other way, adds nothing.
+    public func addPhone(_ number: String, to id: UUID) async throws -> ContactResponse {
+        guard let contact = byId[id] else { throw MVError.detail("This contact no longer exists.", statusCode: 404) }
+        let written = number.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = MVContactSearchIndex.digits(written)
+        guard !digits.isEmpty else { throw MVError.detail("This is not a phone number.", statusCode: 422) }
+        guard !contact.phones.contains(where: { MVContactSearchIndex.digits($0.number) == digits }) else {
+            return contact
+        }
+        return try await update(id, ContactUpdateRequest(phones: contact.phones + [ContactPhoneIO(number: written)]))
+    }
+
     /// The contacts a person can be added to, matching what is typed: writable ones only, best
     /// match first; every writable contact while nothing is typed.
     public func writableContacts(matching query: String) -> [ContactResponse] {
@@ -734,8 +747,11 @@ public final class MVContactsStore {
     public var refreshFailureLine: String? {
         guard case .failed = lastFailure, !contacts.isEmpty else { return nil }
         guard let completedAt else { return "Could not refresh." }
-        return
-            "Could not refresh. Last updated \(MVDateFormat.relativeAgo(completedAt, now: now(), calendar: calendar))."
+        // The same day reads as its time alone; another day as that day and the time it was read.
+        let time = MVDateFormat.relativeDate(completedAt, now: completedAt, calendar: calendar)
+        let day = MVDateFormat.relativeDate(completedAt, now: now(), calendar: calendar)
+        let when = day == time ? time : "\(day == "Yesterday" ? "yesterday" : day), \(time)"
+        return "Could not refresh. Showing the list from \(when)."
     }
 
     /// What the empty address book says, naming the book when there is one to add to.

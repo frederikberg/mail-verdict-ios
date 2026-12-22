@@ -219,6 +219,7 @@ public struct AssistantMailIntent: MVOpenString {
     public static let summarise = Self(rawValue: "summarise")
     public static let draftReply = Self(rawValue: "draft_reply")
     public static let addToCalendar = Self(rawValue: "add_to_calendar")
+    public static let addToContacts = Self(rawValue: "add_to_contacts")
 }
 
 public struct AssistantChatStatus: MVOpenString {

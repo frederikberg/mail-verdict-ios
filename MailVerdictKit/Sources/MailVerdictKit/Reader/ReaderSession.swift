@@ -192,8 +192,12 @@ public final class ReaderSession {
         currentPrimary?.isGlacier ?? false
     }
 
-    /// The Options menu's input for the current message, or `nil` until it has loaded.
-    public func optionsContext() -> MVMessageContext? {
+    /// The Options menu's input for the current message, or `nil` until it has loaded. The two
+    /// flags say what the app around the reader offers: the calendar and contacts areas, and a quick
+    /// sheet for a new event.
+    public func optionsContext(
+        offersCalendarAndContacts: Bool = false, offersNewEvent: Bool = false
+    ) -> MVMessageContext? {
         guard let message = currentPrimary else { return nil }
         let role = folderRole(of: message)
         let actionSource: MVMessageActionSource
@@ -208,7 +212,8 @@ public final class ReaderSession {
             isInTrash: role == "trash", isInJunk: role == "junk", isInGlacier: message.isGlacier,
             verdict: message.verdict.map { MVMessageVerdictContext(isSpam: $0.isSpam, modelUsed: $0.modelUsed) },
             hasBlockedImages: !message.isTruncated && message.hasBlockedImages && !message.imagesAllowed,
-            scheme: schemeContext(of: message))
+            scheme: schemeContext(of: message), offersCalendarAndContacts: offersCalendarAndContacts,
+            offersNewEvent: offersNewEvent)
     }
 
     /// What an adaptive body shows in without a choice of its own: dark when the theme is dark and
@@ -749,10 +754,11 @@ public final class ReaderSession {
         }
     }
 
-    /// The address a header link names, and every address on the same line — "Copy All To/Cc".
+    /// The address a header link names as the header writes it ("Lena Hofmann <lena@…>"), its bare
+    /// address, and every address on the same line — "Copy All To/Cc".
     public func addresses(
         messageId: UUID, field: MVReaderLink.AddressField, index: Int
-    ) -> (address: String, line: [String])? {
+    ) -> (written: String, address: String, line: [String])? {
         guard let rowId = row(containing: messageId),
             let message = conversation(for: rowId)?.messages.first(where: { $0.id == messageId })
         else { return nil }
@@ -763,7 +769,7 @@ public final class ReaderSession {
         case .cc: line = message.ccAddrs?.addresses ?? []
         }
         guard index < line.count else { return nil }
-        return (extractEmail(line[index]), line.map { extractEmail($0) })
+        return (line[index], extractEmail(line[index]), line.map { extractEmail($0) })
     }
 
     // MARK: Files

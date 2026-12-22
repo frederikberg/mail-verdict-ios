@@ -24,13 +24,14 @@ extension MVMessageUIAction {
     }
 
     /// What an assistant entry asks for, as the chat's starter intent; nil for every other action.
-    /// The four are shown together as one Assistant submenu.
+    /// They are shown together as one Assistant submenu.
     public var assistantIntent: AssistantMailIntent? {
         switch self {
         case .askAboutMail: return .ask
         case .summariseMail: return .summarise
         case .draftReplyWithAssistant: return .draftReply
         case .addToCalendarWithAssistant: return .addToCalendar
+        case .addToContactsWithAssistant: return .addToContacts
         default: return nil
         }
     }

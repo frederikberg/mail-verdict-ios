@@ -274,6 +274,12 @@ jobs:
             done
           done
 
+          # The calendar and contacts shortcuts live in the app alone.
+          for intent in NewEventIntent OpenCalendarIntent NewContactIntent; do
+            grep -rqs "$intent" "$app/Metadata.appintents" \
+              || { echo "::error::$intent is missing from the app's Metadata.appintents"; fail=1; }
+          done
+
           if [ "$fail" -ne 0 ]; then
             cat /tmp/controls-info.txt
             exit 1

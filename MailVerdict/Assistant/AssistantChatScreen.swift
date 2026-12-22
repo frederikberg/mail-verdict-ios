@@ -284,6 +284,12 @@ struct AssistantChatScreen: View {
     }
 
     private func open(_ chip: AssistantChip) {
+        // An event's, a person's or the calendar servers' page while the calendar and contacts
+        // show; the read-only sheets otherwise.
+        if let page = MVConnections(shell: environment.shell).route(for: chip) {
+            environment.navigationPath.append(page)
+            return
+        }
         switch AssistantChipTarget(chip) {
         case .message(let messageId):
             Task {

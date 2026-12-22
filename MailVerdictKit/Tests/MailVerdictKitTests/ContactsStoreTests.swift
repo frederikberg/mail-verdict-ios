@@ -408,7 +408,29 @@ final class ContactsStoreTests: XCTestCase {
 
         await store.refresh()
 
-        XCTAssertEqual(store.refreshFailureLine, "Could not refresh. Last updated 10m ago.")
+        // The time the list was read, so the line stays true however long the phone sits there.
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.dateFormat = "HH:mm"
+        let line = try? XCTUnwrap(store.refreshFailureLine)
+        XCTAssertTrue(line?.hasPrefix("Could not refresh. Showing the list from ") == true, line ?? "")
+        XCTAssertTrue(line?.hasSuffix("\(clock.string(from: savedAt)).") == true, line ?? "")
+    }
+
+    /// "Add to a contact…" from a number in a mail: the number joins the contact's numbers, the
+    /// others go back as stored; one they already have, written another way, writes nothing.
+    func testANumberFromAMailJoinsAContactOnce() async throws {
+        let lena = ContactsTestData.contact(1, "Lena Hofmann", phones: ["+49 241 555 0100"])
+        let server = FakeContactsServer([lena])
+        let store = makeStore(server)
+        await store.refresh()
+
+        _ = try await store.addPhone("+49 171 555-0142", to: lena.id)
+        _ = try await store.addPhone("+49 (241) 5550100", to: lena.id)
+
+        let updates = await server.updates
+        XCTAssertEqual(updates.count, 1, "the number she has already is not written again")
+        XCTAssertEqual(updates.first?.request.phones?.map(\.number), ["+49 241 555 0100", "+49 171 555-0142"])
     }
 
     func testANameStartingWithTheQueryComesBeforeOneThatOnlyContainsIt() async {

@@ -1,12 +1,14 @@
 import Foundation
 import Observation
 
-/// One line of the "Mail with Lena" section.
+/// One line of the "Mail with Lena" section, and the reader it opens: the conversation, paged
+/// through the person's mail it was found in.
 public struct MVPersonMailRow: Equatable, Sendable, Identifiable {
     public let id: UUID
     public let subject: String
     public let snippet: String
     public let date: String
+    public let reader: ReaderContext
 }
 
 /// A person's page: opens at once from the book on the phone, follows it while open, and reads
@@ -21,8 +23,16 @@ public final class MVPersonStore {
         case failed
     }
 
+    public enum EventsState: Equatable, Sendable {
+        case loading
+        case loaded([MVPersonEventRow])
+        case failed
+    }
+
     public let ref: MVPersonRef
     public private(set) var mail: MailState = .loading
+    /// `nil` where the page shows no events section.
+    public private(set) var events: EventsState?
     /// The contact was removed while its page was open.
     public var wasDeleted: Bool {
         guard case .contact(let id) = ref else { return false }
@@ -41,20 +51,27 @@ public final class MVPersonStore {
 
     private let contacts: MVContactsStore
     private let backend: any MVContactsBackend
+    private let eventsBackend: (any MVPersonEventsBackend)?
     private let now: @Sendable () -> Date
     private let calendar: Calendar
+    private let clock: MVCalendarClock
 
     public static let mailRows = 3
 
+    /// `eventsBackend` `nil` leaves the events section out.
     public init(
         ref: MVPersonRef, contacts: MVContactsStore, backend: any MVContactsBackend,
-        now: @escaping @Sendable () -> Date = { Date() }, calendar: Calendar = .current
+        eventsBackend: (any MVPersonEventsBackend)? = nil, now: @escaping @Sendable () -> Date = { Date() },
+        calendar: Calendar = .current, clock: MVCalendarClock = .current()
     ) {
         self.ref = ref
         self.contacts = contacts
         self.backend = backend
+        self.eventsBackend = eventsBackend
         self.now = now
         self.calendar = calendar
+        self.clock = clock
+        events = eventsBackend == nil ? nil : .loading
     }
 
     /// The contact on the page, as the book on the phone holds it now.
@@ -100,7 +117,9 @@ public final class MVPersonStore {
                 resolved = try? await backend.resolveContact(email: email)
             }
         }
-        await loadMail()
+        async let mailRead: Void = loadMail()
+        async let eventsRead: Void = loadEvents()
+        _ = await (mailRead, eventsRead)
     }
 
     /// Mail from or to any of the person's addresses (the search's from and to fields; an address
@@ -115,12 +134,18 @@ public final class MVPersonStore {
         }
         if case .loaded = mail {} else { mail = .loading }
         do {
-            var answers: [SearchResponse] = []
+            var answers: [(address: String, response: SearchResponse)] = []
             for address in addresses {
-                answers.append(try await backend.mail(with: address, limit: Self.mailPerAddress))
+                answers.append((address, try await backend.mail(with: address, limit: Self.mailPerAddress)))
             }
+            let found = Dictionary(
+                answers.flatMap { answer in answer.response.results.map { ($0.id, answer.address) } },
+                uniquingKeysWith: { first, _ in first })
             mail = .loaded(
-                rows: Self.newestConversations(answers).map(row), total: answers.count == 1 ? answers[0].total : nil)
+                rows: Self.newestConversations(answers.map(\.response)).map {
+                    row($0, address: found[$0.id] ?? addresses[0])
+                },
+                total: answers.count == 1 ? answers[0].response.total : nil)
         } catch {
             guard !error.mvIsCancellation else { return }
             if case .loaded = mail { return }
@@ -148,19 +173,52 @@ public final class MVPersonStore {
             .prefix(mailRows).map { $0 }
     }
 
-    private func row(_ result: SearchResult) -> MVPersonMailRow {
+    /// The mail search for one of the person's addresses: what "All mail with" opens and what a
+    /// row's reader pages through.
+    public static func mailSearch(_ address: String) -> SearchContext {
+        SearchContext(mode: .text, query: address, fields: [.from, .to])
+    }
+
+    private func row(_ result: SearchResult, address: String) -> MVPersonMailRow {
         let snippet = parseBoldMarkers(result.snippet ?? "").map(\.text).joined()
             .split(whereSeparator: \.isNewline).joined(separator: " ")
         let subject = result.subject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return MVPersonMailRow(
             id: result.id, subject: subject.isEmpty ? "(no subject)" : subject, snippet: snippet,
-            date: MVDateFormat.relativeDate(result.receivedAt, now: now(), calendar: calendar))
+            date: MVDateFormat.relativeDate(result.receivedAt, now: now(), calendar: calendar),
+            reader: ReaderContext(source: .search(Self.mailSearch(address)), messageId: result.id))
     }
 
-    /// "All mail with Lena" and how many mails that is, when it can be counted; `nil` while there
-    /// is no mail to list.
-    public var allMail: (title: String, count: Int?)? {
-        guard case .loaded(let rows, let total) = mail, !rows.isEmpty, let page else { return nil }
-        return ("All mail with \(page.shortName)", total.map { max($0, rows.count) })
+    /// "All mail with Lena", how many mails that is when it can be counted, and the search it
+    /// opens (the first address's: the search takes one); `nil` while there is no mail to list.
+    public var allMail: (title: String, count: Int?, search: SearchContext)? {
+        guard case .loaded(let rows, let total) = mail, !rows.isEmpty, let page,
+            let address = Self.distinctAddresses(page.mailAddresses).first
+        else { return nil }
+        return ("All mail with \(page.shortName)", total.map { max($0, rows.count) }, Self.mailSearch(address))
+    }
+
+    /// The person's next events (`MVPersonEvents`). A person without a mail address has none to
+    /// look for, so the section holds only its "New event with" line.
+    public func loadEvents() async {
+        guard let eventsBackend else { return }
+        let addresses = Self.distinctAddresses(page?.mailAddresses ?? [])
+        guard !addresses.isEmpty else {
+            events = .loaded([])
+            return
+        }
+        if case .loaded = events {} else { events = .loading }
+        do {
+            async let found = eventsBackend.events(
+                with: addresses, limit: MVPersonEvents.searchLimit, timeZone: clock.timeZone)
+            // Without the calendars every row still reads; only its colour falls back.
+            async let calendars = (try? eventsBackend.calendars()) ?? []
+            let (response, known) = try await (found, calendars)
+            events = .loaded(MVPersonEvents.rows(response.hits, calendars: known, now: now(), clock: clock))
+        } catch {
+            guard !error.mvIsCancellation else { return }
+            if case .loaded = events { return }
+            events = .failed
+        }
     }
 }

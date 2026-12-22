@@ -120,6 +120,8 @@ public enum Route: Hashable, Codable, Sendable {
     case addressBooks
     /// The calendar servers and their state, with Sync now and Change password.
     case calendarServers
+    /// One exact mail search, opened from outside the search screen: a person's mail.
+    case mailSearch(SearchContext)
 }
 
 extension Route {
@@ -132,7 +134,7 @@ extension Route {
         case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
             .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,
             .folderOrder, .imageExceptions, .identities, .accessKeys, .rules, .assistant, .assistantChat,
-            .assistantSetup, .assistantSettings:
+            .assistantSetup, .assistantSettings, .mailSearch:
             return false
         }
     }

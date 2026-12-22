@@ -134,6 +134,8 @@ private struct ConnectedShell: View {
             ReaderScreen(context: context, environment: environment, connection: connection)
         case .search(let initialQuery):
             SearchScreen(initialQuery: initialQuery, environment: environment, connection: connection)
+        case .mailSearch(let context):
+            SearchScreen(initialQuery: nil, initialContext: context, environment: environment, connection: connection)
         case .spamReview:
             SpamReviewScreen(environment: environment, connection: connection)
         case .orders:

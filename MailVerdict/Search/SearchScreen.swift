@@ -5,6 +5,8 @@ import SwiftUI
 /// list's own row shape.
 struct SearchScreen: View {
     let initialQuery: String?
+    /// One exact search, opened from outside (a person's mail); the field does not take the keyboard.
+    var initialContext: SearchContext?
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
 
@@ -19,11 +21,16 @@ struct SearchScreen: View {
     @State private var sliderInitial = 0...MVTimeWindow.sliderStops
     @FocusState private var isSearchFieldFocused: Bool
 
-    init(initialQuery: String?, environment: AppEnvironment, connection: AppEnvironment.Connection) {
+    init(
+        initialQuery: String?, initialContext: SearchContext? = nil, environment: AppEnvironment,
+        connection: AppEnvironment.Connection
+    ) {
         self.initialQuery = initialQuery
+        self.initialContext = initialContext
         self.environment = environment
         self.connection = connection
-        let store = SearchStore(apiClient: connection.apiClient, initialQuery: initialQuery)
+        let store = SearchStore(
+            apiClient: connection.apiClient, initialQuery: initialQuery, initialContext: initialContext)
         self._store = State(initialValue: store)
         self._queryText = State(initialValue: store.context.query)
     }
@@ -39,7 +46,7 @@ struct SearchScreen: View {
                 // On the way back from a message the results stay as they were: a new search would
                 // cut them back to their first page, and focusing the field would raise the keyboard.
                 let isReturning = store.hasSearched
-                if !isReturning { isSearchFieldFocused = true }
+                if !isReturning, initialContext == nil { isSearchFieldFocused = true }
                 scrollTarget = store.topVisibleRowId
                 accounts = (try? await connection.apiClient.listAccounts()) ?? []
                 if store.context.query.count >= 2, !isReturning { await store.runSearch() }
@@ -52,10 +59,12 @@ struct SearchScreen: View {
                 ReaderSourceRegistry.shared.register(store, for: .search(newContext))
             }
             #if DEBUG
-                .screenshotReady(
-                    route: .search(initialQuery: initialQuery), environment: environment, connection: connection
-                )
+                .screenshotReady(route: route, environment: environment, connection: connection)
             #endif
+    }
+
+    private var route: Route {
+        initialContext.map(Route.mailSearch) ?? .search(initialQuery: initialQuery)
     }
 
     private var presentedContent: some View {

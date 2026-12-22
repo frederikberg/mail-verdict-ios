@@ -318,6 +318,7 @@ public enum AssistantPresentation {
         case .summarise?: return "Summarise this mail."
         case .draftReply?: return "Draft a reply to this mail."
         case .addToCalendar?: return "Add this to my calendar."
+        case .addToContacts?: return "Add the sender to my contacts."
         default: return nil
         }
     }

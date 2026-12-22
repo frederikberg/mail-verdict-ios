@@ -49,6 +49,46 @@ struct OpenOpenOrdersIntent: AppIntent {
     }
 }
 
+// The calendar and contacts shortcuts. Until those areas ship they are kept out of the Shortcuts
+// app and Spotlight (`isDiscoverable`) and out of `MailVerdictShortcuts`, and a run of one changes
+// nothing (`MVShell.landInArea`), so the app is the one without the two areas.
+
+struct NewEventIntent: AppIntent {
+    static var title: LocalizedStringResource { "New Event" }
+    static var description: IntentDescription { IntentDescription("Add an event to your calendar.") }
+    static var openAppWhenRun: Bool { true }
+    static var isDiscoverable: Bool { false }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        land(on: .newEvent)
+    }
+}
+
+struct OpenCalendarIntent: AppIntent {
+    static var title: LocalizedStringResource { "Open Calendar" }
+    static var description: IntentDescription { IntentDescription("Show your calendar.") }
+    static var openAppWhenRun: Bool { true }
+    static var isDiscoverable: Bool { false }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        land(on: .openCalendar)
+    }
+}
+
+struct NewContactIntent: AppIntent {
+    static var title: LocalizedStringResource { "New Contact" }
+    static var description: IntentDescription { IntentDescription("Add someone to your contacts.") }
+    static var openAppWhenRun: Bool { true }
+    static var isDiscoverable: Bool { false }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        land(on: .newContact)
+    }
+}
+
 /// One unified view, chosen when the shortcut is built.
 struct OpenUnifiedViewIntent: AppIntent {
     static var title: LocalizedStringResource { "Open Unified View" }
