@@ -292,7 +292,9 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         let topMonth = geometry.topDay(offsetY: offsetY, in: appliedRows)?.calendarMonth
         if lastReported.map({ $0.0 != todayVisible || $0.1 != topMonth }) ?? true {
             lastReported = (todayVisible, topMonth)
-            callbacks.position(todayVisible, topMonth)
+            // Reported on the next turn: this can run inside a SwiftUI update (a layout pass), where
+            // changing the screen's state is not allowed.
+            Task { @MainActor [weak self] in self?.callbacks.position(todayVisible, topMonth) }
         }
     }
 
