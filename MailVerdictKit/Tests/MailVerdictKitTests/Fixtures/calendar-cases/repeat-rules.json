@@ -1,0 +1,157 @@
+{
+  "description": [
+    "Repeat rules as the event form edits them, the RRULE each is written as, and the sentence the existing recurrence sentence helper reads back from it. Shared byte for byte by the iPhone and Android test suites; a change here is made in both repositories.",
+    "rules: rule is the form's value (freq, interval, weekdays as iCalendar codes, monthly as {day} or {nth, weekday}, end as null for never, {until: 'YYYY-MM-DD'} or {count}); rule null means the form cannot show the stored rule and keeps it as it is. Writing rule for the event (allDay, zone) gives rebuilt when present, else rrule; reading rrule in zone gives rule; the sentence of rrule read against start (an instant) in zone is sentence. An all-day event is read in UTC, the zone its days are named in.",
+    "presets: the common rules offered for an event on day, each named for that day, in order."
+  ],
+  "rules": [
+    {
+      "name": "every two weeks on two days until a date, a timed event in winter",
+      "rule": { "freq": "WEEKLY", "interval": 2, "weekdays": ["MO", "WE"], "monthly": null, "end": { "until": "2027-03-01" } },
+      "allDay": false, "zone": "Europe/Berlin", "start": "2026-12-21T09:00:00+01:00",
+      "rrule": "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20270301T225959Z",
+      "sentence": "Every 2 weeks on Monday and Wednesday, until 1 Mar 2027"
+    },
+    {
+      "name": "the same rule on an all-day event ends on a date, not an instant",
+      "rule": { "freq": "WEEKLY", "interval": 2, "weekdays": ["MO", "WE"], "monthly": null, "end": { "until": "2027-03-01" } },
+      "allDay": true, "zone": "UTC", "start": "2026-12-21T00:00:00Z",
+      "rrule": "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20270301",
+      "sentence": "Every 2 weeks on Monday and Wednesday, until 1 Mar 2027"
+    },
+    {
+      "name": "the end of the last day in summer time",
+      "rule": { "freq": "WEEKLY", "interval": 1, "weekdays": ["TH"], "monthly": null, "end": { "until": "2027-07-01" } },
+      "allDay": false, "zone": "Europe/Berlin", "start": "2027-06-03T18:00:00+02:00",
+      "rrule": "FREQ=WEEKLY;BYDAY=TH;UNTIL=20270701T215959Z",
+      "sentence": "Every week on Thursday, until 1 Jul 2027"
+    },
+    {
+      "name": "west of UTC the end instant falls on the next UTC day and still reads as the last local day",
+      "rule": { "freq": "DAILY", "interval": 1, "weekdays": [], "monthly": null, "end": { "until": "2027-01-10" } },
+      "allDay": false, "zone": "America/Los_Angeles", "start": "2027-01-04T08:00:00-08:00",
+      "rrule": "FREQ=DAILY;UNTIL=20270111T075959Z",
+      "sentence": "Every day, until 10 Jan 2027"
+    },
+    {
+      "name": "a number of times",
+      "rule": { "freq": "DAILY", "interval": 1, "weekdays": [], "monthly": null, "end": { "count": 10 } },
+      "allDay": false, "zone": "Europe/Berlin", "start": "2026-12-21T09:00:00+01:00",
+      "rrule": "FREQ=DAILY;COUNT=10",
+      "sentence": "Every day, 10 times"
+    },
+    {
+      "name": "the five working days",
+      "rule": { "freq": "WEEKLY", "interval": 1, "weekdays": ["MO", "TU", "WE", "TH", "FR"], "monthly": null, "end": null },
+      "allDay": false, "zone": "Europe/Berlin", "start": "2026-12-21T09:00:00+01:00",
+      "rrule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+      "sentence": "Every weekday"
+    },
+    {
+      "name": "weekly with no day named repeats on the start's own weekday",
+      "rule": { "freq": "WEEKLY", "interval": 1, "weekdays": [], "monthly": null, "end": null },
+      "allDay": false, "zone": "Europe/Berlin", "start": "2026-12-21T09:00:00+01:00",
+      "rrule": "FREQ=WEEKLY",
+      "sentence": "Every week on Monday"
+    },
+    {
+      "name": "a day of the month",
+      "rule": { "freq": "MONTHLY", "interval": 1, "weekdays": [], "monthly": { "day": 15 }, "end": null },
+      "allDay": true, "zone": "UTC", "start": "2027-01-15T00:00:00Z",
+      "rrule": "FREQ=MONTHLY;BYMONTHDAY=15",
+      "sentence": "Every month on the 15th"
+    },
+    {
+      "name": "the last day of the month",
+      "rule": { "freq": "MONTHLY", "interval": 1, "weekdays": [], "monthly": { "day": -1 }, "end": null },
+      "allDay": true, "zone": "UTC", "start": "2027-01-31T00:00:00Z",
+      "rrule": "FREQ=MONTHLY;BYMONTHDAY=-1",
+      "sentence": "Every month on the last day"
+    },
+    {
+      "name": "the last weekday of the month",
+      "rule": { "freq": "MONTHLY", "interval": 1, "weekdays": [], "monthly": { "nth": -1, "weekday": "FR" }, "end": null },
+      "allDay": false, "zone": "Europe/Berlin", "start": "2026-12-25T16:00:00+01:00",
+      "rrule": "FREQ=MONTHLY;BYDAY=-1FR",
+      "sentence": "Every month on the last Friday"
+    },
+    {
+      "name": "every three months on the second Tuesday",
+      "rule": { "freq": "MONTHLY", "interval": 3, "weekdays": [], "monthly": { "nth": 2, "weekday": "TU" }, "end": null },
+      "allDay": false, "zone": "Europe/Berlin", "start": "2027-01-12T10:00:00+01:00",
+      "rrule": "FREQ=MONTHLY;INTERVAL=3;BYDAY=2TU",
+      "sentence": "Every 3 months on the second Tuesday"
+    },
+    {
+      "name": "yearly on the start's own day",
+      "rule": { "freq": "YEARLY", "interval": 1, "weekdays": [], "monthly": null, "end": null },
+      "allDay": true, "zone": "UTC", "start": "2026-12-24T00:00:00Z",
+      "rrule": "FREQ=YEARLY",
+      "sentence": "Every year on 24 Dec"
+    },
+    {
+      "name": "a stored rule with a part the form does not offer is kept",
+      "rule": null,
+      "allDay": false, "zone": "Europe/Berlin", "start": "2026-12-31T09:00:00+01:00",
+      "rrule": "FREQ=MONTHLY;BYSETPOS=-1;BYDAY=MO,TU,WE,TH,FR",
+      "sentence": "Every month on the 31st (with further conditions)"
+    },
+    {
+      "name": "a frequency the form does not offer is kept",
+      "rule": null,
+      "allDay": false, "zone": "Europe/Berlin", "start": "2026-12-21T09:00:00+01:00",
+      "rrule": "FREQ=HOURLY",
+      "sentence": "Repeats (FREQ=HOURLY)"
+    },
+    {
+      "name": "a week start and a prefix read into the form and are written plainly",
+      "rule": { "freq": "WEEKLY", "interval": 1, "weekdays": ["TH"], "monthly": null, "end": null },
+      "allDay": false, "zone": "Europe/Berlin", "start": "2026-12-24T09:00:00+01:00",
+      "rrule": "RRULE:FREQ=WEEKLY;BYDAY=TH;WKST=MO",
+      "rebuilt": "FREQ=WEEKLY;BYDAY=TH",
+      "sentence": "Every week on Thursday"
+    }
+  ],
+  "presets": [
+    {
+      "name": "the third Monday of a month",
+      "day": "2026-12-21",
+      "expect": [
+        { "label": "Every day", "rrule": "FREQ=DAILY" },
+        { "label": "Every weekday (Monday to Friday)", "rrule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" },
+        { "label": "Every week on Monday", "rrule": "FREQ=WEEKLY;BYDAY=MO" },
+        { "label": "Every 2 weeks on Monday", "rrule": "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO" },
+        { "label": "Every month on the 21st", "rrule": "FREQ=MONTHLY;BYMONTHDAY=21" },
+        { "label": "Every month on the third Monday", "rrule": "FREQ=MONTHLY;BYDAY=3MO" },
+        { "label": "Every year on 21 Dec", "rrule": "FREQ=YEARLY" }
+      ]
+    },
+    {
+      "name": "the fourth Monday that is also the last",
+      "day": "2026-12-28",
+      "expect": [
+        { "label": "Every day", "rrule": "FREQ=DAILY" },
+        { "label": "Every weekday (Monday to Friday)", "rrule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" },
+        { "label": "Every week on Monday", "rrule": "FREQ=WEEKLY;BYDAY=MO" },
+        { "label": "Every 2 weeks on Monday", "rrule": "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO" },
+        { "label": "Every month on the 28th", "rrule": "FREQ=MONTHLY;BYMONTHDAY=28" },
+        { "label": "Every month on the fourth Monday", "rrule": "FREQ=MONTHLY;BYDAY=4MO" },
+        { "label": "Every month on the last Monday", "rrule": "FREQ=MONTHLY;BYDAY=-1MO" },
+        { "label": "Every year on 28 Dec", "rrule": "FREQ=YEARLY" }
+      ]
+    },
+    {
+      "name": "a fifth weekday is offered only as the last",
+      "day": "2026-12-31",
+      "expect": [
+        { "label": "Every day", "rrule": "FREQ=DAILY" },
+        { "label": "Every weekday (Monday to Friday)", "rrule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" },
+        { "label": "Every week on Thursday", "rrule": "FREQ=WEEKLY;BYDAY=TH" },
+        { "label": "Every 2 weeks on Thursday", "rrule": "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH" },
+        { "label": "Every month on the 31st", "rrule": "FREQ=MONTHLY;BYMONTHDAY=31" },
+        { "label": "Every month on the last Thursday", "rrule": "FREQ=MONTHLY;BYDAY=-1TH" },
+        { "label": "Every year on 31 Dec", "rrule": "FREQ=YEARLY" }
+      ]
+    }
+  ]
+}

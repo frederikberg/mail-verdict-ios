@@ -1,0 +1,2442 @@
+{
+  "description": [
+    "Typed lines of the quick event sheet and what each must be read as. Shared byte for byte by the iPhone and Android test suites; a change here is made in both repositories.",
+    "context: the defaults every case starts from; a case's own context replaces single keys. now is an instant with its offset, zone an IANA name, selectedDay the day selected when the sheet opened (null: today), calendars the writable calendars a /name can pick. The phone's clock style and week start are not inputs: a line reads the same on every phone.",
+    "keep: texts the person has taken back; a reading covering exactly one of them (any case) is not made, wherever it stands in the line.",
+    "expect.start and expect.end: local wall-clock 'YYYY-MM-DDTHH:MM' for a timed event, the first and the inclusive last day 'YYYY-MM-DD' for an all-day one.",
+    "expect.readings: every reading kept, in line order, as its kind and the exact text it covers. place, calendar, rrule and duration are null when absent; dayFromContext and earlierToday are false when absent."
+  ],
+  "context": {
+    "now": "2026-12-21T14:02:00+01:00",
+    "zone": "Europe/Berlin",
+    "selectedDay": null,
+    "defaultDurationMinutes": 60,
+    "calendars": [
+      {
+        "id": "cal-personal",
+        "name": "Personal"
+      },
+      {
+        "id": "cal-work",
+        "name": "Work"
+      },
+      {
+        "id": "cal-arbeit",
+        "name": "Arbeit"
+      },
+      {
+        "id": "cal-family",
+        "name": "Family"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "the sheet's own example: day, time and a place",
+      "line": "Lunch with Lena tomorrow 12:30 at Pizzeria Roma",
+      "expect": {
+        "title": "Lunch with Lena",
+        "allDay": false,
+        "start": "2026-12-22T12:30",
+        "end": "2026-12-22T13:30",
+        "place": "Pizzeria Roma",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "12:30"
+          },
+          {
+            "kind": "place",
+            "text": "at Pizzeria Roma"
+          }
+        ]
+      }
+    },
+    {
+      "name": "German: a two-letter day directly before a time, a time with Uhr, a length",
+      "line": "Zahnarzt Mi 15 Uhr 45min",
+      "expect": {
+        "title": "Zahnarzt",
+        "allDay": false,
+        "start": "2026-12-23T15:00",
+        "end": "2026-12-23T15:45",
+        "duration": 45,
+        "readings": [
+          {
+            "kind": "day",
+            "text": "Mi"
+          },
+          {
+            "kind": "time",
+            "text": "15 Uhr"
+          },
+          {
+            "kind": "duration",
+            "text": "45min"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a two-letter German day word that is an English word stays text",
+      "line": "Do laundry",
+      "expect": {
+        "title": "Do laundry",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "So at the start of a sentence is not Sunday",
+      "line": "So what",
+      "expect": {
+        "title": "So what",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "Mi before a word is not Wednesday",
+      "line": "Mi casa",
+      "expect": {
+        "title": "Mi casa",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "Do directly before a time is Thursday",
+      "line": "Team call Do 15 Uhr",
+      "expect": {
+        "title": "Team call",
+        "allDay": false,
+        "start": "2026-12-24T15:00",
+        "end": "2026-12-24T16:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "Do"
+          },
+          {
+            "kind": "time",
+            "text": "15 Uhr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Do with a dot is Thursday",
+      "line": "Do. Yoga",
+      "expect": {
+        "title": "Yoga",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "Do."
+          }
+        ]
+      }
+    },
+    {
+      "name": "a lower-case two-letter day after am is text",
+      "line": "Yoga am do",
+      "expect": {
+        "title": "Yoga am do",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "a two-letter day before a date is one reading with it",
+      "line": "Zahnarzt Mi 24.12. 15 Uhr",
+      "expect": {
+        "title": "Zahnarzt",
+        "allDay": false,
+        "start": "2026-12-24T15:00",
+        "end": "2026-12-24T16:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "Mi 24.12."
+          },
+          {
+            "kind": "time",
+            "text": "15 Uhr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a three-letter German abbreviation without a dot stays text",
+      "line": "Café mit Zoë morgen",
+      "expect": {
+        "title": "Café mit Zoë",
+        "allDay": true,
+        "start": "2026-12-22",
+        "end": "2026-12-22",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "morgen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "at before a lower-case word is not a place",
+      "line": "Look at contract",
+      "expect": {
+        "title": "Look at contract",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "a place typed in lower case stays in the title",
+      "line": "lunch at roma",
+      "expect": {
+        "title": "lunch at roma",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "the last of two days wins, the first stays text",
+      "line": "Dinner fri sat",
+      "expect": {
+        "title": "Dinner fri",
+        "allDay": true,
+        "start": "2026-12-26",
+        "end": "2026-12-26",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "sat"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a later day word beats an earlier relative day",
+      "line": "Dinner tomorrow fri",
+      "expect": {
+        "title": "Dinner tomorrow",
+        "allDay": true,
+        "start": "2026-12-25",
+        "end": "2026-12-25",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a month name without a day number is text",
+      "line": "may call Ben",
+      "expect": {
+        "title": "may call Ben",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "a month name next to a day number is a date, already past this year so next year",
+      "line": "Party 24 may",
+      "expect": {
+        "title": "Party",
+        "allDay": true,
+        "start": "2027-05-24",
+        "end": "2027-05-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24 may"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a bare hour from 8 after at is taken as written, and an earlier time today stays today",
+      "line": "Standup at 9",
+      "expect": {
+        "title": "Standup",
+        "allDay": false,
+        "start": "2026-12-21T09:00",
+        "end": "2026-12-21T10:00",
+        "dayFromContext": true,
+        "earlierToday": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "at 9"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a bare hour from 1 to 7 after at is the afternoon",
+      "line": "Dinner at 7",
+      "expect": {
+        "title": "Dinner",
+        "allDay": false,
+        "start": "2026-12-21T19:00",
+        "end": "2026-12-21T20:00",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "at 7"
+          }
+        ]
+      }
+    },
+    {
+      "name": "8 after at is morning even for dinner",
+      "line": "Dinner fri at 8",
+      "expect": {
+        "title": "Dinner",
+        "allDay": false,
+        "start": "2026-12-25T08:00",
+        "end": "2026-12-25T09:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "fri"
+          },
+          {
+            "kind": "time",
+            "text": "at 8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an hour with Uhr is taken as written",
+      "line": "Run um 7 Uhr",
+      "expect": {
+        "title": "Run",
+        "allDay": false,
+        "start": "2026-12-21T07:00",
+        "end": "2026-12-21T08:00",
+        "dayFromContext": true,
+        "earlierToday": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "um 7 Uhr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a leading zero is taken as written",
+      "line": "Call at 07:30 tomorrow",
+      "expect": {
+        "title": "Call",
+        "allDay": false,
+        "start": "2026-12-22T07:30",
+        "end": "2026-12-22T08:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "at 07:30"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a bare 3 after at is three in the afternoon",
+      "line": "Meeting tomorrow at 3",
+      "expect": {
+        "title": "Meeting",
+        "allDay": false,
+        "start": "2026-12-22T15:00",
+        "end": "2026-12-22T16:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "at 3"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pm attached to the hour",
+      "line": "Meeting 3pm",
+      "expect": {
+        "title": "Meeting",
+        "allDay": false,
+        "start": "2026-12-21T15:00",
+        "end": "2026-12-21T16:00",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "3pm"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pm attached to hour and minutes",
+      "line": "Meeting 3:30pm tomorrow",
+      "expect": {
+        "title": "Meeting",
+        "allDay": false,
+        "start": "2026-12-22T15:30",
+        "end": "2026-12-22T16:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "3:30pm"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "am and the short form of tomorrow",
+      "line": "Meeting tmr 10am",
+      "expect": {
+        "title": "Meeting",
+        "allDay": false,
+        "start": "2026-12-22T10:00",
+        "end": "2026-12-22T11:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tmr"
+          },
+          {
+            "kind": "time",
+            "text": "10am"
+          }
+        ]
+      }
+    },
+    {
+      "name": "12am is midnight",
+      "line": "Release 12am tomorrow",
+      "expect": {
+        "title": "Release",
+        "allDay": false,
+        "start": "2026-12-22T00:00",
+        "end": "2026-12-22T01:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "12am"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "noon",
+      "line": "Lunch noon tomorrow",
+      "expect": {
+        "title": "Lunch",
+        "allDay": false,
+        "start": "2026-12-22T12:00",
+        "end": "2026-12-22T13:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "noon"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "mittags",
+      "line": "Essen mittags morgen",
+      "expect": {
+        "title": "Essen",
+        "allDay": false,
+        "start": "2026-12-22T12:00",
+        "end": "2026-12-22T13:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "mittags"
+          },
+          {
+            "kind": "day",
+            "text": "morgen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an hour with an h suffix above 12 is a time",
+      "line": "Meeting 15h",
+      "expect": {
+        "title": "Meeting",
+        "allDay": false,
+        "start": "2026-12-21T15:00",
+        "end": "2026-12-21T16:00",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "15h"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a small number with h is a length, and a length alone leaves the event all-day",
+      "line": "Workshop 3h",
+      "expect": {
+        "title": "Workshop",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "duration": 180,
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "duration",
+            "text": "3h"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a length with a time",
+      "line": "Workshop 3h at 10 tomorrow",
+      "expect": {
+        "title": "Workshop",
+        "allDay": false,
+        "start": "2026-12-22T10:00",
+        "end": "2026-12-22T13:00",
+        "duration": 180,
+        "readings": [
+          {
+            "kind": "duration",
+            "text": "3h"
+          },
+          {
+            "kind": "time",
+            "text": "at 10"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a time range in one word",
+      "line": "Sync 9-10:30 tomorrow",
+      "expect": {
+        "title": "Sync",
+        "allDay": false,
+        "start": "2026-12-22T09:00",
+        "end": "2026-12-22T10:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "9-10:30"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a time range in words",
+      "line": "Workshop from 9 to 10 fri",
+      "expect": {
+        "title": "Workshop",
+        "allDay": false,
+        "start": "2026-12-25T09:00",
+        "end": "2026-12-25T10:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "from 9 to 10"
+          },
+          {
+            "kind": "day",
+            "text": "fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a range from 1 to 7 reads as the afternoon at both ends",
+      "line": "Tea from 2 to 4 tomorrow",
+      "expect": {
+        "title": "Tea",
+        "allDay": false,
+        "start": "2026-12-22T14:00",
+        "end": "2026-12-22T16:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "from 2 to 4"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the end of a range is the first reading after its start",
+      "line": "Party tomorrow from 6 to 8",
+      "expect": {
+        "title": "Party",
+        "allDay": false,
+        "start": "2026-12-22T18:00",
+        "end": "2026-12-22T20:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "from 6 to 8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a range across midnight ends the next day",
+      "line": "Party tomorrow 22:00-1:00",
+      "expect": {
+        "title": "Party",
+        "allDay": false,
+        "start": "2026-12-22T22:00",
+        "end": "2026-12-23T01:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "22:00-1:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "two bare numbers with a hyphen are not a time",
+      "line": "Kids 3-5 tomorrow",
+      "expect": {
+        "title": "Kids 3-5",
+        "allDay": true,
+        "start": "2026-12-22",
+        "end": "2026-12-22",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "German range in words; a two-letter day after the range's end is text",
+      "line": "Workshop von 9 bis 10 Fr",
+      "expect": {
+        "title": "Workshop Fr",
+        "allDay": false,
+        "start": "2026-12-21T09:00",
+        "end": "2026-12-21T10:00",
+        "dayFromContext": true,
+        "earlierToday": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "von 9 bis 10"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a two-letter day directly before a range in words",
+      "line": "Workshop Fr von 9 bis 10",
+      "expect": {
+        "title": "Workshop",
+        "allDay": false,
+        "start": "2026-12-25T09:00",
+        "end": "2026-12-25T10:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "Fr"
+          },
+          {
+            "kind": "time",
+            "text": "von 9 bis 10"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a time range gives the length, a typed length then stays text",
+      "line": "Sync 9-10:30 for 2h tomorrow",
+      "expect": {
+        "title": "Sync for 2h",
+        "allDay": false,
+        "start": "2026-12-22T09:00",
+        "end": "2026-12-22T10:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "9-10:30"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "for and a length in two words",
+      "line": "Gym for 45 min at 18:00",
+      "expect": {
+        "title": "Gym",
+        "allDay": false,
+        "start": "2026-12-21T18:00",
+        "end": "2026-12-21T18:45",
+        "duration": 45,
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "duration",
+            "text": "for 45 min"
+          },
+          {
+            "kind": "time",
+            "text": "at 18:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a decimal length in hours",
+      "line": "Review 1.5h at 10 tomorrow",
+      "expect": {
+        "title": "Review",
+        "allDay": false,
+        "start": "2026-12-22T10:00",
+        "end": "2026-12-22T11:30",
+        "duration": 90,
+        "readings": [
+          {
+            "kind": "duration",
+            "text": "1.5h"
+          },
+          {
+            "kind": "time",
+            "text": "at 10"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "German length in hours",
+      "line": "Planung 1 std um 10 morgen",
+      "expect": {
+        "title": "Planung",
+        "allDay": false,
+        "start": "2026-12-22T10:00",
+        "end": "2026-12-22T11:00",
+        "duration": 60,
+        "readings": [
+          {
+            "kind": "duration",
+            "text": "1 std"
+          },
+          {
+            "kind": "time",
+            "text": "um 10"
+          },
+          {
+            "kind": "day",
+            "text": "morgen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hours as a word",
+      "line": "Workshop 2 hours tomorrow at 14",
+      "expect": {
+        "title": "Workshop",
+        "allDay": false,
+        "start": "2026-12-22T14:00",
+        "end": "2026-12-22T16:00",
+        "duration": 120,
+        "readings": [
+          {
+            "kind": "duration",
+            "text": "2 hours"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "at 14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "German minutes and a two-letter day before a time",
+      "line": "Kino 90 minuten Sa 20 Uhr",
+      "expect": {
+        "title": "Kino",
+        "allDay": false,
+        "start": "2026-12-26T20:00",
+        "end": "2026-12-26T21:30",
+        "duration": 90,
+        "readings": [
+          {
+            "kind": "duration",
+            "text": "90 minuten"
+          },
+          {
+            "kind": "day",
+            "text": "Sa"
+          },
+          {
+            "kind": "time",
+            "text": "20 Uhr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a length after the time",
+      "line": "Meeting at 15 tomorrow for 30 min",
+      "expect": {
+        "title": "Meeting",
+        "allDay": false,
+        "start": "2026-12-22T15:00",
+        "end": "2026-12-22T15:30",
+        "duration": 30,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "at 15"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "duration",
+            "text": "for 30 min"
+          }
+        ]
+      }
+    },
+    {
+      "name": "daily",
+      "line": "Standup daily at 9:30",
+      "expect": {
+        "title": "Standup",
+        "allDay": false,
+        "start": "2026-12-21T09:30",
+        "end": "2026-12-21T10:30",
+        "rrule": "FREQ=DAILY",
+        "dayFromContext": true,
+        "earlierToday": true,
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "daily"
+          },
+          {
+            "kind": "time",
+            "text": "at 9:30"
+          }
+        ]
+      }
+    },
+    {
+      "name": "every weekday sets the repeat and the first day",
+      "line": "Bouldering every tue at 18",
+      "expect": {
+        "title": "Bouldering",
+        "allDay": false,
+        "start": "2026-12-22T18:00",
+        "end": "2026-12-22T19:00",
+        "rrule": "FREQ=WEEKLY;BYDAY=TU",
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "every tue"
+          },
+          {
+            "kind": "time",
+            "text": "at 18"
+          }
+        ]
+      }
+    },
+    {
+      "name": "every weekday on that weekday starts the same day",
+      "line": "Bouldering every tue at 18",
+      "context": {
+        "now": "2026-12-22T10:00:00+01:00"
+      },
+      "expect": {
+        "title": "Bouldering",
+        "allDay": false,
+        "start": "2026-12-22T18:00",
+        "end": "2026-12-22T19:00",
+        "rrule": "FREQ=WEEKLY;BYDAY=TU",
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "every tue"
+          },
+          {
+            "kind": "time",
+            "text": "at 18"
+          }
+        ]
+      }
+    },
+    {
+      "name": "every two weeks",
+      "line": "Bins every 2 weeks",
+      "expect": {
+        "title": "Bins",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "rrule": "FREQ=WEEKLY;INTERVAL=2",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "every 2 weeks"
+          }
+        ]
+      }
+    },
+    {
+      "name": "alle 2 wochen",
+      "line": "Müll alle 2 wochen",
+      "expect": {
+        "title": "Müll",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "rrule": "FREQ=WEEKLY;INTERVAL=2",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "alle 2 wochen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "jeden with a two-letter day",
+      "line": "Müll jeden do",
+      "expect": {
+        "title": "Müll",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-24",
+        "rrule": "FREQ=WEEKLY;BYDAY=TH",
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "jeden do"
+          }
+        ]
+      }
+    },
+    {
+      "name": "every week",
+      "line": "Sport every week",
+      "expect": {
+        "title": "Sport",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "rrule": "FREQ=WEEKLY",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "every week"
+          }
+        ]
+      }
+    },
+    {
+      "name": "jeden tag",
+      "line": "Yoga jeden tag",
+      "expect": {
+        "title": "Yoga",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "rrule": "FREQ=DAILY",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "jeden tag"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wöchentlich",
+      "line": "Treffen wöchentlich",
+      "expect": {
+        "title": "Treffen",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "rrule": "FREQ=WEEKLY",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "wöchentlich"
+          }
+        ]
+      }
+    },
+    {
+      "name": "monthly",
+      "line": "Rent monthly",
+      "expect": {
+        "title": "Rent",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "rrule": "FREQ=MONTHLY",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "monthly"
+          }
+        ]
+      }
+    },
+    {
+      "name": "jedes jahr",
+      "line": "Geburtstag jedes jahr",
+      "expect": {
+        "title": "Geburtstag",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "rrule": "FREQ=YEARLY",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "repeat",
+            "text": "jedes jahr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a calendar by the start of its name",
+      "line": "Team sync /work tomorrow 10:00",
+      "expect": {
+        "title": "Team sync",
+        "allDay": false,
+        "start": "2026-12-22T10:00",
+        "end": "2026-12-22T11:00",
+        "calendar": "cal-work",
+        "readings": [
+          {
+            "kind": "calendar",
+            "text": "/work"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "10:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a calendar by a prefix",
+      "line": "Steuer /arb",
+      "expect": {
+        "title": "Steuer",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "calendar": "cal-arbeit",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "calendar",
+            "text": "/arb"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a slash that names no calendar stays text",
+      "line": "Notes /xyz",
+      "expect": {
+        "title": "Notes /xyz",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "a span of days with a month",
+      "line": "Trip 24-26 dec",
+      "expect": {
+        "title": "Trip",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-26",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24-26 dec"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a German numeric span",
+      "line": "Urlaub 24.-26.12.",
+      "expect": {
+        "title": "Urlaub",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-26",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24.-26.12."
+          }
+        ]
+      }
+    },
+    {
+      "name": "a span of weekdays starts at the next occurrence after today",
+      "line": "Offsite mon to wed",
+      "expect": {
+        "title": "Offsite",
+        "allDay": true,
+        "start": "2026-12-28",
+        "end": "2026-12-30",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "mon to wed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a German span of two-letter days",
+      "line": "Klausur mo bis mi",
+      "expect": {
+        "title": "Klausur",
+        "allDay": true,
+        "start": "2026-12-28",
+        "end": "2026-12-30",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "mo bis mi"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a span with a time range runs from the first day's start to the last day's end",
+      "line": "Conference 24-26 dec 9:00-17:00",
+      "expect": {
+        "title": "Conference",
+        "allDay": false,
+        "start": "2026-12-24T09:00",
+        "end": "2026-12-26T17:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24-26 dec"
+          },
+          {
+            "kind": "time",
+            "text": "9:00-17:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an ISO date and a time with a leading zero",
+      "line": "Flight 2027-01-15 07:05",
+      "expect": {
+        "title": "Flight",
+        "allDay": false,
+        "start": "2027-01-15T07:05",
+        "end": "2027-01-15T08:05",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "2027-01-15"
+          },
+          {
+            "kind": "time",
+            "text": "07:05"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a German date with a year",
+      "line": "Party 24.12.2027",
+      "expect": {
+        "title": "Party",
+        "allDay": true,
+        "start": "2027-12-24",
+        "end": "2027-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24.12.2027"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a German date without a year",
+      "line": "Arzt 24.12.",
+      "expect": {
+        "title": "Arzt",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24.12."
+          }
+        ]
+      }
+    },
+    {
+      "name": "a German date with a month name",
+      "line": "Arzt 24. dez",
+      "expect": {
+        "title": "Arzt",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24. dez"
+          }
+        ]
+      }
+    },
+    {
+      "name": "month before day",
+      "line": "Xmas dec 24",
+      "expect": {
+        "title": "Xmas",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "dec 24"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a date already past this year means next year",
+      "line": "Check 24 dec",
+      "context": {
+        "now": "2026-12-26T10:00:00+01:00"
+      },
+      "expect": {
+        "title": "Check",
+        "allDay": true,
+        "start": "2027-12-24",
+        "end": "2027-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24 dec"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a past date with a year is taken as written",
+      "line": "Report 20.12.2026",
+      "expect": {
+        "title": "Report",
+        "allDay": true,
+        "start": "2026-12-20",
+        "end": "2026-12-20",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "20.12.2026"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the 29th of February without a year is the next one that exists",
+      "line": "Leap party 29 feb",
+      "expect": {
+        "title": "Leap party",
+        "allDay": true,
+        "start": "2028-02-29",
+        "end": "2028-02-29",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "29 feb"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the 29th of February with a leap year",
+      "line": "Leap party 29 feb 2028",
+      "expect": {
+        "title": "Leap party",
+        "allDay": true,
+        "start": "2028-02-29",
+        "end": "2028-02-29",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "29 feb 2028"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a day that does not exist stays text",
+      "line": "Leap 29.02.2027",
+      "expect": {
+        "title": "Leap 29.02.2027",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "a weekday alone is the coming one",
+      "line": "Lunch fri",
+      "expect": {
+        "title": "Lunch",
+        "allDay": true,
+        "start": "2026-12-25",
+        "end": "2026-12-25",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "next and a weekday is that day of the following week",
+      "line": "Lunch next fri",
+      "expect": {
+        "title": "Lunch",
+        "allDay": true,
+        "start": "2027-01-01",
+        "end": "2027-01-01",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "next fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "nächsten Freitag",
+      "line": "nächsten Freitag Essen",
+      "expect": {
+        "title": "Essen",
+        "allDay": true,
+        "start": "2027-01-01",
+        "end": "2027-01-01",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "nächsten Freitag"
+          }
+        ]
+      }
+    },
+    {
+      "name": "on a Sunday, next fri is five days away: weeks run Monday to Sunday",
+      "line": "Call next fri",
+      "context": {
+        "now": "2026-12-27T10:00:00+01:00"
+      },
+      "expect": {
+        "title": "Call",
+        "allDay": true,
+        "start": "2027-01-01",
+        "end": "2027-01-01",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "next fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a weekday typed on that weekday is a week later",
+      "line": "Call fri",
+      "context": {
+        "now": "2026-12-25T09:00:00+01:00"
+      },
+      "expect": {
+        "title": "Call",
+        "allDay": true,
+        "start": "2027-01-01",
+        "end": "2027-01-01",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "on with a weekday",
+      "line": "Meeting on fri",
+      "expect": {
+        "title": "Meeting",
+        "allDay": true,
+        "start": "2026-12-25",
+        "end": "2026-12-25",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "on fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "in three days",
+      "line": "Visit in 3 days",
+      "expect": {
+        "title": "Visit",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "in 3 days"
+          }
+        ]
+      }
+    },
+    {
+      "name": "in two weeks crosses the year",
+      "line": "Visit in 2 weeks",
+      "expect": {
+        "title": "Visit",
+        "allDay": true,
+        "start": "2027-01-04",
+        "end": "2027-01-04",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "in 2 weeks"
+          }
+        ]
+      }
+    },
+    {
+      "name": "in drei Tagen",
+      "line": "Besuch in 3 tagen",
+      "expect": {
+        "title": "Besuch",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "in 3 tagen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "in before a word is not a day",
+      "line": "Meeting in Berlin",
+      "expect": {
+        "title": "Meeting in Berlin",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "dayFromContext": true,
+        "readings": []
+      }
+    },
+    {
+      "name": "übermorgen",
+      "line": "Tagung übermorgen",
+      "expect": {
+        "title": "Tagung",
+        "allDay": true,
+        "start": "2026-12-23",
+        "end": "2026-12-23",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "übermorgen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tomorrow on New Year's Eve is next year",
+      "line": "Brunch tomorrow",
+      "context": {
+        "now": "2026-12-31T20:00:00+01:00"
+      },
+      "expect": {
+        "title": "Brunch",
+        "allDay": true,
+        "start": "2027-01-01",
+        "end": "2027-01-01",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a January date typed on New Year's Eve",
+      "line": "Plan 2 jan",
+      "context": {
+        "now": "2026-12-31T20:00:00+01:00"
+      },
+      "expect": {
+        "title": "Plan",
+        "allDay": true,
+        "start": "2027-01-02",
+        "end": "2027-01-02",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "2 jan"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a colon time with an hour from 1 to 7 is the afternoon on every phone",
+      "line": "Call 3:30 tomorrow",
+      "expect": {
+        "title": "Call",
+        "allDay": false,
+        "start": "2026-12-22T15:30",
+        "end": "2026-12-22T16:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "3:30"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a time earlier than now stays today",
+      "line": "Standup 9:00",
+      "expect": {
+        "title": "Standup",
+        "allDay": false,
+        "start": "2026-12-21T09:00",
+        "end": "2026-12-21T10:00",
+        "dayFromContext": true,
+        "earlierToday": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "9:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the day selected in the calendar is the default",
+      "line": "Dentist 15:00",
+      "context": {
+        "selectedDay": "2026-12-28"
+      },
+      "expect": {
+        "title": "Dentist",
+        "allDay": false,
+        "start": "2026-12-28T15:00",
+        "end": "2026-12-28T16:00",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "15:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a typed day beats the selected day",
+      "line": "Dentist tomorrow 15:00",
+      "context": {
+        "selectedDay": "2026-12-28"
+      },
+      "expect": {
+        "title": "Dentist",
+        "allDay": false,
+        "start": "2026-12-22T15:00",
+        "end": "2026-12-22T16:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "15:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a reading taken back stays title text",
+      "line": "Lunch tomorrow 12:30",
+      "keep": [
+        "tomorrow"
+      ],
+      "expect": {
+        "title": "Lunch tomorrow",
+        "allDay": false,
+        "start": "2026-12-21T12:30",
+        "end": "2026-12-21T13:30",
+        "dayFromContext": true,
+        "earlierToday": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "12:30"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a place ends at the next reading",
+      "line": "Meet at Roma 18:00",
+      "expect": {
+        "title": "Meet",
+        "allDay": false,
+        "start": "2026-12-21T18:00",
+        "end": "2026-12-21T19:00",
+        "place": "Roma",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "place",
+            "text": "at Roma"
+          },
+          {
+            "kind": "time",
+            "text": "18:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a place taken back stays title text",
+      "line": "Meet at Roma 18:00",
+      "keep": [
+        "at Roma"
+      ],
+      "expect": {
+        "title": "Meet at Roma",
+        "allDay": false,
+        "start": "2026-12-21T18:00",
+        "end": "2026-12-21T19:00",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "18:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing but readings leaves an empty title",
+      "line": "tomorrow 15:00",
+      "expect": {
+        "title": "",
+        "allDay": false,
+        "start": "2026-12-22T15:00",
+        "end": "2026-12-22T16:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "15:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a place after @ with a space",
+      "line": "Coffee @ Roma",
+      "expect": {
+        "title": "Coffee",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "place": "Roma",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "place",
+            "text": "@ Roma"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a place after @ needs no capital",
+      "line": "Coffee @roma",
+      "expect": {
+        "title": "Coffee",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "place": "roma",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "place",
+            "text": "@roma"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bei before a capital is a place",
+      "line": "Abendessen bei Oma morgen 19 Uhr",
+      "expect": {
+        "title": "Abendessen",
+        "allDay": false,
+        "start": "2026-12-22T19:00",
+        "end": "2026-12-22T20:00",
+        "place": "Oma",
+        "readings": [
+          {
+            "kind": "place",
+            "text": "bei Oma"
+          },
+          {
+            "kind": "day",
+            "text": "morgen"
+          },
+          {
+            "kind": "time",
+            "text": "19 Uhr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a place may start with a digit",
+      "line": "Pickup at 221B Baker Street",
+      "expect": {
+        "title": "Pickup",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "place": "221B Baker Street",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "place",
+            "text": "at 221B Baker Street"
+          }
+        ]
+      }
+    },
+    {
+      "name": "at followed by a time is a time, not a place",
+      "line": "Meeting at 15 Main Street",
+      "expect": {
+        "title": "Meeting Main Street",
+        "allDay": false,
+        "start": "2026-12-21T15:00",
+        "end": "2026-12-21T16:00",
+        "dayFromContext": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "at 15"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the last of two times wins",
+      "line": "Call at 10 at 11",
+      "expect": {
+        "title": "Call at 10",
+        "allDay": false,
+        "start": "2026-12-21T11:00",
+        "end": "2026-12-21T12:00",
+        "dayFromContext": true,
+        "earlierToday": true,
+        "readings": [
+          {
+            "kind": "time",
+            "text": "at 11"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a comma after a reading leaves neither the reading nor the title",
+      "line": "Lunch, tomorrow, 12:30",
+      "expect": {
+        "title": "Lunch",
+        "allDay": false,
+        "start": "2026-12-22T12:30",
+        "end": "2026-12-22T13:30",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          },
+          {
+            "kind": "time",
+            "text": "12:30"
+          }
+        ]
+      }
+    },
+    {
+      "name": "capitals in a reading and a title beyond the basic plane",
+      "line": "🎉 Party TOMORROW",
+      "expect": {
+        "title": "🎉 Party",
+        "allDay": true,
+        "start": "2026-12-22",
+        "end": "2026-12-22",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "TOMORROW"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a capitalised two-letter day after am is a day, and am belongs to the reading",
+      "line": "Yoga am Do",
+      "expect": {
+        "title": "Yoga",
+        "allDay": true,
+        "start": "2026-12-24",
+        "end": "2026-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "am Do"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a two-letter day after am is a day when a time follows",
+      "line": "Treffen am so 15 uhr",
+      "expect": {
+        "title": "Treffen",
+        "allDay": false,
+        "start": "2026-12-27T15:00",
+        "end": "2026-12-27T16:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "am so"
+          },
+          {
+            "kind": "time",
+            "text": "15 uhr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "am and so as English words are text",
+      "line": "I am so late",
+      "expect": {
+        "title": "I am so late",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "sun inside a line is a word",
+      "line": "Buy sun cream",
+      "expect": {
+        "title": "Buy sun cream",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "Sat at the start of a line is a word",
+      "line": "Sat down with Ben",
+      "expect": {
+        "title": "Sat down with Ben",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "Wed at the start of a line is a word",
+      "line": "Wed Anna and Tom",
+      "expect": {
+        "title": "Wed Anna and Tom",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "sat before a time is a day",
+      "line": "Lunch sat 12:30",
+      "expect": {
+        "title": "Lunch",
+        "allDay": false,
+        "start": "2026-12-26T12:30",
+        "end": "2026-12-26T13:30",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "sat"
+          },
+          {
+            "kind": "time",
+            "text": "12:30"
+          }
+        ]
+      }
+    },
+    {
+      "name": "sat after on is a day",
+      "line": "Lunch on sat with Ben",
+      "expect": {
+        "title": "Lunch with Ben",
+        "allDay": true,
+        "start": "2026-12-26",
+        "end": "2026-12-26",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "on sat"
+          }
+        ]
+      }
+    },
+    {
+      "name": "next mon on a Monday is a week later",
+      "line": "Plan next mon",
+      "expect": {
+        "title": "Plan",
+        "allDay": true,
+        "start": "2026-12-28",
+        "end": "2026-12-28",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "next mon"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a whole number below 13 with h is a length",
+      "line": "Call 2h",
+      "expect": {
+        "title": "Call",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [
+          {
+            "kind": "duration",
+            "text": "2h"
+          }
+        ],
+        "duration": 120,
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "two bare numbers with a hyphen are text",
+      "line": "Buy 2-3 lemons",
+      "expect": {
+        "title": "Buy 2-3 lemons",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "two bare numbers with to are text",
+      "line": "Kids 9 to 10",
+      "expect": {
+        "title": "Kids 9 to 10",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "the end of a range is the first such hour after its start",
+      "line": "Day trip from 9 to 5",
+      "expect": {
+        "title": "Day trip",
+        "allDay": false,
+        "start": "2026-12-21T09:00",
+        "end": "2026-12-21T17:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "from 9 to 5"
+          }
+        ],
+        "dayFromContext": true,
+        "earlierToday": true
+      }
+    },
+    {
+      "name": "a range from noon to one",
+      "line": "Lunch from 12 to 1 tomorrow",
+      "expect": {
+        "title": "Lunch",
+        "allDay": false,
+        "start": "2026-12-22T12:00",
+        "end": "2026-12-22T13:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "from 12 to 1"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pm after the end: the start is the latest such hour before the end",
+      "line": "Coffee 2-4pm tomorrow",
+      "expect": {
+        "title": "Coffee",
+        "allDay": false,
+        "start": "2026-12-22T14:00",
+        "end": "2026-12-22T16:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "2-4pm"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pm after the end with a start before noon",
+      "line": "Shift 10-2pm tomorrow",
+      "expect": {
+        "title": "Shift",
+        "allDay": false,
+        "start": "2026-12-22T10:00",
+        "end": "2026-12-22T14:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "10-2pm"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "am after the end",
+      "line": "Gym 9-11am tomorrow",
+      "expect": {
+        "title": "Gym",
+        "allDay": false,
+        "start": "2026-12-22T09:00",
+        "end": "2026-12-22T11:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "9-11am"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "am after the end keeps a small start in the morning",
+      "line": "Gym 6-7am tomorrow",
+      "expect": {
+        "title": "Gym",
+        "allDay": false,
+        "start": "2026-12-22T06:00",
+        "end": "2026-12-22T07:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "6-7am"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a night range with am",
+      "line": "Feed baby 2-4am tomorrow",
+      "expect": {
+        "title": "Feed baby",
+        "allDay": false,
+        "start": "2026-12-22T02:00",
+        "end": "2026-12-22T04:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "2-4am"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Uhr after the end holds for both ends, ending the next day",
+      "line": "Nachtschicht von 22 bis 6 Uhr",
+      "expect": {
+        "title": "Nachtschicht",
+        "allDay": false,
+        "start": "2026-12-21T22:00",
+        "end": "2026-12-22T06:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "von 22 bis 6 Uhr"
+          }
+        ],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "Uhr after the end keeps a small start in the morning",
+      "line": "Treffen von 2 bis 4 Uhr morgen",
+      "expect": {
+        "title": "Treffen",
+        "allDay": false,
+        "start": "2026-12-22T02:00",
+        "end": "2026-12-22T04:00",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "von 2 bis 4 Uhr"
+          },
+          {
+            "kind": "day",
+            "text": "morgen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a dot is a time with Uhr",
+      "line": "Kino 15.30 Uhr",
+      "expect": {
+        "title": "Kino",
+        "allDay": false,
+        "start": "2026-12-21T15:30",
+        "end": "2026-12-21T16:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "15.30 Uhr"
+          }
+        ],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "a dot without Uhr is not a time",
+      "line": "Kino 15.30",
+      "expect": {
+        "title": "Kino 15.30",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "a slash date is never read",
+      "line": "Lunch 3/4",
+      "expect": {
+        "title": "Lunch 3/4",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "a number with one dot is not a date",
+      "line": "Version 2.5 review",
+      "expect": {
+        "title": "Version 2.5 review",
+        "allDay": true,
+        "start": "2026-12-21",
+        "end": "2026-12-21",
+        "readings": [],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "a German date with a two-digit year",
+      "line": "Party 24.12.27",
+      "expect": {
+        "title": "Party",
+        "allDay": true,
+        "start": "2027-12-24",
+        "end": "2027-12-24",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "24.12.27"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a leading zero keeps a colon time in the morning",
+      "line": "Call 03:30 tomorrow",
+      "expect": {
+        "title": "Call",
+        "allDay": false,
+        "start": "2026-12-22T03:30",
+        "end": "2026-12-22T04:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "03:30"
+          },
+          {
+            "kind": "day",
+            "text": "tomorrow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a colon time from 1 to 7 after at is the afternoon",
+      "line": "Meeting at 3:30",
+      "expect": {
+        "title": "Meeting",
+        "allDay": false,
+        "start": "2026-12-21T15:30",
+        "end": "2026-12-21T16:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "at 3:30"
+          }
+        ],
+        "dayFromContext": true
+      }
+    },
+    {
+      "name": "a taken-back day lets the earlier rival win",
+      "line": "Dinner fri sat",
+      "keep": [
+        "sat"
+      ],
+      "expect": {
+        "title": "Dinner sat",
+        "allDay": true,
+        "start": "2026-12-25",
+        "end": "2026-12-25",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a taken-back text matches in any case and anywhere",
+      "line": "Lunch TOMORROW tomorrow 12:30",
+      "keep": [
+        "tomorrow"
+      ],
+      "expect": {
+        "title": "Lunch TOMORROW tomorrow",
+        "allDay": false,
+        "start": "2026-12-21T12:30",
+        "end": "2026-12-21T13:30",
+        "readings": [
+          {
+            "kind": "time",
+            "text": "12:30"
+          }
+        ],
+        "dayFromContext": true,
+        "earlierToday": true
+      }
+    }
+  ]
+}
