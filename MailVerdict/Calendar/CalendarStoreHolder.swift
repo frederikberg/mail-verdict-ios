@@ -1,0 +1,48 @@
+import Foundation
+import MailVerdictKit
+
+/// The one calendar store of the signed-in connection. Made on first use, by the first calendar
+/// screen opened, so an app that never shows the calendar never reads it; kept while the
+/// connection lasts, so the List and the screens after it share one copy and one queue.
+@MainActor
+final class CalendarStoreHolder {
+    static let shared = CalendarStoreHolder()
+
+    private var store: MVCalendarStore?
+    private weak var hub: LiveEventHub?
+
+    func store(for connection: AppEnvironment.Connection, serverURL: String) -> MVCalendarStore {
+        if let store, hub === connection.liveEventHub { return store }
+        var backend: any MVCalendarBackend = connection.apiClient
+        var storage: any MVCalendarStorage = MVCalendarDiskStorage(
+            directory: MVCalendarDiskStorage.directory(base: Self.base, serverURL: serverURL))
+        #if DEBUG
+            if MVFixtureLaunch.isEnabled() {
+                (backend, storage) = CalendarFixtures.backendAndStorage(apiClient: connection.apiClient)
+            }
+        #endif
+        let made = MVCalendarStore(backend: backend, storage: storage, clock: .current())
+        made.subscribeToLive(connection.liveEventHub)
+        store = made
+        hub = connection.liveEventHub
+        return made
+    }
+
+    /// Application Support, which the system never clears the way it clears Caches: the calendar
+    /// is promised to be readable offline, and the queue holds events nothing else has. One
+    /// directory per server.
+    static var base: URL {
+        let support =
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return support.appendingPathComponent("calendar", isDirectory: true)
+    }
+
+    /// Signing out leaves no event, no waiting event and no draft on the phone.
+    func signedOut() {
+        if let store { Task { await store.discardCopy() } }
+        store = nil
+        hub = nil
+        MVCalendarDiskStorage.removeAll(under: Self.base)
+    }
+}

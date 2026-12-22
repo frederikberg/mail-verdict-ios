@@ -1,0 +1,351 @@
+import MailVerdictKit
+import SwiftUI
+import UIKit
+
+/// The calendar List's scrolling surface: a plain `UITableView` whose rows take one height per
+/// kind, each measured once per text size from the real row view, so every position is arithmetic
+/// (`MVCalendarListGeometry`) and nothing is ever estimated.
+///
+/// The store owns the rows and the jumps it owes; this controller owns the viewport. Every new row
+/// array (a range arriving above the reader, the now line moving, a live change) keeps the row at
+/// the top of the screen where it was, by its identity, in the same frame. A jump (a strip tap,
+/// Today) is one immediate write, held until the day's month is known and released by the reader's
+/// first drag. The strip's selected day follows the List only while the reader's own finger moves
+/// it.
+@MainActor
+final class CalendarListController: UIViewController, UITableViewDelegate {
+    struct Callbacks {
+        var open: (MVEventKey) -> Void
+        var retry: (MVCalendarMonth) -> Void
+        /// Whether any of today's rows is on screen, and the month at the top of the viewport.
+        var position: (_ todayVisible: Bool, _ topMonth: MVCalendarMonth?) -> Void
+    }
+
+    private static let cellIdentifier = "CalendarRow"
+
+    private let store: MVCalendarStore
+    var callbacks: Callbacks
+
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private var dataSource: UITableViewDiffableDataSource<Int, MVCalendarRowID>?
+    private var appliedRows: [MVCalendarRow] = []
+    private var rowsById: [MVCalendarRowID: MVCalendarRow] = [:]
+    private var heights: [MVCalendarRowKind: Double] = [:]
+    private var measuredFor: (UIContentSizeCategory, CGFloat)?
+    private var isApplying = false
+    /// The reader's finger is on the List, or the List is coasting from it.
+    private var isReaderScrolling = false
+    private var lastReported: (Bool, MVCalendarMonth?)?
+
+    init(store: MVCalendarStore, callbacks: Callbacks) {
+        self.store = store
+        self.callbacks = callbacks
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        tableView.frame = view.bounds
+        tableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        tableView.delegate = self
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 0
+        tableView.estimatedSectionHeaderHeight = 0
+        tableView.estimatedSectionFooterHeight = 0
+        tableView.sectionHeaderTopPadding = 0
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellIdentifier)
+        tableView.accessibilityIdentifier = "calendar-list"
+        let refresh = UIRefreshControl()
+        refresh.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
+        tableView.refreshControl = refresh
+        view.addSubview(tableView)
+        dataSource = makeDataSource()
+        observeStore()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        measureIfNeeded()
+        apply()
+    }
+
+    // MARK: - Store
+
+    private func observeStore() {
+        withObservationTracking {
+            _ = store.rows
+            _ = store.jump
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.apply()
+                self.observeStore()
+            }
+        }
+    }
+
+    private func geometry() -> MVCalendarListGeometry {
+        MVCalendarListGeometry(
+            heights: heights, topInset: Double(tableView.adjustedContentInset.top),
+            bottomInset: Double(tableView.adjustedContentInset.bottom), viewportHeight: Double(tableView.bounds.height))
+    }
+
+    private func apply() {
+        guard !isApplying, let dataSource, measuredFor != nil else { return }
+        isApplying = true
+        defer { isApplying = false }
+
+        let rows = store.rows
+        if rows != appliedRows {
+            let geometry = geometry()
+            let anchor = appliedRows.isEmpty ? nil : geometry.anchor(offsetY: offsetY, in: appliedRows)
+            var snapshot = NSDiffableDataSourceSnapshot<Int, MVCalendarRowID>()
+            snapshot.appendSections([0])
+            snapshot.appendItems(rows.map(\.id))
+            let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let changed = rows.map(\.id).filter { id in rowsById[id].map { $0 != byId[id] } ?? false }
+            if !changed.isEmpty { snapshot.reconfigureItems(changed) }
+            appliedRows = rows
+            rowsById = byId
+            UIView.performWithoutAnimation {
+                dataSource.apply(snapshot, animatingDifferences: false)
+                tableView.layoutIfNeeded()
+                if let anchor, let target = geometry.offsetY(restoring: anchor, in: rows) {
+                    write(target)
+                }
+            }
+        }
+        landJump()
+        reportPosition()
+        publishDebugState()
+    }
+
+    /// One immediate write to the day the store owes; repeated with every new row array until the
+    /// day's month is known, so nothing arriving above can move it after it landed.
+    private func landJump() {
+        guard let jump = store.jump, !appliedRows.isEmpty,
+            let target = geometry().offsetY(jumpingTo: jump.day, in: appliedRows)
+        else { return }
+        UIView.performWithoutAnimation { write(target) }
+        if MVCalendarListGeometry.jumpIsFinal(jump.day, in: appliedRows) { store.jumpLanded(jump) }
+    }
+
+    private var offsetY: Double { Double(tableView.contentOffset.y) }
+
+    private func write(_ target: Double) {
+        guard abs(offsetY - target) > 0.01 else { return }
+        // A write ends any coasting it interrupts, and is never the reader's own movement.
+        tableView.setContentOffset(CGPoint(x: 0, y: CGFloat(target)), animated: false)
+    }
+
+    // MARK: - Heights
+
+    /// Each kind's height from its fullest sample, laid out by the real view at the table's width
+    /// and text size; re-measured when either changes, the reader's row put back after.
+    private func measureIfNeeded() {
+        let category = traitCollection.preferredContentSizeCategory
+        let width = tableView.bounds.width
+        guard width > 0, measuredFor.map({ $0.0 != category || $0.1 != width }) ?? true else { return }
+        let anchor = appliedRows.isEmpty ? nil : geometry().anchor(offsetY: offsetY, in: appliedRows)
+        measuredFor = (category, width)
+        let dynamicType = DynamicTypeSize(category) ?? .large
+        var measured: [MVCalendarRowKind: Double] = [:]
+        for kind in MVCalendarRowKind.allCases {
+            measured[kind] =
+                CalendarRowView.measurementSamples(for: kind)
+                .map { Double(measure(CalendarRowView(row: $0), width: width, dynamicType: dynamicType)) }
+                .max() ?? 44
+        }
+        heights = measured
+        guard let dataSource, !appliedRows.isEmpty else { return }
+        dataSource.applySnapshotUsingReloadData(dataSource.snapshot())
+        tableView.layoutIfNeeded()
+        if let anchor, let target = geometry().offsetY(restoring: anchor, in: appliedRows) {
+            UIView.performWithoutAnimation { write(target) }
+        }
+    }
+
+    private func measure<Content: View>(_ content: Content, width: CGFloat, dynamicType: DynamicTypeSize) -> CGFloat {
+        let host = UIHostingController(rootView: content.environment(\.dynamicTypeSize, dynamicType))
+        let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        let scale = max(traitCollection.displayScale, 1)
+        return (size.height * scale).rounded(.up) / scale
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard indexPath.row < appliedRows.count else { return 0 }
+        return CGFloat(heights[appliedRows[indexPath.row].kind] ?? 44)
+    }
+
+    // MARK: - Cells
+
+    private func makeDataSource() -> UITableViewDiffableDataSource<Int, MVCalendarRowID> {
+        let source = UITableViewDiffableDataSource<Int, MVCalendarRowID>(tableView: tableView) {
+            [weak self] tableView, indexPath, id in
+            MainActor.assumeIsolated {
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: CalendarListController.cellIdentifier, for: indexPath)
+                self?.configure(cell, id: id)
+                return cell
+            }
+        }
+        source.defaultRowAnimation = .none
+        return source
+    }
+
+    private func configure(_ cell: UITableViewCell, id: MVCalendarRowID) {
+        guard let row = rowsById[id] else { return }
+        cell.contentConfiguration = UIHostingConfiguration { CalendarRowView(row: row) }.margins(.all, 0)
+        cell.clipsToBounds = true
+        cell.backgroundColor = .clear
+        cell.selectionStyle = isTappable(row) ? .default : .none
+        cell.accessibilityIdentifier = "calendar-row-\(id)"
+    }
+
+    private func isTappable(_ row: MVCalendarRow) -> Bool {
+        switch row {
+        case .event: return true
+        case .notLoaded(let notLoaded): return notLoaded.state == .failed
+        default: return false
+        }
+    }
+
+    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        indexPath.row < appliedRows.count && isTappable(appliedRows[indexPath.row])
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard indexPath.row < appliedRows.count else { return }
+        let row = appliedRows[indexPath.row]
+        if case .event(let event) = row {
+            callbacks.open(event.key)
+        } else if case .notLoaded(let notLoaded) = row, notLoaded.state == .failed {
+            callbacks.retry(notLoaded.month)
+        }
+    }
+
+    // MARK: - Scrolling
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        isReaderScrolling = true
+        store.cancelJump()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { isReaderScrolling = false }
+        publishDebugState()
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        isReaderScrolling = false
+        publishDebugState()
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        store.cancelJump()
+        isReaderScrolling = true
+        return true
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        isReaderScrolling = false
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isApplying else { return }
+        if isReaderScrolling, let day = geometry().topDay(offsetY: offsetY, in: appliedRows) {
+            store.follow(day)
+        }
+        reportPosition()
+    }
+
+    /// Tells the store which months lie within two screens of the viewport either way, so their
+    /// ranges are read before the reader arrives; and tells the screen whether today is in view.
+    private func reportPosition() {
+        guard !appliedRows.isEmpty else { return }
+        let geometry = geometry()
+        let tops = geometry.tops(appliedRows)
+        let viewport = max(Double(tableView.bounds.height), 1)
+        let from = offsetY - 2 * viewport
+        let to = offsetY + 3 * viewport
+        var months: Set<MVCalendarMonth> = []
+        var todayVisible = false
+        let today = store.today
+        let visibleTop = offsetY + geometry.topInset
+        let visibleBottom = offsetY + viewport - geometry.bottomInset
+        for (index, row) in appliedRows.enumerated() {
+            let top = tops[index]
+            let bottom = tops[index + 1]
+            if bottom < from { continue }
+            if top > to { break }
+            if let place = MVCalendarListGeometry.ownPlace(of: row) {
+                months.insert(place.calendarMonth)
+                if place == today, bottom > visibleTop, top < visibleBottom { todayVisible = true }
+            }
+        }
+        store.ensureLoaded(months)
+        let topMonth = geometry.topDay(offsetY: offsetY, in: appliedRows)?.calendarMonth
+        if lastReported.map({ $0.0 != todayVisible || $0.1 != topMonth }) ?? true {
+            lastReported = (todayVisible, topMonth)
+            callbacks.position(todayVisible, topMonth)
+        }
+    }
+
+    @objc private func pulledToRefresh() {
+        Task { @MainActor in
+            await store.refresh()
+            tableView.refreshControl?.endRefreshing()
+        }
+    }
+
+    // MARK: - Debug
+
+    private func publishDebugState() {
+        #if DEBUG
+            let geometry = geometry()
+            let anchor = appliedRows.isEmpty ? nil : geometry.anchor(offsetY: offsetY, in: appliedRows)
+            let visible = (tableView.indexPathsForVisibleRows ?? []).compactMap { path in
+                path.row < appliedRows.count ? appliedRows[path.row] : nil
+            }
+            // The height each visible row's own view asks for at the table's width, against the
+            // height its kind was given: any difference is a row drawn past or short of its cell.
+            let width = tableView.bounds.width
+            let dynamicType = DynamicTypeSize(traitCollection.preferredContentSizeCategory) ?? .large
+            let worst = visible.map { row -> Double in
+                let wanted = Double(measure(CalendarRowView(row: row), width: width, dynamicType: dynamicType))
+                return abs(wanted - geometry.height(row.kind))
+            }.max()
+            CalendarDebugState.shared.record(
+                CalendarDebugSnapshot(
+                    rowCount: appliedRows.count,
+                    heights: Dictionary(uniqueKeysWithValues: heights.map { ($0.key.rawValue, $0.value) }),
+                    contentHeight: geometry.tops(appliedRows).last ?? 0, offsetY: offsetY,
+                    anchorRow: anchor.map { "\($0.id)" }, anchorDelta: anchor?.delta,
+                    firstVisibleRows: visible.prefix(8).map { "\($0.id)" }, worstHeightDifference: worst,
+                    selectedDay: "\(store.selectedDay)", pendingJump: store.jump.map { "\($0.day)" },
+                    knownMonths: store.cache.months.keys.sorted().map(\.description),
+                    loadingMonths: store.loadingMonths.sorted().map(\.description),
+                    failedMonths: store.failedMonths.keys.sorted().map(\.description),
+                    queued: store.queue.count, savedCopyAt: store.savedCopyAt))
+        #endif
+    }
+}
+
+/// Hosts the controller in the SwiftUI screen.
+struct CalendarListView: UIViewControllerRepresentable {
+    let store: MVCalendarStore
+    let callbacks: CalendarListController.Callbacks
+
+    func makeUIViewController(context: Context) -> CalendarListController {
+        CalendarListController(store: store, callbacks: callbacks)
+    }
+
+    func updateUIViewController(_ controller: CalendarListController, context: Context) {
+        controller.callbacks = callbacks
+    }
+}
