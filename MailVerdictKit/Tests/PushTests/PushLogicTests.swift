@@ -501,6 +501,35 @@ final class NotificationSettingsStoreTests: XCTestCase {
 
 // MARK: - Routing
 
+/// A push tap lands on the stack it always opened, on Mailboxes' side, whatever the calendar and
+/// contacts areas show. Every method is `async`: see `ShellTests`.
+@MainActor
+final class PushTapLandingTests: XCTestCase {
+    func testEveryTapLandsOnTheStackItOpenedBeforeTheAreasExisted() async {
+        let chat = UUID()
+        let expected: [(PushTapTarget, [Route]?)] = [
+            (.mailboxes, []), (.notifications, [.notifications]), (.assistant, [.assistant]),
+            (.assistantChat(chat), [.assistant, .assistantChat(chat)]), (.message(UUID()), nil),
+        ]
+        for (target, path) in expected {
+            XCTAssertEqual(target.path, path, "\(target)")
+        }
+        for switchIsOn in [false, true] {
+            let name = "push-landing-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: name)!
+            defer { defaults.removePersistentDomain(forName: name) }
+            let shell = MVShell(defaults: defaults, switchIsOn: switchIsOn)
+            _ = shell.serversChanged(hasCalendarServer: true, path: [])
+            for (target, path) in expected {
+                guard let path else { continue }
+                shell.select(.calendar)
+                XCTAssertEqual(shell.land(on: path), path, "\(target), switch \(switchIsOn)")
+                XCTAssertEqual(shell.shownArea, .mail, "\(target), switch \(switchIsOn)")
+            }
+        }
+    }
+}
+
 final class PushRoutingTests: XCTestCase {
 
     func testATapOpensTheMessageOrTheScreenThatExplainsTheAlert() {

@@ -286,23 +286,17 @@ final class PushCoordinator {
             return
         }
         pendingTap = nil
-        switch target {
-        case .mailboxes:
-            environment.navigationPath = []
-        case .notifications:
-            environment.navigationPath = [.notifications]
-        case .assistant:
-            environment.navigationPath = [.assistant]
-        case .assistantChat(let chatId):
-            environment.navigationPath = [.assistant, .assistantChat(chatId)]
-        case .message(let messageId):
-            Task {
-                switch await connection.placeResolver.resolve(messageId: messageId) {
-                case .route(let path):
-                    environment.navigationPath = path
-                case .notFound(let message):
-                    environment.toasts.show(MVToast(variant: .info, message: message))
-                }
+        if let path = target.path {
+            environment.land(on: path)
+            return
+        }
+        guard case .message(let messageId) = target else { return }
+        Task {
+            switch await connection.placeResolver.resolve(messageId: messageId) {
+            case .route(let path):
+                environment.land(on: path)
+            case .notFound(let message):
+                environment.toasts.show(MVToast(variant: .info, message: message))
             }
         }
     }

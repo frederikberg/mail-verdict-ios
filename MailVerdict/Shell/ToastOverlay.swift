@@ -5,13 +5,15 @@ import SwiftUI
 /// renders whatever it currently holds; it never decides what shows, only how.
 struct ToastOverlay: View {
     let store: MVToastStore
+    /// How far above the bottom edge it sits: the shell's bar height while the bar shows.
+    var lift: CGFloat = 0
 
     var body: some View {
         VStack {
             Spacer()
             if let toast = store.current {
                 capsule(for: toast)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 8 + lift)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }

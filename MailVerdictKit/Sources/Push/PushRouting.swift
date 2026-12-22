@@ -44,6 +44,18 @@ extension PushTapTarget {
         self.init(userInfo: info)
     }
 
+    /// The stack a tap lands on, replacing the one on screen; `nil` for a message, whose place
+    /// `MVMessagePlaceResolver` finds.
+    public var path: [Route]? {
+        switch self {
+        case .message: return nil
+        case .notifications: return [.notifications]
+        case .mailboxes: return []
+        case .assistant: return [.assistant]
+        case .assistantChat(let chatId): return [.assistant, .assistantChat(chatId)]
+        }
+    }
+
     /// The chat an alert's address (`/assistant?chat=<id>`) names; the only place the server puts
     /// it.
     static func chatId(inURL url: String?) -> UUID? {

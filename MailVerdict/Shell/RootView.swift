@@ -35,8 +35,9 @@ struct RootView: View {
     }
 }
 
-/// Everything behind the connection gate: the navigation stack rooted at Mailboxes, the composer
-/// sheet, and the overlays that sit above both.
+/// Everything behind the connection gate: the navigation stack rooted at the shell's root
+/// (Mailboxes, or with the calendar and contacts areas whichever of the three is on show), the
+/// composer sheet, and the overlays that sit above both.
 private struct ConnectedShell: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -44,12 +45,17 @@ private struct ConnectedShell: View {
     var body: some View {
         ZStack {
             NavigationStack(path: Bindable(environment).navigationPath) {
-                MailboxesScreen(environment: environment, connection: connection)
+                ShellRoot(environment: environment, connection: connection)
                     .navigationDestination(for: Route.self) { route in
                         destination(for: route)
                     }
             }
-            .onChange(of: environment.navigationPath) { _, _ in
+            .onChange(of: environment.navigationPath) { _, path in
+                // A path someone set to an area's root shows that area rather than pushing it.
+                if let normalized = environment.shell.normalized(path) {
+                    environment.navigationPath = normalized
+                    return
+                }
                 environment.persistNavigationPath()
             }
             .onChange(of: ShortcutInbox.shared.pending, initial: true) { _, target in
@@ -58,9 +64,9 @@ private struct ConnectedShell: View {
                 environment.open(target)
             }
 
-            ToastOverlay(store: environment.toasts)
+            ToastOverlay(store: environment.toasts, lift: overlayLift)
 
-            UndoSendCapsule(environment: environment, connection: connection)
+            UndoSendCapsule(environment: environment, connection: connection, lift: overlayLift)
         }
         .environment(\.mvImageLoader, connection.imageLoader)
         .environment(\.mvApiClient, connection.apiClient)
@@ -76,6 +82,12 @@ private struct ConnectedShell: View {
                 navigateToFixtureScreenshotTargetIfNeeded()
             }
         #endif
+    }
+
+    /// What floats at the bottom (a toast, the undo-send capsule) sits above the bar while the bar
+    /// shows, which puts a toast in the slot the root screens keep for it.
+    private var overlayLift: CGFloat {
+        environment.shell.barShows(path: environment.navigationPath) ? CGFloat(environment.shell.barHeight) : 0
     }
 
     #if DEBUG
@@ -97,7 +109,9 @@ private struct ConnectedShell: View {
             DebugLogBuffer.shared.append(
                 .info, "navigation", "fixture target '\(targetId)': entry found, destination=\(entry.destination)")
             switch entry.destination {
-            case .root:
+            case .root, .area:
+                // Mailboxes is on screen already; an area's root was restored at launch, the way a
+                // cold start restores it (`ShellScreenshots.prepareLaunch`).
                 break
             case .route(let route):
                 environment.navigationPath = [route]
@@ -167,34 +181,36 @@ private struct ConnectedShell: View {
             AssistantSetupScreen(environment: environment, connection: connection)
         case .assistantSettings:
             AssistantSettingsScreen(environment: environment, connection: connection)
-        case .contacts where Self.allows(route):
+        case .contacts where allows(route):
             ContactsScreen(environment: environment, connection: connection)
-        case .person(let ref) where Self.allows(route):
+        case .person(let ref) where allows(route):
             PersonScreen(ref: ref, environment: environment, connection: connection)
-        case .contactGroup(let name) where Self.allows(route):
+        case .contactGroup(let name) where allows(route):
             ContactGroupScreen(name: name, environment: environment, connection: connection)
-        case .calendar where Self.allows(route):
+        case .calendar where allows(route):
             CalendarScreen(environment: environment, connection: connection)
-        case .calendarEvent(let key) where Self.allows(route):
+        case .calendarEvent(let key) where allows(route):
             CalendarEventPage(key: key, environment: environment, connection: connection)
-        case .calendarSetup where Self.allows(route):
-            CalendarSetupScreen(environment: environment, connection: connection)
+        case .calendarSetup where allows(route):
+            AreasSetupScreen(environment: environment, connection: connection)
+        case .calendarServers where allows(route):
+            CalendarServersScreen(environment: environment, connection: connection)
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
-            .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks:
+            .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks, .calendarServers:
             // `MVCalendarContactsGate` keeps these unreachable until each area's screens exist; a
             // screen replaces its case here.
             EmptyView()
         }
     }
 
-    /// The calendar and contacts screens draw only where the gate allows: with the areas switched
-    /// on, or in a fixture run.
-    private static func allows(_ route: Route) -> Bool {
+    /// The calendar and contacts screens draw only where the gate allows: with the areas reachable
+    /// (the set-up page: offered), or in a fixture run.
+    private func allows(_ route: Route) -> Bool {
         #if DEBUG
             let fixtureMode = MVFixtureLaunch.isEnabled()
         #else
             let fixtureMode = false
         #endif
-        return MVCalendarContactsGate.allowsDestination(route, fixtureMode: fixtureMode)
+        return environment.shell.allows(route, fixtureMode: fixtureMode)
     }
 }

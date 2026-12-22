@@ -49,7 +49,8 @@ struct MailboxesScreen: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if store.hasAnyAccount { bottomBar }
+                // With the calendar and contacts areas the shell's bar holds Search and Compose.
+                if store.hasAnyAccount && environment.shell.mailboxesKeepsItsBar { bottomBar }
             }
             .sheet(item: $createFolderContext) { context in
                 FolderCreateSheet(
@@ -113,6 +114,7 @@ struct MailboxesScreen: View {
                 store.unsubscribeFromLive(connection.liveEventHub)
             }
             .onChange(of: scrollTarget) { _, newValue in store.topVisibleRowId = newValue }
+            .onChange(of: environment.shell.request) { _, request in returnToTop(request) }
             // Recorded from the push rather than a tap gesture on the row: a simultaneous gesture on a
             // List's NavigationLink claims taps on the label's text and icon, so the push never fires.
             .onChange(of: environment.navigationPath) { oldPath, newPath in
@@ -167,6 +169,7 @@ struct MailboxesScreen: View {
                     }
                 }
                 .accessibilityIdentifier("mailboxes-assistant")
+                .modifier(TopRowAnchor(active: !environment.shell.mailboxesKeepsItsBar))
             }
         }
     }
@@ -338,6 +341,16 @@ struct MailboxesScreen: View {
             NavigationLink(value: Route.accounts) {
                 Label("Accounts", systemImage: MVSymbols.accounts)
             }
+            if environment.shell.showsSetupRow {
+                NavigationLink(value: Route.calendarSetup) {
+                    HStack {
+                        Label("Calendar and contacts", systemImage: "calendar")
+                        Spacer()
+                        Text("Set up").foregroundStyle(MVPalette.tint)
+                    }
+                }
+                .accessibilityIdentifier("mailboxes-calendar-setup")
+            }
             NavigationLink(value: Route.settings) {
                 Label("Settings", systemImage: MVSymbols.settings)
             }
@@ -364,12 +377,38 @@ struct MailboxesScreen: View {
         .background(.bar)
     }
 
+    /// The Mail tab pressed while Mailboxes shows: back to the first row.
+    private func returnToTop(_ request: MVShellRequest?) {
+        guard let request, request.area == .mail, request.kind == .returnToTop else { return }
+        environment.shell.finish(request)
+        let assistantShows = connection.assistant.state?.unavailableReason != .disabledForUser
+        scrollTarget =
+            assistantShows
+            ? TopRowAnchor.id
+            : store.unifiedRows.first?.anchorId ?? store.accountSections.first?.folders.first?.anchorId
+    }
+
     private var isEmptyFolderAlertPresented: Binding<Bool> {
         Binding(get: { pendingEmptyFolder != nil }, set: { if !$0 { pendingEmptyFolder = nil } })
     }
 
     private var isDeleteFolderAlertPresented: Binding<Bool> {
         Binding(get: { pendingDeleteFolder != nil }, set: { if !$0 { pendingDeleteFolder = nil } })
+    }
+}
+
+/// The first row's place for the Mail tab's "back to the top", given only where the shell's bar
+/// exists.
+private struct TopRowAnchor: ViewModifier {
+    static let id = "mailboxes:top"
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content.id(Self.id)
+        } else {
+            content
+        }
     }
 }
 

@@ -18,6 +18,9 @@ struct ContactsScreen: View {
     @State private var bottomSlotHeight: CGFloat = 0
     @State private var askDeleteSelected = false
     @State private var pickGroupForSelected = false
+    @State private var searchPresented = false
+    /// Bumped by the Contacts tab pressed again: the list goes back to its top.
+    @State private var topRequest = 0
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
@@ -40,7 +43,8 @@ struct ContactsScreen: View {
                 }
             }
             .searchable(
-                text: $searchText, placement: .navigationBarDrawer(displayMode: .always),
+                text: $searchText, isPresented: $searchPresented,
+                placement: .navigationBarDrawer(displayMode: searchMode),
                 prompt: "Name, mail, phone, company, notes"
             )
             .onChange(of: searchText) { _, text in store.setQuery(text) }
@@ -79,6 +83,28 @@ struct ContactsScreen: View {
                 await store.load()
             }
             .onChange(of: store.filter) { _, _ in selection.clearOutcome() }
+            .onChange(of: selection.isActive, initial: true) { _, active in
+                environment.shell.rootSelectionActive = active
+            }
+            .onDisappear { environment.shell.rootSelectionActive = false }
+            .onChange(of: environment.shell.request) { _, request in take(request) }
+    }
+
+    /// Under the shell's bar its round search button opens the field, so the field may scroll away;
+    /// without the bar the field is the only way to search and always shows.
+    private var searchMode: SearchFieldPlacement.NavigationBarDrawerDisplayMode {
+        environment.shell.areasAreReachable ? .automatic : .always
+    }
+
+    /// The bar's search, create and back-to-the-top, while Contacts is the root on show.
+    private func take(_ request: MVShellRequest?) {
+        guard let request, request.area == .contacts else { return }
+        environment.shell.finish(request)
+        switch request.kind {
+        case .search: searchPresented = true
+        case .create: formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
+        case .returnToTop: topRequest += 1
+        }
     }
 
     @ToolbarContentBuilder
@@ -137,11 +163,14 @@ struct ContactsScreen: View {
     private var content: some View {
         if !store.contacts.isEmpty || (store.isSearching && !store.sections.isEmpty) {
             // One list for browsing and searching, so it keeps where the reader was in each.
-            ContactsListView(store: store, selection: selection, actions: listActions, bottomInset: bottomSlotHeight)
-                // Under the bars and the home indicator: the table's own insets keep its first and
-                // last rows clear of them, and rows scroll on behind them.
-                .ignoresSafeArea()
-                .overlay { searchState }
+            ContactsListView(
+                store: store, selection: selection, actions: listActions, bottomInset: bottomSlotHeight,
+                topRequest: topRequest
+            )
+            // Under the bars and the home indicator: the table's own insets keep its first and
+            // last rows clear of them, and rows scroll on behind them.
+            .ignoresSafeArea()
+            .overlay { searchState }
         } else if store.isEmptyBook {
             emptyBook
         } else if let failure = store.lastFailure, !store.isReading {
@@ -172,16 +201,20 @@ struct ContactsScreen: View {
         }
     }
 
-    /// The one slot over the list's bottom edge: the outcome of acting on several, a failed
-    /// refresh with Retry, and the offline capsule. The list keeps room for it below its last row.
+    /// The one slot over the list's bottom edge (`ShellSlot`): the outcome of acting on several, a
+    /// failed refresh with Retry, and the offline capsule, stepping aside while a toast shows. The
+    /// list keeps room for it below its last row.
     private var bottomSlot: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
-                if let outcome = selection.outcome { slotText(outcome, tint: MVPalette.destructive) }
-                if let line = store.refreshFailureLine ?? store.groupFailure { failureLine(line) }
-                if let notice = MVOfflineNotice.make(reachability: connection.reachability, savedAt: store.savedCopyAt)
-                {
-                    OfflineCapsule(notice: notice)
+            ShellSlot(toasts: environment.toasts) { _ in
+                VStack(spacing: 8) {
+                    if let outcome = selection.outcome { slotText(outcome, tint: MVPalette.destructive) }
+                    if let line = store.refreshFailureLine ?? store.groupFailure { failureLine(line) }
+                    if let notice = MVOfflineNotice.make(
+                        reachability: connection.reachability, savedAt: store.savedCopyAt)
+                    {
+                        OfflineCapsule(notice: notice)
+                    }
                 }
             }
             .padding(.horizontal, 16)

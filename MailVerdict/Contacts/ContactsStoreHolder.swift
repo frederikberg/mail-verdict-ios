@@ -13,6 +13,8 @@ final class ContactsStoreHolder {
     /// What the person typed into contact forms and has not saved, kept per server.
     private(set) var drafts: any MVContactDraftStorage = MVMemoryContactDrafts()
     private weak var hub: LiveEventHub?
+    /// Where the contacts list was left, per list (a chip, a search), while the connection lasts.
+    var listAnchors: [String: MVContactsAnchor] = [:]
 
     func store(for connection: AppEnvironment.Connection, serverURL: String) -> MVContactsStore {
         if let store, hub === connection.liveEventHub { return store }
@@ -68,6 +70,7 @@ final class ContactsStoreHolder {
         backend = nil
         hub = nil
         drafts = MVMemoryContactDrafts()
+        listAnchors = [:]
         MVContactsDiskCopy.removeAll(under: Self.copyBase)
         MVContactDiskDrafts.removeAll(under: Self.draftBase)
     }
