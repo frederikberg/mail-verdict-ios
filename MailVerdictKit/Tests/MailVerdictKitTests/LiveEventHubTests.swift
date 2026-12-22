@@ -129,16 +129,64 @@ final class LiveEventHubMappingTests: XCTestCase {
         XCTAssertEqual(LiveEventHub.mapRecord(record("access_key.changed")), .accessKeysChanged)
     }
 
-    func testCalendarObjectInvalidatesTheInvitationCard() {
-        XCTAssertEqual(LiveEventHub.mapRecord(record("calendar.object")), .invitationOrEventChanged)
+    func testCalendarObjectCarriesTheChangedEventAndItsSpan() {
+        let objectId = UUID(), calendarId = UUID()
+        let json = """
+            {"id":"\(objectId)","dav_account_id":"\(UUID())","op":"update","calendar_id":"\(calendarId)",
+            "dtstart":"2026-12-21T09:00:00+00:00","dtend":"2026-12-21T09:15:00+00:00","is_recurring":true}
+            """
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(record("calendar.object", json)),
+            .calendarObjectChanged(
+                MVCalendarObjectChange(
+                    objectId: objectId, calendarId: calendarId, op: "update",
+                    dtstart: Date(timeIntervalSince1970: 1_797_843_600),
+                    dtend: Date(timeIntervalSince1970: 1_797_844_500), isRecurring: true)))
     }
 
-    func testEveryOtherCalendarAndContactEventIsIgnored() {
-        for name: SSEEventName in [
-            .calendarAccount, .calendarCollection, .calendarLinksChanged, .contactCollection, .contactObject,
-        ] {
-            XCTAssertEqual(LiveEventHub.mapRecord(record(name.rawValue)), .ignored(name))
-        }
+    /// A change the server could not narrow sends null for the span: the mapping keeps that as
+    /// `nil` rather than inventing a date, so a month cache can tell it must drop every month.
+    func testCalendarObjectWithoutASpanStaysUnnarrowed() {
+        let json = #"{"id":null,"op":"delete","calendar_id":null,"dtstart":null,"dtend":null,"is_recurring":null}"#
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(record("calendar.object", json)),
+            .calendarObjectChanged(MVCalendarObjectChange(objectId: nil, calendarId: nil, op: "delete")))
+    }
+
+    func testCalendarCollectionAccountAndLinksEvents() {
+        let accountId = UUID(), calendarId = UUID()
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(
+                record("calendar.collection", "{\"dav_account_id\":\"\(accountId)\",\"calendar_id\":\"\(calendarId)\"}")
+            ),
+            .calendarCollectionChanged(davAccountId: accountId, calendarId: calendarId))
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(record("calendar.account", "{\"dav_account_id\":\"\(accountId)\"}")),
+            .calendarAccountChanged(davAccountId: accountId))
+        XCTAssertEqual(LiveEventHub.mapRecord(record("calendar.links_changed")), .calendarLinksChanged)
+    }
+
+    func testContactObjectAndCollectionEvents() {
+        let objectId = UUID(), accountId = UUID(), bookId = UUID()
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(
+                record(
+                    "contact.object",
+                    "{\"id\":\"\(objectId)\",\"dav_account_id\":\"\(accountId)\",\"op\":\"insert\",\"addressbook_id\":\"\(bookId)\"}"
+                )),
+            .contactObjectChanged(objectId: objectId, addressbookId: bookId, op: "insert"))
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(
+                record(
+                    "contact.collection", "{\"dav_account_id\":\"\(accountId)\",\"addressbook_id\":\"\(bookId)\"}")),
+            .contactCollectionChanged(davAccountId: accountId, addressbookId: bookId))
+    }
+
+    /// The reader's invitation card re-reads on an event change: it listens for the calendar's
+    /// own event now that `calendar.object` no longer maps to `invitationOrEventChanged`.
+    func testACalendarReplyOutboxRowStillMapsToTheInvitationCardInvalidation() {
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(record("outbox.updated", #"{"id":null,"itip":"reply"}"#)), .invitationOrEventChanged)
     }
 
     func testEveryPipelineEventIsIgnored() {

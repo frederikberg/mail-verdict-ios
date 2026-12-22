@@ -27,15 +27,16 @@ public enum MVPersistedPath {
     }
 
     /// Internal, not private, so the "never a reader" rule itself has its own direct test rather
-    /// than only being exercised through `UserDefaults` round-tripping.
-    static func sanitizedForColdLaunch(_ routes: [Route]) -> [Route] {
-        guard
-            let readerIndex = routes.firstIndex(where: {
-                if case .reader = $0 { return true }; return false
-            })
-        else {
-            return routes
-        }
-        return Array(routes[..<readerIndex])
+    /// than only being exercised through `UserDefaults` round-tripping. A path is cut at the first
+    /// destination of an area that is not reachable, so a build with the calendar and contacts
+    /// switch off never restores one.
+    static func sanitizedForColdLaunch(
+        _ routes: [Route], areasAreReachable: Bool = MVCalendarContactsGate.isOn
+    ) -> [Route] {
+        let cutIndex = routes.firstIndex(where: {
+            if case .reader = $0 { return true }
+            return !areasAreReachable && $0.isCalendarOrContacts
+        })
+        return cutIndex.map { Array(routes[..<$0]) } ?? routes
     }
 }

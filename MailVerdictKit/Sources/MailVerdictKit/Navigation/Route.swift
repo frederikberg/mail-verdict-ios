@@ -66,6 +66,12 @@ public struct SearchContext: Hashable, Codable, Sendable {
     }
 }
 
+/// Whose page the person page shows: a stored contact, or any mail address that is not one.
+public enum MVPersonRef: Hashable, Codable, Sendable {
+    case contact(UUID)
+    case address(email: String, name: String?)
+}
+
 /// A pushed destination on the app's one `NavigationStack`. Persisted across relaunch (see
 /// `MVPersistedPath`) — every case is `Codable` for exactly that reason.
 public enum Route: Hashable, Codable, Sendable {
@@ -96,4 +102,34 @@ public enum Route: Hashable, Codable, Sendable {
     case assistantSetup
     /// The person's own assistant settings: the allowance, how it acts, its notes about them.
     case assistantSettings
+    /// The calendar's root screen. Everything from here to `addressBooks` is gated by
+    /// `MVCalendarContactsGate`; `isCalendarOrContacts` names them.
+    case calendar
+    case calendarEvent(MVEventKey)
+    case calendarInvitations
+    case calendarSearch
+    case calendarSettings
+    /// One calendar's own page: its name, colour and reminder.
+    case calendarPage(UUID)
+    /// What a person sees before any calendar server is connected.
+    case calendarSetup
+    case contacts
+    case person(MVPersonRef)
+    case addressBooks
+}
+
+extension Route {
+    /// Whether this destination belongs to the calendar and contacts areas.
+    public var isCalendarOrContacts: Bool {
+        switch self {
+        case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
+            .calendarPage, .calendarSetup, .contacts, .person, .addressBooks:
+            return true
+        case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
+            .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,
+            .folderOrder, .imageExceptions, .identities, .accessKeys, .rules, .assistant, .assistantChat,
+            .assistantSetup, .assistantSettings:
+            return false
+        }
+    }
 }

@@ -167,6 +167,11 @@ private struct ConnectedShell: View {
             AssistantSetupScreen(environment: environment, connection: connection)
         case .assistantSettings:
             AssistantSettingsScreen(environment: environment, connection: connection)
+        case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
+            .calendarPage, .calendarSetup, .contacts, .person, .addressBooks:
+            // `MVCalendarContactsGate` keeps these unreachable until each area's screens exist; a
+            // screen replaces its case here.
+            EmptyView()
         }
     }
 }

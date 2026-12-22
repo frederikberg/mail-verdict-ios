@@ -339,15 +339,31 @@ public final class LiveEventHub {
         case .orderUpdated:
             return .orderChanged(orderId: json.uuid("order_id"), change: json.string("change"))
         case .calendarObject:
-            return .invitationOrEventChanged
+            return .calendarObjectChanged(
+                MVCalendarObjectChange(
+                    objectId: json.uuid("id"), calendarId: json.uuid("calendar_id"), op: json.string("op"),
+                    dtstart: json.date("dtstart"), dtend: json.date("dtend"), isRecurring: json.bool("is_recurring")
+                ))
+        case .calendarCollection:
+            return .calendarCollectionChanged(
+                davAccountId: json.uuid("dav_account_id"), calendarId: json.uuid("calendar_id"))
+        case .calendarAccount:
+            return .calendarAccountChanged(davAccountId: json.uuid("dav_account_id"))
+        case .calendarLinksChanged:
+            return .calendarLinksChanged
+        case .contactObject:
+            return .contactObjectChanged(
+                objectId: json.uuid("id"), addressbookId: json.uuid("addressbook_id"), op: json.string("op"))
+        case .contactCollection:
+            return .contactCollectionChanged(
+                davAccountId: json.uuid("dav_account_id"), addressbookId: json.uuid("addressbook_id"))
         case .accessKeyChanged:
             return .accessKeysChanged
         case .assistantChat, .assistantChatDeleted, .assistantItem, .assistantSecrets:
             return mapAssistant(name, data: record.data)
         case .assistantNotes:
             return .assistantNotes
-        case .calendarAccount, .calendarCollection, .calendarLinksChanged, .contactCollection,
-            .contactObject, .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
+        case .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
             return .ignored(name)
         }
     }
@@ -402,6 +418,10 @@ struct MVSseJSON {
 
     func bool(_ key: String) -> Bool? {
         object[key] as? Bool
+    }
+
+    func date(_ key: String) -> Date? {
+        (object[key] as? String).flatMap(MVDateFormatting.parse)
     }
 
     func stringArray(_ key: String) -> [String] {

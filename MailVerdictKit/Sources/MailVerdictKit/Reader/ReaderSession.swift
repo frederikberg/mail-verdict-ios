@@ -831,7 +831,7 @@ public final class ReaderSession {
                 lookups.invalidateFolders()
             case .identitiesChanged:
                 lookups.invalidateCalendarData()
-            case .invitationOrEventChanged:
+            case .invitationOrEventChanged, .calendarObjectChanged:
                 invitationsChanged = true
             default:
                 break
