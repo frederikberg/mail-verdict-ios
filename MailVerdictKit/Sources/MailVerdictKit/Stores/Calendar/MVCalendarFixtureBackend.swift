@@ -89,6 +89,19 @@ import Foundation
             return MVCalendarRangeAnswer(events: touching, truncatedMonths: truncatedMonths.filter(range.contains))
         }
 
+        public func event(objectId: UUID, recurrenceId: String?, timeZone: TimeZone) async throws -> EventInstance {
+            switch behaviour {
+            case .unreachable: throw URLError(.notConnectedToInternet)
+            case .failing: throw MVError.detail("The calendar service failed to answer.", statusCode: 500)
+            case .holding: try await Task.sleep(for: .seconds(3600))
+            default: break
+            }
+            let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: recurrenceId)
+            guard let found = (extras + corpus.events).first(where: { $0.id == key })
+            else { throw MVError.detail("Event not found", statusCode: 404) }
+            return found
+        }
+
         public func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
             throw URLError(.notConnectedToInternet)
         }

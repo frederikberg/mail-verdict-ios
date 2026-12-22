@@ -23,6 +23,9 @@ public protocol MVCalendarBackend: Sendable {
     /// Every instance touching the months `from` through `through`, read in `timeZone`.
     func events(from: MVCalendarMonth, through: MVCalendarMonth, timeZone: TimeZone) async throws
         -> MVCalendarRangeAnswer
+    /// One event or occurrence as the server has it now, its reminders' firing times read in
+    /// `timeZone`; a 404 means it no longer exists.
+    func event(objectId: UUID, recurrenceId: String?, timeZone: TimeZone) async throws -> EventInstance
     func createEvent(_ request: EventCreateRequest) async throws -> EventInstance
     /// How many invitation items wait for the person; `nil` when the server cannot say.
     func openInvitationCount() async throws -> Int?
@@ -37,20 +40,52 @@ extension MVApiClient: MVCalendarBackend {
         try await getCalendarLinks()
     }
 
-    /// The server lists one month at a time today, so a range is one request per month. When it
-    /// takes a day range in one request, this is the one place that changes.
+    /// One day-range request for the months, split only where they span more days than the server
+    /// takes at once. The server says whether it finished a request, not which month it could not
+    /// finish, so an unfinished request marks every month it covered.
     public func events(from: MVCalendarMonth, through: MVCalendarMonth, timeZone: TimeZone) async throws
         -> MVCalendarRangeAnswer
     {
         var answer = MVCalendarRangeAnswer(events: [])
-        var month = from
-        while month <= through {
-            let page = try await listEvents(year: month.year, month: month.month, timeZone: timeZone)
+        for run in Self.requestRuns(from: from, through: through) {
+            let first = MVCalendarDay(year: run.lowerBound.year, month: run.lowerBound.month, day: 1)
+            let next = run.upperBound.adding(months: 1)
+            let page = try await listEvents(
+                start: first, end: MVCalendarDay(year: next.year, month: next.month, day: 1), timeZone: timeZone)
             answer.events += page.events
-            if page.truncated { answer.truncatedMonths.insert(month) }
-            month = month.adding(months: 1)
+            if page.truncated {
+                var month = run.lowerBound
+                while month <= run.upperBound {
+                    answer.truncatedMonths.insert(month)
+                    month = month.adding(months: 1)
+                }
+            }
         }
         return answer
+    }
+
+    /// Consecutive months grouped so each group spans at most `maxRangeDays` days.
+    static func requestRuns(from: MVCalendarMonth, through: MVCalendarMonth) -> [ClosedRange<MVCalendarMonth>] {
+        func firstDay(_ month: MVCalendarMonth) -> MVCalendarDay {
+            MVCalendarDay(year: month.year, month: month.month, day: 1)
+        }
+        var runs: [ClosedRange<MVCalendarMonth>] = []
+        var start = from
+        var month = from
+        while month <= through {
+            let next = month.adding(months: 1)
+            if month > start, firstDay(next).days(since: firstDay(start)) > maxRangeDays {
+                runs.append(start...month.adding(months: -1))
+                start = month
+            }
+            month = next
+        }
+        if start <= through { runs.append(start...through) }
+        return runs
+    }
+
+    public func event(objectId: UUID, recurrenceId: String?, timeZone: TimeZone) async throws -> EventInstance {
+        try await getEvent(objectId: objectId, recurrenceId: recurrenceId, timeZone: timeZone)
     }
 
     /// The server has no list of open invitations yet; until it does, the invitations line is

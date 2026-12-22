@@ -11,14 +11,14 @@ import Observation
 ///
 /// The server parts that make this cheaper are not in its contract yet; each has one place here
 /// that changes when it arrives:
-/// - a day range in one request: `MVCalendarBackend.events(from:through:timeZone:)`, which
-///   `MVApiClient` answers with one month request per month;
 /// - changes since the last sync, removals included: `revalidate()`, which reads the months near
 ///   the reader again and leaves the rest to be read when the reader comes back to them;
 /// - the open invitations and their count: `MVCalendarBackend.openInvitationCount()`, `nil` from
-///   `MVApiClient` until the server lists them;
-/// - each reminder's id and firing time: `MVQueuedEvent` keeps the reminder offsets and the `uid`
-///   the phone's own reminder names are made from once the server sends ids for its own.
+///   `MVApiClient` until the server lists them.
+///
+/// An event made on the phone has no reminder ids of the server's until the server accepts it:
+/// `MVQueuedEvent` keeps the reminder offsets and the `uid` the phone's own reminder names are made
+/// from.
 @Observable
 @MainActor
 public final class MVCalendarStore {
