@@ -136,25 +136,38 @@ final class CalendarListRowsTests: XCTestCase {
         XCTAssertEqual(parts[2].2, "06:00")
     }
 
-    func testARunOfMonthsNotSavedSaysSoOnceAndThenBriefly() throws {
+    func testARunOfMonthsNotSavedIsOneRowThatSaysItOnce() throws {
         let days = MVCalendarDays.bucket([], timeZone: CalendarFixture.berlin)
         let offline: [MVCalendarMonth: MVCalendarStore.Failure] = Dictionary(
-            uniqueKeysWithValues: (1...3).map { (CalendarFixture.month(2027, $0), .unreachable) })
+            uniqueKeysWithValues: (1...3).map { (CalendarFixture.month(2027, $0), .unreachable) }
+                + [(CalendarFixture.month(2027, 5), .unreachable)])
         let built = MVCalendarListBuilder.rows(
             MVCalendarListInput(
-                days: days, events: [:], queued: [:], calendars: [:], knownMonths: [CalendarFixture.month(2026, 12)],
-                failedMonths: offline, span: MVCalendarListSpan(centre: CalendarFixture.month(2026, 12)),
-                now: CalendarFixture.now, tappedDay: nil, clock: CalendarFixture.clock))
+                days: days, events: [:], queued: [:], calendars: [:],
+                knownMonths: [CalendarFixture.month(2026, 12), CalendarFixture.month(2027, 4)], failedMonths: offline,
+                span: MVCalendarListSpan(centre: CalendarFixture.month(2026, 12)), now: CalendarFixture.now,
+                tappedDay: nil, clock: CalendarFixture.clock))
         let missing = built.compactMap { row -> MVCalendarNotLoadedRow? in
             if case .notLoaded(let month) = row, month.state == .notSaved { return month }
             return nil
         }
-        XCTAssertEqual(missing.map(\.month), (1...3).map { CalendarFixture.month(2027, $0) })
-        XCTAssertNotNil(missing[0].text, "the first says what it means")
-        XCTAssertNil(missing[1].text, "the ones right after it do not repeat it")
-        XCTAssertNil(missing[2].text)
-        XCTAssertTrue(missing[2].title.hasPrefix("March 2027"))
-        XCTAssertEqual(built.first { $0.id == .notLoaded(CalendarFixture.month(2027, 2)) }?.kind, .missingMonth)
+        // January to March is one row; April is known (and free), so May starts a row of its own.
+        XCTAssertEqual(missing.map(\.month), [CalendarFixture.month(2027, 1), CalendarFixture.month(2027, 5)])
+        XCTAssertEqual(missing.first?.through, CalendarFixture.month(2027, 3))
+        XCTAssertEqual(missing.first?.title, "January 2027 to March 2027 are not saved on this phone.")
+        XCTAssertEqual(missing.last?.through, CalendarFixture.month(2027, 5))
+
+        let geometry = MVCalendarListGeometry(
+            heights: [.dayHeader: 40, .event: 58, .emptyDay: 36, .missingMonth: 120, .edge: 90, .month: 44],
+            viewportHeight: 100)
+        // A jump to a day inside the run lands on the run's row, and waits there for its month.
+        let target = try XCTUnwrap(geometry.offsetY(jumpingTo: CalendarFixture.day("2027-02-10"), in: built))
+        let runTop = geometry.tops(built)[
+            try XCTUnwrap(built.firstIndex { $0.id == .notLoaded(CalendarFixture.month(2027, 1)) })]
+        XCTAssertEqual(target, runTop)
+        XCTAssertFalse(MVCalendarListGeometry.jumpIsFinal(CalendarFixture.day("2027-02-10"), in: built))
+        let runRow = try XCTUnwrap(built.first { $0.id == .notLoaded(CalendarFixture.month(2027, 1)) })
+        XCTAssertEqual(MVCalendarListGeometry.months(of: runRow), (1...3).map { CalendarFixture.month(2027, $0) })
     }
 
     func testAMonthNotKnownIsOneRowAndNeverAFreeDay() {
@@ -168,7 +181,7 @@ final class CalendarListRowsTests: XCTestCase {
         XCTAssertTrue(quiet.contains { $0.id == .empty(CalendarFixture.day("2026-12-21")) })
     }
 
-    func testAVideoLinkReadsAsAVideoCallAndAFreeEventSaysItDoesNotBlockTime() {
+    func testAVideoLinkReadsAsAVideoCallAndAFreeEventIsDrawnThin() {
         let call = CalendarFixture.event(
             10, "Standup", start: CalendarFixture.local("2026-12-22T09:00"),
             end: CalendarFixture.local("2026-12-22T09:15"),
@@ -178,8 +191,10 @@ final class CalendarListRowsTests: XCTestCase {
             end: CalendarFixture.local("2026-12-22T10:30"), transparency: .transparent)
         let built = rows([call, todo])
         XCTAssertEqual(eventRow(built, "Standup")?.detail, "Video call")
-        XCTAssertEqual(eventRow(built, "Renew passport")?.detail, "Personal · does not block time")
+        // Free is said by the thin bar and the regular title, as the row is drawn.
+        XCTAssertNil(eventRow(built, "Renew passport")?.detail)
         XCTAssertEqual(eventRow(built, "Renew passport")?.bar, .thin)
+        XCTAssertEqual(eventRow(built, "Renew passport")?.isRegularWeight, true)
     }
 
     // MARK: - Strips

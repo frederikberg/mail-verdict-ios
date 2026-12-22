@@ -69,9 +69,6 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         tableView.contentInsetAdjustmentBehavior = .never
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellIdentifier)
         tableView.accessibilityIdentifier = "calendar-list"
-        let refresh = UIRefreshControl()
-        refresh.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
-        tableView.refreshControl = refresh
         view.addSubview(tableView)
         dataSource = makeDataSource()
         observeStore()
@@ -329,9 +326,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             let bottom = tops[index + 1]
             if bottom < from { continue }
             if top > to { break }
-            if let place = MVCalendarListGeometry.ownPlace(of: row) {
-                months.insert(place.calendarMonth)
-            }
+            months.formUnion(MVCalendarListGeometry.months(of: row))
             if MVCalendarListGeometry.standsForToday(row, today: today), bottom > visibleTop, top < visibleBottom {
                 todayVisible = true
             }
@@ -343,13 +338,6 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             // Reported on the next turn: this can run inside a SwiftUI update (a layout pass), where
             // changing the screen's state is not allowed.
             Task { @MainActor [weak self] in self?.callbacks.position(todayVisible, topMonth) }
-        }
-    }
-
-    @objc private func pulledToRefresh() {
-        Task { @MainActor in
-            await store.refresh()
-            tableView.refreshControl?.endRefreshing()
         }
     }
 

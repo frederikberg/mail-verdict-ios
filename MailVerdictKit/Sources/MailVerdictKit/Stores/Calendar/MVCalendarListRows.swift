@@ -142,7 +142,8 @@ public struct MVCalendarDayHeaderRow: Equatable, Sendable {
     }
 }
 
-/// A month the phone does not know: being read, not saved while offline, or refused.
+/// A month the phone does not know: being read, not saved while offline, or refused. Months not
+/// saved that follow each other are one row, from `month` through `through`, which says so once.
 public struct MVCalendarNotLoadedRow: Equatable, Sendable {
     public enum Status: Equatable, Sendable {
         case loading
@@ -150,17 +151,25 @@ public struct MVCalendarNotLoadedRow: Equatable, Sendable {
         case failed
     }
 
+    /// The first month the row stands for, and its identity.
     public let month: MVCalendarMonth
+    /// The last month the row stands for: `month` itself unless the row is a run.
+    public let through: MVCalendarMonth
     public let state: Status
     public let title: String
     public let text: String?
 
-    public init(month: MVCalendarMonth, state: Status, title: String, text: String?) {
+    public init(
+        month: MVCalendarMonth, through: MVCalendarMonth? = nil, state: Status, title: String, text: String?
+    ) {
         self.month = month
+        self.through = through ?? month
         self.state = state
         self.title = title
         self.text = text
     }
+
+    public func covers(_ other: MVCalendarMonth) -> Bool { month <= other && other <= through }
 }
 
 public enum MVCalendarRow: Equatable, Sendable {
@@ -251,15 +260,7 @@ public enum MVCalendarListBuilder {
 
         var rows: [MVCalendarRow] = [.edge(.start, text: edgeText(.start, input: input))]
         var todayIndex = 0
-        var follows: MVCalendarNotLoadedRow.Status?
         for item in items {
-            defer {
-                if case .notLoaded(let month) = item {
-                    follows = notLoaded(month, input: input, follows: nil).state
-                } else if case .month = item {
-                    follows = nil
-                }
-            }
             switch item {
             case .month(let month):
                 rows.append(.month(month, title: clock.monthTitle(month, today: today)))
@@ -282,7 +283,15 @@ public enum MVCalendarListBuilder {
                     rows.append(.nowLine(time: clock.time(input.now)))
                 }
             case .notLoaded(let month):
-                rows.append(.notLoaded(notLoaded(month, input: input, follows: follows)))
+                let row = notLoaded(month, input: input)
+                // A month not saved right after another joins its row: one statement, not a wall.
+                if row.state == .notSaved, case .notLoaded(let previous) = rows.last, previous.state == .notSaved,
+                    previous.through.adding(months: 1) == month
+                {
+                    rows[rows.count - 1] = .notLoaded(notSaved(from: previous.month, through: month, clock: clock))
+                } else {
+                    rows.append(.notLoaded(row))
+                }
             }
         }
         rows.append(.edge(.end, text: edgeText(.end, input: input)))
@@ -301,20 +310,11 @@ public enum MVCalendarListBuilder {
         return MVCalendarDayHeaderRow(day: day, title: title, relative: relative, isToday: false)
     }
 
-    /// `follows` is the state of the month row just above, if the row above is one: a month not
-    /// saved right after another says so in a few words instead of repeating the whole sentence.
-    static func notLoaded(_ month: MVCalendarMonth, input: MVCalendarListInput, follows: MVCalendarNotLoadedRow.Status?)
-        -> MVCalendarNotLoadedRow
-    {
+    static func notLoaded(_ month: MVCalendarMonth, input: MVCalendarListInput) -> MVCalendarNotLoadedRow {
         let full = "\(input.clock.monthName(month)) \(month.year)"
         switch input.failedMonths[month] {
-        case .unreachable where follows == .notSaved:
-            return MVCalendarNotLoadedRow(
-                month: month, state: .notSaved, title: "\(full) is not saved on this phone either.", text: nil)
         case .unreachable:
-            return MVCalendarNotLoadedRow(
-                month: month, state: .notSaved, title: "\(full) is not saved on this phone.",
-                text: "It may hold events. They load when there is a connection.")
+            return notSaved(from: month, through: month, clock: input.clock)
         case .failed(let message):
             return MVCalendarNotLoadedRow(
                 month: month, state: .failed, title: "\(full) could not be loaded.",
@@ -325,6 +325,21 @@ public enum MVCalendarListBuilder {
         }
     }
 
+    static func notSaved(from first: MVCalendarMonth, through last: MVCalendarMonth, clock: MVCalendarClock)
+        -> MVCalendarNotLoadedRow
+    {
+        func full(_ month: MVCalendarMonth) -> String { "\(clock.monthName(month)) \(month.year)" }
+        guard first != last else {
+            return MVCalendarNotLoadedRow(
+                month: first, state: .notSaved, title: "\(full(first)) is not saved on this phone.",
+                text: "It may hold events. They load when there is a connection.")
+        }
+        return MVCalendarNotLoadedRow(
+            month: first, through: last, state: .notSaved,
+            title: "\(full(first)) to \(full(last)) are not saved on this phone.",
+            text: "They may hold events. They load when there is a connection.")
+    }
+
     static func edgeText(_ edge: MVCalendarListEdge, input: MVCalendarListInput) -> String {
         let centre = input.span.centre
         let from =
@@ -333,11 +348,9 @@ public enum MVCalendarListBuilder {
         let months = MVCalendarListSpan.monthsEachWay
         switch edge {
         case .start:
-            return
-                "The list starts here, \(months) months before \(from). For earlier days, open the month at the top and pick a day."
+            return "The list starts here, \(months) months before \(from). For earlier days, tap the month name above."
         case .end:
-            return
-                "The list ends here, \(months) months from \(from). For later days, open the month at the top and pick a day."
+            return "The list ends here, \(months) months from \(from). For later days, tap the month name above."
         }
     }
 
@@ -373,7 +386,7 @@ public enum MVCalendarListBuilder {
             case .hatched: .striped
             case .solid, .declined: look.free ? .thin : .solid
             }
-        let (symbol, detail) = detailLine(event, look: look, entry: entry, calendar: calendar)
+        let (symbol, detail) = detailLine(event, look: look)
         let mark = marks?.marks[key]
         let pill: (String, MVCalendarEventRow.PillTone)? = {
             if look.isStruck { return nil }
@@ -440,11 +453,10 @@ public enum MVCalendarListBuilder {
         }
     }
 
-    /// The one line under the title: who cancelled it, who invited the person, where it is (or that
-    /// it is a video call), else its reminder; a Free event says it does not block time.
-    static func detailLine(
-        _ event: EventInstance, look: MVEventLook, entry: MVCalendarDayEntry, calendar: MVCalendar?
-    ) -> (String?, String?) {
+    /// The one line under the title, as the List's row is drawn: who cancelled it, who invited the
+    /// person, else where it is, or that it is a video call. A Free event says so by its thin bar
+    /// and regular title, not in words.
+    static func detailLine(_ event: EventInstance, look: MVEventLook) -> (String?, String?) {
         let organizer = event.organizer.map { organizer in
             let name = organizer.cn?.trimmingCharacters(in: .whitespaces) ?? ""
             return name.isEmpty ? organizer.email : name
@@ -468,19 +480,6 @@ public enum MVCalendarListBuilder {
         } else if EventLinks.meetingLink(in: [event.description]) != nil {
             symbol = "video"
             text = "Video call"
-        } else if let offset = event.reminders.compactMap(\.offsetMinutes).first,
-            let reminder = MVCalendarClock.reminderText(offsetMinutes: offset)
-        {
-            symbol = "bell"
-            text = reminder
-        }
-        if look.free, !entry.segment.isAllDayRow, !look.cancelled {
-            if let line = text {
-                text = "\(line) · does not block time"
-            } else {
-                symbol = "calendar"
-                text = "\(calendar?.displayName ?? "Free") · does not block time"
-            }
         }
         return (symbol, text)
     }

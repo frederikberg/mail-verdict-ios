@@ -410,7 +410,8 @@ final class CalendarStoreTests: XCTestCase {
         let first = makeStore(online, storage: storage)
         await first.load()
         await first.settle()
-        try? await Task.sleep(for: .milliseconds(50))
+        // The copy is written a moment after the last change; wait for the write, not a fixed time.
+        for _ in 0..<200 where await storage.copySaves == 0 { try? await Task.sleep(for: .milliseconds(25)) }
         let saves = await storage.copySaves
         XCTAssertGreaterThan(saves, 0, "the copy was never written")
 
@@ -428,7 +429,7 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertNil(second.blockingFailure)
         guard
             case .notLoaded(let november) = second.rows.first(where: {
-                $0.id == .notLoaded(CalendarFixture.month(2026, 11))
+                MVCalendarListGeometry.stands(for: CalendarFixture.month(2026, 11), $0)
             })
         else { return XCTFail("November should be listed as not known") }
         XCTAssertEqual(november.state, .notSaved)
@@ -661,7 +662,8 @@ final class CalendarStoreTests: XCTestCase {
         let first = makeStore(server(), storage: storage)
         await first.load()
         await first.settle()
-        try? await Task.sleep(for: .milliseconds(50))
+        // The copy is written a moment after the last change; wait for the write, not a fixed time.
+        for _ in 0..<200 where await storage.copySaves == 0 { try? await Task.sleep(for: .milliseconds(25)) }
 
         let offline = server()
         await offline.setDown(true)
