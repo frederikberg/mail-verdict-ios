@@ -215,6 +215,11 @@ private struct TimeAtom {
         return false
     }
 
+    var isColon: Bool {
+        if case .colon = style { return true }
+        return false
+    }
+
     var isUhr: Bool {
         if case .uhr = style { return true }
         return false
@@ -410,15 +415,15 @@ private struct Scanner {
 
     /// The minutes of a range. "Uhr" after the end holds for both ends. Before an end with am or pm,
     /// a bare start is the latest time a 12-hour dial shows as that hour before the end ("10-2pm",
-    /// "2-4am"); when none is, it is read as any bare start.
+    /// "2-4am"; likewise "2:30-4pm"); when none is, it is read as any bare start ("5-4am").
     func range(_ a: TimeAtom, _ b: TimeAtom) -> (Int, Int) {
         var start = a
-        if b.isUhr, start.isBare || { if case .colon = start.style { return true } else { return false } }() {
+        if b.isUhr, start.isBare || start.isColon {
             start = start.with(.uhr)
         }
-        if case .ampm = b.style, start.isBare, !start.leadingZero, (1...12).contains(start.hour) {
+        if case .ampm = b.style, start.isBare || start.isColon, !start.leadingZero, (1...12).contains(start.hour) {
             let end = b.minutes
-            let written = start.hour % 12 * 60
+            let written = start.hour % 12 * 60 + start.minute
             if let latest = [written + 720, written].first(where: { $0 < end }) { return (latest, end) }
         }
         let minutes = start.minutes
@@ -653,7 +658,7 @@ private struct Scanner {
             else { return nil }
             return Double(s.replacingOccurrences(of: ",", with: "."))
         }
-        // A whole number from 13 to 23 with "h" is an hour, never a length.
+        // A whole number from 13 to 23 with "h" is an hour, a length only directly after "for".
         func minutes(_ number: Substring, _ unit: String) -> Int? {
             guard let value = amount(number) else { return nil }
             let unit = unit.hasSuffix(".") ? String(unit.dropLast()) : unit
@@ -661,7 +666,7 @@ private struct Scanner {
             if Words.minuteUnits.contains(unit) {
                 result = value
             } else if Words.hourUnits.contains(unit) {
-                if unit == "h", isDigits(number), (13...23).contains(Int(number)!) { return nil }
+                if unit == "h", !marked, isDigits(number), (13...23).contains(Int(number)!) { return nil }
                 result = value * 60
             } else {
                 return nil
