@@ -187,6 +187,7 @@ struct EventFormScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .contentMargins(.top, 4, for: .scrollContent)
+        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .navigationDestination(isPresented: $repeatOpen) { EventRepeatScreen(store: store) }
         #if DEBUG
             .onChange(of: CalendarEditing.shared.formShowsRepeat) { _, show in
@@ -198,8 +199,7 @@ struct EventFormScreen: View {
         #endif
     }
 
-    /// The restored draft, why Save cannot be pressed, and why the last save did not go through,
-    /// above everything else so they are read before the fields.
+    /// The restored draft, above everything else so it is read before the fields.
     @ViewBuilder
     private var notices: some View {
         if let line = store.restoredLine {
@@ -213,21 +213,40 @@ struct EventFormScreen: View {
                 }
             }
         }
-        if let failure = store.saveFailure {
-            Section {
-                Label(failure, systemImage: "exclamationmark.triangle")
-                    .font(.subheadline)
-                    .foregroundStyle(MVPalette.destructive)
-            }
+    }
+
+    /// At the bottom, under the fields wherever the form is scrolled: why the last save did not go
+    /// through, why Save is off, and Undo for a line just removed. It never pushes the fields
+    /// around: it sits below them, over the keyboard when one is up.
+    @ViewBuilder
+    private var footer: some View {
+        if let removal = store.removal {
+            footerLine(removal.message, symbol: "trash", tint: .secondary, action: ("Undo", { store.undoRemoval() }))
+        } else if let failure = store.saveFailure {
+            footerLine(failure, symbol: "exclamationmark.triangle", tint: MVPalette.destructive, action: nil)
         } else if let reason = store.saveBlockReason,
             reason != "Add a title" || !store.form.title.isEmpty || !store.isNew
         {
-            Section {
-                Label("Save is off: \(reason)", systemImage: "info.circle")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            footerLine("Save is off: \(reason)", symbol: "info.circle", tint: .secondary, action: nil)
+        }
+    }
+
+    private func footerLine(_ text: String, symbol: String, tint: Color, action: (String, () -> Void)?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(tint)
+            Text(text).font(.subheadline).foregroundStyle(tint == .secondary ? Color.primary : tint)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if let action {
+                Button(action.0, action: action.1)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
     }
 
     // MARK: - When
@@ -393,7 +412,7 @@ struct EventFormScreen: View {
                     Text(MVReminderPresets.text(reminder, allDay: form.allDay, clock: clock, today: today))
                     Spacer(minLength: 8)
                     Button {
-                        store.update { $0.reminders.remove(at: index) }
+                        store.removeReminder(at: index)
                     } label: {
                         Image(systemName: "minus.circle").foregroundStyle(.secondary)
                     }

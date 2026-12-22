@@ -294,6 +294,21 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertEqual(outcome, .saved(key: Self.dentist().id, message: "Saved"))
     }
 
+    func testARemovedReminderComesBackWithUndoWhereItStood() async {
+        let reminders = [EventReminder(offsetMinutes: -60), EventReminder(offsetMinutes: -30)]
+        let editor = await form(
+            await calendarStore(server([Self.dentist(reminders: reminders)])), .edit(Self.dentist().id))
+        editor.removeReminder(at: 0)
+        XCTAssertEqual(editor.removal?.message, "Reminder removed")
+        editor.update { $0.title = "Dentist (check-up)" }
+        XCTAssertNil(editor.removal, "Undo is for the last change only")
+
+        editor.removeReminder(at: 0)
+        editor.undoRemoval()
+        XCTAssertEqual(editor.form.reminders, [MVEventForm.Reminder(offsetMinutes: -30)])
+        XCTAssertEqual(editor.form.title, "Dentist (check-up)", "what was changed since stays")
+    }
+
     func testEndsBeforeStartsCannotBeSaved() async {
         let server = server([Self.dentist()])
         let editor = await form(await calendarStore(server), .edit(Self.dentist().id))
