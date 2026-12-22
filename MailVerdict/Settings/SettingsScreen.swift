@@ -25,7 +25,7 @@ struct SettingsScreen: View {
                 Text("Appearance")
             } footer: {
                 Text(
-                    "Off, mail always keeps its original colours. Any one mail can still be switched from its Options menu."
+                    "When off, mail keeps its original colours in the dark theme. Each mail can still be switched from its Options menu."
                 )
             }
 
