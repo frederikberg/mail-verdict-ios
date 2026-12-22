@@ -7,23 +7,24 @@ SIM_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BRIDGE=http://127.0.0.1:8765
 
 # Chosen from what the machine actually has: device lists change between images, and a hardcoded
-# name fails late and confusingly. Within the newest runtime the device named by SIM_DEVICE wins
-# when the image has it; otherwise the first iPhone with an ordinary slab screen, so a foldable or
-# another unusual shape leading the list does not decide what every screenshot looks like.
+# name fails late and confusingly. Runtimes are tried newest first, three times over: for the
+# device named by SIM_DEVICE, then for any iPhone with an ordinary name ("iPhone 17", "iPhone 17
+# Pro"), then for any iPhone at all. So a foldable, or a runtime that exists for one unusual
+# device only, does not decide what every screenshot looks like.
 sim_pick_device() {
   xcrun simctl list devices available -j | SIM_DEVICE="${SIM_DEVICE:-iPhone 17 Pro}" python3 -c "
-import json, os, sys
+import json, os, re, sys
 devices = json.load(sys.stdin)['devices']
 wanted = os.environ['SIM_DEVICE']
-for runtime in sorted(devices, reverse=True):
-    if 'iOS' not in runtime: continue
-    phones = [d for d in devices[runtime] if d.get('isAvailable') and 'iPhone' in d['name']]
-    if not phones: continue
-    exact = [d for d in phones if d['name'] == wanted]
-    plain = [d for d in phones if 'Fold' not in d['name']]
-    pick = (exact or plain or phones)[0]
-    print('simulator: ' + pick['name'] + ' on ' + runtime.rsplit('.', 1)[-1], file=sys.stderr)
-    print(pick['udid']); raise SystemExit
+phones = [(runtime, d) for runtime in sorted(devices, reverse=True) if 'iOS' in runtime
+          for d in devices[runtime] if d.get('isAvailable') and 'iPhone' in d['name']]
+print('iPhones: ' + ', '.join(sorted({d['name'] for _, d in phones})), file=sys.stderr)
+tests = (lambda n: n == wanted, lambda n: re.fullmatch(r'iPhone \\d+( Pro)?', n), lambda n: True)
+for fits in tests:
+    for runtime, d in phones:
+        if fits(d['name']):
+            print('simulator: ' + d['name'] + ' on ' + runtime.rsplit('.', 1)[-1], file=sys.stderr)
+            print(d['udid']); raise SystemExit
 "
 }
 
