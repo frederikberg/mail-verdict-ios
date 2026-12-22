@@ -46,7 +46,7 @@ extension Route {
         case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
             .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,
             .folderOrder, .imageExceptions, .identities, .accessKeys, .rules, .assistant, .assistantChat,
-            .assistantSetup, .assistantSettings, .calendarSetup:
+            .assistantSetup, .assistantSettings, .calendarSetup, .mailSearch:
             return .mail
         }
     }
@@ -238,6 +238,17 @@ public final class MVShell {
         guard areasAreReachable else { return path }
         setArea(path.first?.area ?? .mail)
         return Self.droppingRoot(path)
+    }
+
+    /// A shortcut into the calendar or contacts: shows that area's root with nothing pushed, and
+    /// asks it for its create sheet where the shortcut makes something. `nil` while the areas are
+    /// not reachable, or for a mail shortcut: the app then opens on the screen it was on, so a
+    /// shortcut never lands on a page this app does not show.
+    public func landInArea(_ target: MVShortcutTarget) -> [Route]? {
+        guard let area = target.area, areasAreReachable else { return nil }
+        setArea(area)
+        request = target.createsInArea ? MVShellRequest(kind: .create, area: area) : nil
+        return []
     }
 
     /// A path someone set that starts with an area's root (`.calendar`, `.contacts`) shows that

@@ -12,6 +12,14 @@ final class ReaderScreenModel {
         let field: MVReaderLink.AddressField
         let address: String
         let line: [String]
+        /// "Show Lena Hofmann": her page, while the calendar and contacts areas show.
+        let person: MVConnections.PersonLink?
+    }
+
+    /// A number from the mail being added to a contact, while its picker is up.
+    struct PhoneForContact: Identifiable {
+        let id = UUID()
+        let number: String
     }
 
     struct MoveRequest: Identifiable {
@@ -78,6 +86,7 @@ final class ReaderScreenModel {
     /// A tapped `http`/`https` link, awaiting the choice of opening it inside the app or handing
     /// it to the system.
     var confirmingLinkOpen: URL?
+    var phoneForContact: PhoneForContact?
     /// Debug screenshots only: the Options menu's content in a sheet, since a system menu
     /// cannot be opened without a touch.
     var optionsPreview = false
@@ -116,6 +125,21 @@ final class ReaderScreenModel {
 
     var offlineNotice: MVOfflineNotice? {
         session.offlineNotice(reachability: connection.reachability)
+    }
+
+    /// Where the people and events of this mail lead; nothing while the calendar and contacts
+    /// areas do not show.
+    var connections: MVConnections { MVConnections(shell: environment.shell) }
+
+    /// The Options menu's input, with what the app around the reader offers.
+    var optionsContext: MVMessageContext? {
+        session.optionsContext(
+            offersCalendarAndContacts: connections.areasAreReachable, offersNewEvent: NewEventEntry.isAvailable)
+    }
+
+    /// A person's or an event's page, pushed over the reader; Back returns to the mail.
+    func show(_ route: Route) {
+        environment.navigationPath.append(route)
     }
 
     var senderEmail: String { extractEmail(primary?.fromAddr) }
@@ -212,7 +236,12 @@ final class ReaderScreenModel {
                     showError("Could not download the message file", error)
                 }
             }
-        case .askAboutMail, .summariseMail, .draftReplyWithAssistant, .addToCalendarWithAssistant:
+        case .newEventFromMail:
+            NewEventEntry.open(
+                .from(subject: message.subject, messageId: message.id), environment: environment, connection: connection
+            )
+        case .askAboutMail, .summariseMail, .draftReplyWithAssistant, .addToCalendarWithAssistant,
+            .addToContactsWithAssistant:
             guard let intent = action.assistantIntent else { return }
             Task {
                 await environment.openAssistantChat(
@@ -284,6 +313,41 @@ final class ReaderScreenModel {
 
     var phoneHandoffIsMessage: Bool { confirmingPhoneHandoff?.scheme?.lowercased() == "sms" }
 
+    /// The number a `tel:` or `sms:` link names, as the mail wrote it.
+    var phoneHandoffNumber: String {
+        guard let url = confirmingPhoneHandoff else { return "" }
+        let raw = url.absoluteString.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
+        let number = raw.split(separator: "?").first.map(String.init) ?? raw
+        return number.removingPercentEncoding ?? number
+    }
+
+    /// "Add to a Contact…" beside the call: offered while the contacts show.
+    var offersPhoneToContact: Bool { connections.areasAreReachable }
+
+    func choosePhoneContact() {
+        let number = phoneHandoffNumber
+        confirmingPhoneHandoff = nil
+        guard !number.isEmpty else { return }
+        phoneForContact = PhoneForContact(number: number)
+    }
+
+    /// The address book the picker lists; made, and read, only when someone adds a number.
+    var contactsStore: MVContactsStore {
+        ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
+    }
+
+    func addPhone(_ number: String, to contact: ContactResponse) {
+        Task {
+            do {
+                let saved = try await contactsStore.addPhone(number, to: contact.id)
+                environment.toasts.show(
+                    MVToast(variant: .info, message: "Added to \(MVContactNames.shownName(saved))", duration: 2))
+            } catch {
+                showError("\(number) was not added to \(MVContactNames.shownName(contact))", error)
+            }
+        }
+    }
+
     func confirmPhoneHandoff() {
         guard let url = confirmingPhoneHandoff else { return }
         confirmingPhoneHandoff = nil
@@ -306,7 +370,9 @@ final class ReaderScreenModel {
         switch link {
         case .address(let messageId, let field, let index):
             if let found = session.addresses(messageId: messageId, field: field, index: index) {
-                addressChoice = AddressChoice(field: field, address: found.address, line: found.line)
+                addressChoice = AddressChoice(
+                    field: field, address: found.address, line: found.line,
+                    person: connections.person(written: found.written))
             }
         case .attachment(let messageId, let attachmentId):
             openAttachment(messageId: messageId, attachmentId: attachmentId)
@@ -385,7 +451,10 @@ final class ReaderScreenModel {
             noteText = model.comment
             noteMessageId = messageId
         case .eventDetails:
-            if let objectId = model.invitation.objectId {
+            guard let objectId = model.invitation.objectId else { return }
+            if let page = connections.event(objectId: objectId, recurrenceId: nil) {
+                show(page)
+            } else {
                 eventDetails = EventDetailsRequest(id: objectId, calendars: model.calendars)
             }
         }

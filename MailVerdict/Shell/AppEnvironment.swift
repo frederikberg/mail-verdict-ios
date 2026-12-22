@@ -281,6 +281,11 @@ final class AppEnvironment {
     /// Lands on a shortcut's target. A composer already open stays: it is modal and may hold unsent
     /// text, so a new message never replaces it and everything else arrives underneath it.
     func open(_ target: MVShortcutTarget) {
+        // Into the calendar or contacts only while they show; otherwise the app opens as it was.
+        if target.area != nil {
+            if let path = shell.landInArea(target) { navigationPath = path }
+            return
+        }
         if case .orders(let view) = target { requestedOrderView = view }
         if let path = target.path {
             land(on: path)

@@ -8,10 +8,14 @@ import UIKit
 /// copies), the newest mail with the person; Edit, and in "…" Add to group, Copy to another address
 /// book and Delete. Its groups open the group's contacts. Someone who is not a contact can be
 /// added, or added to a contact; a read-only contact can be copied into the person's own book.
+/// Its mail and events open in the reader and on the event's page; over the composer, where the
+/// page is a sheet on a message being written, it only shows and hands off.
 struct PersonScreen: View {
     let ref: MVPersonRef
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
+    /// Shown in a sheet over the composer: nothing is pushed under it and no second message starts.
+    var overComposer = false
 
     @State private var store: MVPersonStore
     @State private var contacts: MVContactsStore
@@ -25,16 +29,20 @@ struct PersonScreen: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
 
-    init(ref: MVPersonRef, environment: AppEnvironment, connection: AppEnvironment.Connection) {
+    init(
+        ref: MVPersonRef, environment: AppEnvironment, connection: AppEnvironment.Connection, overComposer: Bool = false
+    ) {
         self.ref = ref
         self.environment = environment
         self.connection = connection
+        self.overComposer = overComposer
         let holder = ContactsStoreHolder.shared
         let contacts = holder.store(for: connection, serverURL: environment.backendURL)
         _contacts = State(initialValue: contacts)
         _store = State(
             initialValue: MVPersonStore(
-                ref: ref, contacts: contacts, backend: holder.backend ?? connection.apiClient))
+                ref: ref, contacts: contacts, backend: holder.backend ?? connection.apiClient,
+                eventsBackend: connection.apiClient))
     }
 
     var body: some View {
@@ -148,7 +156,7 @@ struct PersonScreen: View {
             dismiss()
         case .saved(let contact):
             // A new contact made from this page (added, or copied) gets its own page.
-            if case .new = request.mode, store.contact?.id != contact.id {
+            if case .new = request.mode, store.contact?.id != contact.id, !overComposer {
                 environment.navigationPath.append(.person(.contact(contact.id)))
             }
         case .cancelled:
@@ -158,15 +166,29 @@ struct PersonScreen: View {
 
     private func pageView(_ page: MVPersonPage) -> PersonPageView {
         var view = PersonPageView(
-            page: page, mail: store.mail, allMail: store.allMail, compose: compose, open: { openURL($0) },
-            showGroup: showGroup)
+            page: page, mail: store.mail, allMail: store.allMail, events: store.events, compose: compose,
+            open: { openURL($0) })
         view.headerHidden = { hidden in headerIsHidden = hidden }
+        if !overComposer { wireNavigation(&view, page: page) }
         if canAdd {
             view.addToContacts = { addToContacts() }
             view.copyToMyBook = { copyToMyBook() }
             if !contacts.writableContacts(matching: "").isEmpty { view.addToAContact = { pickContact = true } }
         }
         return view
+    }
+
+    /// The page's ways onward: a group's contacts, a mail in the reader, the person's mail search,
+    /// an event's page, a new event with them.
+    private func wireNavigation(_ view: inout PersonPageView, page: MVPersonPage) {
+        view.showGroup = { name in environment.navigationPath.append(.contactGroup(name)) }
+        view.openMail = { row in environment.navigationPath.append(.reader(row.reader)) }
+        view.openAllMail = { search in environment.navigationPath.append(.mailSearch(search)) }
+        view.openEvent = { key in environment.navigationPath.append(.calendarEvent(key)) }
+        if NewEventEntry.isAvailable {
+            let request = MVNewEventRequest(personName: page.name, personEmail: page.mailAddresses.first)
+            view.newEvent = { NewEventEntry.open(request, environment: environment, connection: connection) }
+        }
     }
 
     /// Someone not in the book can be added once it has an address book to go to.
@@ -222,15 +244,13 @@ struct PersonScreen: View {
         }
     }
 
-    private func compose(_ address: String) {
-        guard environment.presentedCompose == nil else { return }
-        environment.presentedCompose = ComposeIntent(kind: .mailto(MailtoLink(to: [address])))
-    }
-
-    /// A group goes forward to that group's contacts; Back returns to this page, and the list
-    /// this page was opened from keeps its chip and its search.
-    private func showGroup(_ name: String) {
-        environment.navigationPath.append(.contactGroup(name))
+    /// Over the composer the message being written is the one to this person; no second starts.
+    private var compose: ((String) -> Void)? {
+        guard !overComposer else { return nil }
+        return { address in
+            guard environment.presentedCompose == nil else { return }
+            environment.presentedCompose = ComposeIntent(kind: .mailto(MailtoLink(to: [address])))
+        }
     }
 }
 
@@ -238,10 +258,17 @@ struct PersonScreen: View {
 struct PersonPageView: View {
     let page: MVPersonPage
     let mail: MVPersonStore.MailState
-    let allMail: (title: String, count: Int?)?
-    let compose: (String) -> Void
+    let allMail: (title: String, count: Int?, search: SearchContext)?
+    let events: MVPersonStore.EventsState?
+    /// `nil` where no message can start (over the composer): the Mail button greys, mail lines only copy.
+    let compose: ((String) -> Void)?
     let open: (URL) -> Void
-    let showGroup: (String) -> Void
+    /// Each of these `nil` draws its line as plain text: the page leads nowhere from here.
+    var showGroup: ((String) -> Void)?
+    var openMail: ((MVPersonMailRow) -> Void)?
+    var openAllMail: ((SearchContext) -> Void)?
+    var openEvent: ((MVEventKey) -> Void)?
+    var newEvent: (() -> Void)?
     /// `nil` leaves the button out: there is no writable address book to add to.
     var addToContacts: (() -> Void)?
     var addToAContact: (() -> Void)?
@@ -282,6 +309,7 @@ struct PersonPageView: View {
                 if let notes = page.notes { notesCard(notes) }
                 if !page.groups.isEmpty { groupsCard }
                 mailSection
+                if let events { PersonEventsSection(page: page, state: events, open: openEvent, newEvent: newEvent) }
                 if let bookLine = page.bookLine {
                     Text(bookLine)
                         .font(.footnote)
@@ -348,8 +376,8 @@ struct PersonPageView: View {
         let columns = dynamicTypeSize.isAccessibilitySize ? 2 : 4
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             ForEach(page.actions) { action in
-                PersonActionButton(action: action) { target in
-                    if let url = target.url { open(url) } else { compose(target.value) }
+                PersonActionButton(action: action, isAvailable: action.kind != .mail || compose != nil) { target in
+                    if let url = target.url { open(url) } else { compose?(target.value) }
                 }
             }
         }
@@ -460,7 +488,7 @@ struct PersonPageView: View {
                 HStack(spacing: 8) {
                     ForEach(page.groups, id: \.self) { group in
                         Button {
-                            showGroup(group)
+                            showGroup?(group)
                         } label: {
                             Label(group, systemImage: "tag")
                                 .font(.subheadline.weight(.medium))
@@ -469,6 +497,7 @@ struct PersonPageView: View {
                                 .background(Capsule().fill(Color(uiColor: .secondarySystemFill)))
                         }
                         .buttonStyle(.plain)
+                        .disabled(showGroup == nil)
                     }
                 }
             }
@@ -497,29 +526,8 @@ struct PersonPageView: View {
             if !rows.isEmpty {
                 PersonSection(title: "Mail with \(page.shortName)") {
                     VStack(alignment: .leading, spacing: 12) {
-                        ForEach(rows) { row in
-                            // A row shows the conversation; it does not open it.
-                            HStack(alignment: .firstTextBaseline) {
-                                // Regular weight: in this app bold means unread, which these rows do not say.
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.subject).font(.subheadline).lineLimit(1)
-                                    Text(row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer()
-                                Text(row.date).font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                        if let allMail {
-                            // Plain text: opening the mail search for the person is not built yet.
-                            HStack {
-                                Text(allMail.title)
-                                Spacer()
-                                if let count = allMail.count {
-                                    Text(count == 1 ? "1 message" : "\(count) messages").foregroundStyle(.secondary)
-                                }
-                            }
-                            .font(.subheadline)
-                        }
+                        ForEach(rows) { row in mailRow(row) }
+                        if let allMail { allMailRow(allMail) }
                     }
                     .padding(14)
                     .personCardBackground()
@@ -527,15 +535,138 @@ struct PersonPageView: View {
             }
         }
     }
+
+    private func mailRow(_ row: MVPersonMailRow) -> some View {
+        PersonTapRow(action: openMail.map { open in { open(row) } }) {
+            HStack(alignment: .firstTextBaseline) {
+                // Regular weight: in this app bold means unread, which these rows do not say.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.subject).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
+                    Text(row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Text(row.date).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func allMailRow(_ allMail: (title: String, count: Int?, search: SearchContext)) -> some View {
+        PersonTapRow(action: openAllMail.map { open in { open(allMail.search) } }) {
+            HStack {
+                Text(allMail.title).foregroundStyle(openAllMail == nil ? Color.primary : MVPalette.tint)
+                Spacer()
+                if let count = allMail.count {
+                    Text(count == 1 ? "1 message" : "\(count) messages").foregroundStyle(.secondary)
+                }
+                if openAllMail != nil {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            }
+            .font(.subheadline)
+        }
+    }
+}
+
+/// A row of the mail or events section: a whole-width button where it leads somewhere, the same
+/// content as plain text where it does not.
+struct PersonTapRow<Content: View>: View {
+    let action: (() -> Void)?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if let action {
+            Button(action: action) {
+                content.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+}
+
+/// "Events with Lena": the person's next events, each opening its page, and "New event with Lena"
+/// where the quick sheet can open. Without shared events it holds only that line, never "None";
+/// with neither it is left out.
+struct PersonEventsSection: View {
+    let page: MVPersonPage
+    let state: MVPersonStore.EventsState
+    let open: ((MVEventKey) -> Void)?
+    let newEvent: (() -> Void)?
+
+    var body: some View {
+        if hasContent {
+            PersonSection(title: "Events with \(page.shortName)") {
+                VStack(alignment: .leading, spacing: 12) {
+                    content
+                    if let newEvent { newEventRow(newEvent) }
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .secondarySystemGroupedBackground)))
+            }
+        }
+    }
+
+    private var hasContent: Bool {
+        if case .loaded(let rows) = state, rows.isEmpty { return newEvent != nil }
+        return true
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch state {
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity)
+        case .failed:
+            Text("Events with \(page.shortName) could not be loaded.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .loaded(let rows):
+            ForEach(rows) { row in eventRow(row) }
+        }
+    }
+
+    private func eventRow(_ row: MVPersonEventRow) -> some View {
+        PersonTapRow(action: open.map { open in { open(row.key) } }) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle()
+                    .fill(MVPalette.calendarColor(hex: row.colorHex))
+                    .frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
+                    Text(row.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func newEventRow(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("New event with \(page.shortName)", systemImage: "plus")
+                .font(.subheadline)
+                .foregroundStyle(MVPalette.tint)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 /// One of the four buttons under the name: greyed without data; a long press lists every number or
 /// address it could use.
 struct PersonActionButton: View {
     let action: MVPersonPage.Action
+    /// False greys the button although the contact has data for it (Mail over the composer).
+    var isAvailable = true
     let perform: (MVPersonPage.Target) -> Void
 
     @ScaledMetric(relativeTo: .title3) private var symbolHeight: CGFloat = 24
+
+    private var isEnabled: Bool { action.isEnabled && isAvailable }
 
     /// A card of the page's surface with the symbol in the tint; greyed without data.
     var body: some View {
@@ -547,12 +678,12 @@ struct PersonActionButton: View {
                 Image(systemName: action.kind.symbol)
                     .font(.title3)
                     .frame(height: symbolHeight)
-                    .foregroundStyle(action.isEnabled ? MVPalette.tint : Color.secondary.opacity(0.5))
+                    .foregroundStyle(isEnabled ? MVPalette.tint : Color.secondary.opacity(0.5))
                 Text(action.kind.title)
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(action.isEnabled ? MVPalette.tint : Color.secondary)
+                    .foregroundStyle(isEnabled ? MVPalette.tint : Color.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 56)
             .padding(.vertical, 6)
@@ -560,9 +691,9 @@ struct PersonActionButton: View {
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .disabled(!action.isEnabled)
+        .disabled(!isEnabled)
         .contextMenu {
-            if action.targets.count > 1 {
+            if isEnabled, action.targets.count > 1 {
                 ForEach(action.targets) { target in
                     Button("\(target.label): \(target.value)") { perform(target) }
                 }
@@ -581,7 +712,8 @@ struct PersonCard: View {
     /// middle if it must be: wrapped, the system would hyphenate it into a value it does not hold.
     let valuesStayWhole: Bool
     let open: (URL) -> Void
-    let compose: (String) -> Void
+    /// `nil` makes a mail line copy-only.
+    let compose: ((String) -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -593,7 +725,7 @@ struct PersonCard: View {
                         .frame(width: 24)
                         .opacity(index == 0 ? 1 : 0)
                     Button {
-                        if let to = line.composeTo { compose(to) } else if let url = line.tap { open(url) }
+                        if let to = line.composeTo { compose?(to) } else if let url = line.tap { open(url) }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(line.label).font(.caption).foregroundStyle(.secondary)
@@ -603,6 +735,7 @@ struct PersonCard: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(line.composeTo != nil && compose == nil)
                     if let trailingSymbol, let url = line.trailing {
                         // A full 44-point target of its own, apart from the line, which does
                         // something else (a call).

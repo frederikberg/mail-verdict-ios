@@ -41,6 +41,14 @@
             NotificationCenter.default.post(name: Self.scrollPersonToEnd, object: nil)
         }
 
+        /// Asks the composer on screen for a recipient's page (`object` is the address), what its
+        /// chip's "Show Contact" opens; a context menu cannot be opened without a touch.
+        static let showPersonOverComposer = Notification.Name("ContactsDebugShowPersonOverComposer")
+
+        func requestPersonOverComposer(_ address: String) {
+            NotificationCenter.default.post(name: Self.showPersonOverComposer, object: address)
+        }
+
         /// Asks the contacts list on screen to put a contact's row at its top (`object` is its id),
         /// or to scroll to its end (`object` is `nil`).
         static let scrollList = Notification.Name("ContactsDebugScrollList")

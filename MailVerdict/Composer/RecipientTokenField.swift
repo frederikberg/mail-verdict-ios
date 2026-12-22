@@ -11,6 +11,9 @@ struct RecipientTokenField: View {
     @Binding var activeField: ComposeRecipientField?
     let onQueryChange: (String) -> Void
     var autofocus: Bool = false
+    /// Where a chip's "Show Contact" leads; no such line while the contacts do not show.
+    var connections = MVConnections(areasAreReachable: false)
+    var showPerson: (MVConnections.PersonLink) -> Void = { _ in }
 
     @State private var selected: String?
 
@@ -72,6 +75,9 @@ struct RecipientTokenField: View {
             .contentShape(Capsule())
             .onTapGesture { selected = isSelected ? nil : address }
             .contextMenu {
+                if let person = connections.person(written: address) {
+                    Button("Show Contact", systemImage: "person.crop.circle") { showPerson(person) }
+                }
                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = address }
                 Button("Cut", systemImage: "scissors") {
                     UIPasteboard.general.string = address

@@ -87,7 +87,8 @@ struct ContactsScreen: View {
                 environment.shell.rootSelectionActive = active
             }
             .onDisappear { environment.shell.rootSelectionActive = false }
-            .onChange(of: environment.shell.request) { _, request in take(request) }
+            // Initial too: a shortcut asks for the new-contact form before this root first shows.
+            .onChange(of: environment.shell.request, initial: true) { _, request in take(request) }
     }
 
     /// Under the shell's bar its round search button opens the field, so the field may scroll away;

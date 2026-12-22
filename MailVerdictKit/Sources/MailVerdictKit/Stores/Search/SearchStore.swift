@@ -36,8 +36,11 @@ public final class SearchStore {
     private var generation = 0
     private var liveSubscriptionToken: MVSubscriptionToken?
 
+    /// `initialContext` opens one exact search (a person's mail), whatever was searched last;
+    /// otherwise the last search's mode and filters come back, with `initialQuery` as its text.
     public init(
-        apiClient: MVApiClient, persistence: SearchPersistence = SearchPersistence(), initialQuery: String? = nil
+        apiClient: MVApiClient, persistence: SearchPersistence = SearchPersistence(), initialQuery: String? = nil,
+        initialContext: SearchContext? = nil
     ) {
         self.apiClient = apiClient
         self.persistence = persistence
@@ -45,7 +48,7 @@ public final class SearchStore {
         if let initialQuery, !initialQuery.isEmpty {
             restored.query = initialQuery
         }
-        self.context = restored
+        self.context = initialContext ?? restored
     }
 
     // MARK: - Scroll anchor

@@ -58,12 +58,16 @@ public struct MVMessageContext: Sendable, Equatable {
     public let hasBlockedImages: Bool
     /// What the per-message switch acts on.
     public let scheme: MVMessageSchemeContext
+    /// The calendar and contacts areas are reachable, so the reader offers what leads into them.
+    public let offersCalendarAndContacts: Bool
+    /// "New event from this mail" has a quick sheet to open.
+    public let offersNewEvent: Bool
 
     public init(
         surface: MVMessageActionSurface, source: MVMessageActionSource, isRead: Bool,
         isStarred: Bool, isInTrash: Bool, isInJunk: Bool, isInGlacier: Bool = false,
         verdict: MVMessageVerdictContext? = nil, hasBlockedImages: Bool = false,
-        scheme: MVMessageSchemeContext = .none
+        scheme: MVMessageSchemeContext = .none, offersCalendarAndContacts: Bool = false, offersNewEvent: Bool = false
     ) {
         self.surface = surface
         self.source = source
@@ -75,6 +79,8 @@ public struct MVMessageContext: Sendable, Equatable {
         self.verdict = verdict
         self.hasBlockedImages = hasBlockedImages
         self.scheme = scheme
+        self.offersCalendarAndContacts = offersCalendarAndContacts
+        self.offersNewEvent = offersNewEvent
     }
 }
 
@@ -113,6 +119,10 @@ public enum MVMessageUIAction: Sendable, Equatable {
     case summariseMail
     case draftReplyWithAssistant
     case addToCalendarWithAssistant
+    /// A chat that reads the open mail's signature and proposes its sender as a contact.
+    case addToContactsWithAssistant
+    /// The quick sheet with the subject as the title, the mail remembered as the event's source.
+    case newEventFromMail
     /// Opens an assistant chat about a rule for mail like the open one.
     case addRule
     case showInFolder
@@ -179,11 +189,13 @@ public enum MessageActionSet {
             case .originalOnly: tools.append(.originalColoursOnly)
             }
             tools.append(.shareMessageFile)
+            if context.offersCalendarAndContacts && context.offersNewEvent { tools.append(.newEventFromMail) }
             // The assistant reads the message from the mailbox, which a glaciered one is not in.
             if !context.isInGlacier {
                 tools.append(contentsOf: [
                     .askAboutMail, .summariseMail, .draftReplyWithAssistant, .addToCalendarWithAssistant,
                 ])
+                if context.offersCalendarAndContacts { tools.append(.addToContactsWithAssistant) }
                 if context.verdict == nil { tools.append(.addRule) }
             }
             if context.source == .search || context.source == .spamReview || context.source == .order {

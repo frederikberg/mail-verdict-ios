@@ -18,119 +18,123 @@ import MailVerdictKit
     /// (`ContactsFixtures.backendAndStorage`), before the screen's first read, so no request of
     /// theirs reaches the fixture table unanswered.
     enum ContactsScreenshots {
-        static let entries: [MVScreenshotEntry] = [
-            MVScreenshotEntry(
-                id: "k1-1", destination: .route(.contacts), prepare: { env, conn in await settleList(env, conn) }),
-            MVScreenshotEntry(
-                id: "k1-3", destination: .route(.contacts),
-                prepare: { env, conn in
-                    let store = await settleList(env, conn)
-                    store.setQuery("web")
-                    _ = await poll { store.recentHits.isEmpty ? nil : true }
-                }),
-            MVScreenshotEntry(
-                id: "k4-4", destination: .route(.contacts), prepare: { env, conn in await settleList(env, conn) }),
-            MVScreenshotEntry(
-                id: "k1-loading", destination: .route(.contacts),
-                prepare: { env, conn in
-                    let store = ContactsStoreHolder.shared.store(for: conn, serverURL: env.backendURL)
-                    await store.load()
-                    _ = await poll { store.contacts.isEmpty ? nil : true }
-                }),
-            MVScreenshotEntry(
-                id: "k1-offline", destination: .route(.contacts), prepare: { env, conn in await settleList(env, conn) }),
-            MVScreenshotEntry(
-                id: "k1-failed", destination: .route(.contacts), prepare: { env, conn in await settleList(env, conn) }),
-            MVScreenshotEntry(
-                id: "k2-1", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
-                prepare: { _, _ in await settlePerson() }),
-            MVScreenshotEntry(
-                id: "k2-2", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
-                prepare: { _, _ in
-                    await settlePerson()
-                    ContactsDebugState.shared.requestPersonScrollToEnd()
-                    try? await Task.sleep(for: .milliseconds(600))
-                }),
-            MVScreenshotEntry(
-                id: "k2-4",
-                destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
-                prepare: { _, _ in await settlePerson() }),
-            MVScreenshotEntry(
-                id: "k4-3", destination: .route(.person(.contact(ContactsFixtures.readOnlyId))),
-                prepare: { _, _ in await settlePerson() }),
-            MVScreenshotEntry(
-                id: "k1-4", destination: .route(.contacts),
-                prepare: { env, conn in
-                    let store = await settleList(env, conn)
-                    guard let selection = await poll({ ContactsFixtures.activeSelection }) else { return }
-                    let chosen = ["Ben Fischer", "Clara Neumann", "Felix Brandt"].compactMap { name in
-                        store.contacts.first { $0.summary == name }?.id
-                    }
-                    selection.begin(with: chosen.first)
-                    for id in chosen.dropFirst() { selection.toggle(id) }
-                    try? await Task.sleep(for: .milliseconds(400))
-                }),
-            MVScreenshotEntry(
-                id: "k1-group", destination: .route(.contactGroup("Family")),
-                prepare: { env, conn in await settleList(env, conn) }),
-            MVScreenshotEntry(
-                id: "k1-long", destination: .route(.contacts),
-                prepare: { env, conn in
-                    await settleList(env, conn)
-                    ContactsDebugState.shared.requestListScroll(to: CalendarContactsFixtureCorpus.longNameContactId)
+        static let entries: [MVScreenshotEntry] =
+            [
+                MVScreenshotEntry(
+                    id: "k1-1", destination: .route(.contacts), prepare: { env, conn in await settleList(env, conn) }),
+                MVScreenshotEntry(
+                    id: "k1-3", destination: .route(.contacts),
+                    prepare: { env, conn in
+                        let store = await settleList(env, conn)
+                        store.setQuery("web")
+                        _ = await poll { store.recentHits.isEmpty ? nil : true }
+                    }),
+                MVScreenshotEntry(
+                    id: "k4-4", destination: .route(.contacts), prepare: { env, conn in await settleList(env, conn) }),
+                MVScreenshotEntry(
+                    id: "k1-loading", destination: .route(.contacts),
+                    prepare: { env, conn in
+                        let store = ContactsStoreHolder.shared.store(for: conn, serverURL: env.backendURL)
+                        await store.load()
+                        _ = await poll { store.contacts.isEmpty ? nil : true }
+                    }),
+                MVScreenshotEntry(
+                    id: "k1-offline", destination: .route(.contacts),
+                    prepare: { env, conn in await settleList(env, conn) }),
+                MVScreenshotEntry(
+                    id: "k1-failed", destination: .route(.contacts),
+                    prepare: { env, conn in await settleList(env, conn) }),
+                MVScreenshotEntry(
+                    id: "k2-1", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
+                    prepare: { _, _ in await settlePerson() }),
+                MVScreenshotEntry(
+                    id: "k2-2", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
+                    prepare: { _, _ in
+                        await settlePerson()
+                        ContactsDebugState.shared.requestPersonScrollToEnd()
+                        try? await Task.sleep(for: .milliseconds(600))
+                    }),
+                MVScreenshotEntry(
+                    id: "k2-4",
+                    destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
+                    prepare: { _, _ in await settlePerson() }),
+                MVScreenshotEntry(
+                    id: "k4-3", destination: .route(.person(.contact(ContactsFixtures.readOnlyId))),
+                    prepare: { _, _ in await settlePerson() }),
+                MVScreenshotEntry(
+                    id: "k1-4", destination: .route(.contacts),
+                    prepare: { env, conn in
+                        let store = await settleList(env, conn)
+                        guard let selection = await poll({ ContactsFixtures.activeSelection }) else { return }
+                        let chosen = ["Ben Fischer", "Clara Neumann", "Felix Brandt"].compactMap { name in
+                            store.contacts.first { $0.summary == name }?.id
+                        }
+                        selection.begin(with: chosen.first)
+                        for id in chosen.dropFirst() { selection.toggle(id) }
+                        try? await Task.sleep(for: .milliseconds(400))
+                    }),
+                MVScreenshotEntry(
+                    id: "k1-group", destination: .route(.contactGroup("Family")),
+                    prepare: { env, conn in await settleList(env, conn) }),
+                MVScreenshotEntry(
+                    id: "k1-long", destination: .route(.contacts),
+                    prepare: { env, conn in
+                        await settleList(env, conn)
+                        ContactsDebugState.shared.requestListScroll(to: CalendarContactsFixtureCorpus.longNameContactId)
+                        try? await Task.sleep(for: .milliseconds(300))
+                    }),
+                MVScreenshotEntry(
+                    id: "k1-nameless", destination: .route(.contacts),
+                    prepare: { env, conn in
+                        await settleList(env, conn)
+                        ContactsDebugState.shared.requestListScroll(to: nil)
+                        try? await Task.sleep(for: .milliseconds(300))
+                    }),
+                person("k2-photo", CalendarContactsFixtureCorpus.photoContactId),
+                person("k2-long", CalendarContactsFixtureCorpus.longNameContactId),
+                person("k2-nameless", CalendarContactsFixtureCorpus.namelessContactId),
+                editForm("k3-1"),
+                editForm("k3-2") { ContactsDebugState.shared.requestFormCustomLabel() },
+                editForm("k3-5") { ContactsDebugState.shared.requestFormScroll(to: "addresses") },
+                editForm("k3-3") {
+                    ContactsDebugState.shared.requestFormBirthday()
                     try? await Task.sleep(for: .milliseconds(300))
-                }),
-            MVScreenshotEntry(
-                id: "k1-nameless", destination: .route(.contacts),
-                prepare: { env, conn in
-                    await settleList(env, conn)
-                    ContactsDebugState.shared.requestListScroll(to: nil)
-                    try? await Task.sleep(for: .milliseconds(300))
-                }),
-            person("k2-photo", CalendarContactsFixtureCorpus.photoContactId),
-            person("k2-long", CalendarContactsFixtureCorpus.longNameContactId),
-            person("k2-nameless", CalendarContactsFixtureCorpus.namelessContactId),
-            editForm("k3-1"),
-            editForm("k3-2") { ContactsDebugState.shared.requestFormCustomLabel() },
-            editForm("k3-5") { ContactsDebugState.shared.requestFormScroll(to: "addresses") },
-            editForm("k3-3") {
-                ContactsDebugState.shared.requestFormBirthday()
-                try? await Task.sleep(for: .milliseconds(300))
-                ContactsDebugState.shared.requestFormScroll(to: "birthday")
-            },
-            MVScreenshotEntry(
-                id: "k3-4",
-                destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
-                prepare: { _, _ in await openNewContactForTom() }),
-            MVScreenshotEntry(
-                id: "k3-refused",
-                destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
-                prepare: { _, _ in
-                    ContactsFixtures.refuseNewContacts()
-                    await openNewContactForTom()
-                    _ = await ContactsFixtures.activeFormStore?.save()
-                    try? await Task.sleep(for: .milliseconds(300))
-                }),
-            MVScreenshotEntry(
-                id: "k3-draft", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
-                prepare: { _, _ in
-                    await settlePerson()
-                    // A draft from yesterday: a new number and a changed note, begun on a version of
-                    // the contact that has changed since.
-                    var changes = MVContactForm.Changes()
-                    changes.notes = "Vegetarian. Has the key to the climbing hall locker (no. 214). Moving in March."
-                    changes.phones = [
-                        MVContactForm.Entry(type: "mobile", value: "+49 171 555 0142"),
-                        MVContactForm.Entry(type: "work", value: "+49 241 555 0100"),
-                        MVContactForm.Entry(type: "home", value: "+49 241 555 0199"),
-                    ]
-                    await ContactsStoreHolder.shared.drafts.save(
-                        MVContactDraft(
-                            kind: .edit(contactId: ContactsFixtures.lenaId, changes: changes, fingerprint: "older"),
-                            savedAt: Date().addingTimeInterval(-26 * 60 * 60)))
-                    await openForm(.edit(ContactsFixtures.lenaId))
-                }),
-        ]
+                    ContactsDebugState.shared.requestFormScroll(to: "birthday")
+                },
+                MVScreenshotEntry(
+                    id: "k3-4",
+                    destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
+                    prepare: { _, _ in await openNewContactForTom() }),
+                MVScreenshotEntry(
+                    id: "k3-refused",
+                    destination: .route(.person(.address(email: ContactsFixtures.tomEmail, name: "Tom Webster"))),
+                    prepare: { _, _ in
+                        ContactsFixtures.refuseNewContacts()
+                        await openNewContactForTom()
+                        _ = await ContactsFixtures.activeFormStore?.save()
+                        try? await Task.sleep(for: .milliseconds(300))
+                    }),
+                MVScreenshotEntry(
+                    id: "k3-draft", destination: .route(.person(.contact(ContactsFixtures.lenaId))),
+                    prepare: { _, _ in
+                        await settlePerson()
+                        // A draft from yesterday: a new number and a changed note, begun on a version of
+                        // the contact that has changed since.
+                        var changes = MVContactForm.Changes()
+                        changes.notes =
+                            "Vegetarian. Has the key to the climbing hall locker (no. 214). Moving in March."
+                        changes.phones = [
+                            MVContactForm.Entry(type: "mobile", value: "+49 171 555 0142"),
+                            MVContactForm.Entry(type: "work", value: "+49 241 555 0100"),
+                            MVContactForm.Entry(type: "home", value: "+49 241 555 0199"),
+                        ]
+                        await ContactsStoreHolder.shared.drafts.save(
+                            MVContactDraft(
+                                kind: .edit(contactId: ContactsFixtures.lenaId, changes: changes, fingerprint: "older"),
+                                savedAt: Date().addingTimeInterval(-26 * 60 * 60)))
+                        await openForm(.edit(ContactsFixtures.lenaId))
+                    }),
+            ] + ConnectionsScreenshots.entries
 
         /// A contact's page at its top, its photo given time to arrive.
         private static func person(_ id: String, _ contactId: UUID) -> MVScreenshotEntry {
@@ -191,7 +195,7 @@ import MailVerdictKit
         @MainActor
         private static func settlePerson() async {
             guard let store = await poll({ ContactsFixtures.activePersonStore }) else { return }
-            _ = await poll { store.isLoading || store.mail == .loading ? nil : true }
+            _ = await poll { store.isLoading || store.mail == .loading || store.events == .loading ? nil : true }
         }
 
         /// Up to five seconds, checked every 50 ms.

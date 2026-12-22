@@ -1,3 +1,4 @@
+import Combine
 import MailVerdictKit
 import SwiftUI
 import UIKit
@@ -19,6 +20,8 @@ struct ComposerScreen: View {
     @State private var confirmingClose = false
     @State private var showsPhotoPicker = false
     @State private var showsFileImporter = false
+    /// A recipient's page, over the message being written.
+    @State private var shownPerson: MVConnections.PersonLink?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -60,6 +63,11 @@ struct ComposerScreen: View {
             ComposerPhotoPicker(onFinish: { showsPhotoPicker = false }, onPick: { store.addAttachments($0) })
                 .ignoresSafeArea()
         }
+        .sheet(item: $shownPerson) { person in
+            NavigationStack {
+                PersonScreen(ref: person.ref, environment: environment, connection: connection, overComposer: true)
+            }
+        }
         .fileImporter(isPresented: $showsFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) {
             result in
             guard case .success(let urls) = result else { return }
@@ -71,11 +79,20 @@ struct ComposerScreen: View {
         }
         .onDisappear { closeDown() }
         #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: ContactsDebugState.showPersonOverComposer)) { note in
+                if let address = note.object as? String { shownPerson = connections.person(written: address) }
+            }
             .screenshotReady(compose: intent, environment: environment, connection: connection)
         #endif
     }
 
     // MARK: - Content
+
+    private var connections: MVConnections { MVConnections(shell: environment.shell) }
+
+    private func showPerson(_ person: MVConnections.PersonLink) {
+        shownPerson = person
+    }
 
     @ViewBuilder
     private var content: some View {
@@ -101,7 +118,7 @@ struct ComposerScreen: View {
                 banners
                 RecipientTokenField(
                     field: .to, store: store, activeField: $activeField, onQueryChange: suggestions.update,
-                    autofocus: intent.focusesRecipientsOnOpen)
+                    autofocus: intent.focusesRecipientsOnOpen, connections: connections, showPerson: showPerson)
                 if let hint = store.sendHint {
                     Text(hint)
                         .font(.footnote)
@@ -126,11 +143,14 @@ struct ComposerScreen: View {
     @ViewBuilder
     private var headerRowsAfterTo: some View {
         if store.showsCcBcc {
-            RecipientTokenField(field: .cc, store: store, activeField: $activeField, onQueryChange: suggestions.update)
+            RecipientTokenField(
+                field: .cc, store: store, activeField: $activeField, onQueryChange: suggestions.update,
+                connections: connections, showPerson: showPerson)
             Divider()
             if suggestingField != .cc {
                 RecipientTokenField(
-                    field: .bcc, store: store, activeField: $activeField, onQueryChange: suggestions.update)
+                    field: .bcc, store: store, activeField: $activeField, onQueryChange: suggestions.update,
+                    connections: connections, showPerson: showPerson)
                 Divider()
                 if suggestingField != .bcc {
                     if store.showsFromPicker {

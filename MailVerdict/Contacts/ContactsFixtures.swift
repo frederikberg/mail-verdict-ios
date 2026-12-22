@@ -77,6 +77,47 @@ import UIKit
                 })
             let recentContactsData = (try? encoder.encode(recentContacts)) ?? Data()
             MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/recent") { recentContactsData }
+            let eventsData = (try? encoder.encode(eventsWithLena(corpus))) ?? Data()
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/calendar/events/search") { eventsData }
+        }
+
+        /// The person's next events as the server's search finds them: a lunch tomorrow and the
+        /// climbing hall on the coming Saturday, with one ended event the page leaves out.
+        private static func eventsWithLena(_ corpus: CalendarContactsFixtureCorpus.Corpus) -> EventSearchResponse {
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: Date())
+            func at(_ days: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+                let day = calendar.date(byAdding: .day, value: days, to: today) ?? today
+                return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+            }
+            let saturday = (7 - calendar.component(.weekday, from: today)) % 7
+            let lena = EventSearchMatch(field: "guest", text: "Lena Hofmann <lena.hofmann@example.com>")
+            func hit(
+                _ n: Int, _ summary: String, calendar index: Int, start: Date, minutes: Int, place: String,
+                upcoming: Bool
+            )
+                -> EventSearchHit
+            {
+                let calendarId = corpus.calendars[min(index, corpus.calendars.count - 1)].id
+                let id = UUID(uuidString: String(format: "e7e70000-0000-4000-8000-%012x", n))!
+                return EventSearchHit(
+                    objectId: id, recurrenceId: nil, calendarId: calendarId, uid: "\(id)@example.com",
+                    summary: summary, dtstart: start, dtend: start.addingTimeInterval(TimeInterval(minutes * 60)),
+                    tz: calendar.timeZone.identifier, allDay: false, location: place, status: .confirmed, rrule: nil,
+                    isRecurring: false, organizer: nil, partstat: .accepted, upcoming: upcoming, calendarHidden: false,
+                    match: lena)
+            }
+            return EventSearchResponse(hits: [
+                hit(
+                    1, "Lunch with Lena", calendar: 0, start: at(1, 12, 30), minutes: 60, place: "Pizzeria Roma",
+                    upcoming: true),
+                hit(
+                    2, "Climbing with Lena", calendar: 2, start: at(saturday == 0 ? 7 : saturday, 10), minutes: 150,
+                    place: "Kletterhalle Aachen", upcoming: true),
+                hit(
+                    3, "Book club", calendar: 0, start: at(-12, 19), minutes: 120, place: "Café Kittel", upcoming: false
+                ),
+            ])
         }
 
         /// The picture of the contact with a photo: a drawn portrait, so the sweep needs no image file.

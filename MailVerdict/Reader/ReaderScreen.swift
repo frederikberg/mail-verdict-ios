@@ -110,6 +110,9 @@ private struct ReaderContent: View {
                 model.addressChoice?.address ?? "", isPresented: isPresented($model.addressChoice),
                 titleVisibility: .visible, presenting: model.addressChoice
             ) { choice in
+                if let person = choice.person {
+                    Button(person.title) { model.show(person.route) }
+                }
                 Button("Copy Address") { model.copy(choice.address) }
                 Button("New Message to \(choice.address)") { model.compose(to: choice.address) }
                 if choice.field != .from, choice.line.count > 1 {
@@ -141,6 +144,9 @@ private struct ReaderContent: View {
                 isPresented: isPresented($model.confirmingPhoneHandoff)
             ) {
                 Button(model.phoneHandoffIsMessage ? "Send Message" : "Call") { model.confirmPhoneHandoff() }
+                if model.offersPhoneToContact {
+                    Button("Add to a Contact…") { model.choosePhoneContact() }
+                }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text(model.confirmingPhoneHandoff?.absoluteString.split(separator: ":").last.map(String.init) ?? "")
@@ -167,6 +173,12 @@ private struct ReaderContent: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Sent with your next reply.")
+            }
+            .sheet(item: $model.phoneForContact) { request in
+                ContactPicker(store: model.contactsStore, title: "Add to a contact") { contact in
+                    model.addPhone(request.number, to: contact)
+                }
+                .task { await model.contactsStore.load() }
             }
             .sheet(item: $model.moveRequest) { request in
                 MovePickerSheet(
@@ -273,7 +285,7 @@ struct ReaderOptionsMenuContent: View {
     let model: ReaderScreenModel
 
     var body: some View {
-        if let context = model.session.optionsContext() {
+        if let context = model.optionsContext {
             let groups = MessageActionSet.actions(for: context)
             ForEach(groups.indices, id: \.self) { index in
                 group(groups[index], context: context)

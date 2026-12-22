@@ -88,6 +88,7 @@ import MailVerdictKit
                     ).utf8)
                 MVFixtureURLProtocol.register(method: "GET", path: "/api/assistant") { state }
             case "c8-4-servers": (area, servers) = (.mail, .withFailing)
+            case let id? where ConnectionsScreenshots.switchOnIds.contains(id): (area, servers) = (.mail, .corpus)
             default: return false
             }
             MVShell.remember(area: area, hasCalendarServer: servers != .empty, barAnnounced: announced, in: defaults)

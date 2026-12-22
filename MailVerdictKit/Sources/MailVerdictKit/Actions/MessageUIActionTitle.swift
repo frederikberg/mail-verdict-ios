@@ -30,6 +30,8 @@ extension MVMessageUIAction {
         case .summariseMail: return "Summarise"
         case .draftReplyWithAssistant: return "Draft a Reply"
         case .addToCalendarWithAssistant: return "Add to Calendar"
+        case .addToContactsWithAssistant: return "Add to Contacts"
+        case .newEventFromMail: return "New Event from This Mail"
         case .addRule: return "Add Rule…"
         case .showInFolder: return "Show in Folder"
         case .delete: return "Delete"
@@ -62,6 +64,8 @@ extension MVMessageUIAction {
         case .summariseMail: return "text.alignleft"
         case .draftReplyWithAssistant: return "arrowshape.turn.up.left"
         case .addToCalendarWithAssistant: return "calendar.badge.plus"
+        case .addToContactsWithAssistant: return "person.crop.circle.badge.plus"
+        case .newEventFromMail: return "calendar"
         case .addRule: return MVSymbols.addRule
         case .showInFolder: return MVSymbols.showInFolder
         case .delete: return MVSymbols.delete

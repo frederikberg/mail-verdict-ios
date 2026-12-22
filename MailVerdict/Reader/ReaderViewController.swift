@@ -435,6 +435,16 @@ final class ReaderViewController: UIViewController, UIScrollViewDelegate, Messag
             model.optionsPreview = true
         }
 
+        /// The menu behind the current message's sender, through the link its header sends.
+        func showSenderMenu() {
+            model.handle(.control(.address(messageId: paging.currentId, field: .from, index: 0)))
+        }
+
+        /// The question a tapped phone number asks.
+        func showPhoneQuestion(_ url: URL) {
+            model.handle(.phone(url))
+        }
+
         /// `ReaderAppearanceProbe` on the current page, as JSON.
         func measureAppearance() async -> String? {
             await currentPage?.debugEvaluate(ReaderAppearanceProbe.script)
