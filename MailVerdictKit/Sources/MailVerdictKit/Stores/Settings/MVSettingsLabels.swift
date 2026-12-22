@@ -159,9 +159,8 @@ extension MVSettingsCategory {
 /// editable field. `ai`'s write-only key status is computed on every read and stripped from any
 /// write (`settings_api.py`'s `_AI_COMPUTED_FIELDS`). `semantic`'s active_model/active_provider/
 /// active_base_url are managed by the backend's backfill reconciler during a re-embed
-/// (`embeddings/worker.py`'s `_maybe_cutover`), never something to type into. `calendar` has its
-/// own computed field (`default_calendar_id`) but calendar settings are out of this app's scope
-/// entirely, so there is nothing to exclude it from.
+/// (`embeddings/worker.py`'s `_maybe_cutover`), never something to type into. `calendar` is not
+/// an `MVSettingsCategory`, so the generic form never renders it.
 public enum MVSettingsComputedFields {
     private static let semanticManaged: Set<String> = [
         "active_model", "active_provider", "active_base_url",

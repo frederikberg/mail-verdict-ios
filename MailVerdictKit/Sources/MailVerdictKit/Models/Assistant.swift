@@ -1073,58 +1073,6 @@ public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public let setupUnavailable: AssistantSetupUnavailable?
 }
 
-// MARK: - Contacts, for a contact chip's sheet
-
-public struct ContactEmailIO: ContractModel, Codable, Sendable, Hashable {
-    public static let schemaName = "ContactEmailIO"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case email, type }
-    public typealias CodingKeys = ContractKeys
-
-    public let email: String
-    public let type: String?
-}
-
-public struct ContactPhoneIO: ContractModel, Codable, Sendable, Hashable {
-    public static let schemaName = "ContactPhoneIO"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case number, type }
-    public typealias CodingKeys = ContractKeys
-
-    public let number: String
-    public let type: String?
-}
-
-public struct ContactAddressIO: ContractModel, Codable, Sendable, Hashable {
-    public static let schemaName = "ContactAddressIO"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case label, text }
-    public typealias CodingKeys = ContractKeys
-
-    public let label: String?
-    public let text: String
-}
-
-/// One contact, read-only: what a contact chip's sheet shows. The photo is not drawn there.
-public struct ContactResponse: ContractModel, Decodable, Sendable, Hashable {
-    public static let schemaName = "ContactResponse"
-    public enum ContractKeys: String, CodingKey, CaseIterable {
-        case id, addressbookName = "addressbook_name", summary, emails, organization, title, phones, addresses,
-            birthday, urls, notes, categories
-    }
-    public typealias CodingKeys = ContractKeys
-
-    public let id: UUID
-    public let addressbookName: String
-    public let summary: String
-    public let emails: [ContactEmailIO]
-    public let organization: String?
-    public let title: String?
-    public let phones: [ContactPhoneIO]
-    public let addresses: [ContactAddressIO]
-    public let birthday: String?
-    public let urls: [String]
-    public let notes: String?
-    public let categories: [String]
-}
-
 // MARK: - Live events
 
 /// The `data` of the five assistant events, mirrored from `api-contract/sse-payloads.json`

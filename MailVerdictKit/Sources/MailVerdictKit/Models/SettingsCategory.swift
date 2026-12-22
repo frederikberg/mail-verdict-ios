@@ -1,7 +1,7 @@
 /// `GET/PUT /api/settings/{category}` — mirrors `mail_verdict.settings.defaults.SettingCategory`.
-/// `calendar` is a real server category but out of scope here (calendar management screens are
-/// not part of this app), so it is not exposed as a case an in-scope screen could reach for —
-/// fetch it by its raw string if something genuinely needs it.
+/// `calendar` is a real server category, left out of this enum so the generic settings form never
+/// offers it: its three fields have their own typed shape (`MVCalendarSettings`) and calls
+/// (`MVApiClient.getCalendarSettings`).
 ///
 /// Each category's body is an untyped JSON object the server renders generically as a form —
 /// `MVApiClient` returns the raw `Data` for these routes rather than a typed model, and turning

@@ -128,11 +128,6 @@ extension MVApiClient {
         try await send(path: "/api/me/assistant-key", method: "DELETE")
     }
 
-    /// One contact, for a contact chip's sheet.
-    public func getContact(id: UUID) async throws -> ContactResponse {
-        try await send(path: "/api/contacts/\(id)")
-    }
-
     /// A name or id that is one path segment (a secret's name, a rule's id). Anything outside
     /// `[A-Za-z0-9_-]` is percent-encoded rather than sent as a different path.
     static func pathSegment(_ value: String) -> String {

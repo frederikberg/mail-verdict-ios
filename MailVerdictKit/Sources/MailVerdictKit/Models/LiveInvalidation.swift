@@ -22,10 +22,24 @@ public enum MVLiveInvalidation: Sendable, Equatable {
     /// `order.updated` -- `orderId` names which order; `change` is `"created"`, `"updated"` or
     /// `"deleted"` (the register spans accounts, so this is broadcast on every account's ring).
     case orderChanged(orderId: UUID?, change: String?)
-    /// `outbox.updated` carrying `itip: "reply"`, or `calendar.object` — the reader's invitation
-    /// card and its event-details sheet are what this refreshes, never a mail toast or list
-    /// refresh.
+    /// `outbox.updated` carrying `itip: "reply"` — the reader's invitation card and its
+    /// event-details sheet are what this refreshes, never a mail toast or list refresh.
     case invitationOrEventChanged
+    /// `calendar.object`: one stored event changed, was added or removed (the app's own writes and
+    /// sync arrivals alike).
+    case calendarObjectChanged(MVCalendarObjectChange)
+    /// `calendar.collection`: a calendar changed on the server or in the person's preferences
+    /// (shown, colour, answering address).
+    case calendarCollectionChanged(davAccountId: UUID?, calendarId: UUID?)
+    /// `calendar.account`: a calendar server was added, changed, synced or removed.
+    case calendarAccountChanged(davAccountId: UUID?)
+    /// `calendar.links_changed`: the address-to-calendar mapping was replaced.
+    case calendarLinksChanged
+    /// `contact.object`: one stored contact changed, was added or removed; `op` is `"insert"`,
+    /// `"update"` or `"delete"`.
+    case contactObjectChanged(objectId: UUID?, addressbookId: UUID?, op: String?)
+    /// `contact.collection`: an address book changed on the server.
+    case contactCollectionChanged(davAccountId: UUID?, addressbookId: UUID?)
     /// `access_key.changed` -- one of the user's access keys was attached, changed, signed out or
     /// removed.
     case accessKeysChanged
@@ -41,9 +55,8 @@ public enum MVLiveInvalidation: Sendable, Equatable {
     /// An assistant event whose payload did not decode: whoever shows that chat (or, without a
     /// chat id, every chat) reads again rather than missing the change.
     case assistantStale(chatId: UUID?)
-    /// Every event name this app has no effect for — `pipeline.*`, and every `calendar.*` /
-    /// `contact.*` besides `calendar.object`. Carrying the name rather than discarding it keeps
-    /// this a decision a test can see, not a silent drop.
+    /// Every event name this app has no effect for — `pipeline.*`. Carrying the name rather than
+    /// discarding it keeps this a decision a test can see, not a silent drop.
     case ignored(SSEEventName)
     /// An event name the vendored snapshot does not know about yet — never thrown away, the same
     /// reasoning as `.ignored`, but distinguished because it means the contract has drifted
@@ -82,5 +95,31 @@ public struct MVOutboxEventPayload: Sendable, Equatable {
         self.status = status
         self.kind = kind
         self.itip = itip
+    }
+}
+
+/// `calendar.object`'s own payload — mirrored by hand against `server.py`'s `dav_object` handler,
+/// since SSE payload shapes are untyped dicts server-side. `dtstart` and `dtend` are the changed
+/// event's own span; a `nil` span (or `isRecurring` `nil`) means the server could not narrow the
+/// change, so a cache keyed by month drops every month rather than guessing which.
+public struct MVCalendarObjectChange: Sendable, Equatable {
+    public let objectId: UUID?
+    public let calendarId: UUID?
+    /// `"insert"`, `"update"` or `"delete"`.
+    public let op: String?
+    public let dtstart: Date?
+    public let dtend: Date?
+    public let isRecurring: Bool?
+
+    public init(
+        objectId: UUID?, calendarId: UUID?, op: String?, dtstart: Date? = nil, dtend: Date? = nil,
+        isRecurring: Bool? = nil
+    ) {
+        self.objectId = objectId
+        self.calendarId = calendarId
+        self.op = op
+        self.dtstart = dtstart
+        self.dtend = dtend
+        self.isRecurring = isRecurring
     }
 }

@@ -31,4 +31,93 @@ extension MVApiClient {
             body: try Self.encodeBody(request)
         )
     }
+
+    /// One calendar month of events, series expanded, for the calendars named (every enabled one
+    /// without `calendarIds`). `timeZone` is always sent: with it the server cuts the month at
+    /// that zone's midnight, without it at UTC's, which puts an evening event in the wrong month.
+    /// A multi-day event is returned for every month it touches.
+    public func listEvents(
+        year: Int, month: Int, calendarIds: [UUID]? = nil, timeZone: TimeZone
+    ) async throws -> EventListResponse {
+        var query = [URLQueryItem(name: "month", value: String(format: "%04d-%02d", year, month))]
+        if let calendarIds {
+            query.append(URLQueryItem(name: "calendars", value: calendarIds.map(\.uuidString).joined(separator: ",")))
+        }
+        query.append(URLQueryItem(name: "tz", value: timeZone.identifier))
+        return try await send(path: "/api/calendar/events", query: query)
+    }
+
+    public func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
+        try await send(path: "/api/calendar/events", method: "POST", body: try Self.encodeBody(request))
+    }
+
+    public func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
+        try await send(
+            path: "/api/calendar/events/\(objectId)", method: "PATCH", body: try Self.encodeBody(request))
+    }
+
+    /// Without a `request` the whole object goes; `this` marks one occurrence cancelled instead.
+    public func deleteEvent(objectId: UUID, _ request: EventDeleteRequest? = nil) async throws {
+        try await sendNoContent(
+            path: "/api/calendar/events/\(objectId)", method: "DELETE",
+            body: try request.map { try Self.encodeBody($0) })
+    }
+
+    public func createCalendar(_ request: CalendarCreateRequest) async throws -> MVCalendar {
+        try await send(path: "/api/calendars", method: "POST", body: try Self.encodeBody(request))
+    }
+
+    public func updateCalendar(id: UUID, _ request: CalendarUpdateRequest) async throws -> MVCalendar {
+        try await send(path: "/api/calendars/\(id)", method: "PATCH", body: try Self.encodeBody(request))
+    }
+
+    /// Destroys every event of the calendar on the server. `confirmEventCount` must be the
+    /// calendar's `totalCount`; a different number is answered 409 naming the real one.
+    public func deleteCalendar(id: UUID, confirmEventCount: Int) async throws {
+        try await sendNoContent(
+            path: "/api/calendars/\(id)", method: "DELETE",
+            query: [URLQueryItem(name: "confirm_event_count", value: String(confirmEventCount))])
+    }
+
+    public func getCalendarLinks() async throws -> CalendarLinksOut {
+        try await send(path: "/api/calendar/links")
+    }
+
+    public func putCalendarLinks(_ request: CalendarLinksUpdateRequest) async throws -> CalendarLinksOut {
+        try await send(path: "/api/calendar/links", method: "PUT", body: try Self.encodeBody(request))
+    }
+
+    public func listDavAccounts() async throws -> [DavAccountResponse] {
+        try await send(path: "/api/dav-accounts")
+    }
+
+    public func getDavAccount(id: UUID) async throws -> DavAccountResponse {
+        try await send(path: "/api/dav-accounts/\(id)")
+    }
+
+    public func createDavAccount(_ request: DavAccountCreateRequest) async throws -> DavAccountResponse {
+        try await send(path: "/api/dav-accounts", method: "POST", body: try Self.encodeBody(request))
+    }
+
+    public func updateDavAccount(id: UUID, _ request: DavAccountUpdateRequest) async throws -> DavAccountResponse {
+        try await send(path: "/api/dav-accounts/\(id)", method: "PATCH", body: try Self.encodeBody(request))
+    }
+
+    /// Removes the server's mirror only; nothing on the remote calendar server is touched.
+    public func deleteDavAccount(id: UUID) async throws {
+        try await sendNoContent(path: "/api/dav-accounts/\(id)", method: "DELETE")
+    }
+
+    /// Asks for a sync now rather than at the next poll.
+    public func syncDavAccount(id: UUID) async throws -> DavSyncRequested {
+        try await send(path: "/api/dav-accounts/\(id)/sync", method: "POST")
+    }
+
+    public func getCalendarSettings() async throws -> MVCalendarSettings {
+        try await send(path: "/api/settings/calendar")
+    }
+
+    public func updateCalendarSettings(_ update: MVCalendarSettingsUpdate) async throws -> MVCalendarSettings {
+        try await send(path: "/api/settings/calendar", method: "PUT", body: try Self.encodeBody(update))
+    }
 }

@@ -1,8 +1,7 @@
 import Foundation
 
-// Mirrors mail_verdict/api/schemas.py's calendar and invitation shapes this app ports (the
-// reader's invitation card, a read-only event-details sheet, and the writable-calendar picker
-// for importing a new invitation). Calendar management screens are out of scope.
+// Mirrors mail_verdict/api/schemas.py's calendar, event, DAV account and invitation shapes: the
+// reader's invitation card, event pages and forms, the calendars sheet and the calendar servers.
 
 public enum MVPartstat: String, Sendable, Equatable, CaseIterable, Codable {
     case needsAction = "needs-action"
@@ -140,6 +139,18 @@ public struct EventReminder: ContractModel, Codable, Sendable, Equatable {
     }
 }
 
+/// What every follow-up call about an event names: the stored object and, for an occurrence of a
+/// series, its `recurrenceId` (`nil` for the master or a single event).
+public struct MVEventKey: Hashable, Codable, Sendable {
+    public let objectId: UUID
+    public let recurrenceId: String?
+
+    public init(objectId: UUID, recurrenceId: String?) {
+        self.objectId = objectId
+        self.recurrenceId = recurrenceId
+    }
+}
+
 /// One event instance — the master, or one named occurrence (`recurrenceId` set).
 public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identifiable {
     public static let schemaName = "EventInstanceOut"
@@ -153,10 +164,10 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
     }
     public typealias CodingKeys = ContractKeys
 
-    /// `objectId` alone, not paired with `recurrenceId` — a recurring event's occurrences all
-    /// share one `objectId`, but nothing in this app lists two `EventInstance`s side by side
-    /// (the reader's card shows one event at a time), so the collision never arises in practice.
-    public var id: UUID { objectId }
+    /// The occurrence's identity: every occurrence of a series shares one `objectId`, so a list
+    /// of instances (and the merge of two month windows that both return a multi-day event) is
+    /// keyed by `objectId` and `recurrenceId` together.
+    public var id: MVEventKey { MVEventKey(objectId: objectId, recurrenceId: recurrenceId) }
     public let objectId: UUID
     public let recurrenceId: String?
     public let calendarId: UUID
@@ -412,5 +423,517 @@ public struct MVCalendar: ContractModel, Codable, Sendable, Equatable, Identifia
         self.defaultReminderMinutes = defaultReminderMinutes
         self.remindersEnabled = remindersEnabled
         self.resolvedDefaultReminderMinutes = resolvedDefaultReminderMinutes
+    }
+}
+
+// MARK: - Event writes and the month list
+
+/// A guest named on a new event.
+public struct EventAttendeeIn: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "EventAttendeeIn"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case email, cn }
+    public typealias CodingKeys = ContractKeys
+
+    public let email: String
+    public let cn: String?
+
+    public init(email: String, cn: String? = nil) {
+        self.email = email
+        self.cn = cn
+    }
+}
+
+/// Which events of a series a change or a delete applies to. The server also knows `following`
+/// and answers it with 422, so it is not offered.
+public enum MVEventScope: String, Sendable, Equatable, CaseIterable, Codable {
+    case this
+    case all
+}
+
+/// `POST /api/calendar/events`. `dtstart` and `dtend` are wire text, never a `Date`:
+/// `MVDateFormatting` writes an instant with an offset, which is right for none of the three
+/// forms the server reads. A timed event created with `tz` is sent as the wall-clock reading in
+/// that zone without an offset (`2026-12-24T15:00:00`); an all-day event, without `tz`, as UTC
+/// midnight of its first day with `dtend` the exclusive end; an edit (`EventUpdateRequest`)
+/// sends UTC instants and never `tz`. A `uid` makes the create idempotent per calendar.
+public struct EventCreateRequest: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "EventCreateRequest"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case calendarId = "calendar_id", summary, dtstart, dtend, tz, allDay = "all_day", location,
+            description, rrule, attendees, reminders, transparency, uid
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let calendarId: UUID
+    public let summary: String
+    public let dtstart: String
+    public let dtend: String
+    public let tz: String?
+    @MVDefaulted<MVDefaultFalse> public var allDay: Bool
+    public let location: String?
+    public let description: String?
+    /// The raw RRULE value, without the `RRULE:` prefix.
+    public let rrule: String?
+    /// Guests are mailed an invitation at once, so the calendar needs a linked identity.
+    public let attendees: [EventAttendeeIn]?
+    public let reminders: [EventReminder]?
+    public let transparency: MVEventTransparency?
+    public let uid: String?
+
+    public init(
+        calendarId: UUID, summary: String, dtstart: String, dtend: String, tz: String? = nil,
+        allDay: Bool = false, location: String? = nil, description: String? = nil, rrule: String? = nil,
+        attendees: [EventAttendeeIn]? = nil, reminders: [EventReminder]? = nil,
+        transparency: MVEventTransparency? = nil, uid: String? = nil
+    ) {
+        self.calendarId = calendarId
+        self.summary = summary
+        self.dtstart = dtstart
+        self.dtend = dtend
+        self.tz = tz
+        self.allDay = allDay
+        self.location = location
+        self.description = description
+        self.rrule = rrule
+        self.attendees = attendees
+        self.reminders = reminders
+        self.transparency = transparency
+        self.uid = uid
+    }
+}
+
+/// `PATCH /api/calendar/events/{id}`. The server leaves a `nil` field alone, so a text field is
+/// cleared with `""` (`rrule` included: `""` makes the event stop repeating) and `reminders` with
+/// `[]`. `scope` `this` needs `recurrenceId`; the other way round the server answers 400. The
+/// server refuses `attendees` and `tz` here (422), so this type carries neither.
+public struct EventUpdateRequest: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "EventUpdateRequest"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case calendarId = "calendar_id", summary, dtstart, dtend, allDay = "all_day", location,
+            description, rrule, scope, recurrenceId = "recurrence_id", reminders, transparency
+    }
+    public typealias CodingKeys = ContractKeys
+
+    /// Moves the event to this calendar.
+    public let calendarId: UUID?
+    public let summary: String?
+    public let dtstart: String?
+    public let dtend: String?
+    public let allDay: Bool?
+    public let location: String?
+    public let description: String?
+    public let rrule: String?
+    public let scope: MVEventScope?
+    public let recurrenceId: String?
+    public let reminders: [EventReminder]?
+    public let transparency: MVEventTransparency?
+
+    public init(
+        calendarId: UUID? = nil, summary: String? = nil, dtstart: String? = nil, dtend: String? = nil,
+        allDay: Bool? = nil, location: String? = nil, description: String? = nil, rrule: String? = nil,
+        scope: MVEventScope? = nil, recurrenceId: String? = nil, reminders: [EventReminder]? = nil,
+        transparency: MVEventTransparency? = nil
+    ) {
+        self.calendarId = calendarId
+        self.summary = summary
+        self.dtstart = dtstart
+        self.dtend = dtend
+        self.allDay = allDay
+        self.location = location
+        self.description = description
+        self.rrule = rrule
+        self.scope = scope
+        self.recurrenceId = recurrenceId
+        self.reminders = reminders
+        self.transparency = transparency
+    }
+}
+
+/// The optional body of `DELETE /api/calendar/events/{id}`: without it the whole object goes.
+public struct EventDeleteRequest: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "EventDeleteRequest"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case scope, recurrenceId = "recurrence_id" }
+    public typealias CodingKeys = ContractKeys
+
+    public let scope: MVEventScope?
+    public let recurrenceId: String?
+
+    public init(scope: MVEventScope? = nil, recurrenceId: String? = nil) {
+        self.scope = scope
+        self.recurrenceId = recurrenceId
+    }
+}
+
+/// One calendar month of events — `GET /api/calendar/events`. A multi-day event comes back in
+/// every month it touches, so two months are merged by `EventInstance.id`.
+public struct EventListResponse: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "EventListResponse"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case events, truncated }
+    public typealias CodingKeys = ContractKeys
+
+    public let events: [EventInstance]
+    /// The server ran out of time expanding series: `events` may be missing some, and an empty
+    /// list is not a free month.
+    @MVDefaulted<MVDefaultFalse> public var truncated: Bool
+
+    public init(events: [EventInstance], truncated: Bool = false) {
+        self.events = events
+        self.truncated = truncated
+    }
+}
+
+// MARK: - Calendars
+
+private extension KeyedEncodingContainer {
+    /// A `PATCH` field with three states: `nil` is left out (leave it), `.some(nil)` is written as
+    /// `null` (clear it) and `.some(.some(value))` sets it — see `AccountUpdateRequest`.
+    mutating func encodeClearable<T: Encodable>(_ value: T??, forKey key: Key) throws {
+        guard let value else { return }
+        if let value {
+            try encode(value, forKey: key)
+        } else {
+            try encodeNil(forKey: key)
+        }
+    }
+}
+
+public struct CalendarCreateRequest: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "CalendarCreateRequest"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case davAccountId = "dav_account_id", displayName = "display_name", color
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let davAccountId: UUID
+    public let displayName: String
+    public let color: String?
+
+    public init(davAccountId: UUID, displayName: String, color: String? = nil) {
+        self.davAccountId = davAccountId
+        self.displayName = displayName
+        self.color = color
+    }
+}
+
+/// `PATCH /api/calendars/{id}`, read with `exclude_unset`: an absent key leaves the field and
+/// `null` clears it. `colorOverride` `null` falls back to the server's colour, `identityId`
+/// unlinks the answering address, and `defaultReminderMinutes` and `remindersEnabled` `null`
+/// inherit the person's general reminder setting.
+public struct CalendarUpdateRequest: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "CalendarUpdateRequest"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case displayName = "display_name", colorOverride = "color_override", isVisible = "is_visible",
+            isEnabled = "is_enabled", identityId = "identity_id", intake,
+            defaultReminderMinutes = "default_reminder_minutes", remindersEnabled = "reminders_enabled"
+    }
+    public typealias CodingKeys = ContractKeys
+
+    /// A rename on the calendar server itself.
+    public let displayName: String?
+    public let colorOverride: String??
+    public let isVisible: Bool?
+    public let isEnabled: Bool?
+    public let identityId: UUID??
+    public let intake: MVCalendarIntakeState?
+    public let defaultReminderMinutes: Int??
+    public let remindersEnabled: Bool??
+
+    public init(
+        displayName: String? = nil, colorOverride: String?? = nil, isVisible: Bool? = nil,
+        isEnabled: Bool? = nil, identityId: UUID?? = nil, intake: MVCalendarIntakeState? = nil,
+        defaultReminderMinutes: Int?? = nil, remindersEnabled: Bool?? = nil
+    ) {
+        self.displayName = displayName
+        self.colorOverride = colorOverride
+        self.isVisible = isVisible
+        self.isEnabled = isEnabled
+        self.identityId = identityId
+        self.intake = intake
+        self.defaultReminderMinutes = defaultReminderMinutes
+        self.remindersEnabled = remindersEnabled
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(displayName, forKey: .displayName)
+        try container.encodeClearable(colorOverride, forKey: .colorOverride)
+        try container.encodeIfPresent(isVisible, forKey: .isVisible)
+        try container.encodeIfPresent(isEnabled, forKey: .isEnabled)
+        try container.encodeClearable(identityId, forKey: .identityId)
+        try container.encodeIfPresent(intake, forKey: .intake)
+        try container.encodeClearable(defaultReminderMinutes, forKey: .defaultReminderMinutes)
+        try container.encodeClearable(remindersEnabled, forKey: .remindersEnabled)
+    }
+}
+
+/// One identity's row of the address-to-calendar mapping.
+public struct CalendarLinkRowOut: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "CalendarLinkRowOut"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case identityId = "identity_id", identityAddress = "identity_address", accountId = "account_id",
+            calendarIds = "calendar_ids", receivesInvitationsCalendarId = "receives_invitations_calendar_id"
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let identityId: UUID
+    public let identityAddress: String
+    public let accountId: UUID
+    public let calendarIds: [UUID]
+    public let receivesInvitationsCalendarId: UUID?
+
+    public init(
+        identityId: UUID, identityAddress: String, accountId: UUID, calendarIds: [UUID],
+        receivesInvitationsCalendarId: UUID?
+    ) {
+        self.identityId = identityId
+        self.identityAddress = identityAddress
+        self.accountId = accountId
+        self.calendarIds = calendarIds
+        self.receivesInvitationsCalendarId = receivesInvitationsCalendarId
+    }
+}
+
+/// `GET /api/calendar/links`: the whole mapping and the revision a replacement must name.
+public struct CalendarLinksOut: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "CalendarLinksOut"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case baseRevision = "base_revision", rows }
+    public typealias CodingKeys = ContractKeys
+
+    public let baseRevision: Int
+    public let rows: [CalendarLinkRowOut]
+
+    public init(baseRevision: Int, rows: [CalendarLinkRowOut]) {
+        self.baseRevision = baseRevision
+        self.rows = rows
+    }
+}
+
+public struct CalendarLinkRowIn: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "CalendarLinkRowIn"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case identityId = "identity_id", calendarIds = "calendar_ids",
+            receivesInvitationsCalendarId = "receives_invitations_calendar_id"
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let identityId: UUID
+    public let calendarIds: [UUID]
+    /// Required for an identity with linked calendars: exactly one of `calendarIds`.
+    public let receivesInvitationsCalendarId: UUID?
+
+    public init(identityId: UUID, calendarIds: [UUID], receivesInvitationsCalendarId: UUID?) {
+        self.identityId = identityId
+        self.calendarIds = calendarIds
+        self.receivesInvitationsCalendarId = receivesInvitationsCalendarId
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(identityId, forKey: .identityId)
+        try container.encode(calendarIds, forKey: .calendarIds)
+        try container.encode(receivesInvitationsCalendarId, forKey: .receivesInvitationsCalendarId)
+    }
+}
+
+/// `PUT /api/calendar/links` replaces the whole mapping; a `baseRevision` older than the
+/// server's is answered 409.
+public struct CalendarLinksUpdateRequest: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "CalendarLinksUpdateRequest"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case baseRevision = "base_revision", rows }
+    public typealias CodingKeys = ContractKeys
+
+    public let baseRevision: Int
+    public let rows: [CalendarLinkRowIn]
+
+    public init(baseRevision: Int, rows: [CalendarLinkRowIn]) {
+        self.baseRevision = baseRevision
+        self.rows = rows
+    }
+}
+
+// MARK: - Calendar servers
+
+/// One calendar or address book of a calendar server, as `DavAccountResponse` nests it.
+public struct DavCollectionSummary: ContractModel, Codable, Sendable, Equatable, Identifiable {
+    public static let schemaName = "DavCollectionSummary"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case id, kind, displayName = "display_name", syncTier = "sync_tier",
+            initialSyncDone = "initial_sync_done", totalCount = "total_count",
+            backfillTotal = "backfill_total", lastSyncedAt = "last_synced_at"
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let id: UUID
+    /// `"calendar"` or `"addressbook"`.
+    public let kind: String
+    public let displayName: String?
+    public let syncTier: String?
+    public let initialSyncDone: Bool
+    public let totalCount: Int
+    /// How many objects the first sync expects; `nil` until it knows.
+    public let backfillTotal: Int?
+    public let lastSyncedAt: Date?
+
+    public init(
+        id: UUID, kind: String, displayName: String?, syncTier: String?, initialSyncDone: Bool,
+        totalCount: Int, backfillTotal: Int?, lastSyncedAt: Date?
+    ) {
+        self.id = id
+        self.kind = kind
+        self.displayName = displayName
+        self.syncTier = syncTier
+        self.initialSyncDone = initialSyncDone
+        self.totalCount = totalCount
+        self.backfillTotal = backfillTotal
+        self.lastSyncedAt = lastSyncedAt
+    }
+}
+
+/// A calendar server (a DAV account) — `GET /api/dav-accounts`.
+public struct DavAccountResponse: ContractModel, Codable, Sendable, Equatable, Identifiable {
+    public static let schemaName = "DavAccountResponse"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case id, name, discoveryUrl = "discovery_url", username, isActive = "is_active", state,
+            stateError = "state_error", lastPolledAt = "last_polled_at", collections,
+            createdAt = "created_at", updatedAt = "updated_at"
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let id: UUID
+    public let name: String
+    public let discoveryUrl: String
+    public let username: String
+    public let isActive: Bool
+    /// `created`, `syncing`, `active`, `error` or `disabled`.
+    public let state: String
+    public let stateError: String?
+    public let lastPolledAt: Date?
+    public let collections: [DavCollectionSummary]
+    public let createdAt: Date
+    public let updatedAt: Date
+
+    public init(
+        id: UUID, name: String, discoveryUrl: String, username: String, isActive: Bool, state: String,
+        stateError: String?, lastPolledAt: Date?, collections: [DavCollectionSummary] = [],
+        createdAt: Date, updatedAt: Date
+    ) {
+        self.id = id
+        self.name = name
+        self.discoveryUrl = discoveryUrl
+        self.username = username
+        self.isActive = isActive
+        self.state = state
+        self.stateError = stateError
+        self.lastPolledAt = lastPolledAt
+        self.collections = collections
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct DavAccountCreateRequest: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "DavAccountCreateRequest"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case name, discoveryUrl = "discovery_url", username, password
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let name: String
+    public let discoveryUrl: String
+    public let username: String
+    public let password: String
+
+    public init(name: String, discoveryUrl: String, username: String, password: String) {
+        self.name = name
+        self.discoveryUrl = discoveryUrl
+        self.username = username
+        self.password = password
+    }
+}
+
+/// `PATCH /api/dav-accounts/{id}`; an empty body is answered 400. A new `password` makes a
+/// running account reconnect.
+public struct DavAccountUpdateRequest: ContractModel, Codable, Sendable, Equatable {
+    public static let schemaName = "DavAccountUpdateRequest"
+    public enum ContractKeys: String, CodingKey, CaseIterable { case name, password, isActive = "is_active" }
+    public typealias CodingKeys = ContractKeys
+
+    public let name: String?
+    public let password: String?
+    public let isActive: Bool?
+
+    public init(name: String? = nil, password: String? = nil, isActive: Bool? = nil) {
+        self.name = name
+        self.password = password
+        self.isActive = isActive
+    }
+}
+
+/// The answer to `POST /api/dav-accounts/{id}/sync`. Not a named schema of its own.
+public struct DavSyncRequested: Codable, Sendable, Equatable {
+    public let status: String
+    public let davAccountId: UUID
+
+    enum CodingKeys: String, CodingKey { case status, davAccountId = "dav_account_id" }
+}
+
+// MARK: - Calendar settings
+
+/// The person's own `calendar` settings — `GET` and `PUT /api/settings/calendar`. Not a
+/// `ContractModel`: the settings route answers an untyped object, and the category is left out of
+/// `MVSettingsCategory` so the generic settings form never offers it.
+public struct MVCalendarSettings: Codable, Sendable, Equatable {
+    public let defaultEventDurationMinutes: Int
+    /// `nil` until a person picks one.
+    public let defaultCalendarId: UUID?
+    /// Minutes before the start a new event reminds at, on a calendar with no setting of its own;
+    /// `nil` is no default reminder.
+    public let defaultReminderMinutes: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case defaultEventDurationMinutes = "default_event_duration_minutes"
+        case defaultCalendarId = "default_calendar_id"
+        case defaultReminderMinutes = "default_reminder_minutes"
+    }
+
+    public init(defaultEventDurationMinutes: Int, defaultCalendarId: UUID?, defaultReminderMinutes: Int?) {
+        self.defaultEventDurationMinutes = defaultEventDurationMinutes
+        self.defaultCalendarId = defaultCalendarId
+        self.defaultReminderMinutes = defaultReminderMinutes
+    }
+}
+
+/// The body of `PUT /api/settings/calendar`: the server merges the keys it is given. `nil` leaves
+/// a setting, `.some(nil)` writes `null` (no default calendar, no default reminder).
+public struct MVCalendarSettingsUpdate: Encodable, Sendable, Equatable {
+    public let defaultEventDurationMinutes: Int?
+    public let defaultCalendarId: UUID??
+    public let defaultReminderMinutes: Int??
+
+    enum CodingKeys: String, CodingKey {
+        case data
+    }
+
+    enum DataKeys: String, CodingKey {
+        case defaultEventDurationMinutes = "default_event_duration_minutes"
+        case defaultCalendarId = "default_calendar_id"
+        case defaultReminderMinutes = "default_reminder_minutes"
+    }
+
+    public init(
+        defaultEventDurationMinutes: Int? = nil, defaultCalendarId: UUID?? = nil,
+        defaultReminderMinutes: Int?? = nil
+    ) {
+        self.defaultEventDurationMinutes = defaultEventDurationMinutes
+        self.defaultCalendarId = defaultCalendarId
+        self.defaultReminderMinutes = defaultReminderMinutes
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var outer = encoder.container(keyedBy: CodingKeys.self)
+        var container = outer.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        try container.encodeIfPresent(defaultEventDurationMinutes, forKey: .defaultEventDurationMinutes)
+        try container.encodeClearable(defaultCalendarId, forKey: .defaultCalendarId)
+        try container.encodeClearable(defaultReminderMinutes, forKey: .defaultReminderMinutes)
     }
 }
