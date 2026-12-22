@@ -50,7 +50,7 @@ public enum MVContactsBulk {
             : ": " + failures.prefix(namedLimit).map { "\($0.name), \($0.reason)" }.joined(separator: "; ")
         if succeeded == 0 {
             return total == 1
-                ? "\(who) \(couldNot)\(why)" : "None of the \(total) contacts \(couldNot)\(why)"
+                ? "\(who) \(couldNot)\(why)" : "None of the \(total) contacts could be \(failedVerb)\(why)"
         }
         return "\(verb) \(succeeded) of \(total); \(who) \(couldNot)\(why)"
     }

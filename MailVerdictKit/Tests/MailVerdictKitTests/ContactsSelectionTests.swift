@@ -32,6 +32,10 @@ final class ContactsSelectionTests: XCTestCase {
                     "Ben Fischer, Clara Neumann and Felix Brandt. This removes them from your address book on every device.",
                 confirm: "Delete 3 contacts"))
         XCTAssertEqual(MVContactsBulk.deleteQuestion(names: ["Ben Fischer"]).title, "Delete Ben Fischer?")
+        XCTAssertEqual(
+            MVContactsBulk.outcome(
+                done: "Deleted", failedVerb: "deleted", total: 2, failures: [("Ada", "offline"), ("Ben", "offline")]),
+            "None of the 2 contacts could be deleted: offline")
         let many = MVContactsBulk.deleteQuestion(names: (1...8).map { "P\($0)" })
         XCTAssertTrue(many.message.hasPrefix("P1, P2, P3, P4, P5 and 3 more."), many.message)
     }
