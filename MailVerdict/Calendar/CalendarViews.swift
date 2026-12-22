@@ -191,7 +191,14 @@ struct CalendarTimeViews<Lines: View>: View {
     private func answer(_ drop: CalendarDropQuestion, mail: Bool, wholeSeries: Bool) {
         unanswered = nil
         asking = nil
-        save(drop.event, start: drop.start, end: drop.end, mail: mail, wholeSeries: wholeSeries)
+        let moves = moves
+        let toasts = environment.toasts
+        Task {
+            let outcome = await moves.move(
+                drop.event, start: drop.start, end: drop.end, answering: drop.question, mail: mail,
+                wholeSeries: wholeSeries)
+            CalendarMoveToast.show(outcome, moves: moves, toasts: toasts)
+        }
     }
 
     /// Closed without an answer (Cancel or a swipe down): the event goes back where it was.
