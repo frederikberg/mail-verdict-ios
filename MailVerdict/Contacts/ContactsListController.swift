@@ -117,7 +117,7 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if let identity = appliedIdentity, let anchor = currentAnchor() { anchorsByIdentity[identity] = anchor }
+        if let identity = appliedIdentity { anchorsByIdentity[identity] = restorableAnchor() }
         isOnScreen = false
     }
 
@@ -175,19 +175,24 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
 
         let before = geometry()
         let offset = Double(tableView.contentOffset.y)
-        let anchor = before.anchor(offsetY: offset, in: appliedSections)
+        // A list at rest at its top stays at its top when something arrives above its first row
+        // (the row of faces after its own read): keeping the first row in place would slide the
+        // chips and faces up under the bars.
+        let atTop = isAtTop(before)
+        let anchor = atTop ? nil : before.anchor(offsetY: offset, in: appliedSections)
         // The header changes the space above the first section, so positions are worked out
         // against the list as it will be.
         updateHeader(header)
         let after = geometry()
         var target: Double
         if identity != appliedIdentity {
-            if let applied = appliedIdentity, let anchor { anchorsByIdentity[applied] = anchor }
+            if let applied = appliedIdentity { anchorsByIdentity[applied] = anchor }
             target =
                 anchorsByIdentity[identity].flatMap { after.offsetY(restoring: $0, in: sections) }
                 ?? after.minOffsetY()
         } else {
-            target = anchor.flatMap { after.offsetY(restoring: $0, in: sections) } ?? offset
+            target =
+                atTop ? after.minOffsetY() : anchor.flatMap { after.offsetY(restoring: $0, in: sections) } ?? offset
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<String, MVContactsItem>()
@@ -297,6 +302,16 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
             topInset: Double(tableView.adjustedContentInset.top),
             bottomInset: Double(tableView.adjustedContentInset.bottom),
             viewportHeight: Double(tableView.bounds.height))
+    }
+
+    private func isAtTop(_ geometry: MVContactsListGeometry) -> Bool {
+        !appliedSections.isEmpty && Double(tableView.contentOffset.y) <= geometry.minOffsetY() + 0.5
+    }
+
+    /// Where to bring the list back to: nothing at its top, which is where it opens anyway, so
+    /// whatever arrives above the first row meanwhile is shown.
+    private func restorableAnchor() -> MVContactsAnchor? {
+        isAtTop(geometry()) ? nil : currentAnchor()
     }
 
     private func currentAnchor() -> MVContactsAnchor? {
