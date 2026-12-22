@@ -161,7 +161,9 @@ public final class MVCalendarStore {
                 self.calendars = copy.calendars
                 self.links = copy.links
                 self.cache = copy.cache
-                self.invitationCount = copy.invitationCount
+                // A count the server already gave (the bar's badge reads it before the List opens)
+                // is newer than the copy's.
+                self.invitationCount = self.invitationCount ?? copy.invitationCount
                 self.eventSettings = copy.settings
             }
             self.queue = await self.storage.loadQueue()
@@ -761,7 +763,9 @@ public final class MVCalendarStore {
     }
 
     /// One read at a time: a burst of changed events (a sync bringing hundreds) asks once more
-    /// after the read under way, not once per event.
+    /// after the read under way, not once per event. Works before `load()` too, for the Calendar
+    /// tab's badge; the copy is written only once it was read, so an early count never replaces
+    /// the saved months with an empty copy.
     public func refreshInvitationCount() {
         if countTask != nil {
             countAskedAgain = true
@@ -773,7 +777,7 @@ public final class MVCalendarStore {
                 self.countAskedAgain = false
                 if let count = try? await self.backend.openInvitationCount(), count != self.invitationCount {
                     self.invitationCount = count
-                    self.saveSoon()
+                    if self.hasLoadedCopy { self.saveSoon() }
                 }
             } while self.countAskedAgain
             self.countTask = nil
@@ -810,6 +814,9 @@ extension MVCalendarStore: LiveEventSubscriber {
         for invalidation in invalidations {
             switch invalidation {
             case .calendarObjectChanged(let change):
+                // An answer given in another calendar app changes what waits without an event of
+                // its own; the badge follows it whether or not the List was opened.
+                refreshInvitationCount()
                 guard hasLoadedCopy else { continue }
                 if change.op == "delete", let objectId = change.objectId {
                     removalSerial += 1
@@ -819,15 +826,11 @@ extension MVCalendarStore: LiveEventSubscriber {
                     saveSoon()
                 }
                 reread(cache.monthsTouched(by: change, timeZone: clock.timeZone))
-                // An answer given from another calendar app reaches the server as a changed event
-                // only; the count is read again rather than worked out here.
-                refreshInvitationCount()
             case .calendarInvitationsChanged(let count):
-                guard hasLoadedCopy else { continue }
                 if let count {
                     if count != invitationCount {
                         invitationCount = count
-                        saveSoon()
+                        if hasLoadedCopy { saveSoon() }
                     }
                 } else {
                     refreshInvitationCount()
@@ -847,7 +850,10 @@ extension MVCalendarStore: LiveEventSubscriber {
                     await self.revalidate()
                 }
             case .resync:
-                guard hasLoadedCopy else { continue }
+                guard hasLoadedCopy else {
+                    refreshInvitationCount()
+                    continue
+                }
                 Task { await self.catchUp() }
             default:
                 continue
@@ -858,7 +864,8 @@ extension MVCalendarStore: LiveEventSubscriber {
     /// The stream coming back after a drop may have missed changes.
     public func setConnected(_ connected: Bool) {
         defer { wasConnected = connected }
-        guard connected, wasConnected == false, hasLoadedCopy else { return }
+        guard connected, wasConnected == false else { return }
+        guard hasLoadedCopy else { return refreshInvitationCount() }
         Task { await catchUp() }
     }
 

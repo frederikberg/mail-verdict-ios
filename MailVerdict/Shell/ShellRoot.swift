@@ -114,10 +114,13 @@ struct ShellRoot: View {
     }
 
     /// The tab's badge reads the calendar's own count; the store is the one the calendar screens
-    /// use, made here only once the bar shows.
+    /// use, made here only once the bar shows. The count is read here, and the store follows it
+    /// on the live events, without the List ever being opened.
     private func holdCalendarStore() {
         guard shell.areasAreReachable else { return }
-        calendarStore = CalendarStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
+        let store = CalendarStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
+        calendarStore = store
+        store.refreshInvitationCount()
     }
 
     private func announceBarIfDue() {
