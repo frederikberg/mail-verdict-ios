@@ -44,6 +44,16 @@ final class MailAppearanceTests: XCTestCase {
             ConversationDocumentBuilder.content(adaptive, options: chosen).contains(#"style="--mv-flow: light""#))
     }
 
+    /// The everyday reader fixtures borrow the server's stylesheet from the vendored adapted
+    /// bodies; a re-synced corpus that no longer shares it would leave them unstyled, silently.
+    func testTheServerStylesheetTheReaderFixturesBorrowIsWhole() async {
+        let head = ReaderFixtures.serverStylesheetHead
+        XCTAssertFalse(AppearanceFixtures.all.isEmpty)
+        XCTAssertTrue(head.hasPrefix(#"<div class="mv-root mv-html"><style>:where(.mv-root){"#), head)
+        XCTAssertFalse(head.contains("</style>"), head)
+        XCTAssertTrue(head.contains(":where(.mv-root) a{"), head)
+    }
+
     // MARK: Session
 
     func testTheReaderAsksForAdaptiveBodies() async throws {
