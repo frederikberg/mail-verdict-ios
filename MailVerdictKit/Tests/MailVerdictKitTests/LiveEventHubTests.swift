@@ -189,8 +189,10 @@ final class LiveEventHubMappingTests: XCTestCase {
             LiveEventHub.mapRecord(record("outbox.updated", #"{"id":null,"itip":"reply"}"#)), .invitationOrEventChanged)
     }
 
-    func testEveryPipelineEventIsIgnored() {
-        for name: SSEEventName in [.pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished] {
+    func testEveryPipelineEventAndTheInvitationCountAreIgnored() {
+        for name: SSEEventName in [
+            .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished, .calendarInvitations,
+        ] {
             XCTAssertEqual(LiveEventHub.mapRecord(record(name.rawValue)), .ignored(name))
         }
     }
@@ -207,7 +209,8 @@ final class LiveEventHubMappingTests: XCTestCase {
             "connected", "resync", "mail.new", "mail.updated", "mail.deleted", "verdict.issued",
             "alert.new", "alert.dismissed", "notification.new", "account.changed", "folder.synced",
             "folder.changed", "outbox.updated", "settings.changed", "identity.changed",
-            "calendar.account", "calendar.collection", "calendar.links_changed", "calendar.object",
+            "calendar.account", "calendar.collection", "calendar.invitations", "calendar.links_changed",
+            "calendar.object",
             "contact.collection", "contact.object", "pipeline.document_changed", "pipeline.notify",
             "pipeline.run_finished", "order.updated", "access_key.changed",
             // The assistant's events: AssistantLiveMappingTests.
