@@ -210,11 +210,19 @@ final class CalendarListRowsTests: XCTestCase {
 
         // A day opened near the top of such a month lands with the month's name and line above it.
         let geometry = MVCalendarListGeometry(
-            heights: [.month: 44, .truncated: 60, .dayHeader: 40, .emptyDay: 36, .event: 58, .eventWithPill: 58],
+            heights: [
+                .month: 44, .truncated: 60, .dayHeader: 40, .emptyDay: 36, .event: 58, .eventWithPill: 58, .nowLine: 20,
+                .notLoaded: 230, .missingMonth: 120, .edge: 90,
+            ],
             viewportHeight: 700)
         let tops = geometry.tops(built)
         let target = try XCTUnwrap(geometry.offsetY(jumpingTo: CalendarFixture.day("2027-01-03"), in: built))
         XCTAssertEqual(target, tops[line - 1])
+        // In a finished month the same jump puts the day itself at the top.
+        let finishedTops = geometry.tops(finished)
+        let header = try XCTUnwrap(finished.firstIndex { $0.id == .day(CalendarFixture.day("2027-01-03")) })
+        XCTAssertEqual(
+            geometry.offsetY(jumpingTo: CalendarFixture.day("2027-01-03"), in: finished), finishedTops[header])
     }
 
     func testAMonthNotKnownIsOneRowAndNeverAFreeDay() {
