@@ -32,9 +32,10 @@ final class CalendarContactsModelTests: XCTestCase {
     /// The server leaves a `nil` alone and reads `""` as "remove the repeat" and `[]` as "no
     /// reminders", so a clear must reach the wire as exactly that and not be dropped.
     func testAClearTravelsAsAnEmptyValueNotAnOmittedKey() throws {
-        let body = try json(EventUpdateRequest(rrule: "", reminders: []))
+        let body = try json(EventUpdateRequest(rrule: "", reminders: [], url: ""))
         XCTAssertEqual(body["rrule"] as? String, "")
         XCTAssertEqual((body["reminders"] as? [Any])?.count, 0)
+        XCTAssertEqual(body["url"] as? String, "")
     }
 
     func testAnOccurrenceDeleteNamesItsScopeAndOccurrence() throws {
@@ -56,6 +57,14 @@ final class CalendarContactsModelTests: XCTestCase {
         XCTAssertEqual(body["default_reminder_minutes"] as? Int, 30)
         XCTAssertNil(body["identity_id"])
         XCTAssertNil(body["reminders_enabled"])
+        XCTAssertNil(body["notify_reminders"])
+    }
+
+    /// `null` puts "Reminders from this calendar" back on the server's default; it must reach the
+    /// wire as `null`, not be dropped as "leave it".
+    func testACalendarPatchCanPutItsRemindersSwitchBackOnTheDefault() throws {
+        XCTAssertTrue(try json(CalendarUpdateRequest(notifyReminders: .some(nil)))["notify_reminders"] is NSNull)
+        XCTAssertEqual(try json(CalendarUpdateRequest(notifyReminders: false))["notify_reminders"] as? Bool, false)
     }
 
     func testTheCalendarSettingsPutNestsItsKeysUnderDataAndCanClearTheDefaultCalendar() throws {

@@ -125,17 +125,29 @@ public struct OwnReply: ContractModel, Codable, Sendable, Equatable {
 
 /// One DISPLAY alarm — exactly one of `offsetMinutes`/`at` is set, iCalendar's own sign
 /// convention kept (negative offset = before the start).
+///
+/// Read back, a reminder also names its firing on this instance: `id` (`mvr-<32 hex>@<UTC time>`,
+/// which changes when the event moves) and `firesAt`. Both are `nil` where the reminder does not
+/// fire on the instance: an absolute reminder on another occurrence of its series, or a series
+/// read as a whole, which is what a create or a whole-series change of a repeating event answers
+/// with, so those ids arrive with the next list read. The server ignores both on a write.
 public struct EventReminder: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "EventReminder"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case offsetMinutes = "offset_minutes", at }
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case offsetMinutes = "offset_minutes", at, id, firesAt = "fires_at"
+    }
     public typealias CodingKeys = ContractKeys
 
     public let offsetMinutes: Int?
     public let at: Date?
+    public let id: String?
+    public let firesAt: Date?
 
-    public init(offsetMinutes: Int? = nil, at: Date? = nil) {
+    public init(offsetMinutes: Int? = nil, at: Date? = nil, id: String? = nil, firesAt: Date? = nil) {
         self.offsetMinutes = offsetMinutes
         self.at = at
+        self.id = id
+        self.firesAt = firesAt
     }
 }
 
@@ -148,7 +160,7 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
             sequence, rrule, organizer, attendees, partstat, isRecurring = "is_recurring",
             isException = "is_exception", pending, syncError = "sync_error",
             ownReply = "own_reply", sourceMessageId = "source_message_id", readOnly = "read_only",
-            reminders, transparency
+            reminders, transparency, url, reminds
     }
     public typealias CodingKeys = ContractKeys
 
@@ -182,6 +194,12 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
     public let readOnly: Bool
     public let reminders: [EventReminder]
     public let transparency: MVEventTransparency
+    /// The event's own link, only ever http or https (the server drops any other scheme).
+    public let url: String?
+    /// Whether this occurrence reminds the person at all: it has reminders, is not cancelled or
+    /// declined, is not an unanswered invitation from mail marked as spam, and its calendar is
+    /// offered and has its reminders on.
+    @MVDefaulted<MVDefaultFalse> public var reminds: Bool
 
     public init(
         objectId: UUID, recurrenceId: String?, calendarId: UUID, uid: String, summary: String,
@@ -190,7 +208,8 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
         organizer: EventOrganizer?, attendees: [EventAttendee] = [], partstat: MVPartstat?,
         isRecurring: Bool, isException: Bool, pending: Bool, syncError: String?,
         ownReply: OwnReply?, sourceMessageId: UUID?, readOnly: Bool,
-        reminders: [EventReminder] = [], transparency: MVEventTransparency
+        reminders: [EventReminder] = [], transparency: MVEventTransparency, url: String? = nil,
+        reminds: Bool = false
     ) {
         self.objectId = objectId
         self.recurrenceId = recurrenceId
@@ -218,6 +237,8 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
         self.readOnly = readOnly
         self.reminders = reminders
         self.transparency = transparency
+        self.url = url
+        self.reminds = reminds
     }
 }
 
@@ -360,7 +381,8 @@ public struct MVCalendar: ContractModel, Codable, Sendable, Equatable, Identifia
             initialSyncDone = "initial_sync_done", totalCount = "total_count",
             defaultReminderMinutes = "default_reminder_minutes",
             remindersEnabled = "reminders_enabled",
-            resolvedDefaultReminderMinutes = "resolved_default_reminder_minutes"
+            resolvedDefaultReminderMinutes = "resolved_default_reminder_minutes",
+            notifyReminders = "notify_reminders"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -383,6 +405,9 @@ public struct MVCalendar: ContractModel, Codable, Sendable, Equatable, Identifia
     public let defaultReminderMinutes: Int?
     public let remindersEnabled: Bool?
     public let resolvedDefaultReminderMinutes: Int?
+    /// "Reminders from this calendar", for the person on every device, as the server resolves it.
+    /// `nil` from a server that does not say, which a copy saved before it did also reads as.
+    public let notifyReminders: Bool?
 
     public init(
         id: UUID, davAccountId: UUID, davAccountName: String, displayName: String, color: String,
@@ -390,7 +415,7 @@ public struct MVCalendar: ContractModel, Codable, Sendable, Equatable, Identifia
         identityId: UUID?, intake: MVCalendarIntakeState, supportedComponents: [String] = [],
         holdsEvents: Bool, syncError: String?, initialSyncDone: Bool, totalCount: Int,
         defaultReminderMinutes: Int?, remindersEnabled: Bool?,
-        resolvedDefaultReminderMinutes: Int?
+        resolvedDefaultReminderMinutes: Int?, notifyReminders: Bool? = nil
     ) {
         self.id = id
         self.davAccountId = davAccountId
@@ -411,6 +436,7 @@ public struct MVCalendar: ContractModel, Codable, Sendable, Equatable, Identifia
         self.defaultReminderMinutes = defaultReminderMinutes
         self.remindersEnabled = remindersEnabled
         self.resolvedDefaultReminderMinutes = resolvedDefaultReminderMinutes
+        self.notifyReminders = notifyReminders
     }
 }
 
@@ -444,11 +470,14 @@ public enum MVEventScope: String, Sendable, Equatable, CaseIterable, Codable {
 /// that zone without an offset (`2026-12-24T15:00:00`); an all-day event, without `tz`, as UTC
 /// midnight of its first day with `dtend` the exclusive end; an edit (`EventUpdateRequest`)
 /// sends UTC instants and never `tz`. A `uid` makes the create idempotent per calendar.
+/// `sourceMessageId` names the mail the event was made from; a message the person cannot reach is
+/// answered 404 or 403 before anything is written.
 public struct EventCreateRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "EventCreateRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case calendarId = "calendar_id", summary, dtstart, dtend, tz, allDay = "all_day", location,
-            description, rrule, attendees, reminders, transparency, uid
+            description, rrule, attendees, reminders, transparency, uid, url,
+            sourceMessageId = "source_message_id"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -467,12 +496,16 @@ public struct EventCreateRequest: ContractModel, Codable, Sendable, Equatable {
     public let reminders: [EventReminder]?
     public let transparency: MVEventTransparency?
     public let uid: String?
+    /// http or https only, at most 2048 characters.
+    public let url: String?
+    public let sourceMessageId: UUID?
 
     public init(
         calendarId: UUID, summary: String, dtstart: String, dtend: String, tz: String? = nil,
         allDay: Bool = false, location: String? = nil, description: String? = nil, rrule: String? = nil,
         attendees: [EventAttendeeIn]? = nil, reminders: [EventReminder]? = nil,
-        transparency: MVEventTransparency? = nil, uid: String? = nil
+        transparency: MVEventTransparency? = nil, uid: String? = nil, url: String? = nil,
+        sourceMessageId: UUID? = nil
     ) {
         self.calendarId = calendarId
         self.summary = summary
@@ -487,18 +520,21 @@ public struct EventCreateRequest: ContractModel, Codable, Sendable, Equatable {
         self.reminders = reminders
         self.transparency = transparency
         self.uid = uid
+        self.url = url
+        self.sourceMessageId = sourceMessageId
     }
 }
 
 /// `PATCH /api/calendar/events/{id}`. The server leaves a `nil` field alone, so a text field is
-/// cleared with `""` (`rrule` included: `""` makes the event stop repeating) and `reminders` with
+/// cleared with `""` (`rrule` and `url` included: `""` makes the event stop repeating, or drops its
+/// link) and `reminders` with
 /// `[]`. `scope` `this` needs `recurrenceId`; the other way round the server answers 400. The
 /// server refuses `attendees` and `tz` here (422), so this type carries neither.
 public struct EventUpdateRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "EventUpdateRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case calendarId = "calendar_id", summary, dtstart, dtend, allDay = "all_day", location,
-            description, rrule, scope, recurrenceId = "recurrence_id", reminders, transparency
+            description, rrule, scope, recurrenceId = "recurrence_id", reminders, transparency, url
     }
     public typealias CodingKeys = ContractKeys
 
@@ -515,12 +551,13 @@ public struct EventUpdateRequest: ContractModel, Codable, Sendable, Equatable {
     public let recurrenceId: String?
     public let reminders: [EventReminder]?
     public let transparency: MVEventTransparency?
+    public let url: String?
 
     public init(
         calendarId: UUID? = nil, summary: String? = nil, dtstart: String? = nil, dtend: String? = nil,
         allDay: Bool? = nil, location: String? = nil, description: String? = nil, rrule: String? = nil,
         scope: MVEventScope? = nil, recurrenceId: String? = nil, reminders: [EventReminder]? = nil,
-        transparency: MVEventTransparency? = nil
+        transparency: MVEventTransparency? = nil, url: String? = nil
     ) {
         self.calendarId = calendarId
         self.summary = summary
@@ -534,6 +571,7 @@ public struct EventUpdateRequest: ContractModel, Codable, Sendable, Equatable {
         self.recurrenceId = recurrenceId
         self.reminders = reminders
         self.transparency = transparency
+        self.url = url
     }
 }
 
@@ -605,14 +643,16 @@ public struct CalendarCreateRequest: ContractModel, Codable, Sendable, Equatable
 
 /// `PATCH /api/calendars/{id}`, read with `exclude_unset`: an absent key leaves the field and
 /// `null` clears it. `colorOverride` `null` falls back to the server's colour, `identityId`
-/// unlinks the answering address, and `defaultReminderMinutes` and `remindersEnabled` `null`
-/// inherit the person's general reminder setting.
+/// unlinks the answering address, `defaultReminderMinutes` and `remindersEnabled` `null`
+/// inherit the person's general reminder setting, and `notifyReminders` `null` puts "Reminders
+/// from this calendar" back on its default (on, off for a read-only calendar).
 public struct CalendarUpdateRequest: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "CalendarUpdateRequest"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case displayName = "display_name", colorOverride = "color_override", isVisible = "is_visible",
             isEnabled = "is_enabled", identityId = "identity_id", intake,
-            defaultReminderMinutes = "default_reminder_minutes", remindersEnabled = "reminders_enabled"
+            defaultReminderMinutes = "default_reminder_minutes", remindersEnabled = "reminders_enabled",
+            notifyReminders = "notify_reminders"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -625,11 +665,12 @@ public struct CalendarUpdateRequest: ContractModel, Codable, Sendable, Equatable
     public let intake: MVCalendarIntakeState?
     public let defaultReminderMinutes: Int??
     public let remindersEnabled: Bool??
+    public let notifyReminders: Bool??
 
     public init(
         displayName: String? = nil, colorOverride: String?? = nil, isVisible: Bool? = nil,
         isEnabled: Bool? = nil, identityId: UUID?? = nil, intake: MVCalendarIntakeState? = nil,
-        defaultReminderMinutes: Int?? = nil, remindersEnabled: Bool?? = nil
+        defaultReminderMinutes: Int?? = nil, remindersEnabled: Bool?? = nil, notifyReminders: Bool?? = nil
     ) {
         self.displayName = displayName
         self.colorOverride = colorOverride
@@ -639,6 +680,7 @@ public struct CalendarUpdateRequest: ContractModel, Codable, Sendable, Equatable
         self.intake = intake
         self.defaultReminderMinutes = defaultReminderMinutes
         self.remindersEnabled = remindersEnabled
+        self.notifyReminders = notifyReminders
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -651,6 +693,7 @@ public struct CalendarUpdateRequest: ContractModel, Codable, Sendable, Equatable
         try container.encodeIfPresent(intake, forKey: .intake)
         try container.encodeClearable(defaultReminderMinutes, forKey: .defaultReminderMinutes)
         try container.encodeClearable(remindersEnabled, forKey: .remindersEnabled)
+        try container.encodeClearable(notifyReminders, forKey: .notifyReminders)
     }
 }
 

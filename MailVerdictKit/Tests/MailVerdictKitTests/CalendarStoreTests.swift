@@ -54,6 +54,15 @@ actor FakeCalendarServer: MVCalendarBackend {
             })
     }
 
+    func event(objectId: UUID, recurrenceId: String?, timeZone: TimeZone) async throws -> EventInstance {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        let key = MVEventKey(objectId: objectId.uuidString.lowercased(), recurrenceId: recurrenceId)
+        guard let found = events.first(where: { $0.id == key }) else {
+            throw MVError.detail("Event not found", statusCode: 404)
+        }
+        return found
+    }
+
     func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
         creates.append(request)
         if isDown { throw URLError(.notConnectedToInternet) }

@@ -19,9 +19,15 @@ extension MVApiClient {
         try await send(path: "/api/calendars")
     }
 
-    public func getEvent(objectId: UUID, recurrenceId: String? = nil) async throws -> EventInstance {
+    /// One event, or one occurrence of a series. `timeZone` is the zone an all-day reminder's
+    /// firing time is read in, so its id matches the one a list read in that zone names; without it
+    /// the server reads UTC.
+    public func getEvent(objectId: UUID, recurrenceId: String? = nil, timeZone: TimeZone? = nil) async throws
+        -> EventInstance
+    {
         var query: [URLQueryItem] = []
         if let recurrenceId { query.append(URLQueryItem(name: "recurrence_id", value: recurrenceId)) }
+        if let timeZone { query.append(URLQueryItem(name: "tz", value: timeZone.identifier)) }
         return try await send(path: "/api/calendar/events/\(objectId)", query: query)
     }
 
@@ -46,6 +52,25 @@ extension MVApiClient {
         query.append(URLQueryItem(name: "tz", value: timeZone.identifier))
         return try await send(path: "/api/calendar/events", query: query)
     }
+
+    /// Every event touching the days `start` up to but not including `end`, series expanded, read
+    /// in `timeZone` (the days run from that zone's midnights). The server takes at most
+    /// `maxRangeDays` days in one request and answers more with 400.
+    public func listEvents(
+        start: MVCalendarDay, end: MVCalendarDay, calendarIds: [UUID]? = nil, timeZone: TimeZone
+    ) async throws -> EventListResponse {
+        var query = [
+            URLQueryItem(name: "start", value: start.description), URLQueryItem(name: "end", value: end.description),
+        ]
+        if let calendarIds {
+            query.append(URLQueryItem(name: "calendars", value: calendarIds.map(\.uuidString).joined(separator: ",")))
+        }
+        query.append(URLQueryItem(name: "tz", value: timeZone.identifier))
+        return try await send(path: "/api/calendar/events", query: query)
+    }
+
+    /// The most days `listEvents(start:end:)` may span.
+    public static let maxRangeDays = 100
 
     public func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
         try await send(path: "/api/calendar/events", method: "POST", body: try Self.encodeBody(request))
