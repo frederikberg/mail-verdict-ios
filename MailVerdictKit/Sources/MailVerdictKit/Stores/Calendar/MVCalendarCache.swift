@@ -141,6 +141,12 @@ public struct MVCalendarCache: Equatable, Sendable {
         for month in months.keys { months[month]?.keys.subtract(keys) }
     }
 
+    /// One instance, gone from every month.
+    public mutating func remove(_ key: MVEventKey) {
+        events[key] = nil
+        for month in months.keys { months[month]?.keys.remove(key) }
+    }
+
     /// Keeps only these months, for the copy saved on the phone.
     public func keeping(_ kept: Set<MVCalendarMonth>) -> MVCalendarCache {
         var copy = MVCalendarCache()

@@ -9,6 +9,8 @@ final class CalendarStoreHolder {
     static let shared = CalendarStoreHolder()
 
     private var store: MVCalendarStore?
+    /// The server the store reads from, which an event's page asks for the event alone.
+    private(set) var backend: (any MVCalendarBackend)?
     private weak var hub: LiveEventHub?
 
     func store(for connection: AppEnvironment.Connection, serverURL: String) -> MVCalendarStore {
@@ -24,6 +26,7 @@ final class CalendarStoreHolder {
         let made = MVCalendarStore(backend: backend, storage: storage, clock: .current())
         made.subscribeToLive(connection.liveEventHub)
         store = made
+        self.backend = backend
         hub = connection.liveEventHub
         return made
     }
@@ -42,6 +45,7 @@ final class CalendarStoreHolder {
     func signedOut() {
         if let store { Task { await store.discardCopy() } }
         store = nil
+        backend = nil
         hub = nil
         MVCalendarDiskStorage.removeAll(under: Self.base)
     }
