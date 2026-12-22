@@ -59,6 +59,7 @@ import SwiftUI
             + AccountsScreenshots.entries
             + PushScreenshots.entries
             + AssistantScreenshots.entries
+            + ContactsScreenshots.entries
 
         static func entry(id: String) -> MVScreenshotEntry? {
             all.first { $0.id == id }

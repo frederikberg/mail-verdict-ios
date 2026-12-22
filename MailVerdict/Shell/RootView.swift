@@ -167,11 +167,26 @@ private struct ConnectedShell: View {
             AssistantSetupScreen(environment: environment, connection: connection)
         case .assistantSettings:
             AssistantSettingsScreen(environment: environment, connection: connection)
+        case .contacts where Self.allows(route):
+            ContactsScreen(environment: environment, connection: connection)
+        case .person(let ref) where Self.allows(route):
+            PersonScreen(ref: ref, environment: environment, connection: connection)
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
             .calendarPage, .calendarSetup, .contacts, .person, .addressBooks:
             // `MVCalendarContactsGate` keeps these unreachable until each area's screens exist; a
             // screen replaces its case here.
             EmptyView()
         }
+    }
+
+    /// The calendar and contacts screens draw only where the gate allows: with the areas switched
+    /// on, or in a fixture run.
+    private static func allows(_ route: Route) -> Bool {
+        #if DEBUG
+            let fixtureMode = MVFixtureLaunch.isEnabled()
+        #else
+            let fixtureMode = false
+        #endif
+        return MVCalendarContactsGate.allowsDestination(route, fixtureMode: fixtureMode)
     }
 }
