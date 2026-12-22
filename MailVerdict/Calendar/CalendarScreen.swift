@@ -37,13 +37,27 @@ struct CalendarScreen: View {
         #endif
     }
 
+    /// Which view shows: the List here, the others in `CalendarTimeViews`.
+    private var views: MVCalendarViewChoice { CalendarViewsHolder.shared.choice }
+
     var body: some View {
-        VStack(spacing: 0) {
-            CalendarMonthHeader(title: store.title(of: monthInView), isOpen: showsMonth) { showsMonth.toggle() }
-            CalendarStripView(store: store, showsMonth: $showsMonth)
-            lines
-            Divider()
-            content
+        Group {
+            if views.current == .list {
+                VStack(spacing: 0) {
+                    CalendarMonthHeader(title: store.title(of: monthInView), isOpen: showsMonth) {
+                        showsMonth.toggle()
+                    }
+                    CalendarStripView(store: store, showsMonth: $showsMonth)
+                    lines
+                    Divider()
+                    content
+                }
+            } else {
+                CalendarTimeViews(
+                    environment: environment, connection: connection, store: store, choice: views,
+                    slotHeight: slotHeight, todayVisible: $todayVisible
+                ) { lines }
+            }
         }
         .overlay(alignment: .bottom) { slot }
         .navigationTitle(titleText)
@@ -111,19 +125,7 @@ struct CalendarScreen: View {
             Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                } label: {
-                    Label("List", systemImage: "checkmark")
-                }
-                Button("Day") {}.disabled(true)
-                Button("3 Days") {}.disabled(true)
-                Button("Week") {}.disabled(true)
-                Button("Month") {}.disabled(true)
-            } label: {
-                Image(systemName: "list.bullet")
-            }
-            .accessibilityLabel("View")
+            CalendarViewMenu(choice: views, store: store)
             Menu {
                 Button {
                     showsCalendars = true
