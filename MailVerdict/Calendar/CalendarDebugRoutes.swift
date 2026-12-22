@@ -109,7 +109,7 @@
                     },
                     guests: (page.invitedBy.map { [$0] } ?? []).map { "\($0.name) (organizer)" }
                         + page.guests.map { "\($0.name): \($0.answer?.title ?? "-")" },
-                    answerBar: page.answerBar.map { "\($0.address), current \($0.current?.rawValue ?? "none")" })
+                    answerBar: page.answerBar.map { "\($0.header), current \($0.current?.rawValue ?? "none")" })
             case .loading, .deleted, .unavailable:
                 snapshot = CalendarEventDebugSnapshot(
                     phase: "\(phase)", title: nil, statusLines: [], actions: [], menu: [], reminders: [],

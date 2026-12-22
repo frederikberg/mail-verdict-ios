@@ -104,6 +104,10 @@ public final class MVCalendarStore {
     /// Counts the replies to invitations whose outbox row changed, so an open event page reads
     /// what became of its answer.
     public private(set) var replyRevision = 0
+    /// The notes typed into a reply confirmation, by event object: the one being written (kept
+    /// through Cancel, a refusal and leaving the page) and the one last sent, which Send again
+    /// offers once more. Kept for as long as the app runs.
+    public var replyNotes: [UUID: MVReplyNotes] = [:]
     private var birthdayContacts: [ContactResponse] = []
 
     public let clock: MVCalendarClock

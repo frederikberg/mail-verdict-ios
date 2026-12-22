@@ -22,9 +22,16 @@ public struct MVCalendarsSheet: Equatable, Sendable {
         /// "Home server · sam".
         public let title: String
         public let rows: [Row]
+        /// "Personal and Work answer invitations as sam@example.com.": said once under the group
+        /// when every calendar of it that answers does so as the same address, instead of on
+        /// each row.
+        public let answersLine: String?
     }
 
     public let groups: [Group]
+    /// Under the calendars: what a tap on one does, and where. The circle and the row hide a
+    /// calendar on every device and on the web, which nothing else on the row could say.
+    public let visibilityLine = "A tap shows or hides a calendar on every device and on the web."
     /// A calendar server that cannot sync, in the server's words: "Home server: <error>".
     public let serverErrors: [String]
     public let birthdaysShown: Bool
@@ -41,10 +48,10 @@ public struct MVCalendarsSheet: Equatable, Sendable {
     ) {
         let addresses = MVCalendarDrawRules(calendars: calendars, links: links, showsDeclined: false)
             .addressByCalendar
-        func row(_ calendar: MVCalendar) -> Row {
+        func row(_ calendar: MVCalendar, sharedAddress: String? = nil) -> Row {
             var parts: [String] = []
             if calendar.id == settings?.defaultCalendarId { parts.append("New events go here") }
-            if let address = addresses[calendar.id] { parts.append("Answers as \(address)") }
+            if let address = addresses[calendar.id], address != sharedAddress { parts.append("Answers as \(address)") }
             if !calendar.isVisible { parts.append("Hidden") }
             return Row(
                 id: calendar.id, name: calendar.displayName, colorHex: CalendarColor.resolve(calendar),
@@ -54,23 +61,33 @@ public struct MVCalendarsSheet: Equatable, Sendable {
         let serversById = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let listed = calendars.filter { $0.holdsEvents && $0.isEnabled }
         var order: [UUID] = []
-        var byServer: [UUID: [Row]] = [:]
+        var byServer: [UUID: [MVCalendar]] = [:]
         var names: [UUID: String] = [:]
         for calendar in listed {
             if byServer[calendar.davAccountId] == nil { order.append(calendar.davAccountId) }
-            byServer[calendar.davAccountId, default: []].append(row(calendar))
+            byServer[calendar.davAccountId, default: []].append(calendar)
             names[calendar.davAccountId] = calendar.davAccountName
         }
         groups = order.map { id in
             let name = names[id] ?? ""
             let user = serversById[id]?.username ?? ""
-            return Group(id: id, title: user.isEmpty ? name : "\(name) · \(user)", rows: byServer[id] ?? [])
+            let members = byServer[id] ?? []
+            let answering = members.filter { addresses[$0.id] != nil }
+            let shared = Set(answering.compactMap { addresses[$0.id] })
+            // Two or more calendars answering as one address: one sentence under the group.
+            let sharedAddress = answering.count > 1 && shared.count == 1 ? shared.first : nil
+            let answersLine = sharedAddress.map { address in
+                "\(Self.listed(answering.map(\.displayName))) answer invitations as \(address)."
+            }
+            return Group(
+                id: id, title: user.isEmpty ? name : "\(name) · \(user)",
+                rows: members.map { row($0, sharedAddress: sharedAddress) }, answersLine: answersLine)
         }
         serverErrors = servers.filter { $0.state == "error" }.map { server in
             server.stateError.map { "\(server.name): \($0)" } ?? "\(server.name) cannot sync."
         }
         self.birthdaysShown = birthdaysShown
-        notShown = calendars.filter { $0.holdsEvents && !$0.isEnabled }.map(row)
+        notShown = calendars.filter { $0.holdsEvents && !$0.isEnabled }.map { row($0) }
         notShownLine =
             notShown.isEmpty
             ? nil
@@ -79,6 +96,12 @@ public struct MVCalendarsSheet: Equatable, Sendable {
         let todos = calendars.filter { !$0.holdsEvents }.count
         todoLine =
             todos == 0 ? nil : todos == 1 ? "1 to-do list holds no events" : "\(todos) to-do lists hold no events"
+    }
+
+    /// "Personal and Work", "Personal, Work and Family".
+    static func listed(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return "\(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1])"
     }
 }
 
@@ -103,22 +126,33 @@ public struct MVCalendarPageModel: Equatable, Sendable {
     /// A read-only calendar cannot be renamed on its server.
     public let canRename: Bool
     public let colorHex: String
+    /// The colour the calendar server gives it, the first swatch: picking it removes the phone's
+    /// own choice.
+    public let serverColorHex: String
+    /// A colour picked over the server's is in use; otherwise the server's swatch is ticked.
+    public let hasColorOverride: Bool
     /// The twelve colours, the web's palette.
     public let palette: [String]
     public let defaultReminder: DefaultReminder
     /// "10 min", "None", "15 min".
     public let defaultReminderValue: String
-    /// "Overrides the general setting (15 min) for this calendar".
-    public let defaultReminderLine: String
+    /// "Overrides the general setting (15 min) for this calendar"; `nil` while it follows the
+    /// general setting, which the picked value already says.
+    public let defaultReminderLine: String?
     public let defaultReminderOptions: [DefaultReminderOption]
     /// "Reminders from this calendar"; `nil` from a server that does not say, so no switch shows.
     public let notifies: Bool?
     public let notifyLine = "Off: its events never remind you, on any device"
     /// The address replies go out from; `nil` when none is linked.
     public let answersAs: String?
+    /// Above the invitation lines, once: where they are set. Without an address: why invitations
+    /// here cannot be answered.
     public let answersLine: String
     /// Whether new invitations to that address land in this calendar; `nil` without an address.
     public let receivesInvitations: Bool?
+    /// The invitation facts as plain sentences, nothing on this page changes them: "Replies go out
+    /// from sam@example.com.", "New invitations land in this calendar."
+    public let invitationLines: [String]
     public let isEnabled: Bool
     public let enabledLine =
         "Off removes it from the list on every device. It comes back from “calendars not shown” at the end of that list."
@@ -133,6 +167,8 @@ public struct MVCalendarPageModel: Equatable, Sendable {
         name = calendar.displayName
         canRename = !calendar.readOnly
         colorHex = CalendarColor.resolve(calendar)
+        serverColorHex = CalendarColor.serverColor(calendar)
+        hasColorOverride = CalendarColor.hasOverride(calendar)
         palette = Self.paletteColors
         let general = settings?.defaultReminderMinutes
         let generalText = general.map(Self.minutesText) ?? "none"
@@ -147,7 +183,7 @@ public struct MVCalendarPageModel: Equatable, Sendable {
         } else {
             defaultReminder = .general
             defaultReminderValue = general.map(Self.minutesText) ?? "None"
-            defaultReminderLine = "The general setting"
+            defaultReminderLine = nil
         }
         var options = [DefaultReminderOption(value: .general, title: "General setting (\(generalText))")]
         options += Self.defaultMinutes.map { DefaultReminderOption(value: .minutes($0), title: Self.minutesText($0)) }
@@ -163,11 +199,20 @@ public struct MVCalendarPageModel: Equatable, Sendable {
         answersLine =
             address == nil
             ? "No address is linked: invitations in this calendar cannot be answered here."
-            : "Linked on the web, in Settings, Calendar"
-        receivesInvitations =
+            : "Set on the web, in Settings, Calendar."
+        let receives =
             address == nil
             ? nil
             : links?.rows.contains { $0.receivesInvitationsCalendarId == calendar.id } ?? false
+        receivesInvitations = receives
+        invitationLines =
+            address.map { address in
+                [
+                    "Replies go out from \(address).",
+                    receives == true
+                        ? "New invitations land in this calendar." : "New invitations land in another calendar.",
+                ]
+            } ?? []
         isEnabled = calendar.isEnabled
         readOnly = calendar.readOnly
     }
@@ -251,8 +296,8 @@ public final class MVCalendarManageStore {
         return await update(id, CalendarUpdateRequest(displayName: trimmed))
     }
 
-    /// One of the palette's colours, over the server's own.
-    public func setColor(_ id: UUID, _ hex: String) async -> String? {
+    /// One of the palette's colours over the server's own; `nil` goes back to the server's.
+    public func setColor(_ id: UUID, _ hex: String?) async -> String? {
         await update(id, CalendarUpdateRequest(colorOverride: .some(hex)))
     }
 

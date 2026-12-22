@@ -127,13 +127,12 @@ final class CalendarAnsweringTests: XCTestCase {
     }
 
     private func model(
-        _ event: EventInstance, reply: RespondRequest.Reply = .accepted, wholeSeries: Bool = true,
-        defaultMinutes: Int? = 15
+        _ event: EventInstance, reply: RespondRequest.Reply = .accepted, defaultMinutes: Int? = 15
     ) -> MVReplyConfirmationModel {
         MVReplyConfirmationModel(
             event: event, calendar: workCalendar(defaultMinutes: defaultMinutes),
             calendars: CalendarFixture.calendars(),
-            fromAddress: "sam@example.com", reply: reply, wholeSeries: wholeSeries,
+            fromAddress: "sam@example.com", reply: reply,
             mail: MVInvitationMail.MailState(
                 messageId: CalendarFixture.id(41), accountId: CalendarFixture.id(9), isSeen: false),
             now: CalendarFixture.now, clock: CalendarFixture.clock)
@@ -179,36 +178,67 @@ final class CalendarAnsweringTests: XCTestCase {
     func testTheAnswerGoesToTheSeriesOrTheOccurrenceWithTheChosenReminderAndNote() async {
         let series = invitation(rrule: "FREQ=MONTHLY;INTERVAL=3")
         let whole = model(series).request(
-            identityId: CalendarFixture.identity, note: "  See you there \n", reminder: .offset(-15), sendReply: true)
+            identityId: CalendarFixture.identity, note: "  See you there \n", reminder: .offset(-15), sendReply: true,
+            wholeSeries: true)
         XCTAssertNil(whole.recurrenceId)
         XCTAssertEqual(whole.reminders, [EventReminder(offsetMinutes: -15)])
         XCTAssertEqual(whole.comment, "See you there")
         XCTAssertTrue(whole.sendReply)
 
-        let one = model(series, wholeSeries: false).request(
-            identityId: CalendarFixture.identity, note: " ", reminder: .offset(-15), sendReply: false)
+        let one = model(series).request(
+            identityId: CalendarFixture.identity, note: " ", reminder: .offset(-15), sendReply: false,
+            wholeSeries: false)
         XCTAssertEqual(one.recurrenceId, "20261222T143000Z")
         XCTAssertNil(one.comment)
         XCTAssertFalse(one.sendReply)
+    }
+
+    /// An answer that tells nobody carries no note: it would reach nobody.
+    func testANoteTravelsOnlyInAReplyThatIsMailed() async {
+        let silent = model(invitation()).request(
+            identityId: CalendarFixture.identity, note: "Running late", reminder: nil, sendReply: false,
+            wholeSeries: true)
+        XCTAssertNil(silent.comment)
+        XCTAssertFalse(silent.sendReply)
+    }
+
+    /// The confirmation names the event it answers, and its reminder row says "Keep" once the
+    /// person has answered: the reminders may then be their own.
+    func testTheConfirmationNamesTheEventAndAnAnsweredOnesRemindersAreKept() async {
+        let asked = model(invitation(rrule: "FREQ=MONTHLY;INTERVAL=3", reminders: [EventReminder(offsetMinutes: -15)]))
+        XCTAssertEqual(asked.eventTitle, "Quarterly planning")
+        XCTAssertEqual(asked.eventWhen, "Tue 22 Dec · 15:30 – 16:30")
+        XCTAssertTrue(asked.offersSeriesChoice)
+        XCTAssertEqual(asked.reminderOptions.first?.title, "As in the invitation: 15 min before")
+
+        let answered = copy(invitation(reminders: [EventReminder(offsetMinutes: -15)]), partstat: .accepted)
+        let again = MVReplyConfirmationModel(
+            event: answered, calendar: workCalendar(defaultMinutes: 15), calendars: CalendarFixture.calendars(),
+            fromAddress: "sam@example.com", reply: .accepted, mail: nil, now: CalendarFixture.now,
+            clock: CalendarFixture.clock, purpose: .sendAgain)
+        XCTAssertEqual(again.reminderOptions.first?.title, "Keep: 15 min before")
+        XCTAssertEqual(again.title, "Send your answer again?")
+        XCTAssertNil(again.silentTitle, "an answer sent again has nobody to keep it from")
     }
 
     func testTheInvitationsOwnRemindersAreLeftAloneAndNoneClearsOnlyWhatIsThere() async {
         let own = invitation(reminders: [EventReminder(offsetMinutes: -60)])
         XCTAssertNil(
             model(own).request(
-                identityId: CalendarFixture.identity, note: "", reminder: .asInvitation(own.reminders), sendReply: true
+                identityId: CalendarFixture.identity, note: "", reminder: .asInvitation(own.reminders), sendReply: true,
+                wholeSeries: true
             )
             .reminders)
         XCTAssertEqual(
             model(own).request(
                 identityId: CalendarFixture.identity, note: "", reminder: MVReplyConfirmationModel.ReminderChoice.none,
-                sendReply: true
+                sendReply: true, wholeSeries: true
             )
             .reminders, [])
         XCTAssertNil(
             model(invitation()).request(
                 identityId: CalendarFixture.identity, note: "", reminder: MVReplyConfirmationModel.ReminderChoice.none,
-                sendReply: true
+                sendReply: true, wholeSeries: true
             ).reminders)
     }
 
@@ -224,9 +254,13 @@ final class CalendarAnsweringTests: XCTestCase {
 
     // MARK: - Answering from the page
 
-    private func stores(_ events: [EventInstance]) async -> (MVEventOwnSideStore, FakeCalendarWrites, MVCalendarStore) {
-        let server = FakeCalendarServer(
-            events: events, calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+    private func stores(_ events: [EventInstance], server given: FakeCalendarServer? = nil) async -> (
+        MVEventOwnSideStore, FakeCalendarWrites, MVCalendarStore
+    ) {
+        let server =
+            given
+            ?? FakeCalendarServer(
+                events: events, calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
         let store = MVCalendarStore(
             backend: server, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
             now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
@@ -247,9 +281,9 @@ final class CalendarAnsweringTests: XCTestCase {
         let sentBefore = await writes.responds.count
         XCTAssertEqual(sentBefore, 0)
 
-        let failure = await ownSide.confirm(
-            ownSide.asking!, note: "", reminder: .offset(-15), sendReply: true, markRead: false)
-        XCTAssertNil(failure)
+        let taken = await ownSide.confirm(reminder: .offset(-15), sendReply: true, markRead: false)
+        XCTAssertTrue(taken)
+        XCTAssertNil(ownSide.asking, "the confirmation closes once the server took the answer")
         let sent = await writes.responds
         XCTAssertEqual(sent.count, 1)
         XCTAssertEqual(sent.first?.1.identityId, CalendarFixture.identity)
@@ -257,14 +291,14 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertTrue(sent.first?.1.sendReply ?? false)
         // The page and the List show the server's answer.
         XCTAssertEqual(store.event(MVEventKey(invitation()))?.partstat, .accepted)
-        XCTAssertEqual(ownSide.status?.text, "Sending…")
+        XCTAssertEqual(ownSide.status?.text, "Sending to Mira Klein…")
     }
 
     func testADeclinedEventStaysStruckThroughUntilThePersonLeavesTheCalendar() async {
         let event = invitation()
         let (ownSide, _, store) = await stores([event])
         _ = await ownSide.answer(.declined, wholeSeries: true)
-        _ = await ownSide.confirm(ownSide.asking!, note: "", reminder: nil, sendReply: true, markRead: false)
+        await ownSide.confirm(reminder: nil, sendReply: true, markRead: false)
 
         func row() -> MVCalendarEventRow? {
             store.rows.lazy.compactMap { row -> MVCalendarEventRow? in
@@ -280,14 +314,103 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertNil(row(), "after leaving, hidden like every declined event")
     }
 
-    func testAnAnswerTheServerRefusesSaysWhyAndChangesNothing() async {
+    /// A refusal is read in the confirmation, which stays open with the note as typed; Cancel
+    /// keeps the note too, and the next confirmation for the event opens with it.
+    func testTheNoteSurvivesARefusalAndCancelAndLeavesOnlyWithTheReplyThatCarriedIt() async throws {
         let (ownSide, writes, store) = await stores([invitation()])
         await writes.setFailure(MVError.detail("This calendar is read-only", statusCode: 400))
         _ = await ownSide.answer(.accepted, wholeSeries: true)
-        let failure = await ownSide.confirm(ownSide.asking!, note: "", reminder: nil, sendReply: true, markRead: false)
-        XCTAssertEqual(failure, "This calendar is read-only")
+        ownSide.note = "Running ten minutes late"
+        let refused = await ownSide.confirm(reminder: nil, sendReply: true, markRead: false)
+        XCTAssertFalse(refused)
+        XCTAssertNotNil(ownSide.asking, "the confirmation stays where the answer was given")
+        XCTAssertEqual(
+            ownSide.confirmationFailure, "Not sent: This calendar is read-only. Your answer and note are still here.")
+        XCTAssertEqual(ownSide.note, "Running ten minutes late")
         XCTAssertEqual(store.event(MVEventKey(invitation()))?.partstat, .needsAction)
         XCTAssertTrue(store.keptDeclined.isEmpty)
+
+        ownSide.cancelConfirmation()
+        XCTAssertNil(ownSide.asking)
+        _ = await ownSide.answer(.tentative, wholeSeries: true)
+        XCTAssertEqual(ownSide.note, "Running ten minutes late", "Cancel kept what was typed")
+        XCTAssertNil(ownSide.confirmationFailure, "a fresh confirmation starts without the old refusal")
+
+        await writes.setFailure(nil)
+        let taken = await ownSide.confirm(reminder: nil, sendReply: true, markRead: false)
+        XCTAssertTrue(taken)
+        let sent = await writes.responds
+        XCTAssertEqual(sent.last?.1.comment, "Running ten minutes late")
+        XCTAssertEqual(ownSide.note, "", "sent: the next answer starts empty")
+    }
+
+    /// Send again opens the confirmation once more, with the note the first reply carried, so the
+    /// organizer gets what was written and the person sees it before it goes.
+    func testSendAgainOffersTheAnswerOnRecordWithTheNoteItCarried() async throws {
+        let (ownSide, writes, _) = await stores([invitation()])
+        _ = await ownSide.answer(.declined, wholeSeries: true)
+        ownSide.note = "Away that week"
+        await ownSide.confirm(reminder: nil, sendReply: true, markRead: false)
+
+        ownSide.sendAgain()
+        let again = try XCTUnwrap(ownSide.asking)
+        XCTAssertEqual(again.model.purpose, .sendAgain)
+        XCTAssertEqual(again.model.reply, .declined)
+        XCTAssertEqual(ownSide.note, "Away that week")
+        await ownSide.confirm(reminder: nil, sendReply: true, markRead: false)
+        let sent = await writes.responds
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent.last?.1.comment, "Away that week")
+        XCTAssertEqual(sent.last?.1.partstat, .declined)
+    }
+
+    /// Offline nothing is sent: the confirmation stays with a line saying answering needs a
+    /// connection, and the line under the bar offers no Send again.
+    func testOfflineNothingIsSentAndNothingOffersToSendNow() async throws {
+        let dead = OwnReply(
+            partstat: .accepted, outboxId: CalendarFixture.id(77), outboxStatus: "dead", error: nil,
+            updatedAt: CalendarFixture.now)
+        let event = copy(invitation(), partstat: .accepted, ownReply: dead)
+        let server = FakeCalendarServer(
+            events: [event], calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+        let (ownSide, writes, _) = await stores([event], server: server)
+        await server.setDown(true)
+        await ownSide.page.refresh()
+        XCTAssertTrue(ownSide.isOffline)
+        XCTAssertEqual(ownSide.status?.offersSendAgain, false)
+        XCTAssertEqual(ownSide.status?.tone, .waits)
+
+        _ = await ownSide.answer(.declined, wholeSeries: true)
+        ownSide.note = "Sorry"
+        let taken = await ownSide.confirm(reminder: nil, sendReply: true, markRead: false)
+        XCTAssertFalse(taken)
+        XCTAssertEqual(ownSide.confirmationFailure, MVReplyConfirmationModel.needsConnection)
+        let sent = await writes.responds
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(ownSide.note, "Sorry")
+    }
+
+    /// The bar, and with it the confirmation, waits until the calendar's address and identity are
+    /// known; before that an answer cannot be given and nothing pretends it was.
+    func testNothingCanBeAnsweredBeforeTheCalendarsAddressIsKnown() async {
+        let event = invitation()
+        let server = FakeCalendarServer(
+            events: [event], calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+        let store = MVCalendarStore(
+            backend: server, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        let page = MVEventPageStore(
+            key: MVEventKey(event), calendarStore: store, backend: server, now: { CalendarFixture.now })
+        let ownSide = MVEventOwnSideStore(page: page, backend: FakeCalendarWrites(server: server), mail: nil)
+        await page.refresh()
+        XCTAssertNotNil(ownSide.event, "the event is on the page")
+        XCTAssertFalse(ownSide.canAnswer, "its calendar's address is not read yet")
+
+        await store.load()
+        await store.settle()
+        XCTAssertTrue(ownSide.canAnswer)
+        _ = await ownSide.answer(.accepted, wholeSeries: true)
+        XCTAssertNotNil(ownSide.asking)
     }
 
     // MARK: - The person's own side mails nobody
@@ -358,6 +481,83 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertEqual(encoded[1]?.keys.sorted(), ["notify_reminders"])
     }
 
+    /// Two calendars of one server answering as one address say it once, under the group, and
+    /// the rows keep only what is their own.
+    func testOneAddressForSeveralCalendarsIsSaidOnceUnderTheirServer() async {
+        let home = CalendarFixture.id(500)
+        func calendar(_ id: UUID, _ name: String) -> MVCalendar {
+            MVCalendar(
+                id: id, davAccountId: home, davAccountName: "Home server", displayName: name, color: "#2563eb",
+                colorOverride: nil, isVisible: true, isEnabled: true, readOnly: false, identityId: nil, intake: .none,
+                holdsEvents: true, syncError: nil, initialSyncDone: true, totalCount: 0, defaultReminderMinutes: nil,
+                remindersEnabled: nil, resolvedDefaultReminderMinutes: nil)
+        }
+        let calendars = [
+            calendar(CalendarFixture.personal, "Personal"), calendar(CalendarFixture.work, "Work"),
+            calendar(CalendarFixture.id(501), "Climbing"),
+        ]
+        let links = CalendarLinksOut(
+            baseRevision: 1,
+            rows: [
+                CalendarLinkRowOut(
+                    identityId: CalendarFixture.identity, identityAddress: "sam@example.com",
+                    accountId: CalendarFixture.identity, calendarIds: [CalendarFixture.personal, CalendarFixture.work],
+                    receivesInvitationsCalendarId: CalendarFixture.work)
+            ])
+        let sheet = MVCalendarsSheet(
+            calendars: calendars, links: links,
+            settings: MVCalendarSettings(
+                defaultEventDurationMinutes: 30, defaultCalendarId: CalendarFixture.personal, defaultReminderMinutes: 15
+            ),
+            servers: [], birthdaysShown: true)
+        let group = sheet.groups.first
+        XCTAssertEqual(group?.answersLine, "Personal and Work answer invitations as sam@example.com.")
+        XCTAssertEqual(group?.rows.map(\.detail), ["New events go here", nil, nil])
+    }
+
+    /// A colour picked over the server's can be taken back: the server's own swatch is ticked
+    /// while nothing is picked, and picking it sends `null`.
+    func testACalendarsColourGoesBackToTheServersOwn() async throws {
+        let server = FakeCalendarServer(
+            events: [], calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+        let store = MVCalendarStore(
+            backend: server, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        await store.load()
+        await store.settle()
+        let writes = FakeCalendarWrites(server: server)
+        let manage = MVCalendarManageStore(calendarStore: store, backend: writes)
+        XCTAssertEqual(manage.page(CalendarFixture.work)?.hasColorOverride, false)
+        XCTAssertEqual(manage.page(CalendarFixture.work)?.serverColorHex, "#2563eb")
+
+        _ = await manage.setColor(CalendarFixture.work, "#f97316")
+        XCTAssertEqual(manage.page(CalendarFixture.work)?.hasColorOverride, true)
+        XCTAssertEqual(manage.page(CalendarFixture.work)?.colorHex, "#f97316")
+        XCTAssertEqual(manage.page(CalendarFixture.work)?.serverColorHex, "#2563eb", "the way back stays on offer")
+
+        _ = await manage.setColor(CalendarFixture.work, nil)
+        let updates = await writes.calendarUpdates
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder.mvDefault.encode(updates[1].1)) as? [String: Any]
+        XCTAssertTrue(body?["color_override"] is NSNull, "null: the server's colour again")
+        XCTAssertEqual(manage.page(CalendarFixture.work)?.hasColorOverride, false)
+    }
+
+    func testACalendarsInvitationFactsReadAsSentencesAndTheGeneralSettingIsSaidOnce() async {
+        let server = FakeCalendarServer(
+            events: [], calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+        let store = MVCalendarStore(
+            backend: server, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        await store.load()
+        await store.settle()
+        let page = MVCalendarManageStore(calendarStore: store, backend: FakeCalendarWrites(server: server))
+            .page(CalendarFixture.work)
+        XCTAssertEqual(
+            page?.invitationLines,
+            ["Replies go out from sam@example.com.", "New invitations land in this calendar."])
+        XCTAssertNil(page?.defaultReminderLine, "following the general setting, the value alone says it")
+    }
+
     func testTheDefaultReminderFollowsTheGeneralSettingOrIsTheCalendarsOwn() async throws {
         func keys(_ value: MVCalendarPageModel.DefaultReminder) throws -> [String: Any] {
             try JSONSerialization.jsonObject(
@@ -374,23 +574,36 @@ final class CalendarAnsweringTests: XCTestCase {
 
     // MARK: - What became of the reply
 
-    func testTheLineUnderTheBarFollowsTheOutbox() async {
-        func status(_ outbox: String?, silent: Bool = false) -> MVAnswerStatus? {
+    func testTheLineUnderTheBarFollowsTheOutboxAndNamesWhoIsTold() async {
+        func status(
+            _ outbox: String?, replied: MVPartstat = .accepted, answer: MVPartstat = .accepted, silent: Bool = false,
+            offline: Bool = false
+        ) -> MVAnswerStatus? {
             let reply = outbox.map {
                 OwnReply(
-                    partstat: .accepted, outboxId: CalendarFixture.id(77), outboxStatus: $0, error: nil,
+                    partstat: replied, outboxId: CalendarFixture.id(77), outboxStatus: $0, error: nil,
                     updatedAt: CalendarFixture.local("2026-12-21T14:03"))
             }
             return MVAnswerStatus.make(
-                event: copy(invitation(), partstat: .accepted, ownReply: reply), sending: false, silent: silent,
-                now: CalendarFixture.now, clock: CalendarFixture.clock)
+                event: copy(invitation(), partstat: answer, ownReply: reply), sending: false, silent: silent,
+                offline: offline, ownAddress: "sam@example.com", now: CalendarFixture.now,
+                clock: CalendarFixture.clock)
         }
-        XCTAssertEqual(status("sent")?.text, "Reply sent 14:03")
-        XCTAssertEqual(status("pending")?.text, "Sending…")
+        XCTAssertEqual(status("sent")?.text, "Reply sent to Mira Klein 14:03")
+        XCTAssertEqual(status("pending")?.text, "Sending to Mira Klein…")
+        XCTAssertEqual(status("pending")?.rowNote, "sending")
+        XCTAssertEqual(status("dead")?.text, "Your answer was not sent to Mira Klein.")
         XCTAssertEqual(status("dead")?.tone, .waits)
         XCTAssertEqual(status("dead")?.offersSendAgain, true)
-        XCTAssertEqual(status(nil, silent: true)?.text, "The organizer was not told")
-        XCTAssertNil(status(nil), "an answer given elsewhere says nothing about its mail")
+        XCTAssertEqual(status("dead")?.rowNote, "not sent")
+        XCTAssertEqual(status("dead", offline: true)?.offersSendAgain, false, "offline a tap could only fail")
+        XCTAssertEqual(status(nil, silent: true)?.text, "Mira Klein was not told: no reply was mailed.")
+        // A silent answer read again later: no flag of this page's, and still no reply on record.
+        XCTAssertEqual(status(nil)?.text, "No reply to Mira Klein was mailed from MailVerdict.")
+        XCTAssertEqual(
+            status("sent", replied: .accepted, answer: .declined)?.text,
+            "No reply was mailed for this answer: Mira Klein was last told “Accepted”.")
+        XCTAssertNil(status(nil, answer: .needsAction), "nothing answered, nothing to say")
     }
 
     func testTheOverlapIsSaidAsTheServerNamedIt() async {

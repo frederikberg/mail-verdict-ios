@@ -1,6 +1,18 @@
 import Foundation
 import Observation
 
+/// The notes of a reply confirmation for one event: the one being written, and the one the last
+/// reply this phone mailed carried.
+public struct MVReplyNotes: Equatable, Sendable {
+    public var draft: String
+    public var sent: String?
+
+    public init(draft: String = "", sent: String? = nil) {
+        self.draft = draft
+        self.sent = sent
+    }
+}
+
 /// What an event's page changes on the person's own side: their answer to an invitation, their
 /// reminders, Busy or Free, and which of their calendars the event sits in. Each change is one
 /// request, mails nobody but the organizer of an answer the person chose to send, and is followed
@@ -12,15 +24,20 @@ import Observation
 @Observable
 @MainActor
 public final class MVEventOwnSideStore {
-    /// A confirmation waiting for the person.
+    /// A confirmation on screen, while the person decides.
     public struct Asking: Equatable, Sendable {
         public let model: MVReplyConfirmationModel
-        public let wholeSeries: Bool
+        /// "Applies to": the whole series, or only the occurrence on the page. The confirmation's
+        /// own switch, starting from the bar's.
+        public var wholeSeries: Bool
     }
 
     public let page: MVEventPageStore
-    /// The reply confirmation on screen, while the person decides.
+    /// The reply confirmation on screen. It stays until the server took the answer, so a
+    /// refusal is read where the answer was given, with everything entered still there.
     public var asking: Asking?
+    /// Why the last Send reply was not taken, under its button.
+    public private(set) var confirmationFailure: String?
     /// An answer is on its way from this phone.
     public private(set) var isAnswering = false
     /// A change of the person's own side is on its way.
@@ -47,11 +64,33 @@ public final class MVEventOwnSideStore {
         return nil
     }
 
+    /// The server cannot be reached: answering waits, and nothing offers to send now.
+    public var isOffline: Bool { page.isOffline }
+
+    /// Everything an answer needs is known: the event, the address its calendar answers as and
+    /// the identity behind it. Until then the bar is not drawn and nothing can be answered.
+    public var canAnswer: Bool {
+        guard let event, calendarStore.drawRules.addressByCalendar[event.calendarId] != nil else { return false }
+        return MVCalendarDrawRules.answeringIdentity(
+            calendar: calendarStore.calendar(event.calendarId), links: calendarStore.links) != nil
+    }
+
+    /// The note in the confirmation: kept for the event through Cancel, a refusal and leaving the
+    /// page, and cleared once the reply carrying it was taken.
+    public var note: String {
+        get { event.flatMap { calendarStore.replyNotes[$0.objectId]?.draft } ?? "" }
+        set {
+            guard let objectId = event?.objectId else { return }
+            calendarStore.replyNotes[objectId, default: MVReplyNotes()].draft = newValue
+        }
+    }
+
     /// The line under the answer bar.
     public var status: MVAnswerStatus? {
         guard let event else { return nil }
         return MVAnswerStatus.make(
-            event: event, sending: isAnswering, silent: answeredSilently, now: calendarStore.now,
+            event: event, sending: isAnswering, silent: answeredSilently, offline: isOffline,
+            ownAddress: calendarStore.drawRules.addressByCalendar[event.calendarId], now: calendarStore.now,
             clock: calendarStore.clock)
     }
 
@@ -66,71 +105,106 @@ public final class MVEventOwnSideStore {
     /// Accept, Tentative or Decline on the answer bar: opens the reply confirmation, or, for an
     /// event without an organizer, answers at once. Returns the server's refusal, if any.
     public func answer(_ reply: RespondRequest.Reply, wholeSeries: Bool) async -> String? {
-        guard let event, let address = calendarStore.drawRules.addressByCalendar[event.calendarId] else { return nil }
+        guard let event, canAnswer else { return nil }
         guard event.organizer != nil else {
-            return await send(
-                reply, wholeSeries: wholeSeries, note: "", reminder: nil, sendReply: false, markRead: false)
+            do {
+                try await send(
+                    reply, wholeSeries: wholeSeries, note: "", reminder: nil, sendReply: false, markRead: false)
+                return nil
+            } catch {
+                return error.mvIsCancellation ? nil : error.mvUserMessage
+            }
         }
-        asking = Asking(
-            model: MVReplyConfirmationModel(
-                event: event, calendar: calendarStore.calendar(event.calendarId), calendars: calendarStore.calendars,
-                fromAddress: address, reply: reply, wholeSeries: wholeSeries, mail: mailState,
-                now: calendarStore.now, clock: calendarStore.clock),
-            wholeSeries: wholeSeries)
+        open(reply, wholeSeries: wholeSeries, purpose: .answer)
         return nil
     }
 
-    /// The confirmation's Send reply, or its "without telling the organizer", for the confirmation
-    /// the person answered: the sheet may already be closing, so it names the one it showed.
-    public func confirm(
-        _ asking: Asking, note: String, reminder: MVReplyConfirmationModel.ReminderChoice?, sendReply: Bool,
-        markRead: Bool
-    ) async -> String? {
-        if self.asking == asking { self.asking = nil }
-        return await send(
-            asking.model.reply, wholeSeries: asking.wholeSeries, note: note, reminder: reminder, sendReply: sendReply,
-            markRead: markRead)
+    /// "Send again" under the bar: the answer on record, in the confirmation once more, with the
+    /// note the reply carried when this phone sent it, so what reaches the organizer is what was
+    /// written and the person sees it before it goes.
+    public func sendAgain() {
+        guard let event, canAnswer, let partstat = event.partstat,
+            let reply = RespondRequest.Reply(rawValue: partstat.rawValue)
+        else { return }
+        if note.isEmpty, let sent = calendarStore.replyNotes[event.objectId]?.sent { note = sent }
+        // A changed occurrence was answered on its own; anything else as the series it belongs to.
+        open(reply, wholeSeries: !event.isException, purpose: .sendAgain)
     }
 
-    /// The reply could not be delivered: the current answer once more, to the organizer.
-    public func sendAgain() async -> String? {
-        guard let event, let partstat = event.partstat, let reply = RespondRequest.Reply(rawValue: partstat.rawValue)
-        else { return nil }
-        // A changed occurrence was answered on its own; anything else as the series it belongs to.
-        return await send(
-            reply, wholeSeries: !event.isException, note: "", reminder: nil, sendReply: true, markRead: false)
+    private func open(_ reply: RespondRequest.Reply, wholeSeries: Bool, purpose: MVReplyConfirmationModel.Purpose) {
+        guard let event, let address = calendarStore.drawRules.addressByCalendar[event.calendarId] else { return }
+        confirmationFailure = nil
+        asking = Asking(
+            model: MVReplyConfirmationModel(
+                event: event, calendar: calendarStore.calendar(event.calendarId), calendars: calendarStore.calendars,
+                fromAddress: address, reply: reply, mail: mailState, now: calendarStore.now,
+                clock: calendarStore.clock, purpose: purpose),
+            wholeSeries: wholeSeries)
+    }
+
+    /// Cancel, or the sheet swiped away: nothing is sent, and the note stays for the next time.
+    public func cancelConfirmation() {
+        guard !isAnswering else { return }
+        asking = nil
+        confirmationFailure = nil
+    }
+
+    /// The confirmation's Send reply, or its "without telling the organizer". The confirmation
+    /// closes only once the server took the answer; a refusal, or no connection, leaves it open
+    /// with the answer, the reminder and the note as they were, and says why under the button.
+    /// Returns whether the answer was taken.
+    @discardableResult
+    public func confirm(reminder: MVReplyConfirmationModel.ReminderChoice?, sendReply: Bool, markRead: Bool) async
+        -> Bool
+    {
+        guard let asking, !isAnswering else { return false }
+        guard !isOffline else {
+            confirmationFailure = MVReplyConfirmationModel.needsConnection
+            return false
+        }
+        confirmationFailure = nil
+        let note = self.note
+        do {
+            try await send(
+                asking.model.reply, wholeSeries: asking.wholeSeries, note: note, reminder: reminder,
+                sendReply: sendReply, markRead: markRead)
+        } catch {
+            if !error.mvIsCancellation { confirmationFailure = MVReplyConfirmationModel.failureText(error) }
+            return false
+        }
+        let objectId = asking.model.eventObjectId
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A silent answer carried no note: what Send again offers stays the last one mailed.
+        let sent = sendReply ? (trimmed.isEmpty ? nil : trimmed) : calendarStore.replyNotes[objectId]?.sent
+        calendarStore.replyNotes[objectId] = MVReplyNotes(draft: "", sent: sent)
+        if self.asking == asking { self.asking = nil }
+        return true
     }
 
     private func send(
         _ reply: RespondRequest.Reply, wholeSeries: Bool, note: String,
         reminder: MVReplyConfirmationModel.ReminderChoice?, sendReply: Bool, markRead: Bool
-    ) async -> String? {
+    ) async throws {
         guard !isAnswering, let event, let address = calendarStore.drawRules.addressByCalendar[event.calendarId],
             let identity = MVCalendarDrawRules.answeringIdentity(
                 calendar: calendarStore.calendar(event.calendarId), links: calendarStore.links)
-        else { return nil }
+        else { return }
         let model = MVReplyConfirmationModel(
             event: event, calendar: calendarStore.calendar(event.calendarId), calendars: calendarStore.calendars,
-            fromAddress: address, reply: reply, wholeSeries: wholeSeries, mail: mailState, now: calendarStore.now,
-            clock: calendarStore.clock)
-        let request = model.request(identityId: identity, note: note, reminder: reminder, sendReply: sendReply)
+            fromAddress: address, reply: reply, mail: mailState, now: calendarStore.now, clock: calendarStore.clock)
+        let request = model.request(
+            identityId: identity, note: note, reminder: reminder, sendReply: sendReply, wholeSeries: wholeSeries)
         isAnswering = true
         defer { isAnswering = false }
-        do {
-            let answered = try await backend.respondToEvent(objectId: event.objectId, request)
-            answeredSilently = !sendReply
-            if reply == .declined { calendarStore.keepDeclined(objectId: event.objectId) }
-            if markRead, let state = mailState, !state.isSeen, let mail {
-                mail.markRead(state)
-                mailState = MVInvitationMail.MailState(
-                    messageId: state.messageId, accountId: state.accountId, isSeen: true)
-            }
-            await follow(answered, request: request.recurrenceId == nil ? .all : .this)
-            calendarStore.refreshInvitationCount()
-            return nil
-        } catch {
-            return error.mvIsCancellation ? nil : error.mvUserMessage
+        let answered = try await backend.respondToEvent(objectId: event.objectId, request)
+        answeredSilently = !sendReply
+        if reply == .declined { calendarStore.keepDeclined(objectId: event.objectId) }
+        if markRead, let state = mailState, !state.isSeen, let mail {
+            mail.markRead(state)
+            mailState = MVInvitationMail.MailState(messageId: state.messageId, accountId: state.accountId, isSeen: true)
         }
+        await follow(answered, request: request.recurrenceId == nil ? .all : .this)
+        calendarStore.refreshInvitationCount()
     }
 
     // MARK: - Reminders, Busy or Free, the calendar

@@ -72,6 +72,10 @@ public final class MVEventPageStore {
         return .loading
     }
 
+    /// The last read of the event could not reach the server: the page says "Offline", and
+    /// nothing that needs the server is offered as if it could happen now.
+    public var isOffline: Bool { lastFailure == .unreachable }
+
     private func page(_ subject: MVEventPageSubject) -> MVEventPage {
         let calendarId: UUID
         switch subject {

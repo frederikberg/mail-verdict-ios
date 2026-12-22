@@ -1,18 +1,20 @@
 import MailVerdictKit
 import SwiftUI
 
-/// The calendars sheet, from the calendar's "...": every calendar by server with its circle (tap =
-/// shown or hidden, on every device), what is special about it, its lock, and (i) for its page;
-/// the phone's own Birthdays; then New calendar, the calendars not shown in the list, and the to-do
-/// lists that hold no events.
+/// The calendars sheet, from the calendar's "...": every calendar by server with its circle (a tap
+/// on the row shows or hides it, on every device and the web, which the list says under the
+/// calendars), what is special about it, its lock, and (i) for its page; the phone's own
+/// Birthdays; then New calendar, the calendars not shown in the list, and the to-do lists that
+/// hold no events.
 struct CalendarsSheet: View {
     let manage: MVCalendarManageStore
     let report: @MainActor (String?) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var path = CalendarsSheetPath()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path.places) {
             CalendarsList(manage: manage, report: report)
                 .navigationTitle("Calendars")
                 .toolbar {
@@ -24,6 +26,7 @@ struct CalendarsSheet: View {
                     destination(place)
                 }
         }
+        .environment(path)
         .task { await manage.load() }
         #if DEBUG
             .onAppear { CalendarAnswerFixtures.sheetShown = true }
@@ -58,18 +61,32 @@ private struct CalendarsList: View {
             // settings'; here only the line that says a server cannot sync.
             if !sheet.serverErrors.isEmpty { errors(sheet.serverErrors) }
             ForEach(sheet.groups) { group in
-                Section(group.title) {
+                Section {
                     ForEach(group.rows) { row in
                         CalendarSheetRow(row: row, isSaving: manage.saving.contains(row.id)) {
                             Task { report(await manage.toggleShown(row.id)) }
                         }
                     }
+                } header: {
+                    Text(group.title)
+                } footer: {
+                    groupFooter(group, isLast: group.id == sheet.groups.last?.id, sheet: sheet)
                 }
             }
             Section("On this phone") {
                 BirthdaysRow(isShown: sheet.birthdaysShown) { manage.setBirthdaysShown(!sheet.birthdaysShown) }
             }
             footer(sheet)
+        }
+    }
+
+    /// What the group's calendars answer as, said once, and under the last group what a tap on a
+    /// calendar does.
+    @ViewBuilder
+    private func groupFooter(_ group: MVCalendarsSheet.Group, isLast: Bool, sheet: MVCalendarsSheet) -> some View {
+        let lines = [group.answersLine, isLast ? sheet.visibilityLine : nil].compactMap { $0 }
+        if !lines.isEmpty {
+            Text(lines.joined(separator: "\n"))
         }
     }
 
@@ -100,8 +117,10 @@ private struct CalendarsList: View {
     }
 }
 
-/// One calendar: its circle (filled = shown) as the button that shows or hides it, its name and
-/// second line, a lock for read-only, and (i) for its page.
+/// One calendar: the row is the button that shows or hides it (its circle filled = shown), its
+/// name and second line, a lock for read-only, and (i) for its page. The (i) is a plain button
+/// that pushes by value: a list's disclosure chevron beside it would promise that the row
+/// itself opens.
 private struct CalendarSheetRow: View {
     let row: MVCalendarsSheet.Row
     let isSaving: Bool
@@ -130,13 +149,36 @@ private struct CalendarSheetRow: View {
             if row.readOnly {
                 Image(systemName: "lock").foregroundStyle(.secondary).accessibilityLabel("read-only")
             }
-            NavigationLink(value: CalendarsSheetPlace.page(row.id)) {
-                Image(systemName: "info.circle").foregroundStyle(MVPalette.tint)
-            }
-            .fixedSize()
-            .accessibilityLabel("About \(row.name)")
+            CalendarInfoButton(id: row.id, name: row.name)
         }
     }
+}
+
+/// (i): the calendar's page, pushed on the sheet's own stack.
+private struct CalendarInfoButton: View {
+    let id: UUID
+    let name: String
+    @Environment(CalendarsSheetPath.self) private var path
+
+    var body: some View {
+        Button {
+            path.places.append(.page(id))
+        } label: {
+            Image(systemName: "info.circle")
+                .foregroundStyle(MVPalette.tint)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("About \(name)")
+    }
+}
+
+/// The calendars sheet's own stack, so a row's (i) pushes without being a list link.
+@Observable
+@MainActor
+final class CalendarsSheetPath {
+    var places: [CalendarsSheetPlace] = []
 }
 
 /// The phone's own Birthdays: shown or hidden on this phone only.
@@ -279,21 +321,45 @@ private struct NewCalendarForm: View {
     }
 }
 
-/// The twelve calendar colours, the selected one ticked.
+/// The twelve calendar colours, the selected one ticked. With `serverHex` a first swatch, the
+/// calendar server's own colour, ticked while nothing is picked over it: picking it (`nil`) takes
+/// the phone's choice away again, so one stray tap is never final.
 struct CalendarPalette: View {
     static let colors = MVCalendarPageModel.paletteColors
 
     let palette: [String]
     let selected: String?
-    let pick: (String) -> Void
+    var serverHex: String? = nil
+    let pick: (String?) -> Void
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 12) {
-            ForEach(palette, id: \.self) { hex in
-                swatch(hex)
+        VStack(alignment: .leading, spacing: 10) {
+            if let serverHex {
+                serverSwatch(serverHex)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 12) {
+                ForEach(palette, id: \.self) { hex in
+                    swatch(hex)
+                }
             }
         }
         .padding(.vertical, 6)
+    }
+
+    private func serverSwatch(_ hex: String) -> some View {
+        let isSelected = selected == nil
+        return Button {
+            pick(nil)
+        } label: {
+            HStack(spacing: 12) {
+                circle(hex, ticked: isSelected)
+                Text("The calendar server's colour").foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func swatch(_ hex: String) -> some View {
@@ -301,18 +367,22 @@ struct CalendarPalette: View {
         return Button {
             pick(hex)
         } label: {
-            ZStack {
-                Circle().fill(MVPalette.calendarColor(hex: hex))
-                if isSelected {
-                    Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(.white)
-                }
-            }
-            .frame(width: 40, height: 40)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Circle())
+            circle(hex, ticked: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Colour \(hex)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func circle(_ hex: String, ticked: Bool) -> some View {
+        ZStack {
+            Circle().fill(MVPalette.calendarColor(hex: hex))
+            if ticked {
+                Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(.white)
+            }
+        }
+        .frame(width: 40, height: 40)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Circle())
     }
 }

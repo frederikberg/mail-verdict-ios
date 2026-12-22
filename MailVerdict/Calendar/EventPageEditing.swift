@@ -50,7 +50,7 @@ struct EventPageEditingModifier: ViewModifier {
         switch item {
         case .form(let request):
             EventFormScreen(request: request, connection: connection, serverURL: serverURL) { outcome in
-                formFinished(outcome)
+                formFinished(outcome, replacing: request.replacesQueued)
             }
         case .delete(let question):
             EventQuestionSheet(
@@ -60,13 +60,20 @@ struct EventPageEditingModifier: ViewModifier {
         }
     }
 
-    private func formFinished(_ outcome: EventFormOutcome) {
+    /// A save that replaces a refused event made on this phone lets that one go and leaves its
+    /// page, which would otherwise say the event is gone.
+    private func formFinished(_ outcome: EventFormOutcome, replacing uid: String?) {
         guard case .saved(let saved) = outcome else { return }
         switch saved {
         case .saved(_, let message), .queued(_, let message):
             toasts.show(MVToast(variant: .success, message: message))
         }
-        Task { await page.refresh() }
+        if let uid {
+            leave()
+            Task { await page.discardQueued(uid: uid) }
+        } else {
+            Task { await page.refresh() }
+        }
     }
 
     private func delete(mail: Bool, wholeSeries: Bool) {

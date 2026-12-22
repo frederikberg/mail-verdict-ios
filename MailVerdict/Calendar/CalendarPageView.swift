@@ -23,6 +23,11 @@ struct CalendarPageView: View {
         .navigationTitle(manage.page(calendarId)?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { name = manage.page(calendarId)?.name ?? "" }
+        // Opened as its own screen the calendar arrives after the page; a rename from another
+        // device arrives the same way. A name being typed is left alone.
+        .onChange(of: manage.page(calendarId)?.name) { _, latest in
+            if let latest, !editingName { name = latest }
+        }
         .onChange(of: editingName) { _, editing in
             if !editing { rename() }
         }
@@ -33,7 +38,10 @@ struct CalendarPageView: View {
         Form {
             nameSection(page)
             Section("Colour") {
-                CalendarPalette(palette: page.palette, selected: page.colorHex) { hex in
+                CalendarPalette(
+                    palette: page.palette, selected: page.hasColorOverride ? page.colorHex : nil,
+                    serverHex: page.serverColorHex
+                ) { hex in
                     Task { report(await manage.setColor(calendarId, hex)) }
                 }
             }
@@ -70,23 +78,13 @@ struct CalendarPageView: View {
         }
     }
 
-    @ViewBuilder
+    /// Facts set on the web, said as sentences: nothing here looks like a setting that will not
+    /// move.
     private func invitationsSection(_ page: MVCalendarPageModel) -> some View {
         Section("Invitations") {
-            if let address = page.answersAs {
-                LabeledContent {
-                    Text(address)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Replies sent from")
-                        Text(page.answersLine).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                if let receives = page.receivesInvitations {
-                    LabeledContent("New invitations land here", value: receives ? "Yes" : "No")
-                }
-            } else {
-                Text(page.answersLine).foregroundStyle(.secondary)
+            Text(page.answersLine).font(.subheadline).foregroundStyle(.secondary)
+            ForEach(page.invitationLines, id: \.self) { line in
+                Text(line)
             }
         }
     }
@@ -120,8 +118,11 @@ private struct CalendarPageReminders: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Default for new events")
-                    Text(page.defaultReminderLine).font(.subheadline).foregroundStyle(.secondary)
+                    if let line = page.defaultReminderLine {
+                        Text(line).font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
+                .padding(.vertical, 4)
             }
             .pickerStyle(.menu)
             if page.notifies != nil {

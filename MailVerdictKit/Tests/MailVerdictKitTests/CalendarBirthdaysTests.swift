@@ -24,7 +24,7 @@ final class CalendarBirthdaysTests: XCTestCase {
                 contact(3, "Jonas", "1604-12-23"),
             ], years: 2026...2026)
         XCTAssertEqual(entry(entries, 1, 2026)?.age, "turns 34")
-        XCTAssertEqual(entry(entries, 1, 2026)?.title, "Clara’s birthday")
+        XCTAssertEqual(entry(entries, 1, 2026)?.title, "Clara Neumann’s birthday")
         XCTAssertEqual(entry(entries, 1, 2026)?.day, CalendarFixture.day("2026-12-21"))
         XCTAssertNotNil(entry(entries, 2, 2026))
         XCTAssertNil(entry(entries, 2, 2026)?.age)
@@ -59,7 +59,7 @@ final class CalendarBirthdaysTests: XCTestCase {
 
         func birthdayRow() -> MVCalendarEventRow? {
             store.rows.lazy.compactMap { row -> MVCalendarEventRow? in
-                if case .event(let event) = row, event.title == "Clara’s birthday" { return event }
+                if case .event(let event) = row, event.title == "Clara Neumann’s birthday" { return event }
                 return nil
             }.first
         }
