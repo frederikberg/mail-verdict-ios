@@ -203,6 +203,7 @@ final class AppEnvironment {
         if let offlineCache = connection?.offlineCache { Task { await offlineCache.discard() } }
         MVOfflineCache.removeAll(under: Self.offlineCacheBase)
         ContactsStoreHolder.shared.signedOut()
+        CalendarStoreHolder.shared.signedOut()
         clearPushLocally()
         credentials.write(nil)
         credentials.writeBackendURL(nil)
