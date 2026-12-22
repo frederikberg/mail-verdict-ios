@@ -41,18 +41,7 @@ struct PersonScreen: View {
             .toolbar { toolbar }
             .sheet(item: $formRequest) { request in
                 ContactFormScreen(request: request, connection: connection, serverURL: environment.backendURL) {
-                    outcome in
-                    switch outcome {
-                    case .deleted:
-                        dismiss()
-                    case .saved(let contact):
-                        // A new contact made from this page (added, or copied) gets its own page.
-                        if case .new = request.mode, store.contact?.id != contact.id {
-                            environment.navigationPath.append(.person(.contact(contact.id)))
-                        }
-                    case .cancelled:
-                        break
-                    }
+                    outcome in formFinished(request, outcome)
                 }
             }
             .modifier(
@@ -84,13 +73,7 @@ struct PersonScreen: View {
                 Button("Back") { dismiss() }
             }
         } else if let page = store.page {
-            PersonPageView(
-                page: page, mail: store.mail, allMail: store.allMail, compose: compose, open: { openURL($0) },
-                showGroup: showGroup,
-                addToContacts: canAdd ? addToContacts : nil,
-                addToAContact: canAdd && !contacts.writableContacts(matching: "").isEmpty
-                    ? { pickContact = true } : nil,
-                copyToMyBook: canAdd ? copyToMyBook : nil)
+            pageView(page)
         } else if store.notFound {
             ContentUnavailableView("This contact no longer exists", systemImage: "person.crop.circle.badge.xmark")
         } else if let failure = store.loadFailure {
@@ -110,41 +93,75 @@ struct PersonScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    ShareLink(item: page.shareText) {
-                        Label("Share as Text", systemImage: "square.and.arrow.up")
-                    }
-                    if page.canEdit {
-                        Button {
-                            pickGroup = true
-                        } label: {
-                            Label("Add to group", systemImage: "tag")
-                        }
-                    }
-                    if let contact = store.contact, !otherBooks(for: contact).isEmpty {
-                        Menu {
-                            ForEach(otherBooks(for: contact)) { book in
-                                Button(book.displayName) {
-                                    formRequest = ContactFormRequest(
-                                        mode: .new(prefill: .copy(of: contact, into: book.id)))
-                                }
-                            }
-                        } label: {
-                            Label("Copy to another address book", systemImage: "doc.on.doc")
-                        }
-                    }
-                    if page.canEdit {
-                        Button(role: .destructive) {
-                            askDelete = true
-                        } label: {
-                            Label("Delete contact", systemImage: "trash")
-                        }
-                    }
+                    optionsMenu(page)
                 } label: {
                     Image(systemName: MVSymbols.options)
                 }
                 .accessibilityLabel("More")
             }
         }
+    }
+
+    @ViewBuilder
+    private func optionsMenu(_ page: MVPersonPage) -> some View {
+        ShareLink(item: page.shareText) {
+            Label("Share as Text", systemImage: "square.and.arrow.up")
+        }
+        if page.canEdit {
+            Button {
+                pickGroup = true
+            } label: {
+                Label("Add to group", systemImage: "tag")
+            }
+        }
+        if let contact = store.contact, !otherBooks(for: contact).isEmpty {
+            copyMenu(contact)
+        }
+        if page.canEdit {
+            Button(role: .destructive) {
+                askDelete = true
+            } label: {
+                Label("Delete contact", systemImage: "trash")
+            }
+        }
+    }
+
+    private func copyMenu(_ contact: ContactResponse) -> some View {
+        Menu {
+            ForEach(otherBooks(for: contact)) { book in
+                Button(book.displayName) {
+                    formRequest = ContactFormRequest(mode: .new(prefill: .copy(of: contact, into: book.id)))
+                }
+            }
+        } label: {
+            Label("Copy to another address book", systemImage: "doc.on.doc")
+        }
+    }
+
+    private func formFinished(_ request: ContactFormRequest, _ outcome: ContactFormOutcome) {
+        switch outcome {
+        case .deleted:
+            dismiss()
+        case .saved(let contact):
+            // A new contact made from this page (added, or copied) gets its own page.
+            if case .new = request.mode, store.contact?.id != contact.id {
+                environment.navigationPath.append(.person(.contact(contact.id)))
+            }
+        case .cancelled:
+            break
+        }
+    }
+
+    private func pageView(_ page: MVPersonPage) -> PersonPageView {
+        var view = PersonPageView(
+            page: page, mail: store.mail, allMail: store.allMail, compose: compose, open: { openURL($0) },
+            showGroup: showGroup)
+        if canAdd {
+            view.addToContacts = { addToContacts() }
+            view.copyToMyBook = { copyToMyBook() }
+            if !contacts.writableContacts(matching: "").isEmpty { view.addToAContact = { pickContact = true } }
+        }
+        return view
     }
 
     /// Someone not in the book can be added once it has an address book to go to.
