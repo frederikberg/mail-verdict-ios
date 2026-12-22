@@ -1,7 +1,8 @@
 import Foundation
 
 /// A contact's birthday as the list and the person page show it. The server sends `YYYY-MM-DD`,
-/// or `--MM-DD` when the year is not known.
+/// or `--MM-DD` when the year is not known; a birthday Apple's Contacts saved without a year
+/// arrives as the year 1604 and reads the same as `--MM-DD`.
 public struct MVContactBirthday: Equatable, Sendable {
     public let month: Int
     public let day: Int
@@ -30,8 +31,12 @@ public struct MVContactBirthday: Equatable, Sendable {
         else { return nil }
         self.month = month
         self.day = day
-        self.year = hasYear ? numbers[0] : nil
+        self.year = hasYear && numbers[0] != Self.appleYearUnknown ? numbers[0] : nil
     }
+
+    /// The year Apple's Contacts writes for a birthday saved without one (with
+    /// `X-APPLE-OMIT-YEAR`), which other clients pass on as an ordinary date.
+    static let appleYearUnknown = 1604
 
     /// Whole days from today to the next birthday, 0 on the day itself. A 29 February birthday
     /// falls on 28 February in a year without one.
