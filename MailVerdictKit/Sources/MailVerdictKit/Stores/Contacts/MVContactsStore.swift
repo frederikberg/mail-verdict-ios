@@ -52,6 +52,23 @@ public struct MVContactRowData: Equatable, Sendable {
     public let photo: MVAvatarPhotoSource?
     /// A recent correspondent, whose row offers Add.
     public let isRecent: Bool
+
+    public init(
+        item: MVContactsItem, avatarIdentity: String, title: String, titleSegments: [MVTextSegment],
+        subtitleSegments: [MVTextSegment], subtitleSymbol: String?, birthdayPill: String?,
+        birthdayIsToday: Bool, photo: MVAvatarPhotoSource?, isRecent: Bool
+    ) {
+        self.item = item
+        self.avatarIdentity = avatarIdentity
+        self.title = title
+        self.titleSegments = titleSegments
+        self.subtitleSegments = subtitleSegments
+        self.subtitleSymbol = subtitleSymbol
+        self.birthdayPill = birthdayPill
+        self.birthdayIsToday = birthdayIsToday
+        self.photo = photo
+        self.isRecent = isRecent
+    }
 }
 
 /// The whole address book, kept on the phone and current: read page by page from the server in
