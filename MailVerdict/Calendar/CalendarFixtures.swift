@@ -117,7 +117,17 @@ import MailVerdictKit
                         current: MVQuickEventDraft(
                             line: "Call plumber about the boiler fri", contextDay: nil, readAt: typed, savedAt: typed)),
                     lastCalendarId: CalendarContactsFixtureCorpus.personalCalendarId)
-            case "c5-6":
+            case "c5-earlier":
+                let typed = now.addingTimeInterval(-3 * 86400)
+                let day = MVWallClock(typed, in: zone).day.adding(days: 4)
+                var book = MVEventForm(
+                    title: "Book club: chapter 4", startDay: day,
+                    calendarId: CalendarContactsFixtureCorpus.personalCalendarId)
+                book.notes = "Bring the second copy for Ada"
+                return MVMemoryEventDrafts(
+                    [MVEventDraft(kind: .new(book, uid: "c5-earlier-draft"), savedAt: typed)],
+                    lastCalendarId: CalendarContactsFixtureCorpus.personalCalendarId)
+            case "c5-6", "c5-discarded":
                 guard
                     let review = CalendarContactsFixtureCorpus.make(now: now, calendar: .current).events.first(where: {
                         $0.objectId == CalendarContactsFixtureCorpus.designReviewObjectId

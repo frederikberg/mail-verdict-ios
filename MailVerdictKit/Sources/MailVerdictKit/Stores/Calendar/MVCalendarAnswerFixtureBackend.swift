@@ -159,7 +159,7 @@ import Foundation
             try await base.openInvitationCount()
         }
 
-        public func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws {
+        public func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws -> EventMailOut? {
             try await base.deleteEvent(objectId: objectId, request)
         }
 

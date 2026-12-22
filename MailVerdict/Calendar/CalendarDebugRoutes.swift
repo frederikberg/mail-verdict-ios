@@ -187,7 +187,10 @@
                 preview: preview ?? [], added: store.added?.message, notice: store.notice,
                 earlierDraft: store.earlierDraft?.line, question: store.question?.title,
                 formTitle: form?.form.title, formSaveBlock: form?.saveBlockReason, formFailure: form?.saveFailure,
-                formQuestion: form?.question.map { [$0.title, $0.message].compactMap { $0 }.joined(separator: " ") },
+                formQuestion: form?.question.map {
+                    [$0.title, $0.change, $0.message, $0.seriesNote, $0.mailNote].compactMap { $0 }.joined(
+                        separator: " ")
+                },
                 formRestored: form?.restoredLine)
             lock.lock()
             defer { lock.unlock() }
@@ -202,7 +205,10 @@
                 line: "", placeholder: "", readings: [], chips: [], preview: [], added: nil, notice: nil,
                 earlierDraft: nil, question: nil, formTitle: form?.form.title, formSaveBlock: form?.saveBlockReason,
                 formFailure: form?.saveFailure,
-                formQuestion: form?.question.map { [$0.title, $0.message].compactMap { $0 }.joined(separator: " ") },
+                formQuestion: form?.question.map {
+                    [$0.title, $0.change, $0.message, $0.seriesNote, $0.mailNote].compactMap { $0 }.joined(
+                        separator: " ")
+                },
                 formRestored: form?.restoredLine)
             lock.lock()
             defer { lock.unlock() }

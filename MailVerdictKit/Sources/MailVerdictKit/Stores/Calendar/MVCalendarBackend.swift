@@ -30,7 +30,8 @@ public protocol MVCalendarBackend: Sendable {
     /// The answer names the occurrence for `scope` `this`, else the event (a series' first
     /// occurrence as the series), with `mailed` saying who was told.
     func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance
-    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws
+    /// Who a cancellation was mailed to; `nil` when the server did not say.
+    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws -> EventMailOut?
     /// The person's defaults for new events: length, calendar, reminder.
     func calendarSettings() async throws -> MVCalendarSettings
     /// How many invitation items wait for the person; `nil` when the server cannot say.

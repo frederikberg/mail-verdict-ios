@@ -18,34 +18,21 @@ struct QuickEventSheet: View {
     /// "More": the full form with everything typed so far.
     @State private var moreForm: EventFormRequest?
     @State private var lineFocused = true
-    /// Moves on when the Undo's six seconds are over, so the line redraws without it.
-    @State private var undoClock = Date()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
+    /// The sheet is as tall as what it holds; when that is more than the screen allows (large
+    /// text, a long notice) the content scrolls instead of running off the top.
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            topLines
-            QuickLineField(
-                text: store.line, placeholder: store.placeholder, tinted: tintedRanges,
-                activeChip: store.activeChip, isFocused: $lineFocused,
-                onChange: { store.setLine($0) },
-                onReturn: { add() },
-                picker: { chip in pickerPanel(chip) })
-            if let preview = store.preview {
-                QuickEventPreviewCard(
-                    preview: preview, takeBack: { store.takeBack($0) }, invite: { store.invitePerson() })
-            }
-            chipsRow
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { value in
+                    contentHeight = value
+                }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 20)
-        .padding(.bottom, 8)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-        } action: { value in
-            contentHeight = value
-        }
+        .scrollBounceBehavior(.basedOnSize)
         .presentationDetents([.height(contentHeight)])
         .presentationDragIndicator(.visible)
         .presentationBackgroundInteraction(.disabled)
@@ -59,7 +46,6 @@ struct QuickEventSheet: View {
         .task {
             if !store.isOpen { await store.open() }
         }
-        .task(id: store.added?.until) { await expireAdded() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { Task { await store.flushDraft() } }
         }
@@ -71,7 +57,52 @@ struct QuickEventSheet: View {
                 CalendarEditing.shared.quickOpensMore = false
                 tap(.more)
             }
+            .onChange(of: CalendarEditing.shared.quickShowsGuests) { _, show in
+                guard show else { return }
+                CalendarEditing.shared.quickShowsGuests = false
+                tap(.guests)
+            }
         #endif
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            topLines
+            lineRow
+            if let preview = store.preview {
+                QuickEventPreviewCard(
+                    preview: preview, takeBack: { store.takeBack($0) }, invite: { store.invitePerson() })
+            }
+            chipsRow
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+    }
+
+    /// The line and, at its end, Add: Return is not the only way, since the keyboard can be
+    /// hidden or a wheel can stand in its place.
+    private var lineRow: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            QuickLineField(
+                text: store.line, placeholder: store.placeholder, tinted: tintedRanges,
+                activeChip: store.activeChip, isFocused: $lineFocused,
+                onChange: { store.setLine($0) },
+                onReturn: { add() },
+                picker: { chip in pickerPanel(chip) })
+            Button {
+                add()
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 30))
+                    .symbolRenderingMode(.hierarchical)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(store.canAdd ? MVPalette.tint : Color.secondary)
+            .disabled(!store.canAdd)
+            .accessibilityLabel("Add event")
+        }
     }
 
     #if DEBUG
@@ -92,7 +123,11 @@ struct QuickEventSheet: View {
         if let earlier = store.earlierDraft {
             QuickSheetLine(
                 symbol: "arrow.uturn.backward.circle", text: "Earlier draft: \(earlier.line)", tint: .secondary,
-                actionTitle: "Use", action: { store.useEarlierDraft() })
+                actionTitle: "Use", action: { store.useEarlierDraft() }, dismiss: { store.dismissEarlierDraft() })
+        } else if store.dismissedEarlier != nil {
+            QuickSheetLine(
+                symbol: "trash", text: "Earlier draft removed", tint: .secondary, actionTitle: "Undo",
+                action: { store.undoDismissEarlier() })
         }
         if let added = store.added {
             addedLine(added)
@@ -102,23 +137,16 @@ struct QuickEventSheet: View {
         }
     }
 
+    /// "Added: …" with Undo for as long as the line stands, unless the add mailed someone.
     @ViewBuilder
     private func addedLine(_ added: MVQuickEventStore.Added) -> some View {
-        if store.canUndo(at: max(undoClock, Date())) {
+        if store.canUndo {
             QuickSheetLine(
                 symbol: "checkmark", text: added.message, tint: MVPalette.calendarAccepted, actionTitle: "Undo",
                 action: { Task { await store.undo() } })
         } else {
             QuickSheetLine(symbol: "checkmark", text: added.message, tint: MVPalette.calendarAccepted)
         }
-    }
-
-    /// The confirmation's Undo lasts its six seconds; the line itself stays until the next add.
-    private func expireAdded() async {
-        guard let until = store.added?.until else { return }
-        let left = until.timeIntervalSinceNow
-        if left > 0 { try? await Task.sleep(for: .seconds(left)) }
-        undoClock = Date()
     }
 
     // MARK: - The line
@@ -164,7 +192,7 @@ struct QuickEventSheet: View {
             lineFocused = false
             moreForm = EventFormRequest(mode: .new(prefill: store.prefill))
         default:
-            store.activeChip = store.activeChip == chip ? nil : chip
+            store.toggleChip(chip)
             lineFocused = true
         }
     }
@@ -183,7 +211,6 @@ struct QuickEventSheet: View {
                 connection: connection
             ) { guests in
                 store.setGuests(guests)
-                choosingGuests = false
             }
         }
     }
@@ -220,39 +247,60 @@ struct QuickEventSheet: View {
 
     // MARK: - Closing
 
-    /// The draft is written, and an Undo still due lives on as a toast for the rest of its time.
+    /// The draft is written, and an Undo still offered lives on as a toast for a few seconds.
     private func closed() {
         let store = self.store
         Task { await store.flushDraft() }
-        guard let added = store.added, store.canUndo(at: Date()) else { return }
-        let left = added.until.timeIntervalSinceNow
+        guard let added = store.added, store.canUndo else { return }
         toasts.show(
             MVToast(
-                variant: .success, message: added.message, duration: max(1, left), actionTitle: "Undo",
-                action: { Task { @MainActor in await store.undo() } }))
+                variant: .success, message: added.message, duration: MVQuickEventStore.undoSeconds,
+                actionTitle: "Undo", action: { Task { @MainActor in await store.undo() } }))
     }
 }
 
 /// One line above the field: an earlier draft, what was added with Undo, what happened to the
-/// input.
+/// input. The text is never cut: a server's reason can be long.
 private struct QuickSheetLine: View {
     let symbol: String
     let text: String
     let tint: Color
     var actionTitle: String?
     var action: (() -> Void)?
+    /// The small x that puts the line's subject away.
+    var dismiss: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: symbol).foregroundStyle(tint)
-            Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            Text(text).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.borderless)
-                    .frame(minHeight: 32)
+            actionButton
+            dismissButton
+        }
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        if let actionTitle, let action {
+            Button(actionTitle, action: action)
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
+                .frame(minHeight: 32)
+        }
+    }
+
+    @ViewBuilder
+    private var dismissButton: some View {
+        if let dismiss {
+            Button(action: dismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.tertiary)
+                    .frame(minWidth: 32, minHeight: 32)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove earlier draft")
         }
     }
 }
@@ -273,7 +321,7 @@ private struct QuickEventPreviewCard: View {
                 Text(preview.title).font(.headline).lineLimit(2)
                 partsLine(symbol: "clock", parts: preview.when)
                 ForEach(Array(preview.extra.enumerated()), id: \.offset) { _, part in
-                    partsLine(symbol: "smallcircle.filled.circle", parts: [part])
+                    extraLine(part)
                 }
                 if let guests = preview.guests {
                     Label(guests, systemImage: "person.2").font(.subheadline).foregroundStyle(.secondary)
@@ -289,14 +337,36 @@ private struct QuickEventPreviewCard: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// The parts on one row when they fit, else one under the other, each wrapping rather than
+    /// cut: the day number is what this card exists to show.
     private func partsLine(symbol: String, parts: [MVQuickEventStore.PreviewPart]) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: symbol).font(.footnote).foregroundStyle(.secondary)
-            CalendarFlowLayout(spacing: 4) {
-                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                    partView(part)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) { partViews(parts) }
+                VStack(alignment: .leading, spacing: 2) { partViews(parts) }
             }
+        }
+    }
+
+    private func partViews(_ parts: [MVQuickEventStore.PreviewPart]) -> some View {
+        ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+            partView(part)
+        }
+    }
+
+    /// A place behind a pin, a rule behind the repeat symbol, a calendar behind its colour.
+    @ViewBuilder
+    private func extraLine(_ part: MVQuickEventStore.PreviewPart) -> some View {
+        if case .calendar(let hex) = part.kind {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Circle()
+                    .fill(hex.map { MVPalette.calendarColor(hex: $0) } ?? Color.secondary)
+                    .frame(width: 9, height: 9)
+                partView(part)
+            }
+        } else {
+            partsLine(symbol: part.kind == .repeatRule ? "repeat" : "mappin", parts: [part])
         }
     }
 
@@ -306,6 +376,7 @@ private struct QuickEventPreviewCard: View {
             Text(part.text)
                 .font(.subheadline)
                 .foregroundStyle(part.isQuiet ? .tertiary : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if let words = part.takeBack {
                 Button {
                     takeBack(words)
@@ -529,6 +600,8 @@ struct QuickLineField<Picker: View>: UIViewRepresentable {
                 host = nil
                 view.inputView = nil
             }
+            // A picker has its own Done; the Hide button would sit on top of it.
+            view.inputAccessoryView = chip == nil ? accessory : nil
             view.reloadInputViews()
             if !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
         }
@@ -641,26 +714,42 @@ private struct QuickPickerPanel: View {
         let form = store.form
         return VStack(spacing: 8) {
             CalendarDatePicker(
-                day: form.startDay, minute: form.allDay ? 9 * 60 : form.startMinute, mode: .time, style: .wheels,
+                day: form.startDay, minute: store.timeWheelMinute, mode: .time, style: .wheels,
                 timeZone: clock.timeZone
             ) { _, minute in
                 store.pickTime(minute: minute)
             }
-            lengthRow([15, 30, 45, 60, 120])
+            lengthRows
         }
         .padding(.bottom, 8)
+    }
+
+    /// The common lengths in one row, or two when large text does not fit five.
+    private var lengthRows: some View {
+        ViewThatFits(in: .horizontal) {
+            lengthRow([15, 30, 45, 60, 120])
+            VStack(spacing: 6) {
+                lengthRow([15, 30, 45])
+                lengthRow([60, 120])
+            }
+        }
     }
 
     private func lengthRow(_ lengths: [Int]) -> some View {
         HStack(spacing: 8) {
             ForEach(lengths, id: \.self) { minutes in
-                let chosen = !store.form.allDay && store.form.lengthMinutes == minutes
-                Button(MVQuickEventStore.lengthText(minutes)) { store.pickLength(minutes: minutes) }
-                    .buttonStyle(.bordered)
-                    .tint(chosen ? MVPalette.tint : Color.secondary)
-                    .font(.footnote)
+                lengthButton(minutes)
             }
         }
+    }
+
+    private func lengthButton(_ minutes: Int) -> some View {
+        let chosen = !store.form.allDay && store.form.lengthMinutes == minutes
+        return Button(MVQuickEventStore.lengthText(minutes)) { store.pickLength(minutes: minutes) }
+            .buttonStyle(.bordered)
+            .tint(chosen ? MVPalette.tint : Color.secondary)
+            .font(.footnote)
+            .fixedSize()
     }
 
     private var lengthList: some View {

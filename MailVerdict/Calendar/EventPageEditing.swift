@@ -24,6 +24,9 @@ struct EventPageEditingModifier: ViewModifier {
     let toasts: MVToastStore
     let leave: () -> Void
 
+    /// A delete is on its way: the question's buttons wait, so a second press sends nothing.
+    @State private var deleting = false
+
     func body(content: Content) -> some View {
         content.sheet(item: $editing) { item in
             sheet(item)
@@ -51,7 +54,7 @@ struct EventPageEditingModifier: ViewModifier {
             }
         case .delete(let question):
             EventQuestionSheet(
-                question: question,
+                question: question, isBusy: deleting,
                 onConfirm: { mail, whole in delete(mail: mail, wholeSeries: whole) },
                 onCancel: { editing = nil })
         }
@@ -67,8 +70,11 @@ struct EventPageEditingModifier: ViewModifier {
     }
 
     private func delete(mail: Bool, wholeSeries: Bool) {
+        guard !deleting else { return }
+        deleting = true
         Task {
             let result = await page.delete(mail: mail, wholeSeries: wholeSeries)
+            deleting = false
             editing = nil
             switch result {
             case .deleted(let message):

@@ -97,10 +97,19 @@ extension MVApiClient {
     }
 
     /// Without a `request` the whole object goes; `this` marks one occurrence cancelled instead.
-    public func deleteEvent(objectId: UUID, _ request: EventDeleteRequest? = nil) async throws {
-        try await sendNoContent(
-            path: "/api/calendar/events/\(objectId)", method: "DELETE",
-            body: try request.map { try Self.encodeBody($0) })
+    /// Answers who a cancellation was mailed to; `nil` from a server that answers without a body.
+    @discardableResult
+    public func deleteEvent(objectId: UUID, _ request: EventDeleteRequest? = nil) async throws -> EventMailOut? {
+        let (data, response) = try await rawSend(
+            path: "/api/calendar/events/\(objectId)", method: "DELETE", query: [],
+            body: try request.map { try Self.encodeBody($0) }, contentType: "application/json")
+        try checkStatus(response: response, data: data)
+        guard !data.isEmpty else { return nil }
+        do {
+            return try JSONDecoder.mvDefault.decode(EventDeleteResponse.self, from: data).mailed
+        } catch {
+            throw MVError.decoding("\(error)")
+        }
     }
 
     public func createCalendar(_ request: CalendarCreateRequest) async throws -> MVCalendar {
