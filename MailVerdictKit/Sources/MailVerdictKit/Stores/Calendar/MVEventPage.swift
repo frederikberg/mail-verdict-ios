@@ -123,8 +123,9 @@ public struct MVEventPage: Equatable, Sendable {
         public let detail: String?
         /// The place looked up in the maps app.
         public let mapsURL: String
-        /// A route to it, offered only for something that reads as an address: a room name alone
-        /// ("Room Kopenhagen, 3rd floor") has nowhere to route to.
+        /// A route to it, offered only for something that reads as an address (a second line, or a
+        /// house number such as "12" or "2a"): a room name alone ("Room Kopenhagen, 3rd floor")
+        /// has nowhere to route to.
         public var directionsURL: String? = nil
     }
 
@@ -576,7 +577,7 @@ extension MVEventPage {
         components.queryItems = [URLQueryItem(name: "q", value: query)]
         let rest = lines.dropFirst().joined(separator: ", ")
         var place = Place(title: first, detail: rest.isEmpty ? nil : rest, mapsURL: components.url!.absoluteString)
-        if lines.count > 1 || first.contains(where: \.isNumber) {
+        if lines.count > 1 || first.range(of: #"\b\d+[A-Za-z]?\b"#, options: .regularExpression) != nil {
             var route = URLComponents(string: "https://maps.apple.com/")!
             route.queryItems = [URLQueryItem(name: "daddr", value: query)]
             place.directionsURL = route.url!.absoluteString
