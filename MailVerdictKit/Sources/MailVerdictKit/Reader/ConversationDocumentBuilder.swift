@@ -315,7 +315,7 @@ public enum ConversationDocumentBuilder {
     /// the page's `color-scheme`, which the theme class sets: the header, banners and invitation
     /// card follow the theme the same way an adaptive body follows `--mv-flow`.
     static let chromeCSS = """
-        :root { color-scheme: light; --bg: light-dark(#ffffff, #000000); --label: light-dark(#000000, #ffffff);
+        :root { color-scheme: light; --bg: light-dark(\(EmailStyles.canvasLight), \(EmailStyles.canvasDark)); --label: light-dark(#000000, #ffffff);
           --secondary: light-dark(rgba(60,60,67,.6), rgba(235,235,245,.6));
           --separator: light-dark(rgba(60,60,67,.29), rgba(84,84,88,.65));
           --fill: light-dark(rgba(120,120,128,.08), rgba(120,120,128,.18));

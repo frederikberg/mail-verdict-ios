@@ -10,6 +10,12 @@ import Foundation
 /// what keeps the body's size tied to Dynamic Type, live, the way the header around it already is.
 public enum EmailStyles {
 
+    /// The canvas a message is drawn on, in the light and dark theme. The reader's page, behind
+    /// and around every message, is this same colour (`MVPalette.readerCanvas`), so a message
+    /// never shows as a band against its page.
+    public static let canvasLight = "#ffffff"
+    public static let canvasDark = "#09090b"
+
     public static func css(for drawing: MessageBodyDrawing) -> String {
         // A colour pair resolved by the scheme of wherever it sits, for an adaptive body; a fixed
         // colour for a body drawn on one canvas.
@@ -27,11 +33,11 @@ public enum EmailStyles {
             isAdaptive
             ? """
             color-scheme: var(--mv-flow, light);
-              background: \(pick("#ffffff", "#09090b"));
+              background: \(pick(canvasLight, canvasDark));
             """
             : """
             color: \(pick("#18181b", "#e4e4e7"));
-              background: \(pick("#ffffff", "#09090b"));
+              background: \(pick(canvasLight, canvasDark));
             """
         // In an adaptive body these come from the server's own stylesheet, which a rule here would
         // override.

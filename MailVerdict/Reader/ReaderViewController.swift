@@ -68,7 +68,7 @@ final class ReaderViewController: UIViewController, UIScrollViewDelegate, Messag
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = MVPalette.readerCanvasUIColor
 
         pager.isPagingEnabled = true
         pager.showsHorizontalScrollIndicator = false

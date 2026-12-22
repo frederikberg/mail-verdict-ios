@@ -17,6 +17,15 @@ final class EmailStylesTests: XCTestCase {
         }
     }
 
+    /// The page behind the messages and the canvas under an adaptive message are one pair of
+    /// colours, so a message in the dark theme is not a lighter band on its page.
+    func testPageAndAdaptiveMessageShareTheCanvas() throws {
+        let pair = "light-dark(\(EmailStyles.canvasLight), \(EmailStyles.canvasDark))"
+        XCTAssertTrue(ConversationDocumentBuilder.chromeCSS.contains("--bg: \(pair)"))
+        let host = try hostRule(in: EmailStyles.css(for: .adaptive(flow: .dark)))
+        XCTAssertTrue(host.contains("background: \(pair)"))
+    }
+
     private static let drawings: [MessageBodyDrawing] = [
         .canvas(.light), .canvas(.dark), .adaptive(flow: .light), .adaptive(flow: .dark),
     ]

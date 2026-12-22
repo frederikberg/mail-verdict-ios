@@ -61,9 +61,9 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
     init(configuration: WKWebViewConfiguration) {
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(frame: .zero)
-        backgroundColor = .systemBackground
+        backgroundColor = MVPalette.readerCanvasUIColor
         webView.isOpaque = false
-        webView.backgroundColor = .systemBackground
+        webView.backgroundColor = MVPalette.readerCanvasUIColor
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsLinkPreview = true

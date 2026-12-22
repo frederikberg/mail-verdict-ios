@@ -19,7 +19,7 @@ struct ReaderScreen: View {
             if let model {
                 ReaderContent(model: model, api: connection.apiClient)
             } else {
-                Color(uiColor: .systemBackground)
+                MVPalette.readerCanvas
             }
         }
         .onAppear {

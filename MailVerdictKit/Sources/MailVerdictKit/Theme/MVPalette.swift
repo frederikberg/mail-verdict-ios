@@ -15,6 +15,11 @@
         /// read as plain text rather than controls, so this follows iOS Mail instead.
         public static let tint = Color.blue
 
+        /// The reader's page and the canvas under every message (`EmailStyles.canvasLight`/`canvasDark`):
+        /// one colour, so a message in the dark theme is not a lighter band on a black page. The rest
+        /// of the app keeps the system backgrounds.
+        public static let readerCanvas = Color(light: EmailStyles.canvasLight, dark: EmailStyles.canvasDark)
+
         public static let unreadDot = Color(light: "#0ea5e9", dark: "#38bdf8")
 
         /// The IMAP `\Flagged` bit, labelled "Star" on iOS rather than the web's "Flag" wording —
@@ -76,6 +81,18 @@
             }
         }
     }
+
+    #if canImport(UIKit)
+        extension MVPalette {
+            /// `readerCanvas` for the UIKit views that sit behind the reader's web content.
+            public static var readerCanvasUIColor: UIColor {
+                UIColor { traits in
+                    UIColor(hex: traits.userInterfaceStyle == .dark ? EmailStyles.canvasDark : EmailStyles.canvasLight)
+                        ?? .clear
+                }
+            }
+        }
+    #endif
 
     extension Color {
         /// A light/dark pair expressed as hex, resolved via `UITraitCollection` rather than two

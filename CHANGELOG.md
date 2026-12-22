@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The Options menu's switch reads Show Original Colours or Show in Dark and changes that one mail
   in place; choices made with the earlier Light Background and Dark Background switch are not
   carried over. A mail that can only be shown in its original colours says so there instead.
+- In the dark theme the reader's page is the same near-black as the canvas under a mail, so a mail no
+  longer shows as a lighter band on a black page.
 
 ### Added
 
