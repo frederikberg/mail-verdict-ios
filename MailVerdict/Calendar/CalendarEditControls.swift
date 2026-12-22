@@ -189,6 +189,8 @@ struct EventGuestPicker: View {
 
     @State private var guests: [MVEventForm.Guest]
     @State private var query = ""
+    /// The guest just removed and where they stood, for Undo.
+    @State private var removed: (guest: MVEventForm.Guest, index: Int)?
     @State private var suggestions: RecipientSuggestionStore
     @FocusState private var focused: Bool
 
@@ -213,6 +215,13 @@ struct EventGuestPicker: View {
         List {
             Section {
                 chosen
+                if let removed {
+                    HStack {
+                        Text("\(removed.guest.shown) removed").font(.subheadline).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button("Undo") { undoRemoval() }.font(.subheadline.weight(.semibold))
+                    }
+                }
                 TextField("Name or address", text: $query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -255,7 +264,7 @@ struct EventGuestPicker: View {
             CalendarFlowLayout(spacing: 6) {
                 ForEach(guests) { guest in
                     Button {
-                        guests.removeAll { $0.id == guest.id }
+                        remove(guest)
                     } label: {
                         Label(guest.shown, systemImage: "xmark.circle.fill")
                             .labelStyle(TrailingIconLabelStyle())
@@ -308,12 +317,27 @@ struct EventGuestPicker: View {
         return text
     }
 
+    private func remove(_ guest: MVEventForm.Guest) {
+        guard let index = guests.firstIndex(where: { $0.id == guest.id }) else { return }
+        guests.remove(at: index)
+        removed = (guest, index)
+    }
+
+    private func undoRemoval() {
+        guard let removed else { return }
+        if !guests.contains(where: { $0.id == removed.guest.id }) {
+            guests.insert(removed.guest, at: min(removed.index, guests.count))
+        }
+        self.removed = nil
+    }
+
     private func addTyped() {
         if let typed = typedAddress { add(MVEventForm.Guest(email: typed)) }
     }
 
     private func add(_ guest: MVEventForm.Guest) {
         if !guests.contains(where: { $0.id == guest.id }) { guests.append(guest) }
+        removed = nil
         query = ""
         suggestions.clear()
     }

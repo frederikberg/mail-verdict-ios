@@ -39,6 +39,21 @@ public final class MVEventFormStore {
     public private(set) var question: MVEventQuestion?
     /// The event being edited, as it was read when the form opened.
     public private(set) var event: EventInstance?
+    /// A line just taken out of the form, which Undo puts back where it was.
+    public private(set) var removal: Removal?
+
+    /// A reminder or a guest removed from the form, and where it stood.
+    public struct Removal: Equatable, Sendable {
+        public enum Item: Equatable, Sendable {
+            case reminder(MVEventForm.Reminder)
+            case guest(MVEventForm.Guest)
+        }
+
+        public let item: Item
+        public let index: Int
+        /// "Reminder removed", "Ben Fischer removed".
+        public let message: String
+    }
 
     private let calendarStore: MVCalendarStore
     private let drafts: any MVEventDraftStorage
@@ -176,7 +191,39 @@ public final class MVEventFormStore {
         guard next != form else { return }
         form = next
         saveFailure = nil
+        removal = nil
         scheduleDraft()
+    }
+
+    /// Takes a reminder line out; Undo puts it back.
+    public func removeReminder(at index: Int) {
+        guard form.reminders.indices.contains(index) else { return }
+        let reminder = form.reminders[index]
+        update { $0.reminders.remove(at: index) }
+        removal = Removal(item: .reminder(reminder), index: index, message: "Reminder removed")
+    }
+
+    /// Takes a guest out; Undo puts them back.
+    public func removeGuest(_ guest: MVEventForm.Guest) {
+        guard let index = form.guests.firstIndex(where: { $0.id == guest.id }) else { return }
+        update { $0.guests.remove(at: index) }
+        removal = Removal(item: .guest(guest), index: index, message: "\(guest.shown) removed")
+    }
+
+    /// Puts the last removed line back where it stood; other changes made since stay.
+    public func undoRemoval() {
+        guard let removal else { return }
+        update { form in
+            switch removal.item {
+            case .reminder(let reminder):
+                form.reminders.insert(reminder, at: min(removal.index, form.reminders.count))
+            case .guest(let guest):
+                if !form.guests.contains(where: { $0.id == guest.id }) {
+                    form.guests.insert(guest, at: min(removal.index, form.guests.count))
+                }
+            }
+        }
+        self.removal = nil
     }
 
     /// Moves to another calendar; a new event takes that calendar's default reminder when the
