@@ -164,6 +164,9 @@ final class LiveEventHubMappingTests: XCTestCase {
             LiveEventHub.mapRecord(record("calendar.account", "{\"dav_account_id\":\"\(accountId)\"}")),
             .calendarAccountChanged(davAccountId: accountId))
         XCTAssertEqual(LiveEventHub.mapRecord(record("calendar.links_changed")), .calendarLinksChanged)
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(record("calendar.invitations", #"{"count": 3}"#)),
+            .calendarInvitationsChanged(count: 3))
     }
 
     func testContactObjectAndCollectionEvents() {
@@ -189,10 +192,8 @@ final class LiveEventHubMappingTests: XCTestCase {
             LiveEventHub.mapRecord(record("outbox.updated", #"{"id":null,"itip":"reply"}"#)), .invitationOrEventChanged)
     }
 
-    func testEveryPipelineEventAndTheInvitationCountAreIgnored() {
-        for name: SSEEventName in [
-            .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished, .calendarInvitations,
-        ] {
+    func testEveryPipelineEventIsIgnored() {
+        for name: SSEEventName in [.pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished] {
             XCTAssertEqual(LiveEventHub.mapRecord(record(name.rawValue)), .ignored(name))
         }
     }

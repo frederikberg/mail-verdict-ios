@@ -35,6 +35,9 @@ public enum MVLiveInvalidation: Sendable, Equatable {
     case calendarAccountChanged(davAccountId: UUID?)
     /// `calendar.links_changed`: the address-to-calendar mapping was replaced.
     case calendarLinksChanged
+    /// `calendar.invitations`: what waits for the person's answer changed; `count` is the new
+    /// number when the payload carries one.
+    case calendarInvitationsChanged(count: Int?)
     /// `contact.object`: one stored contact changed, was added or removed; `op` is `"insert"`,
     /// `"update"` or `"delete"`.
     case contactObjectChanged(objectId: UUID?, addressbookId: UUID?, op: String?)
