@@ -139,18 +139,6 @@ public struct EventReminder: ContractModel, Codable, Sendable, Equatable {
     }
 }
 
-/// What every follow-up call about an event names: the stored object and, for an occurrence of a
-/// series, its `recurrenceId` (`nil` for the master or a single event).
-public struct MVEventKey: Hashable, Codable, Sendable {
-    public let objectId: UUID
-    public let recurrenceId: String?
-
-    public init(objectId: UUID, recurrenceId: String?) {
-        self.objectId = objectId
-        self.recurrenceId = recurrenceId
-    }
-}
-
 /// One event instance — the master, or one named occurrence (`recurrenceId` set).
 public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identifiable {
     public static let schemaName = "EventInstanceOut"
@@ -167,7 +155,7 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
     /// The occurrence's identity: every occurrence of a series shares one `objectId`, so a list
     /// of instances (and the merge of two month windows that both return a multi-day event) is
     /// keyed by `objectId` and `recurrenceId` together.
-    public var id: MVEventKey { MVEventKey(objectId: objectId, recurrenceId: recurrenceId) }
+    public var id: MVEventKey { MVEventKey(self) }
     public let objectId: UUID
     public let recurrenceId: String?
     public let calendarId: UUID

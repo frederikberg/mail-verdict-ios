@@ -90,14 +90,18 @@ final class CalendarContactsModelTests: XCTestCase {
     }
 
     func testASavedPathNeverRestoresADestinationOfAnAreaThatIsOff() {
-        let routes: [Route] = [.settings, .calendar, .calendarEvent(MVEventKey(objectId: UUID(), recurrenceId: nil))]
+        let routes: [Route] = [
+            .settings, .calendar,
+            .calendarEvent(MVEventKey(objectId: UUID().uuidString.lowercased(), recurrenceId: nil)),
+        ]
         XCTAssertEqual(MVPersistedPath.sanitizedForColdLaunch(routes, areasAreReachable: false), [.settings])
         XCTAssertEqual(MVPersistedPath.sanitizedForColdLaunch(routes, areasAreReachable: true), routes)
     }
 
     func testEveryAreaRouteSurvivesAPathRoundTrip() throws {
         let routes: [Route] = [
-            .calendar, .calendarEvent(MVEventKey(objectId: UUID(), recurrenceId: "20261221T090000Z")),
+            .calendar,
+            .calendarEvent(MVEventKey(objectId: UUID().uuidString.lowercased(), recurrenceId: "20261221T090000Z")),
             .calendarInvitations, .calendarSearch, .calendarSettings, .calendarPage(UUID()), .calendarSetup,
             .contacts, .person(.contact(UUID())), .person(.address(email: "ada@example.org", name: nil)),
             .addressBooks,

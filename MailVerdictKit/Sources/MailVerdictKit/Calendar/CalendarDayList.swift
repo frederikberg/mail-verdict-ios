@@ -3,8 +3,9 @@ import Foundation
 /// One event instance's identity: the object plus, for an occurrence of a series, its recurrence
 /// id. The object id alone is shared by every occurrence of a series, and a month listing returns
 /// an event that crosses a month edge in both months, so this pair is what tells two rows apart and
-/// what makes the same row from two months one.
-public struct MVEventKey: Hashable, Comparable, Sendable, CustomStringConvertible {
+/// what makes the same row from two months one. It is also what a follow-up call or a saved
+/// navigation path names (`Codable`).
+public struct MVEventKey: Hashable, Comparable, Codable, Sendable, CustomStringConvertible {
     public let objectId: String
     public let recurrenceId: String?
 
