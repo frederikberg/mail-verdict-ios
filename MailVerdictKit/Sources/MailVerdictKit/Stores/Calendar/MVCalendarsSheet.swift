@@ -162,7 +162,10 @@ public struct MVCalendarPageModel: Equatable, Sendable {
     /// The twelve calendar colours, the web's palette.
     public static let paletteColors = CalendarColor.palette
 
-    public init(calendar: MVCalendar, links: CalendarLinksOut?, settings: MVCalendarSettings?) {
+    /// `calendars` name the calendar invitations land in when it is another one.
+    public init(
+        calendar: MVCalendar, links: CalendarLinksOut?, settings: MVCalendarSettings?, calendars: [MVCalendar] = []
+    ) {
         id = calendar.id
         name = calendar.displayName
         canRename = !calendar.readOnly
@@ -205,12 +208,17 @@ public struct MVCalendarPageModel: Equatable, Sendable {
             ? nil
             : links?.rows.contains { $0.receivesInvitationsCalendarId == calendar.id } ?? false
         receivesInvitations = receives
+        // The calendar the address's invitations land in, named, when it is not this one.
+        let landsIn = links?.rows.first { $0.calendarIds.contains(calendar.id) }?.receivesInvitationsCalendarId
+            .flatMap { id in calendars.first { $0.id == id }?.displayName }
         invitationLines =
             address.map { address in
                 [
                     "Replies go out from \(address).",
                     receives == true
-                        ? "New invitations land in this calendar." : "New invitations land in another calendar.",
+                        ? "New invitations land in this calendar."
+                        : landsIn.map { "New invitations to \(address) land in \($0)." }
+                            ?? "New invitations land in another calendar.",
                 ]
             } ?? []
         isEnabled = calendar.isEnabled
@@ -263,7 +271,8 @@ public final class MVCalendarManageStore {
 
     public func page(_ id: UUID) -> MVCalendarPageModel? {
         calendarStore.calendar(id).map {
-            MVCalendarPageModel(calendar: $0, links: calendarStore.links, settings: settings)
+            MVCalendarPageModel(
+                calendar: $0, links: calendarStore.links, settings: settings, calendars: calendarStore.calendars)
         }
     }
 

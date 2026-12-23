@@ -138,7 +138,8 @@ public enum MVCalendarMonthBuilder {
         if let birthday = input.birthdays[span.key] {
             return MVCalendarMonthItem(
                 key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: birthday.title,
-                colorHex: MVBirthdayCalendar.colorHex, isFilled: true, style: .solid, isStruck: false,
+                // Free, as in the List: a birthday takes no time of the day.
+                colorHex: MVBirthdayCalendar.colorHex, isFilled: true, style: .free, isStruck: false,
                 continuesBefore: before, continuesAfter: after)
         }
         if let queued = input.queued[span.key] {
@@ -180,9 +181,21 @@ public enum MVCalendarMonthBuilder {
         return months
     }
 
-    /// The month a row stands for at the top of the view: the month of its last day, so a row
-    /// starting in the old month and ending in the new one already names the new one.
+    /// The month a row stands for: the month that holds most of its seven days, which is the
+    /// month of its fourth.
     public static func month(ofWeek week: Int, in monthIndex: MVCalendarMonthIndex) -> MVCalendarMonth {
-        monthIndex.weekStart(week).adding(days: 6).calendarMonth
+        monthIndex.weekStart(week).adding(days: 3).calendarMonth
+    }
+
+    /// The month the view names and greys the rest against. On opening and after a jump that is
+    /// the month of the day opened (`held`), so the day just opened is never drawn as another
+    /// month's; once the reader's own finger moves the view, the month of the row a third down
+    /// what is visible.
+    public static func monthInView(
+        firstVisibleWeek first: Int, visibleRows rows: Int, held: MVCalendarMonth?, in monthIndex: MVCalendarMonthIndex
+    ) -> MVCalendarMonth {
+        if let held { return held }
+        let middle = min(max(first, 0) + max(rows / 3, 1), monthIndex.weekCount - 1)
+        return month(ofWeek: middle, in: monthIndex)
     }
 }

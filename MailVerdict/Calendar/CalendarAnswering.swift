@@ -11,6 +11,7 @@ struct EventAnswerBar: View {
     @Binding var wholeSeries: Bool
     let answer: (RespondRequest.Reply) -> Void
     let sendAgain: () -> Void
+    let sendOne: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -18,7 +19,7 @@ struct EventAnswerBar: View {
         VStack(alignment: .leading, spacing: 8) {
             header
             answers.disabled(isBusy)
-            if let status { EventAnswerStatusLine(status: status, sendAgain: sendAgain) }
+            if let status { EventAnswerStatusLine(status: status, sendAgain: sendAgain, sendOne: sendOne) }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -153,11 +154,13 @@ struct EventAnswerBar: View {
     }
 }
 
-/// "Reply sent to Mira Klein 14:03", "Sending to Mira Klein…", or the amber "Your answer was not
-/// sent to Mira Klein." with Send again while the server can be reached.
+/// "Reply sent to Mira Klein 14:03", "Sending to Mira Klein…", the amber "Your answer was not
+/// sent to Mira Klein." with Send again, or "No reply to Mira Klein was mailed from MailVerdict."
+/// with Send one, each button only while the server can be reached.
 private struct EventAnswerStatusLine: View {
     let status: MVAnswerStatus
     let sendAgain: () -> Void
+    let sendOne: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -170,15 +173,17 @@ private struct EventAnswerStatusLine: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if status.offersSendAgain {
-                sendAgainButton
+                actionButton("Send again", action: sendAgain)
+            } else if status.offersSendOne {
+                actionButton("Send one", action: sendOne)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private var sendAgainButton: some View {
-        Button(action: sendAgain) {
-            Text("Send again").font(.footnote.weight(.semibold)).frame(minHeight: 44)
+    private func actionButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.footnote.weight(.semibold)).frame(minHeight: 44)
         }
         .buttonStyle(.plain)
         .foregroundStyle(MVPalette.tint)
@@ -187,9 +192,11 @@ private struct EventAnswerStatusLine: View {
 
 /// The reply confirmation for an answer given on the event's page: which event, whom it tells
 /// and from which address, which events it applies to, what it overlaps, the reminder, a note,
-/// and the invitation mail. It stays until the server took the answer: a refusal, or no
-/// connection, is said under Send reply with everything still in place, and the note survives
-/// Cancel and the sheet swiped away (it is the store's, kept per event).
+/// and the invitation mail. Send reply and the silent answer are pinned at the sheet's bottom,
+/// above the keyboard too, so the question and its answer are always on one screen. It stays
+/// until the server took the answer: a refusal, or no connection, is said above Send reply with
+/// everything still in place, and the note survives Cancel and the sheet swiped away (it is the
+/// store's, kept per event).
 struct EventReplyConfirmationSheet: View {
     let ownSide: MVEventOwnSideStore
     let model: MVReplyConfirmationModel
@@ -215,11 +222,9 @@ struct EventReplyConfirmationSheet: View {
                         Toggle("Mark the invitation mail as read", isOn: $markRead)
                     }
                 }
-                EventReplyActions(
-                    model: model, isBusy: ownSide.isAnswering, isOffline: ownSide.isOffline,
-                    failure: ownSide.confirmationFailure, hasNote: !ownSide.note.isEmpty, send: finish)
             }
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) { actions }
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
@@ -242,12 +247,21 @@ struct EventReplyConfirmationSheet: View {
         }
     }
 
+    private var actions: some View {
+        EventReplyActions(
+            model: model, isBusy: ownSide.isAnswering, isOffline: ownSide.isOffline,
+            failure: ownSide.confirmationFailure, hasNote: !ownSide.note.isEmpty, send: finish)
+    }
+
     private var detailsSection: some View {
         Section {
             LabeledContent("Reply to", value: model.recipient)
             LabeledContent("From", value: model.fromAddress)
             if model.offersSeriesChoice {
                 EventReplyScope(wholeSeries: wholeSeries)
+            }
+            if let scope = model.scopeLine {
+                Text(scope)
             }
             if !model.reminderOptions.isEmpty {
                 Picker("Reminder for you", selection: $reminderIndex) {
@@ -287,8 +301,8 @@ struct EventReplyConfirmationSheet: View {
     }
 }
 
-/// The event being answered, at the top of the confirmation: its name, when, how it repeats, what
-/// it overlaps, and when the reply is mailed.
+/// The event being answered, at the top of the confirmation: its name, when, how it repeats, and
+/// what it overlaps. A wrapped line hangs beside its symbol instead of running back under it.
 private struct EventReplyEventSection: View {
     let model: MVReplyConfirmationModel
 
@@ -298,25 +312,28 @@ private struct EventReplyEventSection: View {
                 Text(model.eventTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
                 Text(model.eventWhen).font(.subheadline)
                 if let sentence = model.repeatSentence {
-                    Label(sentence, systemImage: "repeat").font(.subheadline).foregroundStyle(.secondary)
+                    hanging("repeat", tint: .secondary, Text(sentence), quiet: true)
                 }
             }
             .accessibilityElement(children: .combine)
-            Text(model.lead).font(.subheadline).foregroundStyle(.secondary)
             if let overlap = model.overlap {
-                overlapRow(overlap)
+                hanging(
+                    "exclamationmark.triangle", tint: MVPalette.calendarWaits,
+                    Text(EventEmphasis.paragraph(overlap, bold: model.overlapTitles))
+                )
+                .listRowBackground(MVPalette.calendarWaits.opacity(0.12))
             }
         }
     }
 
-    private func overlapRow(_ overlap: String) -> some View {
-        Label {
-            Text(EventEmphasis.paragraph(overlap, bold: model.overlapTitles))
-        } icon: {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(MVPalette.calendarWaits)
+    private func hanging(_ symbol: String, tint: Color, _ text: Text, quiet: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(tint)
+            text
+                .foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                .fixedSize(horizontal: false, vertical: true)
         }
         .font(.subheadline)
-        .listRowBackground(MVPalette.calendarWaits.opacity(0.12))
     }
 }
 
@@ -337,8 +354,8 @@ private struct EventReplyScope: View {
     }
 }
 
-/// Send reply and the silent answer, with what keeps them from going: a refusal in the server's
-/// words, or no connection.
+/// Send reply and the silent answer, pinned under the form on the sheet's own ground, with what
+/// keeps them from going above them: a refusal in the server's words, or no connection.
 private struct EventReplyActions: View {
     let model: MVReplyConfirmationModel
     let isBusy: Bool
@@ -348,17 +365,30 @@ private struct EventReplyActions: View {
     let send: (Bool) -> Void
 
     var body: some View {
-        Section {
+        VStack(spacing: 8) {
             if let line = blockingLine {
-                Label(line, systemImage: "exclamationmark.triangle")
-                    .font(.subheadline)
-                    .foregroundStyle(isOffline ? MVPalette.calendarWaits : MVPalette.destructive)
+                blocking(line)
             }
             sendButton
             if let silentTitle = model.silentTitle {
                 silentButton(silentTitle)
             }
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private func blocking(_ line: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle")
+            Text(line).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.subheadline)
+        .foregroundStyle(isOffline ? MVPalette.calendarWaits : MVPalette.destructive)
     }
 
     private var blockingLine: String? {
@@ -380,24 +410,27 @@ private struct EventReplyActions: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
+        .controlSize(.large)
         .disabled(isBusy || isOffline)
-        .listRowBackground(Color.clear)
     }
 
+    /// A plain text button: the quieter of the two ways out.
     private func silentButton(_ title: String) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 2) {
             Button {
                 send(false)
             } label: {
-                Text(title).frame(maxWidth: .infinity)
+                Text(title)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.borderless)
             .disabled(isBusy || isOffline)
             if hasNote {
                 Text(model.silentNoteLine).font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .listRowBackground(Color.clear)
     }
 }
 

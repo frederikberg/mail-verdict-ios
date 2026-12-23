@@ -100,7 +100,7 @@ struct CalendarScreen: View {
 
     /// The way back from a day opened in Month.
     private var back: CalendarDrillBack? {
-        guard let title = views.backTitle(store: store) else { return nil }
+        guard let title = views.backTitle else { return nil }
         return CalendarDrillBack(title: title) { views.back(store: store) }
     }
 
@@ -116,10 +116,10 @@ struct CalendarScreen: View {
         return [title.month, title.year].compactMap { $0 }.joined(separator: " ")
     }
 
-    /// The month in view: the List's top row, or the selected day's before the List reported one.
-    /// The title follows it too, so it names the rows on screen also where the List cannot scroll
-    /// the opened day to the top (a day inside months not saved, at the end of what is known).
-    private var monthInView: MVCalendarMonth { topMonth ?? store.selectedDay.calendarMonth }
+    /// The month in view, which the title names: the List's top row's, or the selected day's
+    /// while the List has not reported one or the day's month is not known
+    /// (`MVCalendarStore.listMonthInView`).
+    private var monthInView: MVCalendarMonth { store.listMonthInView(top: topMonth) }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
@@ -242,7 +242,7 @@ struct CalendarScreen: View {
     }
 }
 
-/// The way back from a day opened in another view: "‹ Week", "‹ December".
+/// The way back from a day opened in another view: "‹ Week", "‹ Month".
 struct CalendarDrillBack {
     let title: String
     let action: () -> Void
@@ -363,16 +363,21 @@ struct CalendarLine: View {
                 if let text { Text(text).foregroundStyle(.primary) }
                 if !actionTrails { actionButton }
             }
+            // Beside a trailing action the words keep their own margin, so a sentence that wraps
+            // to two lines never touches the line's edge.
+            .padding(.vertical, trailingAction ? 9 : 0)
             Spacer(minLength: 0)
             if actionTrails { actionButton }
         }
         .font(.subheadline)
         .padding(.horizontal, 12)
-        .padding(.vertical, action != nil && actionTrails ? 0 : 9)
+        .padding(.vertical, trailingAction ? 0 : 9)
         .background(background, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }
+
+    private var trailingAction: Bool { action != nil && actionTrails }
 
     /// Tinted and at least 44 points high, so it reads as something to press and is easy to hit.
     @ViewBuilder

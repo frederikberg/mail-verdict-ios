@@ -328,17 +328,19 @@ struct EventFormScreen: View {
         }
     }
 
+    /// The chevron stands at the row's end, as on the Calendar row below it, also where large text
+    /// puts the value under the label.
     private var repeatRow: some View {
         Button {
             repeatOpen = true
         } label: {
-            LabeledContent {
-                HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                LabeledContent {
                     Text(store.form.repeatText(timeZone: clock.timeZone)).lineLimit(2)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                } label: {
+                    rowLabel("Repeat", symbol: "repeat")
                 }
-            } label: {
-                rowLabel("Repeat", symbol: "repeat")
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .contentShape(Rectangle())
         }
@@ -458,10 +460,13 @@ struct EventFormScreen: View {
             } label: {
                 calendarLabel
             }
-            HStack(alignment: .firstTextBaseline) {
-                Image(systemName: "mappin").foregroundStyle(.secondary).frame(width: 28)
+            // A label like the rows around it, so its symbol, its words and the separator under
+            // it line up with theirs.
+            Label {
                 TextField("Place", text: placeBinding, axis: .vertical)
                     .submitLabel(.done)
+            } icon: {
+                Image(systemName: "mappin").foregroundStyle(.secondary)
             }
             guestsRow
         }

@@ -24,9 +24,10 @@ struct QuickEventSheet: View {
 
     /// The sheet is as tall as what it holds; when that is more than the screen allows (large
     /// text, a long notice) the content scrolls instead of running off the top. The chips stay
-    /// pinned at the sheet's bottom, above the keyboard or a picker, outside what scrolls: they are
-    /// the correction under the thumb, and the scrolling part ends above them, so nothing of the
-    /// preview runs under the keyboard.
+    /// pinned at the sheet's bottom, directly above the keyboard or a picker, outside what scrolls:
+    /// they are the correction under the thumb. The keyboard's Hide button stands at the chips'
+    /// end rather than in a bar of its own over the keyboard, so no band without a ground lies
+    /// between the chips and the keyboard for the preview to show through.
     var body: some View {
         ScrollView {
             content
@@ -185,15 +186,33 @@ struct QuickEventSheet: View {
     // MARK: - Chips
 
     private var chipsRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(store.chips) { state in
-                    QuickChipButton(state: state, isActive: store.activeChip == state.chip) { tap(state.chip) }
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(store.chips) { state in
+                        QuickChipButton(state: state, isActive: store.activeChip == state.chip) { tap(state.chip) }
+                    }
                 }
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 2)
+            if lineFocused && store.activeChip == nil {
+                hideKeyboardButton
+            }
         }
-        .scrollClipDisabled()
+    }
+
+    /// Puts the keyboard away; the sheet stays, with its chips. A picker has its own Done.
+    private var hideKeyboardButton: some View {
+        Button {
+            lineFocused = false
+        } label: {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .frame(minWidth: 44, minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MVPalette.tint)
+        .accessibilityLabel("Hide keyboard")
     }
 
     private func tap(_ chip: MVQuickEventStore.Chip) {
@@ -477,9 +496,9 @@ private struct QuickChipButton: View {
 
 // MARK: - The line as a UIKit text view
 
-/// The quick sheet's line: a text view, because it tints the words it understood inside the text,
-/// shows a chip's picker in place of the keyboard (its input view) and carries a Hide button above
-/// the keyboard (its accessory). Return is the system's own key and adds the event.
+/// The quick sheet's line: a text view, because it tints the words it understood inside the text
+/// and shows a chip's picker in place of the keyboard (its input view). Return is the system's
+/// own key and adds the event.
 struct QuickLineField<Picker: View>: UIViewRepresentable {
     let text: String
     let placeholder: String
@@ -505,7 +524,6 @@ struct QuickLineField<Picker: View>: UIViewRepresentable {
         view.returnKeyType = .default
         view.autocapitalizationType = .sentences
         view.accessibilityLabel = "New event"
-        view.inputAccessoryView = context.coordinator.accessory
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return view
     }
@@ -563,22 +581,6 @@ struct QuickLineField<Picker: View>: UIViewRepresentable {
             self.parent = parent
         }
 
-        /// "Hide" over the keyboard: the sheet stays, with its chips.
-        lazy var accessory: UIView = {
-            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-            let hide = UIBarButtonItem(
-                image: UIImage(systemName: "keyboard.chevron.compact.down"), style: .plain, target: self,
-                action: #selector(hideKeyboard))
-            hide.accessibilityLabel = "Hide keyboard"
-            bar.items = [UIBarButtonItem.flexibleSpace(), hide]
-            bar.sizeToFit()
-            return bar
-        }()
-
-        @objc func hideKeyboard() {
-            parent.isFocused = false
-        }
-
         func textViewDidChange(_ textView: UITextView) {
             parent.onChange(textView.text)
             (textView as? QuickLineTextView)?.updatePlaceholder()
@@ -599,9 +601,10 @@ struct QuickLineField<Picker: View>: UIViewRepresentable {
         }
 
         /// A picker chip puts its panel where the keyboard was, so the sheet does not jump; none
-        /// brings the keyboard back. The panel is as tall as it lays out at the text size (never
-        /// less than a keyboard, never more than half the screen, the rest scrolling inside it),
-        /// so the system leaves it that room and nothing of it is drawn over the chips above.
+        /// brings the keyboard back. The panel is as tall as it lays out at the text size plus the
+        /// home indicator's room it keeps below its content (never less than a keyboard, never
+        /// more than half the screen, the rest scrolling inside it), so the system leaves it that
+        /// room and its header is never pushed out at the top.
         func showPicker(_ chip: MVQuickEventStore.Chip?, in view: UITextView) {
             guard chip != shownChip else { return }
             shownChip = chip
@@ -610,7 +613,8 @@ struct QuickLineField<Picker: View>: UIViewRepresentable {
                 let width = view.window?.bounds.width ?? view.bounds.width
                 let fitting = controller.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
                 let screen = view.window?.bounds.height ?? 800
-                let height = min(max(fitting.height, 290), screen * 0.5)
+                let bottom = view.window?.safeAreaInsets.bottom ?? 0
+                let height = min(max(fitting.height + bottom, 290), screen * 0.5)
                 controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
                 controller.view.autoresizingMask = [.flexibleWidth]
                 controller.view.clipsToBounds = true
@@ -621,8 +625,6 @@ struct QuickLineField<Picker: View>: UIViewRepresentable {
                 host = nil
                 view.inputView = nil
             }
-            // A picker has its own Done; the Hide button would sit on top of it.
-            view.inputAccessoryView = chip == nil ? accessory : nil
             view.reloadInputViews()
             if !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
         }
@@ -669,12 +671,15 @@ private struct QuickPickerPanel: View {
     let chip: MVQuickEventStore.Chip
     let done: () -> Void
 
+    /// The header holds the top: content taller than the room the panel was given gives way at
+    /// the bottom, never by cutting Done and All day.
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var header: some View {

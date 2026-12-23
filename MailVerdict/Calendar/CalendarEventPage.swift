@@ -190,7 +190,7 @@ struct CalendarEventPage: View {
         if let bar = model?.answerBar {
             EventAnswerBar(
                 bar: bar, status: ownSide.status, isBusy: ownSide.isAnswering, wholeSeries: wholeSeries,
-                answer: answer, sendAgain: { ownSide.sendAgain() })
+                answer: answer, sendAgain: { ownSide.sendAgain() }, sendOne: { ownSide.sendLate() })
         }
     }
 

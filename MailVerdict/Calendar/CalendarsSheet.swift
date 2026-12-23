@@ -68,7 +68,8 @@ private struct CalendarsList: View {
                         }
                     }
                 } header: {
-                    Text(group.title)
+                    // The server's address wraps after its "@" or a dot, never hyphenated inside a word.
+                    Text(MVAddressBreaks.wrappable(group.title)).accessibilityLabel(group.title)
                 } footer: {
                     groupFooter(group, isLast: group.id == sheet.groups.last?.id, sheet: sheet)
                 }
@@ -87,7 +88,7 @@ private struct CalendarsList: View {
     private func groupFooter(_ group: MVCalendarsSheet.Group, isLast: Bool, sheet: MVCalendarsSheet) -> some View {
         let lines = [group.answersLine, isLast ? sheet.visibilityLine : nil].compactMap { $0 }
         if !lines.isEmpty {
-            Text(lines.joined(separator: "\n"))
+            Text(MVAddressBreaks.wrappable(lines.joined(separator: "\n")))
         }
     }
 

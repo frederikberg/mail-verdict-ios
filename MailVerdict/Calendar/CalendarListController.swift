@@ -186,8 +186,8 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         if MVCalendarListGeometry.jumpIsFinal(jump.day, in: appliedRows) { store.jumpLanded(jump) }
     }
 
-    /// An event just added: the List moves only as far as it takes to show its row, and not at
-    /// all when the row is in view. Waits for the row while its month is still being read.
+    /// An event just added: the List brings its row to the top, where the quick sheet leaves it in
+    /// sight. Waits for the row while its month is still being read.
     private func revealRow(_ key: MVEventKey, of jump: MVCalendarStore.Jump) {
         if let target = geometry().offsetY(revealing: key, in: appliedRows, from: offsetY) {
             UIView.performWithoutAnimation { write(target) }

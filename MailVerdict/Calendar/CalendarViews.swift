@@ -147,7 +147,7 @@ struct CalendarTimeViews<Lines: View>: View {
 
     /// The way back from a day opened in Week, 3 Days or Month.
     private var back: CalendarDrillBack? {
-        guard let title = choice.backTitle(store: store) else { return nil }
+        guard let title = choice.backTitle else { return nil }
         return CalendarDrillBack(title: title) { choice.back(store: store) }
     }
 
@@ -185,7 +185,7 @@ struct CalendarTimeViews<Lines: View>: View {
 
     private var monthCallbacks: CalendarMonthController.Callbacks {
         CalendarMonthController.Callbacks(
-            openDay: { choice.open($0, from: monthInView, store: store) },
+            openDay: { choice.open($0, store: store) },
             create: { day in newEvent(MVQuickEventStore.Context(day: day)) },
             position: { visible, month in
                 todayVisible = visible
