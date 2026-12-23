@@ -68,6 +68,7 @@ struct CalendarScreen: View {
                 store: store, manage: manage, environment: environment, connection: connection,
                 showsCalendars: $showsCalendars)
         )
+        .modifier(CalendarReminderQuestion(environment: environment))
         #if DEBUG
             .screenshotReady(route: .calendar, environment: environment, connection: connection)
         #endif

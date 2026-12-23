@@ -155,12 +155,30 @@ public struct MVEventPage: Equatable, Sendable {
     }
 
     public struct ObstacleLine: Equatable, Sendable {
+        /// What "Turn on" at the end of the line does.
+        public enum TurnOn: Equatable, Sendable {
+            /// Opens the system's settings for the app.
+            case systemSettings
+            /// Turns this phone's Event reminders on.
+            case thisPhone
+            /// Turns "Reminders from this calendar" on, for the person on every device.
+            case calendar(UUID)
+        }
+
         public let lead: String
         public let text: String?
         /// Amber when something is wrong, grey for a choice the person made.
         public let isWarning: Bool
-        /// Opens the system's settings for the app.
-        public let opensSystemSettings: Bool
+        public let turnOn: TurnOn?
+
+        public init(lead: String, text: String?, isWarning: Bool, turnOn: TurnOn?) {
+            self.lead = lead
+            self.text = text
+            self.isWarning = isWarning
+            self.turnOn = turnOn
+        }
+
+        public var opensSystemSettings: Bool { turnOn == .systemSettings }
     }
 
     public struct Person: Equatable, Sendable {
@@ -667,6 +685,12 @@ extension MVEventPage {
         return place
     }
 
+    /// The maps app on a place, as the page's own Directions opens it: a route where the place
+    /// reads as somewhere to go, else a search for it; `nil` for a place that is only a link.
+    public static func mapsURL(for location: String) -> String? {
+        place(location).map { $0.directionsURL ?? $0.mapsURL }
+    }
+
     /// Words that make a part of a place a spot inside a building rather than somewhere to go.
     private static let roomWords =
         #"\b(room|rooms|floor|level|suite|wing|building|desk|raum|etage|stock|stockwerk|geb(ä|ae)ude|og|eg|ug)\b"#
@@ -753,19 +777,19 @@ extension MVEventPage {
             return ObstacleLine(
                 lead: "This phone will not show \(them):",
                 text: "notifications are off for MailVerdict in the phone's settings.", isWarning: true,
-                opensSystemSettings: true)
+                turnOn: .systemSettings)
         case .offOnThisPhone:
             return ObstacleLine(
-                lead: "Reminders are off on this phone.", text: nil, isWarning: false, opensSystemSettings: false)
+                lead: "Reminders are off on this phone.", text: nil, isWarning: false, turnOn: .thisPhone)
         case .noPush:
             return ObstacleLine(
                 lead: "Only reminders this phone already knows will show;",
-                text: "changes made elsewhere may arrive late.", isWarning: true, opensSystemSettings: false)
+                text: "changes made elsewhere may arrive late.", isWarning: true, turnOn: nil)
         case nil:
             guard let calendar = input.calendar, calendar.notifyReminders == false else { return nil }
             return ObstacleLine(
                 lead: "Reminders are off for the \(calendar.displayName) calendar.", text: nil, isWarning: false,
-                opensSystemSettings: false)
+                turnOn: .calendar(calendar.id))
         }
     }
 

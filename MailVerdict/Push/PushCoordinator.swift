@@ -23,7 +23,7 @@ final class PushCoordinator {
     private weak var attachedEnvironment: AppEnvironment?
     /// This launch's APNs token, handed over after `registerForRemoteNotifications()`.
     private var apnsToken: String?
-    private var pendingTap: PushTapTarget?
+    private var pendingTap: (target: PushTapTarget, userInfo: [String: String])?
     private var isRefreshing = false
     private var settings: (origin: String, store: NotificationSettingsStore)?
     /// Stands in for the shell while none is attached. Its live-event stream and its intent ledger
@@ -69,7 +69,8 @@ final class PushCoordinator {
     /// a prompt, so it is safe on every launch; the token's arrival is what may refresh.
     func applicationDidLaunch() async {
         PushKeychain.migrateFromLegacyGroupIfNeeded()
-        UNUserNotificationCenter.current().setNotificationCategories([Self.mailCategory()])
+        let categories = Set([Self.mailCategory()] + Self.calendarCategories())
+        UNUserNotificationCenter.current().setNotificationCategories(categories)
         guard await authorization() == .authorized, let context = context(),
             records.load(serverOrigin: context.origin)?.isEnabled == true
         else {
@@ -83,6 +84,7 @@ final class PushCoordinator {
     func attach(_ environment: AppEnvironment) {
         attachedEnvironment = environment
         backgroundEnvironment = nil
+        CalendarNotifications.shared.attach(environment)
         let hub = environment.connection?.liveEventHub
         if hub !== subscribedHub {
             if let subscribedHub, let hubToken { subscribedHub.unsubscribe(hubToken) }
@@ -96,11 +98,16 @@ final class PushCoordinator {
     func didBecomeActive() async {
         await reconcile()
         await refreshIfNeeded()
+        await CalendarNotifications.shared.refresh(readServer: false)
     }
 
-    /// The server's silent read-sync push.
+    /// The server's silent read-sync push, which the server also sends when an event with a
+    /// reminder in the next two days changed.
     func backgroundWake() async {
         await reconcile()
+        // A wake that launched the app has no shell yet: the calendar is read with the stand-in.
+        if attachedEnvironment == nil { CalendarNotifications.shared.attach(makeBackgroundEnvironment()) }
+        await CalendarNotifications.shared.refresh(readServer: true)
     }
 
     // MARK: Registration
@@ -140,7 +147,9 @@ final class PushCoordinator {
 
         let service = PushRegistrationService(backend: context.backend, installations: PushKeychainInstallationStore())
         do {
-            record = try await service.register(apnsToken: token, serverOrigin: context.origin, record: record)
+            record = try await service.register(
+                apnsToken: token, serverOrigin: context.origin, record: record,
+                timeZone: CalendarNotifications.shared.registrationTimeZone)
         } catch {
             record.lastError = (error as? PushRegistrationFailure)?.userMessage ?? error.mvUserMessage
         }
@@ -149,6 +158,7 @@ final class PushCoordinator {
         records.save(record, serverOrigin: context.origin)
         publishDebugState()
         await settings?.store.reload()
+        await CalendarNotifications.shared.syncServer()
     }
 
     func unregister(_ record: PushRegistrationRecord, origin: String, backend: MVApiClient) async throws {
@@ -211,6 +221,31 @@ final class PushCoordinator {
             identifier: PushNotificationKeys.mailCategory, actions: [markRead], intentIdentifiers: [], options: [])
     }
 
+    /// The calendar's categories, registered with the mail's in the one call that replaces the set.
+    /// Their buttons open the app where something is chosen (a meeting, the maps app, the reply
+    /// confirmation); Remind in 10 min stays in the background.
+    private static func calendarCategories() -> [UNNotificationCategory] {
+        let later = UNNotificationAction(
+            identifier: PushNotificationKeys.remindLaterAction, title: "Remind in 10 min", options: [])
+        let join = UNNotificationAction(
+            identifier: PushNotificationKeys.joinAction, title: "Join", options: [.foreground])
+        let directions = UNNotificationAction(
+            identifier: PushNotificationKeys.directionsAction, title: "Directions", options: [.foreground])
+        let accept = UNNotificationAction(
+            identifier: PushNotificationKeys.acceptAction, title: "Accept", options: [.foreground])
+        let decline = UNNotificationAction(
+            identifier: PushNotificationKeys.declineAction, title: "Decline", options: [.foreground])
+        func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
+            UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])
+        }
+        return [
+            category(PushNotificationKeys.reminderJoinCategory, [join, later]),
+            category(PushNotificationKeys.reminderDirectionsCategory, [directions, later]),
+            category(PushNotificationKeys.reminderCategory, [later]),
+            category(PushNotificationKeys.invitationCategory, [accept, decline]),
+        ]
+    }
+
     /// Withdraws banners whose alert is gone and sets the badge from the server.
     func reconcile() async {
         guard let context = context() else { return }
@@ -264,9 +299,25 @@ final class PushCoordinator {
     /// Parked until the shell has a connection to navigate on: a tap that launched the app arrives
     /// before there is a navigation stack, or even a signed-in user.
     func handleTap(userInfo: [String: String]) {
-        pendingTap = PushTapTarget(userInfo: userInfo)
+        pendingTap = (PushTapTarget(userInfo: userInfo), userInfo)
         consumePendingTap()
         Task { await refreshIfNeeded() }
+    }
+
+    /// A button on a calendar notification. Accept and Decline land like a tap on the event and
+    /// leave the answer for its page, which opens the reply confirmation.
+    func handleAction(_ action: PushNotificationAction, userInfo: [String: String]) async {
+        switch action {
+        case .markRead:
+            await markRead(userInfo: userInfo)
+        case .remindLater:
+            await CalendarNotifications.shared.snooze(userInfo: userInfo)
+        case .open(let url):
+            _ = await UIApplication.shared.open(url)
+        case .answer(let key, let accept):
+            CalendarNotifications.shared.pendingAnswer = (key, accept)
+            handleTap(userInfo: userInfo)
+        }
     }
 
     func markRead(userInfo: [String: String]) async {
@@ -280,13 +331,19 @@ final class PushCoordinator {
     }
 
     private func consumePendingTap() {
-        guard let target = pendingTap, let environment = attachedEnvironment,
+        guard let pending = pendingTap, let environment = attachedEnvironment,
             let connection = environment.connection
         else {
             return
         }
         pendingTap = nil
+        let target = pending.target.resolved(
+            calendarShown: CalendarNotifications.shared.calendarShown, userInfo: pending.userInfo)
         if let path = target.path {
+            // Back from the event's page shows the calendar on its day.
+            if let day = target.calendarDay {
+                CalendarStoreHolder.shared.store(for: connection, serverURL: environment.backendURL).open(day)
+            }
             environment.land(on: path)
             return
         }
@@ -314,7 +371,7 @@ final class PushCoordinator {
                     registered: record?.isRegistered ?? false, hasAPNsToken: apnsToken != nil,
                     ticketExpiresAt: record?.ticketExpiresAt.map(formatter.string(from:)),
                     lastUpsertAt: record?.lastUpsertAt.map(formatter.string(from:)), lastError: record?.lastError,
-                    pendingTap: pendingTap.map { "\($0)" }))
+                    pendingTap: pendingTap.map { "\($0.target)" }))
         #endif
     }
 }

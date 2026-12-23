@@ -100,6 +100,8 @@ import MailVerdictKit
                 page("c6-4", event(CalendarContactsFixtureCorpus.cancelledObjectId)),
                 page("c6-5", event(MVCalendarFixtureBackend.familyDinnerObjectId)),
                 page("c6-6", event(MVCalendarFixtureBackend.trainObjectId)),
+                // The same page on a phone whose Event reminders are off: the grey line with Turn on.
+                page("c6-6-phone-off", event(MVCalendarFixtureBackend.trainObjectId)),
                 page("c6-queued", refusedQueuedEvent()),
                 page("c6-deleted", event(CalendarContactsFixtureCorpus.nextObjectId)),
                 MVScreenshotEntry(

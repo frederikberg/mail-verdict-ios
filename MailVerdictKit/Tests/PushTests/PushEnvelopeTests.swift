@@ -8,7 +8,7 @@ import XCTest
 /// round trip on either side alone passes with any layout at all.
 final class PushEnvelopeVectorTests: XCTestCase {
 
-    private struct Vector: Decodable {
+    struct Vector: Decodable {
         let contentKeyBase64: String
         let installationId: UUID
         let nonceHex: String
@@ -33,10 +33,25 @@ final class PushEnvelopeVectorTests: XCTestCase {
         }
     }
 
-    private static func loadVector() throws -> Vector {
+    static func loadVector(_ name: String = "push_envelope_v1") throws -> Vector {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/push_envelope_v1.json")
+            .appendingPathComponent("Fixtures/\(name).json")
         return try JSONDecoder().decode(Vector.self, from: Data(contentsOf: url))
+    }
+
+    /// The server's reminder and invitation vectors (`push_envelope_reminder_v1.json`,
+    /// `push_envelope_invitation_v1.json`), copied byte for byte like the first.
+    func testTheCalendarVectorsOpenAndSealToTheServersExactBytes() throws {
+        for name in ["push_envelope_reminder_v1", "push_envelope_invitation_v1"] {
+            let vector = try Self.loadVector(name)
+            let opened = try PushEnvelope.open(
+                blob: vector.blob, key: vector.key, installationId: vector.installationId)
+            XCTAssertEqual(opened, Data(vector.plaintext.utf8), name)
+            let sealed = try PushEnvelope.seal(
+                Data(vector.plaintext.utf8), key: vector.key, installationId: vector.installationId, nonce: vector.nonce
+            )
+            XCTAssertEqual(sealed, vector.blob, name)
+        }
     }
 
     func testOpensTheServersBlobToItsExactPlaintext() throws {

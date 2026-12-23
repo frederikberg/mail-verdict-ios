@@ -66,7 +66,10 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         case UNNotificationDefaultActionIdentifier:
             await PushCoordinator.shared.handleTap(userInfo: payload)
         default:
-            break
+            // A calendar notification's buttons: Remind in 10 min, Join, Directions, Accept, Decline.
+            if let action = PushNotificationAction(identifier: response.actionIdentifier, userInfo: payload) {
+                await PushCoordinator.shared.handleAction(action, userInfo: payload)
+            }
         }
     }
 

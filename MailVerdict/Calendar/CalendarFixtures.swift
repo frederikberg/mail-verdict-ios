@@ -59,7 +59,7 @@ import MailVerdictKit
                 return (scripted(.holding(after: thisMonth.adding(months: -30))), MVMemoryCalendarStorage())
             case "c1-failed":
                 return (scripted(.failing), copy())
-            case "c6-1", "c6-2", "c6-3", "c6-4", "c6-6":
+            case "c6-1", "c6-2", "c6-3", "c6-4", "c6-6", "c6-6-phone-off":
                 return (answering(), MVMemoryCalendarStorage())
             case "c4-offline", "c4-offline-guests":
                 return (scripted(.unreachable), copy())
@@ -149,10 +149,14 @@ import MailVerdictKit
             return MVMemoryEventDrafts(lastCalendarId: CalendarContactsFixtureCorpus.personalCalendarId)
         }
 
-        /// What the phone's reminder check answers in a fixture run: notifications off for the screen
-        /// that shows the line, nothing for every other.
+        /// What the phone's reminder check answers in a fixture run: notifications off, or reminders
+        /// off on this phone, for the screens that show the line; nothing for every other.
         static var reminderObstacle: MVReminderObstacle? {
-            MVFixtureLaunch.targetScreenId() == "c6-6" ? .notificationsOff : nil
+            switch MVFixtureLaunch.targetScreenId() {
+            case "c6-6": return .notificationsOff
+            case "c6-6-phone-off": return .offOnThisPhone
+            default: return nil
+            }
         }
 
         /// The first Sunday at least six days ahead: free in the corpus, for the empty day of c9-5.

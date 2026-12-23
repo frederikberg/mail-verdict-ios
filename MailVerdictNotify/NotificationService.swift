@@ -28,17 +28,34 @@ final class NotificationService: UNNotificationServiceExtension {
             return
         }
 
-        let banner = PushBanner(payload: payload)
+        let now = Date()
+        let banner = PushBanner(payload: payload, now: now)
         content.title = banner.title
         content.body = banner.body
         content.badge = NSNumber(value: banner.badge)
         if let threadIdentifier = banner.threadIdentifier { content.threadIdentifier = threadIdentifier }
         if let categoryIdentifier = banner.categoryIdentifier { content.categoryIdentifier = categoryIdentifier }
+        if let interruption = banner.interruption { content.interruptionLevel = Self.level(interruption) }
         var userInfo = content.userInfo
         for (key, value) in banner.userInfo { userInfo[key] = value }
         content.userInfo = userInfo
 
+        if let reminder = payload.reminder {
+            let decision = ReminderArrival.decide(
+                reminderId: reminder.reminderId, uid: reminder.uid, firesAt: reminder.firesAt,
+                shown: ReminderShownKeychain.load(), pending: Self.pendingIdentifiers(), now: now)
+            Self.remove(pending: decision.removePending, delivered: decision.removeDelivered)
+            if decision.quiet {
+                // The phone's own copy already showed this reminder: one entry in the list, no
+                // second banner and no second sound.
+                content.sound = nil
+                content.interruptionLevel = .passive
+            }
+        }
+
         Self.withdraw(resolved: Set(payload.resolved))
+        // A reminder dismissed elsewhere withdraws the phone's own copy of exactly that firing.
+        Self.remove(pending: payload.resolvedReminderIds, delivered: payload.resolvedReminderIds)
         deliver(content)
     }
 
@@ -65,6 +82,33 @@ final class NotificationService: UNNotificationServiceExtension {
         return nil
     }
 
+    private static func level(_ interruption: PushInterruption) -> UNNotificationInterruptionLevel {
+        switch interruption {
+        case .passive: return .passive
+        case .active: return .active
+        case .timeSensitive: return .timeSensitive
+        }
+    }
+
+    /// The pending requests' identifiers, `nil` when they do not arrive within a second: the
+    /// arrival rule then judges by the own copy's time instead.
+    private static func pendingIdentifiers() -> Set<String>? {
+        let done = DispatchSemaphore(value: 0)
+        let box = IdentifierBox()
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
+            box.set(Set(requests.map(\.identifier)))
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + 1) == .success else { return nil }
+        return box.value
+    }
+
+    private static func remove(pending: [String], delivered: [String]) {
+        let center = UNUserNotificationCenter.current()
+        if !pending.isEmpty { center.removePendingNotificationRequests(withIdentifiers: pending) }
+        if !delivered.isEmpty { center.removeDeliveredNotifications(withIdentifiers: delivered) }
+    }
+
     /// Removes banners for alerts dismissed elsewhere, before the new one is handed back: once
     /// the content handler runs, the extension may be torn down at any moment. Waits a bounded
     /// time for the delivered list, which arrives on another queue, so a slow answer only means
@@ -83,5 +127,23 @@ final class NotificationService: UNNotificationServiceExtension {
             done.signal()
         }
         _ = done.wait(timeout: .now() + 2)
+    }
+}
+
+/// Carries the pending identifiers across from the notification centre's own queue.
+private final class IdentifierBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Set<String>?
+
+    func set(_ value: Set<String>) {
+        lock.lock()
+        stored = value
+        lock.unlock()
+    }
+
+    var value: Set<String>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
     }
 }

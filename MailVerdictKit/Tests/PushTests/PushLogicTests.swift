@@ -14,6 +14,7 @@ final class FakePushBackend: PushBackend, @unchecked Sendable {
     var subscriptionId = UUID()
     var registerRequests: [NativeSubscriptionCreate] = []
     var changes: [PushSubscriptionChange] = []
+    var updateError: Error?
     var subscriptionsList: [PushSubscriptionResponse] = []
     var lookupRows: [AlertResponse] = []
     var lookupError: Error?
@@ -40,6 +41,7 @@ final class FakePushBackend: PushBackend, @unchecked Sendable {
     func subscriptions() async throws -> [PushSubscriptionResponse] { subscriptionsList }
 
     func updateSubscription(id: UUID, _ change: PushSubscriptionChange) async throws -> PushSubscriptionResponse {
+        if let updateError { throw updateError }
         changes.append(change)
         let current = subscriptionsList.first { $0.id == id } ?? Self.device(id: id)
         switch change {
@@ -47,6 +49,15 @@ final class FakePushBackend: PushBackend, @unchecked Sendable {
         case .label(let label): return Self.device(id: id, label: label, folders: current.alertFolderIds)
         case .mutedChannels(let muted):
             return Self.device(id: id, label: current.label, folders: current.alertFolderIds, muted: muted)
+        case .calendar(let reminders, let invitations, let timeZone):
+            let row = PushSubscriptionResponse(
+                id: id, transport: .apns, label: current.label, alertFolderIds: current.alertFolderIds,
+                remindersEnabled: reminders ?? current.remindersEnabled, mutedChannels: current.mutedChannels,
+                createdAt: current.createdAt, lastSeenAt: nil, failedAt: nil,
+                invitationsEnabled: invitations ?? current.invitationsEnabled, timeZone: timeZone ?? current.timeZone)
+            subscriptionsList.removeAll { $0.id == id }
+            subscriptionsList.append(row)
+            return row
         }
     }
 

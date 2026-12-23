@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A sender's initials skip a title before the name ("Dr. Petra Weber" is PW), and a sender whose name
   is only a number shows a person's outline instead of two digits.
 
+### Fixed
+
+- A notification keeps its real sender and subject when the server's list of what to withdraw also
+  names a calendar reminder; such a list made the whole notification fall back to the generic text.
+
 ### Added
 
 - Settings → Appearance → Dark Theme Also Darkens Mail, on by default: off, every mail keeps its
