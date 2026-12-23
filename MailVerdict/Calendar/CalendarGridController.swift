@@ -36,7 +36,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         /// A long press on empty time: a new event at that day and minute. `nil` until the quick
         /// sheet can take it; then empty time does nothing on a long press.
         var create: ((MVCalendarDay, Int) -> Void)?
-        var todayVisible: (Bool) -> Void
+        /// Where today is from the page on screen, for the Today pill.
+        var today: (MVTodayDirection) -> Void
     }
 
     /// The hour column, as wide as the strip's week-number column plus its margin, so in Week the
@@ -75,7 +76,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private(set) var firstDay: MVCalendarDay
     private var hasOpened = false
     private var isSyncing = false
-    private var lastTodayVisible: Bool?
+    private var lastToday: MVTodayDirection?
     /// The grid is paging by itself (a held drag at an edge): layout leaves its offset alone.
     private var isPaging = false
 
@@ -92,6 +93,9 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private let impact = UIImpactFeedbackGenerator(style: .light)
     /// Lit while a held finger is about to turn the page, so the paging is never a surprise.
     private let edgeGlow = UIView()
+    /// Under the day headers and the all-day area, across the hour column too, so the cut half
+    /// row reads as more to scroll to and the hours start below a line.
+    private let headerLine = UIView()
     private var lastJump: MVCalendarStore.Jump?
 
     init(store: MVCalendarStore, moves: MVCalendarMoveStore, view: MVCalendarView, callbacks: Callbacks) {
@@ -154,6 +158,10 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
             headerHosts.append(header)
         }
 
+        headerLine.backgroundColor = .separator
+        headerLine.isUserInteractionEnabled = false
+        view.addSubview(headerLine)
+
         edgeGlow.backgroundColor = UIColor.tintColor.withAlphaComponent(0.18)
         edgeGlow.isUserInteractionEnabled = false
         edgeGlow.isHidden = true
@@ -189,10 +197,11 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
 
     private func headerView(_ step: Int) -> CalendarGridHeaderPage {
         CalendarGridHeaderPage(
-            store: store, firstDay: day(ofPage: step), columns: columns, showsDays: showsDayHeaders,
+            store: store, drag: drag, firstDay: day(ofPage: step), columns: columns, showsDays: showsDayHeaders,
             allDayRows: allDayArea.rows, rowHeight: allDayRowHeight, allDayAnchor: allDayAnchor,
             openDay: { [weak self] day in self?.callbacks.openDay(day) },
-            open: { [weak self] key in self?.callbacks.open(key) })
+            open: { [weak self] key in self?.callbacks.open(key) },
+            refuseLift: { [weak self] key in self?.refuse(key, reason: MVCalendarLift.allDay) })
     }
 
     private func headerGutterView() -> CalendarGridHeaderGutter {
@@ -253,9 +262,10 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         reportToday()
     }
 
-    private var showsToday: Bool {
-        let today = store.today
-        return (0..<columns).contains { firstDay.adding(days: $0) == today }
+    private var showsToday: Bool { todayDirection == .inView }
+
+    private var todayDirection: MVTodayDirection {
+        MVTodayDirection.of(store.today, first: firstDay, last: firstDay.adding(days: columns - 1))
     }
 
     /// The months of the page on screen and of a page either way: read before the reader gets there.
@@ -276,6 +286,9 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         let content = CGFloat(geometry.contentHeight)
         headerPager.frame = CGRect(x: Self.gutterWidth, y: 0, width: pageWidth, height: headerHeight)
         headerGutterHost?.view.frame = CGRect(x: 0, y: 0, width: Self.gutterWidth, height: headerHeight)
+        let hairline = 1 / max(traitCollection.displayScale, 1)
+        headerLine.frame = CGRect(x: 0, y: headerHeight - hairline, width: width, height: hairline)
+        headerLine.isHidden = !showsDayHeaders && allDayArea.rows == 0
         vertical.frame = CGRect(x: 0, y: headerHeight, width: width, height: max(view.bounds.height - headerHeight, 0))
         vertical.contentSize = CGSize(width: width, height: content)
         gutterHost?.view.frame = CGRect(x: 0, y: 0, width: Self.gutterWidth, height: content)
@@ -330,18 +343,29 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         vertical.verticalScrollIndicatorInsets.bottom = bottom
     }
 
-    /// Opens once, with now (today) or 08:00 a third down what is visible.
+    /// Opens once, on now (today) or near the page's first event (`MVCalendarGridGeometry`).
     private func openOnce() {
         guard !hasOpened, vertical.bounds.height > 0 else { return }
         hasOpened = true
         showPages()
-        let minute =
-            fixtureOpeningMinute
-            ?? MVCalendarGridGeometry.openingMinute(
-                showsToday: showsToday, now: store.now, timeZone: store.clock.timeZone)
+        if let minute = fixtureOpeningMinute {
+            let offset = geometry.openingOffset(
+                minute: minute, viewportHeight: Double(vertical.bounds.height), topInset: 0,
+                bottomInset: Double(vertical.contentInset.bottom))
+            vertical.setContentOffset(CGPoint(x: 0, y: CGFloat(offset)), animated: false)
+        } else {
+            openPageOnScreen()
+        }
+    }
+
+    /// The page on screen as it opens: today on now a third down, another day with its first
+    /// event an hour below the top.
+    private func openPageOnScreen() {
+        let page = MVCalendarGridBuilder.page(
+            firstDay: firstDay, columns: columns, input: MVCalendarGridInput(store: store, placed: moves.placed))
         let offset = geometry.openingOffset(
-            minute: minute, viewportHeight: Double(vertical.bounds.height), topInset: 0,
-            bottomInset: Double(vertical.contentInset.bottom))
+            for: page, viewportHeight: Double(vertical.bounds.height), bottomInset: Double(vertical.contentInset.bottom)
+        )
         vertical.setContentOffset(CGPoint(x: 0, y: CGFloat(offset)), animated: false)
     }
 
@@ -379,32 +403,34 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         guard let jump = store.jump, jump != lastJump else { return }
         lastJump = jump
         guard jump.reveal == nil, jump.day == store.today, showsToday, hasOpened, lift == nil else { return }
-        let minute = MVCalendarGridGeometry.openingMinute(
-            showsToday: true, now: store.now, timeZone: store.clock.timeZone)
-        let offset = geometry.openingOffset(
-            minute: minute, viewportHeight: Double(vertical.bounds.height), topInset: 0,
-            bottomInset: Double(vertical.contentInset.bottom))
-        vertical.setContentOffset(CGPoint(x: 0, y: CGFloat(offset)), animated: false)
+        openPageOnScreen()
     }
 
+    /// A day chosen elsewhere opens as the grid does: on now, or near its first event. A page
+    /// turned by a swipe keeps the hours where the reader left them.
     private func followSelectedDay() {
         let wanted = shownView.firstDay(selected: store.selectedDay, firstWeekday: store.clock.firstWeekday)
-        guard wanted != firstDay || lastTodayVisible != showsToday else { return }
+        guard wanted != firstDay || lastToday != todayDirection else { return }
         guard lift == nil, !pager.isDragging, !pager.isDecelerating else { return }
+        let moved = wanted != firstDay
         UIView.performWithoutAnimation {
             firstDay = wanted
             showPages()
             centre()
         }
         followAllDayLanes(turned: true)
+        if moved, hasOpened {
+            view.layoutIfNeeded()
+            openPageOnScreen()
+        }
     }
 
     private func reportToday() {
-        let visible = showsToday
-        guard lastTodayVisible != visible else { return }
-        lastTodayVisible = visible
+        let direction = todayDirection
+        guard lastToday != direction else { return }
+        lastToday = direction
         // On the next turn: this can run inside a SwiftUI update, where the screen's state cannot change.
-        Task { @MainActor [weak self] in self?.callbacks.todayVisible(visible) }
+        Task { @MainActor [weak self] in self?.callbacks.today(direction) }
     }
 
     // MARK: - Paging

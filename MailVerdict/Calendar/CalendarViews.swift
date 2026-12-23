@@ -79,7 +79,7 @@ struct CalendarTimeViews<Lines: View>: View {
     let choice: MVCalendarViewChoice
     /// The height of the slot the screen draws over the bottom.
     let slotHeight: CGFloat
-    @Binding var todayVisible: Bool
+    @Binding var today: MVTodayDirection
     let lines: Lines
 
     @State private var moves: MVCalendarMoveStore
@@ -95,14 +95,15 @@ struct CalendarTimeViews<Lines: View>: View {
 
     init(
         environment: AppEnvironment, connection: AppEnvironment.Connection, store: MVCalendarStore,
-        choice: MVCalendarViewChoice, slotHeight: CGFloat, todayVisible: Binding<Bool>, @ViewBuilder lines: () -> Lines
+        choice: MVCalendarViewChoice, slotHeight: CGFloat, today: Binding<MVTodayDirection>,
+        @ViewBuilder lines: () -> Lines
     ) {
         self.environment = environment
         self.connection = connection
         self.store = store
         self.choice = choice
         self.slotHeight = slotHeight
-        _todayVisible = todayVisible
+        _today = today
         self.lines = lines()
         _moves = State(initialValue: CalendarViewsHolder.shared.moves(for: store, connection: connection))
     }
@@ -179,15 +180,15 @@ struct CalendarTimeViews<Lines: View>: View {
             refuse: { reason in environment.toasts.show(MVToast(variant: .info, message: reason, duration: 4)) },
             reachability: { connection.reachability },
             create: { day, minute in newEvent(MVQuickEventStore.Context(day: day, minute: minute)) },
-            todayVisible: { todayVisible = $0 })
+            today: { today = $0 })
     }
 
     private var monthCallbacks: CalendarMonthController.Callbacks {
         CalendarMonthController.Callbacks(
             openDay: { choice.open($0, store: store) },
             create: { day in newEvent(MVQuickEventStore.Context(day: day)) },
-            position: { visible, month in
-                todayVisible = visible
+            position: { direction, month in
+                today = direction
                 monthInView = month
             })
     }

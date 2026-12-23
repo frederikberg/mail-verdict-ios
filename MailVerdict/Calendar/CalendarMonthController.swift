@@ -13,7 +13,7 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
         var openDay: (MVCalendarDay) -> Void
         /// A long press on a day: a new event that day; `nil` until the quick sheet can take it.
         var create: ((MVCalendarDay) -> Void)?
-        var position: (_ todayVisible: Bool, _ month: MVCalendarMonth) -> Void
+        var position: (_ today: MVTodayDirection, _ month: MVCalendarMonth) -> Void
     }
 
     private static let cellIdentifier = "CalendarWeek"
@@ -31,7 +31,7 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
     private var hasOpened = false
     /// The month the rows grey everything else against: the month in view.
     private(set) var focus: MVCalendarMonth
-    private var lastReported: (Bool, MVCalendarMonth)?
+    private var lastReported: (MVTodayDirection, MVCalendarMonth)?
     private var lastJump: MVCalendarStore.Jump?
     /// The month of the day the view opened on or jumped to, named until the reader scrolls.
     private var heldMonth: MVCalendarMonth?
@@ -209,17 +209,17 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
         let month = MVCalendarMonthBuilder.monthInView(
             firstVisibleWeek: first, visibleRows: rows, held: heldMonth, in: index)
         let today = index.week(of: store.today)
-        let todayVisible = today >= first && today <= last
+        let direction: MVTodayDirection = today < first ? .earlier : today > last ? .later : .inView
         if month != focus {
             focus = month
             for path in tableView.indexPathsForVisibleRows ?? [] {
                 (tableView.cellForRow(at: path) as? CalendarWeekCell)?.show(row(path.row), in: self)
             }
         }
-        if lastReported.map({ $0.0 != todayVisible || $0.1 != month }) ?? true {
-            lastReported = (todayVisible, month)
+        if lastReported.map({ $0.0 != direction || $0.1 != month }) ?? true {
+            lastReported = (direction, month)
             // On the next turn: this can run inside a SwiftUI update.
-            Task { @MainActor [weak self] in self?.callbacks.position(todayVisible, month) }
+            Task { @MainActor [weak self] in self?.callbacks.position(direction, month) }
         }
         publishDebugState(first: first, last: last)
     }

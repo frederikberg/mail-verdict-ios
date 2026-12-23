@@ -25,7 +25,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         var open: (MVEventKey) -> Void
         var retry: (MVCalendarMonth) -> Void
         /// Whether any of today's rows is on screen, and the month at the top of the viewport.
-        var position: (_ todayVisible: Bool, _ topMonth: MVCalendarMonth?) -> Void
+        var position: (_ today: MVTodayDirection, _ topMonth: MVCalendarMonth?) -> Void
     }
 
     private static let cellIdentifier = "CalendarRow"
@@ -48,7 +48,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
     private var isApplying = false
     /// The reader's finger is on the List, or the List is coasting from it.
     private var isReaderScrolling = false
-    private var lastReported: (Bool, MVCalendarMonth?)?
+    private var lastReported: (MVTodayDirection, MVCalendarMonth?)?
     /// Where the List's top edge was on screen at the last layout.
     private var lastTopOnScreen: CGFloat?
 
@@ -378,12 +378,22 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             }
         }
         store.ensureLoaded(months)
-        let topMonth = geometry.topDay(offsetY: offsetY, in: appliedRows)?.calendarMonth
-        if lastReported.map({ $0.0 != todayVisible || $0.1 != topMonth }) ?? true {
-            lastReported = (todayVisible, topMonth)
+        let topDay = geometry.topDay(offsetY: offsetY, in: appliedRows)
+        let topMonth = topDay?.calendarMonth
+        // Out of view, today lies below when the top row is a day before it, else above.
+        let direction: MVTodayDirection
+        if todayVisible {
+            direction = .inView
+        } else if let topDay, topDay < today {
+            direction = .later
+        } else {
+            direction = .earlier
+        }
+        if lastReported.map({ $0.0 != direction || $0.1 != topMonth }) ?? true {
+            lastReported = (direction, topMonth)
             // Reported on the next turn: this can run inside a SwiftUI update (a layout pass), where
             // changing the screen's state is not allowed.
-            Task { @MainActor [weak self] in self?.callbacks.position(todayVisible, topMonth) }
+            Task { @MainActor [weak self] in self?.callbacks.position(direction, topMonth) }
         }
     }
 

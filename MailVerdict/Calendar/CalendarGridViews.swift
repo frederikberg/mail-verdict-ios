@@ -36,8 +36,8 @@ struct CalendarGridPageView: View {
 }
 
 /// How a block's text is set for the width a view gives a column: in Week's seven narrow columns
-/// the title is small, breaks at spaces and inside a word only where the word is longer than a
-/// line (`MVCalendarBlockTitle`), fills the block, and has no second line.
+/// the title is small, set line by line by `MVCalendarBlockTitle` (whole words, a word longer
+/// than a line cut at its end with nothing after it), fills the block, and has no second line.
 struct CalendarGridDensity: Equatable {
     let isNarrow: Bool
     /// The width of an average letter of the narrow title at the text size in use.
@@ -49,12 +49,10 @@ struct CalendarGridDensity: Equatable {
     }
 
     var titleFont: Font { isNarrow ? .caption2 : .caption }
-    var titleLines: Int? { isNarrow ? nil : 2 }
 
-    /// The title as a block `textWidth` wide sets it; `nil` when it is too narrow for one.
-    func title(_ text: String, textWidth: CGFloat) -> String? {
-        guard isNarrow else { return text }
-        return MVCalendarBlockTitle.narrow(
+    /// The narrow title's lines in a block `textWidth` wide; none when it is too narrow for one.
+    func narrowLines(_ text: String, textWidth: CGFloat) -> [String] {
+        MVCalendarBlockTitle.lines(
             text,
             lettersPerLine: MVCalendarBlockTitle.lettersPerLine(
                 width: Double(textWidth), letterWidth: Double(letterWidth)))
@@ -240,44 +238,77 @@ struct CalendarGridBlockView: View {
     /// A cancelled or declined block is drawn on the pale ground whatever its style.
     private var groundStyle: MVCalendarGridBlock.Style { block.isStruck ? .free : block.style }
 
+    /// The ground fills the frame the block is given and the words are laid over it, so a line
+    /// of Week's title longer than the block is cut at its edge and never widens it.
     private var label: some View {
-        HStack(alignment: .top, spacing: 0) {
-            edge
-            VStack(alignment: .leading, spacing: 0) {
-                title
-                detail
+        CalendarBlockBackground(style: groundStyle, color: color, lifted: lifted)
+            .overlay(alignment: .topLeading) {
+                words
+                    .padding(.leading, edgeWidth)
             }
-            .opacity(textOpacity)
-            .padding(.horizontal, density.isNarrow ? 2 : 4)
-            .padding(.vertical, 2)
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { CalendarBlockBackground(style: groundStyle, color: color, lifted: lifted) }
-        .clipShape(RoundedRectangle(cornerRadius: 5))
-        .contentShape(Rectangle())
+            .overlay(alignment: .leading) { edge }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
     }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            title
+            detail
+        }
+        .opacity(textOpacity)
+        .padding(.horizontal, density.isNarrow ? 2 : 4)
+        .padding(.vertical, 2)
+    }
+
+    private var hasEdge: Bool { block.style != .free && !lifted }
+    private var edgeWidth: CGFloat { hasEdge ? 3 : 0 }
 
     @ViewBuilder
     private var edge: some View {
-        if block.style != .free && !lifted {
+        if hasEdge {
             Rectangle().fill(color.opacity(block.isStruck ? 0.5 : 1)).frame(width: 3)
         }
     }
 
     /// The edge and the text's padding: what is left of the width for the words.
     private var textWidth: CGFloat {
-        width - (block.style != .free && !lifted ? 3 : 0) - 2 * (density.isNarrow ? 2 : 4)
+        width - edgeWidth - 2 * (density.isNarrow ? 2 : 4)
+    }
+
+    private var titleFont: Font {
+        density.titleFont.weight(block.style == .free ? .regular : .semibold)
+    }
+
+    private var titleColor: AnyShapeStyle {
+        lifted ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary)
     }
 
     @ViewBuilder
     private var title: some View {
-        if let text = density.title(block.title, textWidth: textWidth) {
-            Text(text)
-                .font(density.titleFont.weight(block.style == .free ? .regular : .semibold))
+        if density.isNarrow {
+            narrowTitle
+        } else {
+            Text(block.title)
+                .font(titleFont)
                 .strikethrough(block.isStruck)
-                .foregroundStyle(lifted ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
-                .lineLimit(density.titleLines)
+                .foregroundStyle(titleColor)
+                .lineLimit(2)
+        }
+    }
+
+    /// Week's title, one line each, each cut at the block's edge without a mark.
+    private var narrowTitle: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(density.narrowLines(block.title, textWidth: textWidth).enumerated()), id: \.offset) {
+                _, line in
+                Text(line)
+                    .font(titleFont)
+                    .strikethrough(block.isStruck)
+                    .foregroundStyle(titleColor)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
         }
     }
 
@@ -426,6 +457,8 @@ struct CalendarGridGutter: View {
 /// area's scroll position belongs to its page: a new page opens at its first lane.
 struct CalendarGridHeaderPage: View {
     let store: MVCalendarStore
+    /// Which pill shakes because it was long-pressed.
+    let drag: CalendarGridDragModel
     let firstDay: MVCalendarDay
     let columns: Int
     let showsDays: Bool
@@ -435,6 +468,7 @@ struct CalendarGridHeaderPage: View {
     let allDayAnchor: UnitPoint
     let openDay: (MVCalendarDay) -> Void
     let open: (MVEventKey) -> Void
+    let refuseLift: (MVEventKey) -> Void
 
     var body: some View {
         let page = MVCalendarGridBuilder.page(
@@ -453,7 +487,9 @@ struct CalendarGridHeaderPage: View {
 
     private func allDayArea(_ page: MVCalendarGridPage) -> some View {
         ScrollView(.vertical) {
-            CalendarAllDayLanes(page: page, rowHeight: rowHeight, open: open)
+            CalendarAllDayLanes(
+                page: page, rowHeight: rowHeight, shakeKey: drag.shakeKey, shakes: drag.shakes, open: open,
+                refuseLift: refuseLift)
         }
         .scrollBounceBehavior(.basedOnSize)
         .defaultScrollAnchor(allDayAnchor)
@@ -488,7 +524,10 @@ struct CalendarGridHeaderPage: View {
 struct CalendarAllDayLanes: View {
     let page: MVCalendarGridPage
     let rowHeight: CGFloat
+    let shakeKey: MVEventKey?
+    let shakes: Int
     let open: (MVEventKey) -> Void
+    let refuseLift: (MVEventKey) -> Void
 
     var body: some View {
         GeometryReader { proxy in
@@ -505,25 +544,34 @@ struct CalendarAllDayLanes: View {
     private func placed(_ item: MVCalendarAllDayItem, columnWidth: CGFloat) -> some View {
         let frame = item.frame(
             columnWidth: Double(columnWidth), rowHeight: Double(rowHeight), gap: Double(CalendarAllDayPill.gap))
-        return CalendarAllDayPill(item: item, isNarrow: page.columns.count >= 7) { open(item.key) }
-            .frame(width: CGFloat(frame.width), height: CGFloat(frame.height))
-            .offset(x: CGFloat(frame.x), y: CGFloat(frame.y))
+        return CalendarAllDayPill(
+            item: item, isNarrow: page.columns.count >= 7, shakes: shakeKey == item.key ? shakes : 0,
+            open: { open(item.key) }, refuseLift: { refuseLift(item.key) }
+        )
+        .frame(width: CGFloat(frame.width), height: CGFloat(frame.height))
+        .offset(x: CGFloat(frame.x), y: CGFloat(frame.y))
     }
 }
 
-/// One all-day event: a pill in the calendar's colour with its title on one line (filled for
-/// yours or accepted, outlined, striped or pale like a block), a gift for a birthday and the
-/// repeat mark for a series. In Week's narrow columns the title is smaller, has no marks and is
-/// cut at the pill's end without an ellipsis, which would take half of what fits; its first
-/// letters are what tells one event from another there. Elsewhere a title too long for the pill
-/// drops the marks first, then ends in an ellipsis. An end that runs on past the page is square.
+/// One all-day event, drawn like a timed block so the area stays as quiet as the hours under it:
+/// the calendar's tint over the page (outlined, striped or pale for the same reasons as a block),
+/// the calendar's colour as a strong leading edge unless it is marked Free, its title in ink on
+/// one line, a gift for a birthday and the repeat mark for a series. In Week's narrow columns the
+/// title is smaller, has no marks and is cut at the pill's end without an ellipsis, which would
+/// take half of what fits; its first letters are what tells one event from another there.
+/// Elsewhere a title too long for the pill drops the marks first, then ends in an ellipsis. An
+/// end that runs on past the page is square. A cancelled or declined one sits on the pale ground
+/// with faded, struck words. A long press shakes it and says why it does not lift.
 ///
 /// The pill is exactly as wide as the frame it is given (`MVCalendarAllDayItem.frame`): its
 /// ground fills that frame and the words are laid over it, so a title can never widen it.
 struct CalendarAllDayPill: View {
     let item: MVCalendarAllDayItem
     let isNarrow: Bool
+    /// How many times it was refused a lift: each one more shakes it once.
+    var shakes: Int = 0
     let open: () -> Void
+    var refuseLift: () -> Void = {}
 
     /// Room above and below the title inside the pill, and between one lane's pill and the next.
     static let verticalPadding: CGFloat = 4
@@ -542,21 +590,42 @@ struct CalendarAllDayPill: View {
 
     private var color: Color { MVPalette.calendarColor(hex: item.colorHex) }
 
+    /// A tap opens it; a long press does not lift it as it would a timed block, and says so
+    /// instead of doing nothing.
     var body: some View {
-        Button(action: open) {
-            label
-        }
-        .buttonStyle(.plain)
-        .opacity(item.isStruck ? 0.5 : 1)
-        .accessibilityLabel(item.accessibilityLabel)
-        .accessibilityHint(item.isBirthday ? "Opens the person" : "Opens the event")
+        label
+            .onTapGesture(perform: open)
+            .onLongPressGesture(minimumDuration: 0.4, perform: refuseLift)
+            .modifier(CalendarShake(shakes: CGFloat(shakes)))
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(item.accessibilityLabel)
+            .accessibilityHint(item.isBirthday ? "Opens the person" : "Opens the event")
+            .accessibilityAction(.default, open)
     }
 
     private var label: some View {
-        background
-            .overlay(alignment: .leading) { words }
+        CalendarBlockBackground(style: groundStyle, color: color, lifted: false)
+            .overlay(alignment: .leading) {
+                words
+                    .opacity(item.isStruck ? 0.55 : 1)
+                    .padding(.leading, edgeWidth)
+            }
+            .overlay(alignment: .leading) { edge }
             .clipShape(UnevenRoundedRectangle(cornerRadii: corners))
             .contentShape(Rectangle())
+    }
+
+    /// A cancelled or declined one is drawn on the pale ground whatever its style, as a block is.
+    private var groundStyle: MVCalendarGridBlock.Style { item.isStruck ? .free : item.style }
+    private var hasEdge: Bool { item.style != .free }
+    private var edgeWidth: CGFloat { hasEdge ? 3 : 0 }
+
+    @ViewBuilder
+    private var edge: some View {
+        if hasEdge {
+            Rectangle().fill(color.opacity(item.isStruck ? 0.5 : 1)).frame(width: 3)
+        }
     }
 
     /// Laid over the ground, so the words take the pill's width and never set it.
@@ -601,9 +670,7 @@ struct CalendarAllDayPill: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var textStyle: AnyShapeStyle {
-        item.style == .solid ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary)
-    }
+    private var textStyle: AnyShapeStyle { AnyShapeStyle(.primary) }
 
     private var corners: RectangleCornerRadii {
         RectangleCornerRadii(
@@ -626,14 +693,5 @@ struct CalendarAllDayPill: View {
             .font(.caption2.weight(.semibold))
             .opacity(0.8)
             .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var background: some View {
-        if item.style == .solid {
-            color
-        } else {
-            CalendarBlockBackground(style: item.style, color: color, lifted: false)
-        }
     }
 }
