@@ -118,11 +118,12 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
     /// Without a connection the phone searches its own copy and says so; a series is one hit, at its
     /// next occurrence.
     func testOfflineTheCopyIsSearchedAndSaidToBe() async {
-        let series = (0..<3).map { week in
-            CalendarFixture.event(
-                20, "Dentist round", start: now.addingTimeInterval(Double(week * 7 - 7) * 86400),
-                end: now.addingTimeInterval(Double(week * 7 - 7) * 86400 + 1800),
-                recurrence: "r\(week)", rrule: "FREQ=WEEKLY")
+        let series = (0..<3).map { (week: Int) in
+            let offset: TimeInterval = TimeInterval(week * 7 - 7) * 86400
+            let start: Date = now.addingTimeInterval(offset)
+            let end: Date = start.addingTimeInterval(1800)
+            return CalendarFixture.event(
+                20, "Dentist round", start: start, end: end, recurrence: "r\(week)", rrule: "FREQ=WEEKLY")
         }
         let other = CalendarFixture.event(
             21, "Lunch", start: now.addingTimeInterval(3600), end: now.addingTimeInterval(7200), location: "Dentist bar"
