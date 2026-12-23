@@ -224,7 +224,7 @@ public final class MVShell {
 
     // MARK: Set-up row
 
-    /// "Not interested": the row leaves Mailboxes on this phone for good.
+    /// "Not Interested": the row leaves Mailboxes on this phone for good.
     public func dismissSetupRow() {
         setupRowDismissed = true
         defaults.set(true, forKey: Key.setupRowDismissed)
@@ -285,7 +285,7 @@ public final class MVShell {
     }
 
     /// Signed out: the next person's calendar servers are not known yet, so their app opens on
-    /// Mailboxes. What this phone was told ("Not interested", the announcement) stays.
+    /// Mailboxes. What this phone was told ("Not Interested", the announcement) stays.
     public func signedOut() {
         hasCalendarServer = nil
         defaults.removeObject(forKey: Key.hasCalendarServer)

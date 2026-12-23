@@ -249,7 +249,8 @@ final class PersonEventsTests: XCTestCase {
     }
 
     /// A mail row opens the reader paging through the search it was found in, and "All mail with"
-    /// opens that search for the person's first address: from and to, never what was searched last.
+    /// opens the search of the address the mail was found under: from and to, never what was
+    /// searched last, and never an address with no mail.
     func testMailRowsAndAllMailOpenThePersonsMailSearch() async {
         let lena = ContactsTestData.contact(1, "Lena Hofmann", emails: ["lena@example.com", "lena@work.example"])
         let server = FakeContactsServer([lena])
@@ -268,7 +269,6 @@ final class PersonEventsTests: XCTestCase {
         guard case .loaded(let rows, _) = page.mail else { return XCTFail("mail never loaded") }
         let search = SearchContext(mode: .text, query: "lena@work.example", fields: [.from, .to])
         XCTAssertEqual(rows.first?.reader, ReaderContext(source: .search(search), messageId: work.id))
-        XCTAssertEqual(
-            page.allMail?.search, SearchContext(mode: .text, query: "lena@example.com", fields: [.from, .to]))
+        XCTAssertEqual(page.allMail.map(\.search), [search])
     }
 }

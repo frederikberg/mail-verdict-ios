@@ -63,7 +63,7 @@
         override public func startLoading() {
             let method = request.httpMethod ?? "GET"
             let path = request.url?.path ?? ""
-            let match = Self.route(method: method, path: path)
+            let match = Self.route(method: method, path: path, url: request.url)
 
             let response = HTTPURLResponse(
                 url: request.url ?? URL(string: "https://fixture.invalid")!,
@@ -98,13 +98,14 @@
             let path: String
             let status: Int
             let keepOpen: Bool
-            let body: @Sendable () -> Data
+            /// Handed the request's URL, for a route whose answer depends on its query.
+            let body: @Sendable (URL?) -> Data
         }
 
         private static let lock = NSLock()
         nonisolated(unsafe) private static var anyAccountRoutes: [FixtureRoute] = []
         nonisolated(unsafe) private static var routes: [FixtureRoute] = [
-            FixtureRoute(method: "GET", path: "/api/health", status: 200, keepOpen: false) {
+            FixtureRoute(method: "GET", path: "/api/health", status: 200, keepOpen: false) { _ in
                 Data(#"{"status":"ready","postimap_contract":"ok","database":"ok"}"#.utf8)
             }
         ]
@@ -123,7 +124,21 @@
             defer { lock.unlock() }
             routes.removeAll { $0.method == method.uppercased() && $0.path == path }
             routes.append(
-                FixtureRoute(method: method.uppercased(), path: path, status: status, keepOpen: keepOpen, body: body))
+                FixtureRoute(method: method.uppercased(), path: path, status: status, keepOpen: keepOpen) { _ in body()
+                })
+        }
+
+        /// `register` for a route whose answer depends on the request's query (a search for one
+        /// person's address answering with that person's mail); `body` is handed the request's URL.
+        /// The same method and path registered either way replace each other.
+        public static func registerAnswering(
+            method: String, path: String, status: Int = 200, body: @escaping @Sendable (URL?) -> Data
+        ) {
+            lock.lock()
+            defer { lock.unlock() }
+            routes.removeAll { $0.method == method.uppercased() && $0.path == path }
+            routes.append(
+                FixtureRoute(method: method.uppercased(), path: path, status: status, keepOpen: false, body: body))
         }
 
         /// Answers any account's `/api/accounts/<id><suffix>` that no exact route covers. A screen
@@ -136,7 +151,7 @@
             defer { lock.unlock() }
             anyAccountRoutes.removeAll { $0.method == method.uppercased() && $0.path == suffix }
             anyAccountRoutes.append(
-                FixtureRoute(method: method.uppercased(), path: suffix, status: 200, keepOpen: false, body: body))
+                FixtureRoute(method: method.uppercased(), path: suffix, status: 200, keepOpen: false) { _ in body() })
         }
 
         /// Back to just `/api/health` — for a test that registers its own routes and must not
@@ -146,7 +161,7 @@
             lock.lock()
             defer { lock.unlock() }
             routes = [
-                FixtureRoute(method: "GET", path: "/api/health", status: 200, keepOpen: false) {
+                FixtureRoute(method: "GET", path: "/api/health", status: 200, keepOpen: false) { _ in
                     Data(#"{"status":"ready","postimap_contract":"ok","database":"ok"}"#.utf8)
                 }
             ]
@@ -161,7 +176,7 @@
         /// test can assert on it directly without going through a real `URLRequest`. Every miss
         /// also lands in `misses`, so a silently-broken fixture screen shows up on `/fixtures/misses`
         /// instead of only as a blank or error state someone has to notice by eye.
-        static func route(method: String, path: String) -> Match {
+        static func route(method: String, path: String, url: URL? = nil) -> Match {
             lock.lock()
             let found =
                 routes.first { $0.method == method.uppercased() && $0.path == path }
@@ -174,7 +189,8 @@
                 let detail = "no fixture route for \(method) \(path)"
                 return Match(status: 404, body: { Data("{\"detail\":\"\(detail)\"}".utf8) }, keepOpen: false)
             }
-            return Match(status: fixture.status, body: fixture.body, keepOpen: fixture.keepOpen)
+            let body = fixture.body
+            return Match(status: fixture.status, body: { body(url) }, keepOpen: fixture.keepOpen)
         }
 
         // MARK: - Misses

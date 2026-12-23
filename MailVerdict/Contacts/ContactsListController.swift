@@ -92,6 +92,9 @@ final class ContactsListController: UIViewController, UITableViewDelegate {
         tableView.separatorStyle = .none
         tableView.sectionIndexColor = .tintColor
         tableView.sectionIndexBackgroundColor = .clear
+        // Rows scrolling up end at the bar's lower edge, as they end above the shell's bar at the
+        // bottom: the soft edge let a row, and the letter header leaving, read through the bar.
+        tableView.topEdgeEffect.style = .hard
         applyInsets()
         tableView.keyboardDismissMode = .onDrag
         tableView.register(ContactRowCell.self, forCellReuseIdentifier: Self.cellIdentifier)
@@ -681,6 +684,8 @@ struct RecentlyMailedRow: View {
     let faces: [Face]
     let open: (UUID) -> Void
 
+    @Environment(\.dynamicTypeSize) fileprivate var dynamicTypeSize
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Recently in your mail")
@@ -697,7 +702,7 @@ struct RecentlyMailedRow: View {
                                 AvatarView(
                                     identity: face.identity, displayName: face.name, photo: face.photo,
                                     diameter: 52)
-                                Text(face.shortName).font(.caption).lineLimit(1).frame(width: 64)
+                                faceName(face)
                             }
                         }
                         .buttonStyle(.plain)
@@ -709,6 +714,21 @@ struct RecentlyMailedRow: View {
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension RecentlyMailedRow {
+    /// The short name on one line; at the accessibility sizes its first word, on up to two lines
+    /// of a wider column, so "Clara" is read whole rather than "Clar…".
+    fileprivate func faceName(_ face: Face) -> some View {
+        let large = dynamicTypeSize.isAccessibilitySize
+        let name =
+            large ? (face.shortName.split(separator: " ").first.map(String.init) ?? face.shortName) : face.shortName
+        return Text(name)
+            .font(.caption)
+            .lineLimit(large ? 2 : 1)
+            .multilineTextAlignment(.center)
+            .frame(width: large ? 96 : 64)
     }
 }
 

@@ -75,9 +75,9 @@ struct ShellBar: View {
 
     private var createLabel: String {
         switch shell.shownArea {
-        case .mail: return "New message"
-        case .calendar: return "New event"
-        case .contacts: return "New contact"
+        case .mail: return "New Message"
+        case .calendar: return "New Event"
+        case .contacts: return "New Contact"
         }
     }
 }

@@ -435,6 +435,12 @@ final class ReaderViewController: UIViewController, UIScrollViewDelegate, Messag
             model.optionsPreview = true
         }
 
+        /// The Options preview with only its tools, the Assistant submenu laid open.
+        func showOptionsTools() {
+            model.optionsPreviewShowsTools = true
+            model.optionsPreview = true
+        }
+
         /// The menu behind the current message's sender, through the link its header sends.
         func showSenderMenu() {
             model.handle(.control(.address(messageId: paging.currentId, field: .from, index: 0)))

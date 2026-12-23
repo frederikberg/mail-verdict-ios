@@ -212,7 +212,9 @@ public final class ComposerStore {
                     in: everyAddress, preferring: [accountId, preferredAccountId, accounts.first?.id])?.key
         case .mailto(let link):
             fromOptions = everyAddress
-            selectedFromKey = ComposeIdentityRules.resolve(in: everyAddress, preferring: [preferredAccountId])?.key
+            selectedFromKey =
+                ComposeIdentityRules.resolve(in: everyAddress, preferring: [link.fromAccountId, preferredAccountId])?
+                .key
             recipients = [.to: link.to, .cc: link.cc, .bcc: link.bcc]
             subject = link.subject ?? ""
             if let body = link.bodyHtml { loadBody(body) }

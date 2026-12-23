@@ -281,7 +281,8 @@ final class ContactsStoreTests: XCTestCase {
         XCTAssertNil(store.refreshFailureLine, "unreachable is the capsule's to say, not a failure line")
         XCTAssertFalse(store.isEmptyBook)
         let capsule = store.offlineCapsuleText(reachability: .online) ?? ""
-        XCTAssertTrue(capsule.hasPrefix("Server unreachable · saved "), "the path is up, the server is not: \(capsule)")
+        XCTAssertTrue(
+            capsule.hasPrefix("Server unreachable · list from "), "the path is up, the server is not: \(capsule)")
     }
 
     // MARK: Live changes
@@ -441,6 +442,18 @@ final class ContactsStoreTests: XCTestCase {
         let updates = await server.updates
         XCTAssertEqual(updates.count, 1, "the number she has already is not written again")
         XCTAssertEqual(updates.first?.request.phones?.map(\.number), ["+49 241 555 0100", "+49 171 555-0142"])
+    }
+
+    /// The call question in a mail names whose number it is, however the mail wrote it; a number
+    /// nobody has names no one.
+    func testANumberInAMailIsKnownAsItsContacts() async {
+        let lena = ContactsTestData.contact(1, "Lena Hofmann", phones: ["+49 171 555 0142"])
+        let store = makeStore(FakeContactsServer([lena]))
+        await store.refresh()
+
+        XCTAssertEqual(store.owner(ofPhone: "+491715550142")?.line, "Lena Hofmann · mobile")
+        XCTAssertEqual(store.owner(ofPhone: "+49 (171) 555-0142")?.contactId, lena.id)
+        XCTAssertNil(store.owner(ofPhone: "+49 171 555 0143"))
     }
 
     /// Undo of that: the number leaves again however the mail wrote it, and her own stays.

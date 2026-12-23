@@ -57,7 +57,7 @@ struct AreasSetupScreen: View {
         switch offer {
         case .assistant:
             Button(action: setUpWithAssistant) {
-                Label("Set up with the assistant", systemImage: AssistantSymbols.assistant)
+                Label("Set Up with the Assistant", systemImage: AssistantSymbols.assistant)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -66,7 +66,7 @@ struct AreasSetupScreen: View {
             Button {
                 openURL(url)
             } label: {
-                Label("Open MailVerdict on the web", systemImage: "safari")
+                Label("Open MailVerdict on the Web", systemImage: "safari")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -89,7 +89,7 @@ struct AreasSetupScreen: View {
     private var notInterested: some View {
         if environment.shell.showsSetupRow {
             VStack(spacing: 8) {
-                Button("Not interested", action: putRowAway)
+                Button("Not Interested", action: putRowAway)
                     .fontWeight(.semibold)
                     .frame(minHeight: 44)
                     .padding(.top, 12)

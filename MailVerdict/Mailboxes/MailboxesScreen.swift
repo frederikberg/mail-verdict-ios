@@ -179,7 +179,7 @@ struct MailboxesScreen: View {
 
     /// The way in for a person without a calendar server, on the first screen under the
     /// assistant, where it is seen: a long Mailboxes would bury it before Settings. It leaves
-    /// once a server exists or "Not interested" was chosen.
+    /// once a server exists or "Not Interested" was chosen.
     @ViewBuilder
     private var calendarSetupSection: some View {
         if environment.shell.showsSetupRow {

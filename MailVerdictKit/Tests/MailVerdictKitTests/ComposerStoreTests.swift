@@ -22,12 +22,16 @@ final class ComposerStoreTests: XCTestCase {
     private func dependencies(
         recorder: Recorder, message: MessageDetail? = nil, identities: [IdentityResponse] = [],
         failSubmit: Bool = false, recovery: ComposeRecoveryStore? = nil, quoteHTML: String = "<p>quoted</p>",
-        quoteKeepingImages: (@Sendable (UUID, Bool) -> String)? = nil
+        quoteKeepingImages: (@Sendable (UUID, Bool) -> String)? = nil, secondAccountId: UUID? = nil
     ) -> ComposerDependencies {
         let accountId = accountId
         let response = outboxResponse()
         return ComposerDependencies(
-            listAccounts: { [ComposeFixtureFactory.account(id: accountId, imapUser: "me@example.com")] },
+            listAccounts: {
+                [ComposeFixtureFactory.account(id: accountId, imapUser: "me@example.com")]
+                    + (secondAccountId.map { [ComposeFixtureFactory.account(id: $0, imapUser: "work@example.com")] }
+                        ?? [])
+            },
             listIdentities: { identities },
             getMessage: { _ in
                 guard let message else { throw MVError.transport("no message") }
@@ -62,6 +66,24 @@ final class ComposerStoreTests: XCTestCase {
         XCTAssertTrue(outcomes.contains(.ignored))
         let afterCompletion = await store.submit(.send)
         XCTAssertEqual(afterCompletion, .ignored, "a completed composer has nothing left to send")
+    }
+
+    /// Mail from a person's page sends from the account of the newest mail with them, not the
+    /// first one; an account that is gone meanwhile leaves the usual choice.
+    func testAMailtoNamingAnAccountSendsFromThatAccount() async {
+        let work = UUID()
+        let deps = dependencies(recorder: Recorder(), secondAccountId: work)
+        let named = ComposerStore(
+            intent: ComposeIntent(kind: .mailto(MailtoLink(to: ["lena@example.com"], fromAccountId: work))),
+            dependencies: deps)
+        await named.load()
+        XCTAssertEqual(named.selectedFrom?.accountId, work)
+
+        let gone = ComposerStore(
+            intent: ComposeIntent(kind: .mailto(MailtoLink(to: ["lena@example.com"], fromAccountId: UUID()))),
+            dependencies: deps)
+        await gone.load()
+        XCTAssertEqual(gone.selectedFrom?.accountId, accountId)
     }
 
     func testSendWithoutRecipientIsRefusedWithAHint() async {

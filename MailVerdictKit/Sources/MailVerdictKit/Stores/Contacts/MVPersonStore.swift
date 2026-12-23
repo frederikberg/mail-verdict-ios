@@ -11,6 +11,16 @@ public struct MVPersonMailRow: Equatable, Sendable, Identifiable {
     public let reader: ReaderContext
 }
 
+/// One "All mail with" line: the person's mail search for one of their addresses, and how many
+/// mails the server counts for it. The search takes one address, so a person whose mail arrived
+/// from several gets a line per address, each naming its address; one line alone names the person.
+public struct MVPersonAllMail: Equatable, Sendable, Identifiable {
+    public let title: String
+    public let count: Int
+    public let search: SearchContext
+    public var id: String { search.query }
+}
+
 /// A person's page: opens at once from the book on the phone, follows it while open, and reads
 /// the newest mail with the person from the server.
 @Observable
@@ -18,8 +28,8 @@ public struct MVPersonMailRow: Equatable, Sendable, Identifiable {
 public final class MVPersonStore {
     public enum MailState: Equatable, Sendable {
         case loading
-        /// `total` is `nil` when it cannot be said truthfully (a person with several addresses).
-        case loaded(rows: [MVPersonMailRow], total: Int?)
+        /// The newest conversations across every address, and the "All mail with" lines.
+        case loaded(rows: [MVPersonMailRow], allMail: [MVPersonAllMail])
         case failed
     }
 
@@ -31,6 +41,8 @@ public final class MVPersonStore {
 
     public let ref: MVPersonRef
     public private(set) var mail: MailState = .loading
+    /// The account of the newest mail with the person: the one a new mail to them is sent from.
+    public private(set) var lastAccountId: UUID?
     /// `nil` where the page shows no events section.
     public private(set) var events: EventsState?
     /// The contact was removed while its page was open.
@@ -123,13 +135,12 @@ public final class MVPersonStore {
     }
 
     /// Mail from or to any of the person's addresses (the search's from and to fields; an address
-    /// only in copy is not found), newest first, one row per conversation. The server counts one
-    /// address at a time and a mail to two of them would count twice, so a total is kept only for a
-    /// person with one address.
+    /// only in copy is not found), newest first, one row per conversation, and an "All mail with"
+    /// line for each address the server found mail for.
     public func loadMail() async {
         let addresses = Self.distinctAddresses(page?.mailAddresses ?? [])
         guard !addresses.isEmpty else {
-            mail = .loaded(rows: [], total: 0)
+            mail = .loaded(rows: [], allMail: [])
             return
         }
         if case .loaded = mail {} else { mail = .loading }
@@ -141,15 +152,29 @@ public final class MVPersonStore {
             let found = Dictionary(
                 answers.flatMap { answer in answer.response.results.map { ($0.id, answer.address) } },
                 uniquingKeysWith: { first, _ in first })
+            let newest = Self.newestConversations(answers.map(\.response))
+            lastAccountId = newest.first?.accountId
             mail = .loaded(
-                rows: Self.newestConversations(answers.map(\.response)).map {
-                    row($0, address: found[$0.id] ?? addresses[0])
-                },
-                total: answers.count == 1 ? answers[0].response.total : nil)
+                rows: newest.map { row($0, address: found[$0.id] ?? addresses[0]) },
+                allMail: allMailLines(answers))
         } catch {
             guard !error.mvIsCancellation else { return }
             if case .loaded = mail { return }
             mail = .failed
+        }
+    }
+
+    /// A line per address with mail. The server counts one address at a time, and a mail to two of
+    /// them is in both counts, so the counts are never added up into one "all".
+    private func allMailLines(_ answers: [(address: String, response: SearchResponse)]) -> [MVPersonAllMail] {
+        let withMail = answers.filter { !$0.response.results.isEmpty }
+        let name = page?.shortName ?? ""
+        let namesThePerson = withMail.count == 1 && !name.isEmpty
+        return withMail.map { answer in
+            MVPersonAllMail(
+                title: "All mail with \(namesThePerson ? name : answer.address)",
+                count: max(answer.response.total, answer.response.results.count),
+                search: Self.mailSearch(answer.address))
         }
     }
 
@@ -189,13 +214,10 @@ public final class MVPersonStore {
             reader: ReaderContext(source: .search(Self.mailSearch(address)), messageId: result.id))
     }
 
-    /// "All mail with Lena", how many mails that is when it can be counted, and the search it
-    /// opens (the first address's: the search takes one); `nil` while there is no mail to list.
-    public var allMail: (title: String, count: Int?, search: SearchContext)? {
-        guard case .loaded(let rows, let total) = mail, !rows.isEmpty, let page,
-            let address = Self.distinctAddresses(page.mailAddresses).first
-        else { return nil }
-        return ("All mail with \(page.shortName)", total.map { max($0, rows.count) }, Self.mailSearch(address))
+    /// The "All mail with" lines under the person's newest mail; none while there is no mail to list.
+    public var allMail: [MVPersonAllMail] {
+        guard case .loaded(let rows, let lines) = mail, !rows.isEmpty else { return [] }
+        return lines
     }
 
     /// The person's next events (`MVPersonEvents`). A person without a mail address has none to

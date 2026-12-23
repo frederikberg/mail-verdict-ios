@@ -61,6 +61,8 @@ public final class MVContactFormStore {
     private var draftKey: MVContactDraftKey
     /// The waiting draft of the empty form, while it is offered.
     private var waitingDraft: MVContactDraft?
+    /// The birth year "Year unknown" took out, for when it is switched off again.
+    private var yearBeforeUnknown: Int?
 
     public init(
         mode: Mode, contacts: MVContactsStore, drafts: any MVContactDraftStorage,
@@ -84,7 +86,7 @@ public final class MVContactFormStore {
         return false
     }
 
-    public var title: String { isNew ? "New contact" : "Edit contact" }
+    public var title: String { isNew ? "New Contact" : "Edit Contact" }
 
     /// The stored picture of the contact being edited, for the form's header.
     public var storedPhoto: MVAvatarPhotoSource? {
@@ -342,6 +344,21 @@ public final class MVContactFormStore {
             MVContactFormRemoval(id: address.id, removed: .address(address), list: .addresses, position: position))
     }
 
+    /// "Year unknown" on the birthday. Switched on, the year leaves the birthday and is remembered
+    /// while the form is open; switched off again, that year comes back. Only a birthday that never
+    /// had a year in this form gets one thirty years back, for the wheels to start from.
+    public func setBirthdayYearUnknown(_ unknown: Bool) {
+        guard let birthday = form.birthday, unknown == (birthday.year != nil) else { return }
+        if unknown {
+            yearBeforeUnknown = birthday.year
+        }
+        let year: Int? = unknown ? nil : (yearBeforeUnknown ?? calendar.component(.year, from: now()) - 30)
+        update { form in
+            form.birthday?.year = year
+            form.birthday = form.birthday?.clamped
+        }
+    }
+
     public func removeBirthday() {
         let birthday = form.birthday
         let unread = form.unreadBirthday
@@ -468,7 +485,7 @@ public final class MVContactFormStore {
             removals = []
             return saved
         } catch {
-            saveFailure = Self.failureText(error, saving: true)
+            saveFailure = Self.failureText(error, saving: true, book: savingBookName)
             return nil
         }
     }
@@ -489,14 +506,25 @@ public final class MVContactFormStore {
         }
     }
 
-    /// What the line under Save says: what happened to the input, and no guessed cause.
-    static func failureText(_ error: Error, saving: Bool) -> String {
+    /// The address book the form saves into, by its name: a refusal about "the address book" names
+    /// it, also where the form never showed a choice of books.
+    private var savingBookName: String? {
+        guard isNew else { return contactAtOpen?.addressbookName }
+        return contacts.addressbooks.first { $0.id == form.addressbookId }?.displayName
+    }
+
+    /// What the band under the bar says: what happened to the input, and no guessed cause. A
+    /// refused save names the book it was meant for and says the typing is kept.
+    static func failureText(_ error: Error, saving: Bool, book: String? = nil) -> String {
         if error.mvIsServerUnreachable {
             return saving
                 ? "Not saved: the server cannot be reached. What you typed is kept on this phone; save again when you are online."
                 : "Not deleted: the server cannot be reached."
         }
-        return "\(saving ? "Not saved" : "Not deleted"): \(error.mvUserMessage)"
+        guard saving else { return "Not deleted: \(error.mvUserMessage)" }
+        let reason = error.mvUserMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sentence = reason.hasSuffix(".") ? reason : "\(reason)."
+        return "Not saved\(book.map { " in “\($0)”" } ?? ""): \(sentence) What you typed is kept."
     }
 
     /// The delete question for this contact.

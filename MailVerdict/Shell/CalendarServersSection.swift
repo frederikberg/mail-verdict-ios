@@ -63,7 +63,23 @@ private struct CalendarServerRowView: View {
     let failure: String?
     let act: (MVCalendarServerRow.Action) -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// The state beside the remedies; at the accessibility sizes the remedies go under it, where
+    /// two narrow columns would hyphenate both.
     var body: some View {
+        let large = dynamicTypeSize.isAccessibilitySize
+        let layout =
+            large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            state
+            if !large { Spacer(minLength: 8) }
+            remedies(alignment: large ? .leading : .trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var state: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: symbol)
                 .foregroundStyle(tint)
@@ -78,19 +94,16 @@ private struct CalendarServerRowView: View {
                     Text(failure).font(.footnote).foregroundStyle(MVPalette.destructive)
                 }
             }
-            Spacer(minLength: 8)
-            trailing
         }
-        .accessibilityElement(children: .combine)
     }
 
     /// The remedies one under the other, the first in the tint's weight.
     @ViewBuilder
-    private var trailing: some View {
+    private func remedies(alignment: HorizontalAlignment) -> some View {
         if working {
             ProgressView()
         } else if !row.actions.isEmpty {
-            VStack(alignment: .trailing, spacing: 0) {
+            VStack(alignment: alignment, spacing: 0) {
                 ForEach(Array(row.actions.enumerated()), id: \.offset) { index, action in
                     actionButton(action, primary: index == 0)
                 }
@@ -102,7 +115,7 @@ private struct CalendarServerRowView: View {
         Button(action.title) { act(action) }
             .buttonStyle(.borderless)
             .fontWeight(primary ? .semibold : .regular)
-            .multilineTextAlignment(.trailing)
+            .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
             .frame(minHeight: 44)
     }
 
