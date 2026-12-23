@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.2] - 2026-12-23
+
+### Changed
+
+- The all-day area of Day, 3 Days and Week is quiet: each event is a pale tint of its calendar
+  with a coloured edge and dark words, like the timed events under it, and a thin line separates
+  the area from the hours. Another day opens with its first event about an hour from the top, or
+  at 7:00 when it has none, and never with an hour's label cut in half.
+- Week breaks titles only at spaces; a word too long for the block is cut at its edge and nothing
+  of it continues on the next line.
+- The Today button's arrow points where today is: left or right in Day, 3 Days and Week, up or
+  down in the List and Month. Month names a month on its first day ("1 Jan").
+- A long press on an all-day event shakes it and says that all-day events are moved from their
+  page.
+- On your own meeting the organizer stands under "Organized by", apart from the guests. The answer
+  bar no longer has a This event / Whole series switch; which events an answer covers is chosen in
+  the reply confirmation. The offline capsule says "unsent" and keeps "Offline" beside Today.
+- Everything amber that waits for you carries a thin amber outline, and the List's "No answer"
+  an envelope. Initials in avatars are a dark tone of their colour (a light one in dark mode), so
+  they read on every colour.
+- The quick sheet's More stays at the end of the chips row. A contact's notes open mail
+  addresses in a new mail and call numbers; "New Mail to …" and "47 mails" name mail, and a
+  number in a mail offers Send a Message beside Call. A prefix stored in its own field ("Dr.") no
+  longer files a contact under D, and a chosen group chip is always in view.
+
+### Fixed
+
+- The notice about an event not sent for four hours sounded again whenever the calendar changed;
+  it now sounds once for the same events.
+
 ## [0.29.1] - 2026-12-23
 
 ### Changed
