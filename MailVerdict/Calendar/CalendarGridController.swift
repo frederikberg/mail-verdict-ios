@@ -493,7 +493,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
                 let start = MVWallClock(day: spot.day, minutes: minute).instant(in: store.clock.timeZone)
                 // The person's default length, as the quick sheet will use it.
                 let length =
-                    MVNewEventDefaults(writable: [], lastCalendarId: nil, settings: store.eventSettings).lengthMinutes
+                    store.newEventDefaults.lengthMinutes
                 drag.preview = MVCalendarDragPreview(
                     key: Self.newBlockKey, start: start, end: start.addingTimeInterval(TimeInterval(length * 60)),
                     newTitle: "New event")

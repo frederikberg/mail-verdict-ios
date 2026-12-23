@@ -80,18 +80,21 @@ import Foundation
         }
 
         /// The invitations server: the list, "Not now" and filing, in memory; `unreachable` answers
-        /// nothing at all.
+        /// nothing at all; `failing` answers every read with a server error.
         public actor InvitationsBackend: MVInvitationsBackend {
             private var items: [InvitationItem]
             private let unreachable: Bool
+            private let failing: Bool
 
-            public init(items: [InvitationItem], unreachable: Bool = false) {
+            public init(items: [InvitationItem], unreachable: Bool = false, failing: Bool = false) {
                 self.items = items
                 self.unreachable = unreachable
+                self.failing = failing
             }
 
             private func check() throws {
                 if unreachable { throw URLError(.notConnectedToInternet) }
+                if failing { throw MVError.detail("The list could not be read", statusCode: 500) }
             }
 
             public func invitations() async throws -> InvitationListResponse {
@@ -160,17 +163,23 @@ import Foundation
         }
 
         /// The search server: the corpus and the search-only events, searched by the phone's own
-        /// rule; `truncated` says a hit may be missing; `unreachable` answers nothing at all.
+        /// rule; `truncated` says a hit may be missing; `unreachable` answers nothing at all;
+        /// `pageFails` answers the first three hits as a first page and refuses the next one.
         public struct SearchBackend: MVEventSearchBackend {
             let events: [EventInstance]
             let calendars: [MVCalendar]
             let now: Date
             let truncated: Bool
             let unreachable: Bool
+            let pageFails: Bool
             /// Objects whose calendar the person hid, as the server reports them.
             let hidden: Set<UUID>
 
-            public init(now: Date, calendar: Calendar = .current, truncated: Bool = false, unreachable: Bool = false) {
+            public init(
+                now: Date, calendar: Calendar = .current, truncated: Bool = false, unreachable: Bool = false,
+                pageFails: Bool = false
+            ) {
+                self.pageFails = pageFails
                 events = MVCalendarListsFixtures.searchEvents(now: now, calendar: calendar)
                 calendars = CalendarContactsFixtureCorpus.make(now: now, calendar: calendar).calendars
                 self.now = now
@@ -185,6 +194,10 @@ import Foundation
                 if unreachable { throw URLError(.notConnectedToInternet) }
                 let hits = MVEventSearchStore.search(query, events: events, calendars: calendars, now: now).map {
                     hidden.contains($0.objectId) ? $0.inHiddenCalendar() : $0
+                }
+                if pageFails {
+                    if cursor != nil { throw MVError.detail("The search failed", statusCode: 500) }
+                    return EventSearchResponse(hits: Array(hits.prefix(3)), nextCursor: "page-2")
                 }
                 return EventSearchResponse(hits: Array(hits.prefix(limit)), nextCursor: nil, truncated: truncated)
             }

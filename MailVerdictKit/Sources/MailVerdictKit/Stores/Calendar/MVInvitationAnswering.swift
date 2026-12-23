@@ -29,15 +29,9 @@ public final class MVInvitationAnswering {
         if case .deleted = ownSide.page.phase {
             return "“\(MVCalendarListBuilder.title(item.summary))” is no longer in your calendars."
         }
-        guard ownSide.event != nil else {
-            return ownSide.isOffline
-                ? "Answering needs a connection. Nothing was sent."
-                : "The event could not be read. Nothing was answered."
-        }
+        if ownSide.event == nil, let reason = ownSide.whyNotAnswerable { return reason }
         await ownSide.readMailState()
-        guard ownSide.canAnswer else {
-            return "This invitation cannot be answered here: no address is linked to its calendar."
-        }
+        if let reason = ownSide.whyNotAnswerable { return reason }
         return await ownSide.answer(reply, wholeSeries: item.rrule != nil)
     }
 

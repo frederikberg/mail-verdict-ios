@@ -135,6 +135,8 @@ struct CalendarReminderQuestion: ViewModifier {
     }
 }
 
+/// The question with its two answers pinned under it, so they are on screen at every text size;
+/// what the words do not fit scrolls above them.
 private struct ReminderQuestionSheet: View {
     let answer: (Bool) -> Void
 
@@ -154,18 +156,26 @@ private struct ReminderQuestionSheet: View {
                 )
                 .foregroundStyle(.secondary)
                 Text(
-                    "If the same calendars are set up in the phone's own calendar app too, every reminder would come twice: let only one of the two remind you."
+                    "If the iPhone's own Calendar app has the same calendars, every reminder comes twice. Pick one."
                 )
                 .foregroundStyle(.secondary)
-                buttons
                 Text("Invitations notify like the mail they come in. Both are changed any time in Calendar settings.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
             }
             .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) { pinned }
+    }
+
+    private var pinned: some View {
+        VStack(spacing: 0) {
+            Divider()
+            buttons.padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .background(.bar)
     }
 
     private var buttons: some View {
@@ -187,10 +197,12 @@ private struct ReminderQuestionSheet: View {
 }
 
 /// Accept or Decline tapped on an invitation's notification: once the page can answer, its reply
-/// confirmation opens for that answer. Nothing is sent from the notification itself.
+/// confirmation opens for that answer; when it cannot, a toast says why. Nothing is sent from the
+/// notification itself.
 struct NotificationAnswerOpener: ViewModifier {
     let key: MVEventKey
     let ownSide: MVEventOwnSideStore
+    let environment: AppEnvironment
 
     func body(content: Content) -> some View {
         content.task(id: CalendarNotifications.shared.pendingAnswer?.key) { await open() }
@@ -203,7 +215,12 @@ struct NotificationAnswerOpener: ViewModifier {
         for _ in 0..<200 where !ownSide.canAnswer {
             try? await Task.sleep(for: .milliseconds(50))
         }
-        guard ownSide.canAnswer else { return }
-        _ = await ownSide.answer(pending.accept ? .accepted : .declined, wholeSeries: true)
+        if let reason = ownSide.whyNotAnswerable {
+            environment.toasts.show(MVToast(variant: .warning, message: reason))
+            return
+        }
+        if let reason = await ownSide.answer(pending.accept ? .accepted : .declined, wholeSeries: true) {
+            environment.toasts.show(MVToast(variant: .warning, message: reason))
+        }
     }
 }

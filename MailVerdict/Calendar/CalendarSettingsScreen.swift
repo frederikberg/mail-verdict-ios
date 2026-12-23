@@ -79,9 +79,6 @@ struct CalendarSettingsScreen: View {
             Toggle(isOn: declined) {
                 CalendarSettingsLabel(title: "Show declined events", detail: "Struck through, in every view")
             }
-            LabeledContent("Start of week, clock") {
-                Text("from the phone")
-            }
         } header: {
             Text("This phone")
         } footer: {
@@ -141,23 +138,24 @@ struct CalendarSettingsNewEvents: View {
         if let failure = store.failure {
             Text(failure).foregroundStyle(MVPalette.destructive)
         } else {
-            Text("What a new event starts with, on the web and on every phone.")
+            Text(
+                "What a new event starts with, on the web and on every phone. A calendar picked for one event is kept for the next on that phone."
+            )
         }
     }
 
+    /// A menu of the calendars' names, its row drawing the chosen one's dot in that calendar's own
+    /// colour: a menu picker draws a symbol in its label in the app's tint instead.
     private var calendarPicker: some View {
-        Picker("Calendar", selection: calendarChoice) {
-            ForEach(store.calendarChoices) { calendar in
-                Label {
-                    Text(calendar.displayName)
-                } icon: {
-                    Image(systemName: "circle.fill")
-                        .foregroundStyle(MVPalette.calendarColor(hex: CalendarColor.resolve(calendar)))
+        Menu {
+            Picker("Calendar", selection: calendarChoice) {
+                ForEach(store.calendarChoices) { calendar in
+                    Text(calendar.displayName).tag(Optional(calendar.id))
                 }
-                .tag(Optional(calendar.id))
             }
+        } label: {
+            CalendarSettingsCalendarLabel(calendar: store.calendar)
         }
-        .pickerStyle(.menu)
         .disabled(store.settings == nil || store.saving.contains(.calendar))
     }
 
@@ -200,6 +198,30 @@ struct CalendarSettingsNewEvents: View {
         Binding(
             get: { store.settings?.defaultReminderMinutes },
             set: { minutes in Task { await store.setReminder(minutes) } })
+    }
+}
+
+/// "Calendar", then the chosen calendar's dot in its colour and its name, as a menu's value.
+struct CalendarSettingsCalendarLabel: View {
+    let calendar: MVCalendar?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Calendar").foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            if let calendar {
+                Circle()
+                    .fill(MVPalette.calendarColor(hex: CalendarColor.resolve(calendar)))
+                    .frame(width: 10, height: 10)
+                Text(calendar.displayName).foregroundStyle(MVPalette.tint)
+            }
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(MVPalette.tint)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Calendar, \(calendar?.displayName ?? "none")")
     }
 }
 

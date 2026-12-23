@@ -78,7 +78,6 @@ public final class MVEventFormStore {
     private let now: @Sendable () -> Date
     private let draftDelay: Duration
     private var uid = UUID().uuidString.lowercased()
-    private var lastCalendarId: UUID?
     private var draftTask: Task<Void, Never>?
     private var draftStartedFingerprint: String?
     /// Saved or discarded: a late write (the screen going away) must not bring the draft back.
@@ -127,7 +126,6 @@ public final class MVEventFormStore {
     /// when the phone has no copy), then any draft laid over it.
     public func open() async {
         await calendarStore.load()
-        lastCalendarId = await drafts.lastCalendarId()
         switch mode {
         case .new:
             if form.calendarId == nil || calendar(form.calendarId) == nil {
@@ -437,11 +435,7 @@ public final class MVEventFormStore {
 
     // MARK: - What the fields offer
 
-    private var newDefaults: MVNewEventDefaults {
-        MVNewEventDefaults(
-            writable: calendarStore.writableCalendars, lastCalendarId: lastCalendarId,
-            settings: calendarStore.eventSettings)
-    }
+    private var newDefaults: MVNewEventDefaults { calendarStore.newEventDefaults }
 
     /// The calendars the event can be in: the writable ones, plus an edited event's own when it
     /// is not among them (so the row never shows nothing).
@@ -586,7 +580,7 @@ public final class MVEventFormStore {
                             free: form.free, createdAt: now()))
                     outcome = .queued(uid: uid, message: MVEventWriteMessage.queued)
                 }
-                if let calendarId = form.calendarId { await drafts.setLastCalendarId(calendarId) }
+                if let calendarId = form.calendarId { calendarStore.calendarPicked(calendarId) }
             case .edit(let key):
                 guard let event else { return nil }
                 let request = try await updateRequest(event: event, notify: notify, wholeSeries: wholeSeries)

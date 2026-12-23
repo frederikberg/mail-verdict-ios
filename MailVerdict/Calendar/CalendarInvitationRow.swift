@@ -2,9 +2,10 @@ import MailVerdictKit
 import SwiftUI
 
 /// One card of the invitations list: the calendar's dot and the title (a tap opens the event or
-/// the mail), "Not now" beside it, the lines about when and from whom, the overlap in amber, and
-/// the buttons that decide it. At large text the buttons stand one under the other instead of
-/// being cut.
+/// the mail) with "Not now" beside the title alone; under it, across the card's whole width, the
+/// lines about when, how soon, how it repeats, where and from whom, the overlap in amber, and the
+/// buttons that decide it. Every line wraps instead of being cut. At large text the buttons stand
+/// one under the other.
 struct CalendarInvitationRow: View {
     let row: MVInvitationRow
     let offline: Bool
@@ -16,10 +17,17 @@ struct CalendarInvitationRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
+            VStack(alignment: .leading, spacing: 3) {
+                header
+                Button(action: open) { lines }
+                    .buttonStyle(.plain)
+                    .disabled(row.opens == .nothing)
+                    .accessibilityHidden(true)
+            }
             if let overlap = row.overlap { overlapLine(overlap) }
             if let failure = row.failure {
                 Text(failure).font(.subheadline).foregroundStyle(MVPalette.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             CalendarInvitationButtons(
                 buttons: row.buttons, offline: offline, busy: working || answering, act: act)
@@ -29,7 +37,7 @@ struct CalendarInvitationRow: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Button(action: open) { summary }
+            Button(action: open) { title }
                 .buttonStyle(.plain)
                 .disabled(row.opens == .nothing)
                 .accessibilityHint(row.opens == .nothing ? "" : "Opens it")
@@ -38,23 +46,42 @@ struct CalendarInvitationRow: View {
         }
     }
 
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let hex = row.colorHex {
-                    Circle().fill(MVPalette.calendarColor(hex: hex)).frame(width: 10, height: 10)
-                        .accessibilityHidden(true)
-                }
-                Text(row.title).font(.headline).foregroundStyle(.primary)
+    private var title: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let hex = row.colorHex {
+                Circle().fill(MVPalette.calendarColor(hex: hex)).frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
             }
-            ForEach(Array(row.lines.enumerated()), id: \.offset) { _, line in
-                Text(EventEmphasis.paragraph(line.text, bold: line.bold))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            Text(row.title).font(.headline).foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var lines: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(row.lines.enumerated()), id: \.offset) { index, line in
+                lineView(line, first: index == 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func lineView(_ line: MVInvitationLine, first: Bool) -> some View {
+        let text = Text(EventEmphasis.paragraph(line.text, bold: line.bold))
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        if first, let pill = row.pill {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                text
+                CalendarInvitationPill(pill: pill)
+            }
+        } else {
+            text
+        }
     }
 
     private func asideButton(_ button: MVInvitationRow.Button) -> some View {
@@ -68,11 +95,28 @@ struct CalendarInvitationRow: View {
     private func overlapLine(_ overlap: MVInvitationLine) -> some View {
         Label {
             Text(EventEmphasis.paragraph(overlap.text, bold: overlap.bold))
+                .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: "exclamationmark.triangle")
         }
         .font(.subheadline)
         .foregroundStyle(MVPalette.calendarWaits)
+    }
+}
+
+/// "in 1 h 28 min" in blue, "Now · 28 min left" in red: the event page's and search's pill.
+struct CalendarInvitationPill: View {
+    let pill: MVEventPage.Pill
+
+    var body: some View {
+        let color = pill.tone == .now ? MVPalette.calendarNow : MVPalette.calendarSoon
+        return Text(pill.text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.12), in: Capsule())
+            .fixedSize()
     }
 }
 

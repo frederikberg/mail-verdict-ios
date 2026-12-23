@@ -309,6 +309,10 @@ private struct EventReplyEventSection: View {
     var body: some View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
+                if let record = model.recordLine {
+                    Text(record).font(.subheadline.weight(.semibold)).foregroundStyle(MVPalette.tint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text(model.eventTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
                 Text(model.eventWhen).font(.subheadline)
                 if let sentence = model.repeatSentence {
@@ -379,6 +383,9 @@ private struct EventReplyActions: View {
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))
+        // A hairline where the form scrolls under the pinned buttons: a row cut there reads as
+        // more above, not as a drawing fault.
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func blocking(_ line: String) -> some View {

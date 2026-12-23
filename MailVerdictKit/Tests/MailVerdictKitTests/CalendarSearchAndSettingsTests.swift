@@ -8,6 +8,8 @@ actor ScriptedSearchServer: MVEventSearchBackend {
     var answers: [String: EventSearchResponse] = [:]
     var delays: [String: Duration] = [:]
     var failure: Error?
+    /// Further pages, by the cursor that asks for them.
+    var pages: [String: EventSearchResponse] = [:]
     private(set) var queries: [String] = []
 
     func set(_ query: String, _ answer: EventSearchResponse, delay: Duration? = nil) {
@@ -16,6 +18,7 @@ actor ScriptedSearchServer: MVEventSearchBackend {
     }
 
     func setFailure(_ error: Error?) { failure = error }
+    func setPage(_ cursor: String, _ answer: EventSearchResponse) { pages[cursor] = answer }
 
     func searchEvents(query: String, cursor: String?, limit: Int, timeZone: TimeZone) async throws
         -> EventSearchResponse
@@ -23,6 +26,7 @@ actor ScriptedSearchServer: MVEventSearchBackend {
         queries.append(query)
         if let delay = delays[query] { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
+        if let cursor { return pages[cursor] ?? EventSearchResponse(hits: []) }
         return answers[query] ?? EventSearchResponse(hits: [])
     }
 }
@@ -139,6 +143,37 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
         XCTAssertEqual(store.hits.first { $0.summary == "Lunch" }?.match.field, "place")
     }
 
+    /// The sections count only a list holding every hit: not one cut short by the server, not the
+    /// saved months searched offline, not one whose next page could not be read. A page that
+    /// failed is asked for again from where the list ended.
+    func testOnlyAWholeListIsCountedAndAFailedPageIsAskedForAgain() async {
+        let server = ScriptedSearchServer()
+        await server.set("dentist", EventSearchResponse(hits: [hit(1, "Dentist", upcoming: true)], truncated: true))
+        let store = MVEventSearchStore(
+            backend: server, calendarStore: await calendarStore(), recents: MVMemoryEventSearchRecents())
+        await store.submit("dentist")
+        XCTAssertFalse(store.isComplete, "cut short by the server")
+
+        await server.set(
+            "dentist", EventSearchResponse(hits: [hit(1, "Dentist", upcoming: true)], nextCursor: "page-2"))
+        await server.setPage("page-2", EventSearchResponse(hits: [hit(2, "Dentist again", upcoming: true)]))
+        await store.submit("dentist")
+        await server.setFailure(MVError.detail("Search failed", statusCode: 500))
+        await store.loadMore()
+        XCTAssertNotNil(store.moreFailure)
+        XCTAssertNil(store.failure, "the top of the list stays as it was")
+        XCTAssertFalse(store.isComplete)
+        XCTAssertEqual(store.hits.count, 1)
+        await server.setFailure(nil)
+        await store.loadMore()
+        XCTAssertEqual(store.hits.map(\.summary), ["Dentist", "Dentist again"])
+        XCTAssertTrue(store.isComplete)
+
+        await server.setFailure(URLError(.notConnectedToInternet))
+        await store.submit("dentist")
+        XCTAssertFalse(store.isComplete, "the saved months only")
+    }
+
     /// An older server without event search says so; another failure is said with its reason.
     func testAServerWithoutSearchAndAFailureAreToldApart() async {
         let server = ScriptedSearchServer()
@@ -213,9 +248,37 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
         XCTAssertEqual(store.lengthText, "30 minutes")
         XCTAssertEqual(store.reminderText, "None")
         XCTAssertEqual(calendar.eventSettings?.defaultCalendarId, CalendarFixture.work)
-        let defaults = MVNewEventDefaults(
-            writable: calendar.writableCalendars, lastCalendarId: nil, settings: calendar.eventSettings)
+        let defaults = calendar.newEventDefaults
         XCTAssertEqual(defaults.lengthMinutes, 30)
+    }
+
+    /// The default calendar the person sets is where the next new event on this phone goes, also
+    /// on a phone whose last event went elsewhere; a calendar picked for an event after that is
+    /// kept for the next one again, until the setting changes, here or on the web.
+    func testTheDefaultCalendarSetIsWhereTheNextNewEventGoesOnAPhoneThatUsedAnother() async {
+        let server = SettingsServer()
+        let calendar = await calendarStore()
+        let store = MVCalendarSettingsStore(calendarStore: calendar, backend: server)
+        await store.load()
+        calendar.calendarPicked(CalendarFixture.personal)
+        XCTAssertEqual(calendar.newEventDefaults.calendar?.id, CalendarFixture.personal)
+
+        await store.setCalendar(CalendarFixture.calendars()[1])
+        XCTAssertEqual(calendar.newEventDefaults.calendar?.id, CalendarFixture.work, "the setting just changed wins")
+
+        calendar.calendarPicked(CalendarFixture.personal)
+        XCTAssertEqual(calendar.newEventDefaults.calendar?.id, CalendarFixture.personal, "a later pick is kept")
+
+        // The settings read again as they were: the pick stays. Another field changed: it stays.
+        let readAgain = MVCalendarSettings(
+            defaultEventDurationMinutes: 45, defaultCalendarId: CalendarFixture.work, defaultReminderMinutes: 15)
+        calendar.takeEventSettings(readAgain)
+        XCTAssertEqual(calendar.newEventDefaults.calendar?.id, CalendarFixture.personal)
+        // The default calendar changed on the web: it outranks the pick.
+        calendar.takeEventSettings(
+            MVCalendarSettings(
+                defaultEventDurationMinutes: 45, defaultCalendarId: CalendarFixture.hidden, defaultReminderMinutes: 15))
+        XCTAssertEqual(calendar.newEventDefaults.calendar?.id, CalendarFixture.hidden)
     }
 
     /// A refused change puts the value back and says which value stays.

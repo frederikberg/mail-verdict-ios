@@ -13,10 +13,13 @@ public struct MVCalendarCopy: Codable, Sendable, Equatable {
     /// The person's defaults for new events as last read, so a sheet opened offline still knows
     /// them.
     public var settings: MVCalendarSettings?
+    /// The calendar a new event went to last on this phone.
+    public var lastCalendar: MVLastCalendar?
 
     public init(
         calendars: [MVCalendar] = [], links: CalendarLinksOut? = nil, months: [String: MVCalendarMonthRecord] = [:],
-        events: [EventInstance] = [], invitationCount: Int? = nil, settings: MVCalendarSettings? = nil
+        events: [EventInstance] = [], invitationCount: Int? = nil, settings: MVCalendarSettings? = nil,
+        lastCalendar: MVLastCalendar? = nil
     ) {
         self.calendars = calendars
         self.links = links
@@ -24,16 +27,18 @@ public struct MVCalendarCopy: Codable, Sendable, Equatable {
         self.events = events
         self.invitationCount = invitationCount
         self.settings = settings
+        self.lastCalendar = lastCalendar
     }
 
     public init(
         cache: MVCalendarCache, calendars: [MVCalendar], links: CalendarLinksOut?, invitationCount: Int?,
-        settings: MVCalendarSettings? = nil
+        settings: MVCalendarSettings? = nil, lastCalendar: MVLastCalendar? = nil
     ) {
         self.init(
             calendars: calendars, links: links,
             months: Dictionary(uniqueKeysWithValues: cache.months.map { ($0.key.description, $0.value) }),
-            events: Array(cache.events.values), invitationCount: invitationCount, settings: settings)
+            events: Array(cache.events.values), invitationCount: invitationCount, settings: settings,
+            lastCalendar: lastCalendar)
     }
 
     public var cache: MVCalendarCache {

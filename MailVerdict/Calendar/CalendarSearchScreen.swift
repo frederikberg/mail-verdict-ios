@@ -14,6 +14,8 @@ struct CalendarSearchScreen: View {
     @State private var calendarStore: MVCalendarStore
     @State private var text = ""
     @FocusState private var focused: Bool
+    /// The date column's width for these hits at the text size in use: the widest of its texts.
+    @State private var columnWidth: CGFloat = 0
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
@@ -60,6 +62,10 @@ struct CalendarSearchScreen: View {
                 .submitLabel(.search)
                 .autocorrectionDisabled()
                 .onSubmit { Task { await store.submit() } }
+            // A search under way over hits still on screen for the text before.
+            if store.isSearching, !store.hits.isEmpty {
+                ProgressView().controlSize(.small)
+            }
             if !text.isEmpty {
                 Button {
                     text = ""
@@ -121,20 +127,37 @@ struct CalendarSearchScreen: View {
 
     private var results: some View {
         let sections = self.sections
-        let complete = store.nextCursor == nil
+        let complete = store.isComplete
         return List {
             CalendarSearchLines(store: store, clock: calendarStore.clock, today: calendarStore.today)
             hitsSection("Upcoming", sections.upcoming, complete: complete)
             hitsSection("Past", sections.past, complete: complete)
-            if store.nextCursor != nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .onAppear { Task { await store.loadMore() } }
-            }
+            listEnd
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.immediately)
         .overlay { emptyState }
+        .background { CalendarSearchColumnMeasure(texts: MVEventSearchList.columnTexts(sections), width: $columnWidth) }
+    }
+
+    /// The next page while there is one; where one could not be read, why, with Try again for
+    /// that page, where the person scrolled to.
+    @ViewBuilder
+    private var listEnd: some View {
+        if let failure = store.moreFailure {
+            CalendarLine(
+                symbol: "exclamationmark.triangle", tint: MVPalette.calendarWaits,
+                background: MVPalette.calendarWaits.opacity(0.12), bold: "The rest could not be read.",
+                text: "\(failure). The hits above are all this list holds.",
+                action: ("Try again", { Task { await store.loadMore() } })
+            )
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+        } else if store.nextCursor != nil {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .onAppear { Task { await store.loadMore() } }
+        }
     }
 
     @ViewBuilder
@@ -146,7 +169,7 @@ struct CalendarSearchScreen: View {
                         store.opened()
                         environment.navigationPath.append(.calendarEvent(row.key))
                     } label: {
-                        CalendarSearchRowView(row: row)
+                        CalendarSearchRowView(row: row, columnWidth: columnWidth)
                     }
                     .buttonStyle(.plain)
                 }
@@ -161,7 +184,14 @@ struct CalendarSearchScreen: View {
         if store.hits.isEmpty, let searched = store.searchedQuery, !store.isSearching, store.failure == nil,
             !store.isUnsupported
         {
-            ContentUnavailableView.search(text: searched)
+            if case .phone = store.source {
+                // Not a spelling matter: only the saved months were looked through.
+                ContentUnavailableView(
+                    "Nothing in the saved months", systemImage: MVSymbols.offline,
+                    description: Text("“\(searched)” may still be in other months. Search again once online."))
+            } else {
+                ContentUnavailableView.search(text: searched)
+            }
         } else if store.hits.isEmpty, store.isSearching {
             ProgressView()
         }
@@ -175,69 +205,93 @@ struct CalendarSearchLines: View {
     let clock: MVCalendarClock
     let today: MVCalendarDay
 
+    /// One tinted card, the calendar's own "Could not refresh" line, with its action in it.
     var body: some View {
         if let line {
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(line.text, systemImage: line.symbol)
-                        .font(.subheadline)
-                        .foregroundStyle(line.warns ? MVPalette.calendarWaits : .secondary)
-                    if let action = line.action {
-                        Button(action) { Task { await store.submit() } }
-                            .font(.subheadline.weight(.semibold))
-                            .buttonStyle(.borderless)
-                            .frame(minHeight: 44)
-                    }
-                }
-            }
+            CalendarLine(
+                symbol: line.symbol, tint: line.warns ? MVPalette.calendarWaits : .secondary,
+                background: line.warns
+                    ? MVPalette.calendarWaits.opacity(0.12) : Color(uiColor: .secondarySystemFill),
+                bold: line.bold, text: line.text, action: action(line.action)
+            )
+            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 2, trailing: 0))
+            .listRowSeparator(.hidden)
         }
     }
 
-    private var line: (text: String, symbol: String, warns: Bool, action: String?)? {
+    private func action(_ title: String?) -> (String, () -> Void)? {
+        guard let title else { return nil }
+        let store = store
+        return (title, { Task { await store.submit() } })
+    }
+
+    private var line: (bold: String, text: String?, symbol: String, warns: Bool, action: String?)? {
         if store.isUnsupported {
-            return ("Searching events needs a newer MailVerdict server.", "info.circle", false, nil)
+            return ("Searching events needs a newer MailVerdict server.", nil, "info.circle", false, nil)
         }
         if let failure = store.failure {
-            return ("Could not search: \(failure)", "exclamationmark.triangle", true, "Try again")
+            return ("Could not search.", failure, "exclamationmark.triangle", true, "Try again")
         }
         if case .phone(let saved) = store.source {
             let when = saved.map { " (saved \(clock.savedTime($0, today: today)))" } ?? ""
             return (
-                "Offline: only the months this phone has saved\(when) were searched. Events in other months are not listed.",
-                MVSymbols.offline, false, "Search again"
+                "Offline: only the months this phone has saved\(when) were searched.",
+                "Events in other months are not listed.", MVSymbols.offline, false, "Search again"
             )
         }
         if store.truncated {
             return (
-                "The search ran out of time: some events may be missing.", "exclamationmark.triangle", true,
-                "Search again"
+                "The search ran out of time: some events may be missing.", "A longer word searches faster.",
+                "exclamationmark.triangle", true, "Search again"
             )
         }
         return nil
     }
 }
 
-/// One hit: day and time on the left, the calendar's bar, the title with the searched words marked,
-/// and the line saying where it matched or where it is.
+/// The date column's width: its texts laid out unseen in the column's fonts, the widest one read.
+struct CalendarSearchColumnMeasure: View {
+    let texts: (days: [String], seconds: [String])
+    @Binding var width: CGFloat
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            ForEach(texts.days, id: \.self) { Text($0).font(CalendarSearchRowView.dayFont) }
+            ForEach(texts.seconds, id: \.self) { Text($0).font(CalendarSearchRowView.secondFont) }
+        }
+        .fixedSize()
+        .hidden()
+        .accessibilityHidden(true)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = ceil($0)
+        }
+    }
+}
+
+/// One hit: day and time on the left in a column as wide on every row, the calendar's bar, the
+/// title with the searched words marked, and the line saying where it matched or where it is.
 struct CalendarSearchRowView: View {
+    static var dayFont: Font { .subheadline.weight(.semibold) }
+    static var secondFont: Font { .subheadline }
+
     let row: MVEventSearchRow
+    let columnWidth: CGFloat
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .trailing, spacing: 2) {
-                Text(row.dayText).font(.subheadline.weight(.semibold))
-                Text(row.secondText).font(.subheadline).foregroundStyle(.secondary)
+                Text(row.dayText).font(Self.dayFont)
+                Text(row.secondText).font(Self.secondFont).foregroundStyle(.secondary)
             }
-            .frame(minWidth: 64, alignment: .trailing)
+            .fixedSize()
+            .frame(width: max(columnWidth, 1), alignment: .trailing)
             RoundedRectangle(cornerRadius: 2)
                 .fill(MVPalette.calendarColor(hex: row.colorHex))
                 .frame(width: 4)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(Self.marked(row.title)).font(.headline).strikethrough(row.isStruck)
-                    Spacer(minLength: 4)
-                    if let pill = row.pill { pillView(pill) }
-                }
+                titleLine
                 ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
                     Label {
                         Text(Self.marked(detail.text)).lineLimit(2)
@@ -257,6 +311,28 @@ struct CalendarSearchRowView: View {
         .opacity(row.isPast ? 0.6 : 1)
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+    }
+
+    /// The pill beside the title while the title fits on its line whole; under it otherwise, so a
+    /// title never breaks inside a word to make room for it.
+    @ViewBuilder
+    private var titleLine: some View {
+        let title = Text(Self.marked(row.title)).font(.headline).strikethrough(row.isStruck)
+        if let pill = row.pill {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    title.fixedSize()
+                    Spacer(minLength: 4)
+                    pillView(pill)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    title.fixedSize(horizontal: false, vertical: true)
+                    pillView(pill)
+                }
+            }
+        } else {
+            title.fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func pillView(_ text: String) -> some View {
@@ -288,7 +364,7 @@ struct CalendarSearchRowView: View {
     enum CalendarSearchFixture {
         static var query: String? {
             switch MVFixtureLaunch.targetScreenId() {
-            case "c9-6", "c9-6-truncated", "c9-6-offline": return "dentist"
+            case "c9-6", "c9-6-truncated", "c9-6-offline", "c9-6-page-failed": return "dentist"
             case "c9-6-none": return "piano"
             default: return nil
             }

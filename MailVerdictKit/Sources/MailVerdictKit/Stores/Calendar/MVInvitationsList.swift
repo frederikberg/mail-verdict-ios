@@ -28,8 +28,9 @@ public struct MVInvitationRow: Equatable, Sendable, Identifiable {
             case .accept: return "Accept"
             case .tentative: return "Tentative"
             case .decline: return "Decline"
-            case .acceptChange: return "Accept change"
-            case .confirmCancellation: return "Confirm cancellation"
+            // What it does to the person's own calendar, apart from Accept: it tells nobody.
+            case .acceptChange: return "Update my calendar"
+            case .confirmCancellation: return "Mark as cancelled"
             case .addToCalendar: return "Add to calendar…"
             case .openMail: return "Open mail"
             case .notNow: return "Not now"
@@ -60,6 +61,8 @@ public struct MVInvitationRow: Equatable, Sendable, Identifiable {
     public let overlap: MVInvitationLine?
     /// The server's reason an invitation could not be filed.
     public let failure: String?
+    /// "in 1 h 28 min", "Now · 28 min left": an event today, as the event's page and search say it.
+    public let pill: MVEventPage.Pill?
     public let buttons: [Button]
     /// "Not now" or "Back to the list", beside the title.
     public let aside: Button?
@@ -84,12 +87,15 @@ public struct MVInvitationSections: Equatable, Sendable {
 }
 
 public enum MVInvitationsList {
+    /// - Parameter places: Each event's place by its object id, from the calendar's copy on the
+    ///   phone (`places(in:)`): the list's items do not carry one.
     public static func sections(
-        _ items: [InvitationItem], calendars: [MVCalendar], now: Date, clock: MVCalendarClock
+        _ items: [InvitationItem], calendars: [MVCalendar], places: [UUID: String], now: Date, clock: MVCalendarClock
     ) -> MVInvitationSections {
         var sections = MVInvitationSections()
         for item in items {
-            let row = row(item, calendars: calendars, now: now, clock: clock)
+            let row = row(
+                item, calendars: calendars, place: item.objectId.flatMap { places[$0] }, now: now, clock: clock)
             if item.fromSpam {
                 sections.spam.append(row)
             } else if item.setAside {
@@ -105,6 +111,21 @@ public enum MVInvitationsList {
         return sections
     }
 
+    /// Each event's place by its object id, its first line, from the instances the phone holds.
+    public static func places(in events: some Collection<EventInstance>) -> [UUID: String] {
+        var places: [UUID: String] = [:]
+        for event in events where places[event.objectId] == nil {
+            guard let place = event.location?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty else {
+                continue
+            }
+            places[event.objectId] = place.split(whereSeparator: \.isNewline).first.map(String.init) ?? place
+        }
+        return places
+    }
+
+    /// " · " that never starts a line: the dot stays at the end of the line it follows.
+    static let separator = "\u{00A0}· "
+
     /// "Waiting for your answer · 2".
     public static func header(_ title: String, count: Int) -> String { "\(title) · \(count)" }
 
@@ -118,9 +139,9 @@ public enum MVInvitationsList {
         )
     }
 
-    static func row(_ item: InvitationItem, calendars: [MVCalendar], now: Date, clock: MVCalendarClock)
-        -> MVInvitationRow
-    {
+    static func row(
+        _ item: InvitationItem, calendars: [MVCalendar], place: String? = nil, now: Date, clock: MVCalendarClock
+    ) -> MVInvitationRow {
         let calendar = item.calendarId.flatMap { id in calendars.first { $0.id == id } }
         let title = MVCalendarListBuilder.title(item.summary)
         let when = MVEventPage.when(start: item.start, end: item.end, allDay: item.allDay, now: now, clock: clock)
@@ -133,7 +154,7 @@ public enum MVInvitationsList {
         case .needsAnswer:
             lines.append(MVInvitationLine(when))
             let repeats = RecurrenceSentence.describe(rrule: item.rrule, start: item.start, timeZone: clock.timeZone)
-            let second = [repeats, from.map { "from \($0)" }].compactMap { $0 }.joined(separator: " · ")
+            let second = [repeats, place, from.map { "from \($0)" }].compactMap { $0 }.joined(separator: separator)
             if !second.isEmpty { lines.append(MVInvitationLine(second)) }
             buttons = [.accept, .tentative, .decline]
             if let key = item.eventKey { opens = .event(key) }
@@ -156,7 +177,7 @@ public enum MVInvitationsList {
             if let messageId = item.messageId { buttons.append(.openMail(messageId)) }
             if let key = item.eventKey { opens = .event(key) } else if let id = item.messageId { opens = .mail(id) }
         case .unfiled:
-            lines.append(MVInvitationLine(from.map { "\(when) · from \($0)" } ?? when))
+            lines.append(MVInvitationLine(from.map { "\(when)\(separator)from \($0)" } ?? when))
             if let forwarded = forwardedBy(item) { lines.append(MVInvitationLine("Forwarded by \(forwarded)")) }
             if item.status == "failed" {
                 failure = item.error.map { "Could not be filed: \($0)" } ?? "Could not be filed."
@@ -173,9 +194,12 @@ public enum MVInvitationsList {
         }
         // Spam is never counted, so there is nothing to set it aside from.
         let aside: MVInvitationRow.Button? = item.fromSpam ? nil : item.setAside ? .backToList : .notNow
+        // Only what decides the order of work: running now, or later today.
+        let pill = MVEventPage.pill(start: item.start, end: item.end, allDay: item.allDay, now: now, clock: clock)
+            .flatMap { $0.tone == .plain ? nil : $0 }
         return MVInvitationRow(
             item: item, title: title, colorHex: calendar.map(CalendarColor.resolve), lines: lines, overlap: overlap,
-            failure: failure, buttons: buttons, aside: aside, opens: opens)
+            failure: failure, pill: pill, buttons: buttons, aside: aside, opens: opens)
     }
 
     private static func sentences(_ parts: String...) -> String {

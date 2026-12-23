@@ -222,7 +222,7 @@ final class CalendarEventPageDecisionTests: XCTestCase {
         XCTAssertEqual(cards.first?.lead, "You declined, but Mira Klein has not been told.")
         XCTAssertEqual(cards.first?.action, .sendAgain)
         XCTAssertEqual(cards.first?.secondAction, .showDeclined)
-        XCTAssertTrue(cards.first?.text?.contains("did not keep a later change") == true)
+        XCTAssertTrue(cards.first?.text?.contains("A change you made after answering was not kept") == true)
         let status = MVAnswerStatus.make(
             event: troubled, sending: false, silent: false, offline: false, ownAddress: sam, now: CalendarFixture.now,
             clock: CalendarFixture.clock)

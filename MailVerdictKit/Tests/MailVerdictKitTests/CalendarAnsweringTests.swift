@@ -236,7 +236,8 @@ final class CalendarAnsweringTests: XCTestCase {
                 now: CalendarFixture.now, clock: CalendarFixture.clock, purpose: purpose, wholeSeries: wholeSeries)
         }
         let again = record(.sendAgain, wholeSeries: true)
-        XCTAssertEqual(again.title, "Send “Accepted” to Mira Klein again?")
+        XCTAssertEqual(again.title, "Send again?")
+        XCTAssertEqual(again.recordLine, "Accepted · to Mira Klein")
         XCTAssertEqual(again.scopeLine, "For the whole series")
         XCTAssertFalse(again.offersSeriesChoice)
         XCTAssertTrue(again.reminderOptions.isEmpty)
@@ -251,7 +252,8 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertNil(request.recurrenceId)
 
         let late = record(.sendLate, wholeSeries: false)
-        XCTAssertEqual(late.title, "Send “Accepted” to Mira Klein?")
+        XCTAssertEqual(late.title, "Send your answer?")
+        XCTAssertEqual(late.recordLine, "Accepted · to Mira Klein")
         XCTAssertEqual(late.scopeLine, "For this event, Tue 22 Dec")
     }
 
@@ -359,7 +361,9 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertFalse(refused)
         XCTAssertNotNil(ownSide.asking, "the confirmation stays where the answer was given")
         XCTAssertEqual(
-            ownSide.confirmationFailure, "Not sent. This calendar is read-only. Your answer and note are still here.")
+            ownSide.confirmationFailure,
+            "Not sent. This calendar is read-only. No answer can go out from here; write to the organizer by mail instead. Your note is still here."
+        )
         XCTAssertEqual(ownSide.note, "Running ten minutes late")
         XCTAssertEqual(store.event(MVEventKey(invitation()))?.partstat, .needsAction)
         XCTAssertTrue(store.keptDeclined.isEmpty)
@@ -390,7 +394,7 @@ final class CalendarAnsweringTests: XCTestCase {
         let again = try XCTUnwrap(ownSide.asking)
         XCTAssertEqual(again.model.purpose, .sendAgain)
         XCTAssertEqual(again.model.reply, .declined)
-        XCTAssertEqual(again.model.title, "Send “Declined” to Mira Klein again?")
+        XCTAssertEqual(again.model.recordLine, "Declined · to Mira Klein")
         XCTAssertEqual(ownSide.note, "Away that week")
         await ownSide.confirm(reminder: nil, sendReply: true, markRead: false)
         let sent = await writes.responds
@@ -410,7 +414,7 @@ final class CalendarAnsweringTests: XCTestCase {
         ownSide.sendLate()
         let late = try XCTUnwrap(ownSide.asking)
         XCTAssertEqual(late.model.purpose, .sendLate)
-        XCTAssertEqual(late.model.title, "Send “Accepted” to Mira Klein?")
+        XCTAssertEqual(late.model.recordLine, "Accepted · to Mira Klein")
         ownSide.note = "Sorry, forgot to tell you"
         await ownSide.confirm(reminder: late.model.reminder, sendReply: true, markRead: false)
         let responds = await writes.responds
@@ -562,11 +566,8 @@ final class CalendarAnsweringTests: XCTestCase {
                     receivesInvitationsCalendarId: CalendarFixture.work)
             ])
         let sheet = MVCalendarsSheet(
-            calendars: calendars, links: links,
-            settings: MVCalendarSettings(
-                defaultEventDurationMinutes: 30, defaultCalendarId: CalendarFixture.personal, defaultReminderMinutes: 15
-            ),
-            servers: [], birthdaysShown: true)
+            calendars: calendars, links: links, newEventsGoTo: CalendarFixture.personal, servers: [],
+            birthdaysShown: true)
         let group = sheet.groups.first
         XCTAssertEqual(group?.answersLine, "Personal and Work answer invitations as sam@example.com.")
         XCTAssertEqual(group?.rows.map(\.detail), ["New events go here", nil, nil])

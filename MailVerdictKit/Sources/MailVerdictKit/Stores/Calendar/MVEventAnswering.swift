@@ -90,9 +90,12 @@ public struct MVReplyConfirmationModel: Equatable, Sendable {
 
     public let reply: RespondRequest.Reply
     public let purpose: Purpose
-    /// "Accept this invitation?"; for the answer on record the mail it sends:
-    /// "Send “Accepted” to Mira Klein again?"
+    /// "Accept this invitation?"; for the answer on record "Send again?" or "Send your answer?",
+    /// short enough for the one line of a navigation title, the answer and its recipient named
+    /// in `recordLine`.
     public let title: String
+    /// For the answer on record, the card's first line: "Accepted · to Mira Klein".
+    public let recordLine: String?
     /// The event answered, as its page names it: "Quarterly planning Q1".
     public let eventTitle: String
     /// "Today · 15:30 – 16:30".
@@ -144,12 +147,13 @@ public struct MVReplyConfirmationModel: Equatable, Sendable {
         let recipient = event.organizer.map { Self.name($0) } ?? ""
         let answerWord = MVEventPage.Person.Answer(MVPartstat(rawValue: reply.rawValue) ?? .needsAction).title
         switch (purpose, reply) {
-        case (.sendAgain, _): title = "Send “\(answerWord)” to \(recipient) again?"
-        case (.sendLate, _): title = "Send “\(answerWord)” to \(recipient)?"
+        case (.sendAgain, _): title = "Send again?"
+        case (.sendLate, _): title = "Send your answer?"
         case (.answer, .accepted): title = "Accept this invitation?"
         case (.answer, .tentative): title = "Answer Tentative?"
         case (.answer, .declined): title = "Decline this invitation?"
         }
+        recordLine = purpose.mailsRecord ? "\(answerWord) · to \(recipient)" : nil
         eventTitle = MVCalendarListBuilder.title(event.summary)
         eventWhen = MVEventPage.when(
             start: event.dtstart, end: event.dtend, allDay: event.allDay, now: now, clock: clock)
@@ -275,6 +279,11 @@ public struct MVReplyConfirmationModel: Equatable, Sendable {
         // The server's reason as its own sentence: it can start with a calendar's name.
         let reason = error.mvUserMessage.trimmingCharacters(in: .whitespaces)
         let sentence = reason.hasSuffix(".") ? reason : reason + "."
+        // Pressing again cannot change a read-only calendar: what can be done instead.
+        if reason.lowercased().contains("read-only") {
+            return
+                "Not sent. \(sentence) No answer can go out from here; write to the organizer by mail instead. Your note is still here."
+        }
         return "Not sent. \(sentence) Your answer and note are still here."
     }
 
