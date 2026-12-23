@@ -38,14 +38,19 @@ struct CalendarGridPageView: View {
 /// How a block's text is set for the width a view gives a column: in Week's seven narrow columns
 /// the title is small, set line by line by `MVCalendarBlockTitle` (whole words, a word longer
 /// than a line cut at its end with nothing after it), fills the block, and has no second line.
+/// A block draws only the lines whose whole height it holds (`MVCalendarBlockTitle.linesThatFit`
+/// with the title's line height at the text size in use).
 struct CalendarGridDensity: Equatable {
     let isNarrow: Bool
     /// The width of an average letter of the narrow title at the text size in use.
     let letterWidth: CGFloat
+    /// The height of one line of the title at the text size in use.
+    let lineHeight: CGFloat
 
     init(columns: Int, dynamicTypeSize: DynamicTypeSize = .large) {
         isNarrow = columns >= 7
         letterWidth = isNarrow ? Self.letterWidth(dynamicTypeSize) : 0
+        lineHeight = Self.titleUIFont(dynamicTypeSize, narrow: columns >= 7).lineHeight
     }
 
     var titleFont: Font { isNarrow ? .caption2 : .caption }
@@ -61,11 +66,16 @@ struct CalendarGridDensity: Equatable {
     /// Measured on the semibold caption the narrow title uses, with a tenth to spare, so a word
     /// counted as fitting does fit.
     private static func letterWidth(_ size: DynamicTypeSize) -> CGFloat {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
-        let base = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
-        let font = UIFont.systemFont(ofSize: base.pointSize, weight: .semibold)
+        let font = titleUIFont(size, narrow: true)
         let sample = "Abcdefghijklmnopqrstuvwxyz" as NSString
         return sample.size(withAttributes: [.font: font]).width / CGFloat(sample.length) * 1.1
+    }
+
+    /// The semibold caption the title is set in: `.caption2` in Week, `.caption` elsewhere.
+    private static func titleUIFont(_ size: DynamicTypeSize, narrow: Bool) -> UIFont {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        let base = UIFont.preferredFont(forTextStyle: narrow ? .caption2 : .caption1, compatibleWith: traits)
+        return UIFont.systemFont(ofSize: base.pointSize, weight: .semibold)
     }
 }
 
@@ -140,11 +150,14 @@ struct CalendarGridPageCanvas: View {
         let height = geometry.y(minute: Double(block.endMinute)) - top
         let shaking = shakeKey == block.key && block.phase == .normal
         let blockWidth = max(CGFloat(span.width) - 2, 4)
-        return CalendarGridBlockView(block: block, density: density, width: blockWidth) { open(block.key) }
-            .frame(width: blockWidth, height: max(CGFloat(height) - 1, 4))
-            .modifier(CalendarShake(shakes: shaking ? CGFloat(shakes) : 0))
-            .offset(x: CGFloat(span.x) + 1, y: CGFloat(top))
-            .zIndex(block.phase == .lifted ? 1 : 0)
+        let blockHeight = max(CGFloat(height) - 1, 4)
+        return CalendarGridBlockView(block: block, density: density, width: blockWidth, height: blockHeight) {
+            open(block.key)
+        }
+        .frame(width: blockWidth, height: blockHeight)
+        .modifier(CalendarShake(shakes: shaking ? CGFloat(shakes) : 0))
+        .offset(x: CGFloat(span.x) + 1, y: CGFloat(top))
+        .zIndex(block.phase == .lifted ? 1 : 0)
     }
 }
 
@@ -213,6 +226,8 @@ struct CalendarGridBlockView: View {
     let density: CalendarGridDensity
     /// The block's width, which decides how its title breaks in a narrow column.
     let width: CGFloat
+    /// The block's height, which decides how many whole lines it draws.
+    let height: CGFloat
     let open: () -> Void
 
     private var color: Color { MVPalette.calendarColor(hex: block.colorHex) }
@@ -258,8 +273,22 @@ struct CalendarGridBlockView: View {
         }
         .opacity(textOpacity)
         .padding(.horizontal, density.isNarrow ? 2 : 4)
-        .padding(.vertical, 2)
+        .padding(
+            .top,
+            CGFloat(
+                MVCalendarBlockTitle.topPadding(blockHeight: Double(height), lineHeight: Double(density.lineHeight))))
     }
+
+    /// How many whole lines of the title the block holds.
+    private var linesThatFit: Int {
+        MVCalendarBlockTitle.linesThatFit(blockHeight: Double(height), lineHeight: Double(density.lineHeight))
+    }
+
+    /// Outside Week: two lines of title with the second line under them where three fit, one of
+    /// each where two do, and the title's one line however short the block (its first letters
+    /// are the event's name).
+    private var wideTitleLines: Int { linesThatFit >= 3 ? 2 : 1 }
+    private var showsDetail: Bool { linesThatFit >= 2 }
 
     private var hasEdge: Bool { block.style != .free && !lifted }
     private var edgeWidth: CGFloat { hasEdge ? 3 : 0 }
@@ -293,14 +322,19 @@ struct CalendarGridBlockView: View {
                 .font(titleFont)
                 .strikethrough(block.isStruck)
                 .foregroundStyle(titleColor)
-                .lineLimit(2)
+                .lineLimit(wideTitleLines)
         }
     }
 
-    /// Week's title, one line each, each cut at the block's edge without a mark.
+    /// Week's title, one line each, each cut at the block's edge without a mark, and only as many
+    /// lines as the block holds whole.
+    private var narrowLines: [String] {
+        Array(density.narrowLines(block.title, textWidth: textWidth).prefix(linesThatFit))
+    }
+
     private var narrowTitle: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(density.narrowLines(block.title, textWidth: textWidth).enumerated()), id: \.offset) {
+            ForEach(Array(narrowLines.enumerated()), id: \.offset) {
                 _, line in
                 Text(line)
                     .font(titleFont)
@@ -314,7 +348,7 @@ struct CalendarGridBlockView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let detail = block.detail, !density.isNarrow {
+        if let detail = block.detail, !density.isNarrow, showsDetail {
             Text(detail)
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(detailStyle)
