@@ -107,7 +107,7 @@
                     reminderObstacle: page.reminders?.obstacle.map {
                         [$0.lead, $0.text].compactMap { $0 }.joined(separator: " ")
                     },
-                    guests: (page.invitedBy.map { [$0] } ?? []).map { "\($0.name) (organizer)" }
+                    guests: [page.invitedBy, page.organizedBy].compactMap { $0 }.map { "\($0.name) (organizer)" }
                         + page.guests.map { "\($0.name): \($0.answer?.title ?? "-")" },
                     answerBar: page.answerBar.map { "\($0.header), current \($0.current?.rawValue ?? "none")" })
             case .loading, .deleted, .unavailable:

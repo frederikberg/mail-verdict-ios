@@ -259,12 +259,11 @@ public struct MVEventPage: Equatable, Sendable {
         public var organizer: String? = nil
         /// The answer given so far; `nil` while none is.
         public let current: RespondRequest.Reply?
-        /// An occurrence of a series: answer this event or the whole series.
-        public let offersSeriesChoice: Bool
 
         /// "Answer Mira Klein as sam@example.com": whom a tap tells, and as whom. Once an answer is
-        /// on record, "Change your answer to Mira Klein": the switch beside it is then plainly about
-        /// the next tap, never a record of what the answer given covered.
+        /// on record, "Change your answer to Mira Klein". Which events an answer covers is chosen
+        /// in the reply confirmation only (its "Applies to", starting at
+        /// `answersWholeSeriesFirst`), so the bar holds no second switch for it.
         public var header: String {
             guard current == nil else {
                 return organizer.map { "Change your answer to \($0)" } ?? "Change your answer as \(address)"
@@ -288,6 +287,9 @@ public struct MVEventPage: Equatable, Sendable {
     public let reminders: Reminders?
     /// The organizer of an invitation, under "Invited by".
     public let invitedBy: Person?
+    /// The organizer of the person's own meeting, under "Organized by", apart from the guests the
+    /// count heads.
+    public var organizedBy: Person? = nil
     /// "4 guests · 2 accepted, 1 tentative, 1 no answer".
     public let guestsLine: String?
     public var guests: [Person]
@@ -577,7 +579,7 @@ extension MVEventPage {
         }
         if let link = openLink(event.url) { actions.append(link) }
 
-        let (invitedBy, guests) = people(event, address: address, organizedBySelf: organizedBySelf)
+        let (organizer, guests) = people(event, address: address, organizedBySelf: organizedBySelf)
         // Waiting for the person's answer, which the bar can give.
         let isInvitation = bar != nil && event.partstat == .needsAction
 
@@ -596,7 +598,8 @@ extension MVEventPage {
                 ? RecurrenceSentence.describe(rrule: event.rrule, start: event.dtstart, timeZone: clock.timeZone) : nil,
             actions: actions, place: place,
             reminders: reminders(event, isInvitation: isInvitation, writable: writable, input: input),
-            invitedBy: invitedBy, guestsLine: guestsLine(guests), guests: guests,
+            invitedBy: organizedBySelf ? nil : organizer, organizedBy: organizedBySelf ? organizer : nil,
+            guestsLine: guestsLine(guests), guests: guests,
             notes: MVEventNotes.parts(event.description),
             showsAsFree: look.free,
             menu: menu(
@@ -915,8 +918,9 @@ extension MVEventPage {
         return trimmed.isEmpty ? email : trimmed
     }
 
-    /// The organizer of someone else's event under "Invited by"; everyone else as guests. On the
-    /// person's own event the organizer heads the guests.
+    /// The organizer, apart from everyone else as guests: under "Invited by" on someone else's
+    /// event, under "Organized by" on the person's own. Neither heading needs "Organizer" repeated
+    /// under the name.
     private static func people(_ event: EventInstance, address: String?, organizedBySelf: Bool)
         -> (Person?, [Person])
     {
@@ -928,9 +932,8 @@ extension MVEventPage {
             let isSelf = email.lowercased() == address
             let shown = name(cn, email)
             var subtitle: [String] = []
-            if isOrganizer { subtitle.append("Organizer") }
             if isSelf {
-                subtitle.append(isOrganizer ? "you" : "You")
+                subtitle.append("You")
                 if !isOrganizer { subtitle.append(email) }
             } else if shown != email {
                 subtitle.append(email)
@@ -949,9 +952,6 @@ extension MVEventPage {
             invited.filter { $0.email.lowercased() == address } + invited.filter { $0.email.lowercased() != address }
         let others = ordered.map { person($0.email, $0.cn, isOrganizer: false) }
         guard !event.attendees.isEmpty || !organizedBySelf else { return (nil, []) }
-        if organizedBySelf {
-            return (nil, (organizer.map { [$0] } ?? []) + others)
-        }
         return (organizer, others)
     }
 
@@ -1007,8 +1007,7 @@ extension MVEventPage {
             case .declined: .declined
             case .needsAction: nil
             }
-        var bar = AnswerBar(
-            address: address, current: current, offersSeriesChoice: event.isRecurring && event.recurrenceId != nil)
+        var bar = AnswerBar(address: address, current: current)
         bar.organizer = event.organizer.map { name($0.cn, $0.email) }
         return bar
     }

@@ -15,7 +15,6 @@ struct CalendarEventPage: View {
     @State private var discarding: String?
     /// The person's pick of This event or Whole series; `nil` until they pick, when the page's
     /// default holds.
-    @State private var answersWholeSeries: Bool?
     @State private var showsReminders = false
     @State private var showsMovePicker = false
     @State private var editing: EventPageEditing?
@@ -189,20 +188,16 @@ struct CalendarEventPage: View {
     private var answerBar: some View {
         if let model, let bar = model.answerBar {
             EventAnswerBar(
-                bar: bar, status: model.barStatus(ownSide.status), isBusy: ownSide.isAnswering,
-                wholeSeries: wholeSeries,
-                answer: answer, sendAgain: { ownSide.sendAgain() }, sendOne: { ownSide.sendLate() })
+                bar: bar, status: model.barStatus(ownSide.status), isBusy: ownSide.isAnswering, answer: answer,
+                sendAgain: { ownSide.sendAgain() }, sendOne: { ownSide.sendLate() })
         }
     }
 
-    private var wholeSeries: Binding<Bool> {
-        Binding(
-            get: { answersWholeSeries ?? model?.answersWholeSeriesFirst ?? true },
-            set: { answersWholeSeries = $0 })
-    }
-
+    /// The confirmation's "Applies to" starts where the page says; an answer that needs no
+    /// confirmation (an event without organizer) takes that too.
     private func answer(_ reply: RespondRequest.Reply) {
-        Task { report(await ownSide.answer(reply, wholeSeries: wholeSeries.wrappedValue)) }
+        let wholeSeries = model?.answersWholeSeriesFirst ?? true
+        Task { report(await ownSide.answer(reply, wholeSeries: wholeSeries)) }
     }
 
     /// A write the server refused, said where the person is.
@@ -648,7 +643,8 @@ private struct EventDetailsCard: View {
     }
 }
 
-/// "Invited by" with the organizer of someone else's event, then the guests under their count.
+/// "Invited by" with the organizer of someone else's event, "Organized by" with the organizer of
+/// the person's own, then the guests under their count.
 private struct EventPeople: View {
     let model: MVEventPage
     let openGuest: (MVEventPage.Person) -> Void
@@ -656,6 +652,9 @@ private struct EventPeople: View {
     var body: some View {
         if let organizer = model.invitedBy {
             section(title: "Invited by", people: [organizer])
+        }
+        if let organizer = model.organizedBy {
+            section(title: "Organized by", people: [organizer])
         }
         if !model.guests.isEmpty {
             section(title: model.guestsLine, people: model.guests)

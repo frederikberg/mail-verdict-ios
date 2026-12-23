@@ -1,14 +1,13 @@
 import MailVerdictKit
 import SwiftUI
 
-/// The answer bar at the bottom of an invitation: whom a tap tells and as whom, for this event or
-/// the whole series on an occurrence, the three answers with the current one filled, and under
-/// them what became of the reply.
+/// The answer bar at the bottom of an invitation: whom a tap tells and as whom, the three answers
+/// with the current one filled, and under them what became of the reply. Which events an answer
+/// covers is the reply confirmation's question.
 struct EventAnswerBar: View {
     let bar: MVEventPage.AnswerBar
     let status: MVAnswerStatus?
     let isBusy: Bool
-    @Binding var wholeSeries: Bool
     let answer: (RespondRequest.Reply) -> Void
     let sendAgain: () -> Void
     let sendOne: () -> Void
@@ -27,52 +26,12 @@ struct EventAnswerBar: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 
-    /// "Answer Mira Klein as sam@example.com, for [This event | Whole series]": the switch beside
-    /// the words while both fit, else under them, never without its "for".
-    @ViewBuilder
+    /// "Answer Mira Klein as sam@example.com".
     private var header: some View {
-        if bar.offersSeriesChoice {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    headerText(bar.header + ", for")
-                    Spacer(minLength: 0)
-                    seriesSwitch
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    headerText(bar.header + ", for")
-                    seriesSwitch
-                }
-            }
-        } else {
-            headerText(bar.header)
-        }
-    }
-
-    private func headerText(_ text: String) -> some View {
-        Text(text)
+        Text(bar.header)
             .font(.footnote)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// Segments while the text is small enough for them to grow with it; a menu that grows with
-    /// the text at the accessibility sizes, where segments stay small.
-    @ViewBuilder
-    private var seriesSwitch: some View {
-        if typeSize.isAccessibilitySize {
-            Picker("Answer for", selection: $wholeSeries) {
-                Text("This event").tag(false)
-                Text("Whole series").tag(true)
-            }
-            .pickerStyle(.menu)
-        } else {
-            Picker("Answer for", selection: $wholeSeries) {
-                Text("This event").tag(false)
-                Text("Whole series").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
-        }
     }
 
     /// Three across while every word fits, else one under the other: never "Tentati…". At the
