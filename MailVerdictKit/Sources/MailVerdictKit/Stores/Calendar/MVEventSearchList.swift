@@ -31,6 +31,8 @@ public struct MVMarkedText: Equatable, Sendable {
 
 /// One hit as the result list draws it: the date column, the calendar's bar, the title with the
 /// searched words marked, and one detail line saying where it matched when that is not the title.
+/// A person's next birthday is a hit too, among the upcoming ones; its key opens the person
+/// (`MVCalendarStore.destination(for:)`).
 public struct MVEventSearchRow: Equatable, Sendable, Identifiable {
     public struct Detail: Equatable, Sendable {
         public let symbol: String
@@ -38,7 +40,7 @@ public struct MVEventSearchRow: Equatable, Sendable, Identifiable {
     }
 
     public let key: MVEventKey
-    /// "Today", "Tomorrow", "16 Jun".
+    /// "Today", "Tomorrow", "Thu 17 Jun".
     public let dayText: String
     /// The time, "all-day", or the year when it is not this one.
     public let secondText: String
@@ -54,6 +56,8 @@ public struct MVEventSearchRow: Equatable, Sendable, Identifiable {
     public let isStruck: Bool
     /// In a calendar hidden from the List: the row says so.
     public let inHiddenCalendar: Bool
+    /// "In Work, a hidden calendar".
+    public let hiddenLine: String?
 
     public var id: MVEventKey { key }
 }
@@ -72,16 +76,72 @@ public enum MVEventSearchList {
         return (Array(Set(rows.map(\.dayText))).sorted(), Array(Set(rows.map(\.secondText))).sorted())
     }
 
+    /// - Parameters:
+    ///   - birthdays: The people's next birthdays matching the query (`MVEventSearchStore.birthdays`),
+    ///     placed among the upcoming hits by their day, before a timed hit of the same day.
+    ///   - birthdaysHidden: Birthdays is hidden on this phone: its hits say so, as a hidden
+    ///     calendar's do.
     public static func sections(
-        _ hits: [EventSearchHit], query: String, calendars: [MVCalendar], now: Date, clock: MVCalendarClock
+        _ hits: [EventSearchHit], query: String, calendars: [MVCalendar], now: Date, clock: MVCalendarClock,
+        birthdays: [MVBirthdayEntry] = [], birthdaysHidden: Bool = false
     ) -> MVEventSearchSections {
-        let colors = Dictionary(calendars.map { ($0.id, CalendarColor.resolve($0)) }, uniquingKeysWith: { a, _ in a })
+        let byId = Dictionary(calendars.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let today = MVWallClock(now, in: clock.timeZone).day
         var sections = MVEventSearchSections()
+        var upcoming: [(day: MVCalendarDay, allDay: Bool, row: MVEventSearchRow)] = []
         for hit in hits {
-            let row = row(hit, query: query, color: colors[hit.calendarId], now: now, clock: clock)
-            if hit.upcoming { sections.upcoming.append(row) } else { sections.past.append(row) }
+            let calendar = byId[hit.calendarId]
+            let row = row(
+                hit, query: query, color: calendar.map(CalendarColor.resolve), calendarName: calendar?.displayName,
+                now: now, clock: clock)
+            if hit.upcoming {
+                upcoming.append((day(of: hit, clock: clock), hit.allDay, row))
+            } else {
+                sections.past.append(row)
+            }
         }
+        for entry in birthdays {
+            upcoming.append(
+                (entry.day, true, row(entry, query: query, hidden: birthdaysHidden, today: today, clock: clock)))
+        }
+        // The server's order (nearest first) holds among events; a stable sort by day places the
+        // birthdays and keeps it.
+        sections.upcoming = upcoming.enumerated().sorted { a, b in
+            if a.element.day != b.element.day { return a.element.day < b.element.day }
+            if a.element.allDay != b.element.allDay { return a.element.allDay }
+            return a.offset < b.offset
+        }.map(\.element.row)
         return sections
+    }
+
+    private static func day(of hit: EventSearchHit, clock: MVCalendarClock) -> MVCalendarDay {
+        hit.allDay
+            ? CalendarTimeRules.allDayDays(dtstart: hit.dtstart, dtend: hit.dtend).first
+            : MVWallClock(hit.dtstart, in: clock.timeZone).day
+    }
+
+    /// "Today", "Tomorrow", "Yesterday", else "Thu 17 Jun": the weekday is half of "when was it".
+    static func dayText(_ day: MVCalendarDay, today: MVCalendarDay, clock: MVCalendarClock) -> String {
+        if day == today { return "Today" }
+        if day == today.adding(days: 1) { return "Tomorrow" }
+        if day == today.adding(days: -1) { return "Yesterday" }
+        return "\(clock.shortWeekday(day)) \(day.day) \(MVCalendarClock.monthNames[day.month - 1].prefix(3))"
+    }
+
+    static func hiddenLine(_ name: String?) -> String {
+        name.map { "In \($0), a hidden calendar" } ?? "In a hidden calendar"
+    }
+
+    static func row(
+        _ entry: MVBirthdayEntry, query: String, hidden: Bool, today: MVCalendarDay, clock: MVCalendarClock
+    ) -> MVEventSearchRow {
+        let otherYear = entry.day.year != today.year
+        let details = entry.age.map { [MVEventSearchRow.Detail(symbol: "gift", text: .marking("", in: $0))] } ?? []
+        return MVEventSearchRow(
+            key: entry.key, dayText: dayText(entry.day, today: today, clock: clock),
+            secondText: otherYear ? String(entry.day.year) : "all-day", colorHex: MVBirthdayCalendar.colorHex,
+            title: .marking(query, in: entry.title), details: details, pill: nil, isRunning: false, isPast: false,
+            isStruck: false, inHiddenCalendar: hidden, hiddenLine: hidden ? hiddenLine(MVBirthdayCalendar.name) : nil)
     }
 
     /// "Upcoming · 2"; the number only once every hit is read (`MVEventSearchStore.isComplete`), so
@@ -90,21 +150,14 @@ public enum MVEventSearchList {
         complete ? "\(title) · \(count)" : title
     }
 
-    static func row(_ hit: EventSearchHit, query: String, color: String?, now: Date, clock: MVCalendarClock)
-        -> MVEventSearchRow
-    {
+    static func row(
+        _ hit: EventSearchHit, query: String, color: String?, calendarName: String? = nil, now: Date,
+        clock: MVCalendarClock
+    ) -> MVEventSearchRow {
         let today = MVWallClock(now, in: clock.timeZone).day
-        let day: MVCalendarDay =
-            hit.allDay
-            ? CalendarTimeRules.allDayDays(dtstart: hit.dtstart, dtend: hit.dtend).first
-            : MVWallClock(hit.dtstart, in: clock.timeZone).day
+        let day = day(of: hit, clock: clock)
         let otherYear = day.year != today.year
-        let dayText: String = {
-            if day == today { return "Today" }
-            if day == today.adding(days: 1) { return "Tomorrow" }
-            if day == today.adding(days: -1) { return "Yesterday" }
-            return "\(day.day) \(MVCalendarClock.monthNames[day.month - 1].prefix(3))"
-        }()
+        let dayText = dayText(day, today: today, clock: clock)
         let time = hit.allDay ? "all-day" : clock.time(hit.dtstart)
         var details: [MVEventSearchRow.Detail] = []
         if hit.isRecurring,
@@ -158,6 +211,7 @@ public enum MVEventSearchList {
             colorHex: color ?? CalendarColor.palette[0],
             title: .marking(query, in: MVCalendarListBuilder.title(hit.summary)),
             details: details, pill: pill, isRunning: running, isPast: !hit.upcoming,
-            isStruck: hit.status == .cancelled || hit.partstat == .declined, inHiddenCalendar: hit.calendarHidden)
+            isStruck: hit.status == .cancelled || hit.partstat == .declined, inHiddenCalendar: hit.calendarHidden,
+            hiddenLine: hit.calendarHidden ? hiddenLine(calendarName) : nil)
     }
 }

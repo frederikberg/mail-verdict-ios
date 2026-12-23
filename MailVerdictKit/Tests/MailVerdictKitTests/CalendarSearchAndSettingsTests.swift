@@ -114,9 +114,48 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
         XCTAssertTrue(drawn.upcoming[1].title.pieces.first?.marked == true)
         let insurance = drawn.past.first { $0.title.plain == "Call insurance" }
         XCTAssertEqual(insurance?.inHiddenCalendar, true)
+        XCTAssertEqual(insurance?.hiddenLine, "In Personal, a hidden calendar", "the line names the calendar")
         XCTAssertEqual(insurance?.details.first?.symbol, "text.alignleft")
         XCTAssertTrue(insurance?.details.first?.text.pieces.contains { $0.marked && $0.text == "dentist" } == true)
         XCTAssertTrue(drawn.past.allSatisfy(\.isPast))
+    }
+
+    /// A person's next birthday is found by their name among the upcoming hits, once, in its place
+    /// by day, and opens the person; with Birthdays hidden on this phone it says so.
+    func testAPersonsNextBirthdayIsFoundAmongTheUpcomingHitsAndOpensThePerson() async {
+        let clara = ContactResponse(
+            id: CalendarFixture.id(70), addressbookId: CalendarFixture.id(500), addressbookName: "Personal",
+            readOnly: false, summary: "Clara Neumann", birthday: "1992-12-24",
+            name: ContactNameIO(given: "Clara", family: "Neumann"))
+        let felix = ContactResponse(
+            id: CalendarFixture.id(71), addressbookId: CalendarFixture.id(500), addressbookName: "Personal",
+            readOnly: false, summary: "Felix Braun", birthday: "1990-12-22",
+            name: ContactNameIO(given: "Felix", family: "Braun"))
+        let calendar = await calendarStore()
+        calendar.setBirthdays(from: [clara, felix])
+        let server = ScriptedSearchServer()
+        await server.set(
+            "clara",
+            EventSearchResponse(hits: [
+                hit(1, "Lunch with Clara", upcoming: true), hit(5, "Call Clara", upcoming: true),
+            ]))
+        let store = MVEventSearchStore(backend: server, calendarStore: calendar, recents: MVMemoryEventSearchRecents())
+        await store.submit("clara")
+        XCTAssertEqual(store.birthdays.count, 1, "one birthday, the next, of the one person it names")
+
+        let drawn = MVEventSearchList.sections(
+            store.hits, query: "clara", calendars: CalendarFixture.calendars(), now: now, clock: CalendarFixture.clock,
+            birthdays: store.birthdays)
+        XCTAssertEqual(
+            drawn.upcoming.map(\.title.plain), ["Lunch with Clara", "Clara Neumann’s birthday", "Call Clara"])
+        let birthday = drawn.upcoming[1]
+        XCTAssertEqual(calendar.destination(for: birthday.key), .person(.contact(clara.id)))
+        XCTAssertNil(birthday.hiddenLine)
+
+        let hidden = MVEventSearchList.sections(
+            store.hits, query: "clara", calendars: CalendarFixture.calendars(), now: now, clock: CalendarFixture.clock,
+            birthdays: store.birthdays, birthdaysHidden: true)
+        XCTAssertEqual(hidden.upcoming[1].hiddenLine, "In Birthdays, a hidden calendar")
     }
 
     /// Without a connection the phone searches its own copy and says so; a series is one hit, at its
