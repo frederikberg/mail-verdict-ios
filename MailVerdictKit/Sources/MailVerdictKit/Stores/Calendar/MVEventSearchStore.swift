@@ -194,6 +194,34 @@ public final class MVEventSearchStore {
         isSearching = false
     }
 
+    /// The people's next birthdays whose entry holds the searched words, from the phone's own
+    /// Birthdays (also while it is hidden, as the server's search finds hidden calendars), one per
+    /// person, from today on.
+    public var birthdays: [MVBirthdayEntry] {
+        guard let searched = searchedQuery, !searched.isEmpty else { return [] }
+        return Self.nextBirthdays(searched, in: calendarStore.birthdays.values, today: calendarStore.today)
+    }
+
+    nonisolated static func nextBirthdays(
+        _ text: String, in entries: some Collection<MVBirthdayEntry>, today: MVCalendarDay
+    ) -> [MVBirthdayEntry] {
+        var next: [UUID: MVBirthdayEntry] = [:]
+        for entry in entries where entry.day >= today {
+            guard entry.title.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil else {
+                continue
+            }
+            if let kept = next[entry.contactId], kept.day <= entry.day { continue }
+            next[entry.contactId] = entry
+        }
+        return next.values.sorted { ($0.day, $0.title) < ($1.day, $1.title) }
+    }
+
+    /// Forgets the last searches on this phone.
+    public func clearRecent() {
+        recent = []
+        recents.save([])
+    }
+
     /// The next page, when the last row shows.
     public func loadMore() async {
         guard let cursor = nextCursor, !isLoadingMore, let searched = searchedQuery else { return }

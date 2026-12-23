@@ -4,8 +4,11 @@ import SwiftUI
 /// Searching events: a field on top, the hits under it, upcoming before past, the searched words
 /// marked and the line saying where a hit matched when that is not its title. Lines above the hits
 /// say what the result may lack: the server ran out of time, or offline only the months on the
-/// phone were searched. Before two characters, the last five searches. Pages of thirty are read
-/// as the end comes into view; a new search is a new list, which starts at the top.
+/// phone were searched. A person's next birthday is among the upcoming hits and opens the person.
+/// While new words are searched over the hits of the old ones, a thin line runs along the top of
+/// the list and the old hits are faded; nothing changes height. Before two characters, the last
+/// five searches. Pages of thirty are read as the end comes into view; a new search is a new
+/// list, which starts at the top.
 struct CalendarSearchScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -49,9 +52,19 @@ struct CalendarSearchScreen: View {
                 #endif
                 if store.query.isEmpty { focused = true }
             }
+            // The Birthdays search finds are drawn from the contacts on the phone, wherever search
+            // was opened from.
+            .task { await feedBirthdays() }
             #if DEBUG
                 .screenshotReady(route: .calendarSearch, environment: environment, connection: connection)
             #endif
+    }
+
+    private func feedBirthdays() async {
+        let book = ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
+        calendarStore.setBirthdays(from: book.contacts)
+        await book.load()
+        calendarStore.setBirthdays(from: book.contacts)
     }
 
     private var field: some View {
@@ -62,10 +75,6 @@ struct CalendarSearchScreen: View {
                 .submitLabel(.search)
                 .autocorrectionDisabled()
                 .onSubmit { Task { await store.submit() } }
-            // A search under way over hits still on screen for the text before.
-            if store.isSearching, !store.hits.isEmpty {
-                ProgressView().controlSize(.small)
-            }
             if !text.isEmpty {
                 Button {
                     text = ""
@@ -97,7 +106,7 @@ struct CalendarSearchScreen: View {
     private var recentList: some View {
         List {
             if !store.recent.isEmpty {
-                Section("Recent searches") {
+                Section {
                     ForEach(store.recent, id: \.self) { query in
                         Button {
                             text = query
@@ -106,6 +115,8 @@ struct CalendarSearchScreen: View {
                             Label(query, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary)
                         }
                     }
+                } header: {
+                    recentHeader
                 }
             }
         }
@@ -119,10 +130,26 @@ struct CalendarSearchScreen: View {
         }
     }
 
+    private var recentHeader: some View {
+        HStack {
+            Text("Recent searches")
+            Spacer(minLength: 8)
+            Button("Clear") { store.clearRecent() }
+                .font(.subheadline)
+                .textCase(nil)
+        }
+    }
+
     private var sections: MVEventSearchSections {
         MVEventSearchList.sections(
             store.hits, query: store.searchedQuery ?? store.query, calendars: calendarStore.calendars,
-            now: calendarStore.now, clock: calendarStore.clock)
+            now: calendarStore.now, clock: calendarStore.clock, birthdays: store.birthdays,
+            birthdaysHidden: !calendarStore.showsBirthdays)
+    }
+
+    /// New words are being searched while the old words' hits are on screen.
+    private var searchingOverHits: Bool {
+        store.isSearching && !(store.hits.isEmpty && store.birthdays.isEmpty)
     }
 
     private var results: some View {
@@ -136,6 +163,10 @@ struct CalendarSearchScreen: View {
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.immediately)
+        .opacity(searchingOverHits ? 0.45 : 1)
+        .overlay(alignment: .top) {
+            if searchingOverHits { CalendarSearchingLine() }
+        }
         .overlay { emptyState }
         .background { CalendarSearchColumnMeasure(texts: MVEventSearchList.columnTexts(sections), width: $columnWidth) }
     }
@@ -167,7 +198,7 @@ struct CalendarSearchScreen: View {
                 ForEach(rows) { row in
                     Button {
                         store.opened()
-                        environment.navigationPath.append(.calendarEvent(row.key))
+                        environment.navigationPath.append(calendarStore.destination(for: row.key))
                     } label: {
                         CalendarSearchRowView(row: row, columnWidth: columnWidth)
                     }
@@ -181,8 +212,8 @@ struct CalendarSearchScreen: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if store.hits.isEmpty, let searched = store.searchedQuery, !store.isSearching, store.failure == nil,
-            !store.isUnsupported
+        if store.hits.isEmpty, store.birthdays.isEmpty, let searched = store.searchedQuery, !store.isSearching,
+            store.failure == nil, !store.isUnsupported
         {
             if case .phone = store.source {
                 // Not a spelling matter: only the saved months were looked through.
@@ -192,9 +223,31 @@ struct CalendarSearchScreen: View {
             } else {
                 ContentUnavailableView.search(text: searched)
             }
-        } else if store.hits.isEmpty, store.isSearching {
+        } else if store.hits.isEmpty, store.birthdays.isEmpty, store.isSearching {
             ProgressView()
         }
+    }
+}
+
+/// A thin line running along the top of the list while a search is under way over hits already
+/// shown: laid over the list, so nothing moves.
+struct CalendarSearchingLine: View {
+    @State private var running = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            Capsule()
+                .fill(MVPalette.tint)
+                .frame(width: geometry.size.width * 0.3, height: 2)
+                .offset(x: running ? geometry.size.width : -geometry.size.width * 0.3)
+        }
+        .frame(height: 2)
+        .clipped()
+        .onAppear {
+            withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { running = true }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Searching")
     }
 }
 
@@ -301,8 +354,8 @@ struct CalendarSearchRowView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 }
-                if row.inHiddenCalendar {
-                    Label("In a hidden calendar", systemImage: "eye.slash")
+                if let hidden = row.hiddenLine {
+                    Label(hidden, systemImage: "eye.slash")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -366,6 +419,7 @@ struct CalendarSearchRowView: View {
             switch MVFixtureLaunch.targetScreenId() {
             case "c9-6", "c9-6-truncated", "c9-6-offline", "c9-6-page-failed": return "dentist"
             case "c9-6-none": return "piano"
+            case "c9-6-birthday": return "clara"
             default: return nil
             }
         }
