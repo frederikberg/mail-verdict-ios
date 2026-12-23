@@ -83,7 +83,50 @@ public func avatarColorHex(for identity: String) -> String {
     MVAvatarPalette.colors[djb2(identity) % MVAvatarPalette.colors.count]
 }
 
-enum MVAvatarPalette {
+/// The ink of an initials avatar's letters: a dark tone of the avatar's own hue on its pale fill
+/// in light mode, a light tone in dark mode, darkened (or lightened) only as far as it takes to
+/// read at 4.5:1 against the fill. The fill is the hue at `fillOpacity` over the page, measured
+/// over the page an avatar sits on that is closest to the ink (the grouped grey in light mode,
+/// the raised grey in dark), so it holds on every page.
+public func avatarInkHex(for identity: String, dark: Bool) -> String {
+    let hue = MVAvatarPalette.rgb(avatarColorHex(for: identity))
+    let page = MVAvatarPalette.rgb(dark ? "#2c2c2e" : "#f2f2f7")
+    let fill = zip(hue, page).map { $0 * MVAvatarPalette.fillOpacity + $1 * (1 - MVAvatarPalette.fillOpacity) }
+    let toward: [Double] = dark ? [1, 1, 1] : [0, 0, 0]
+    var ink = hue
+    var step = 0.0
+    // Measured as the hex it is written as, so rounding never takes it under the ratio.
+    while MVAvatarPalette.contrast(MVAvatarPalette.rgb(MVAvatarPalette.hex(ink)), fill) < 4.5, step < 1 {
+        step += 0.05
+        ink = zip(hue, toward).map { $0 * (1 - step) + $1 * step }
+    }
+    return MVAvatarPalette.hex(ink)
+}
+
+public enum MVAvatarPalette {
+    /// How much of the hue the pale fill under the initials carries.
+    public static let fillOpacity = 0.2
+
+    static func rgb(_ hex: String) -> [Double] {
+        let value = Int(hex.dropFirst(), radix: 16) ?? 0
+        return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff].map { Double($0) / 255 }
+    }
+
+    static func hex(_ rgb: [Double]) -> String {
+        "#" + rgb.map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
+    }
+
+    /// WCAG relative luminance.
+    static func luminance(_ rgb: [Double]) -> Double {
+        let linear = rgb.map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+
+    static func contrast(_ a: [Double], _ b: [Double]) -> Double {
+        let (l1, l2) = (luminance(a), luminance(b))
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
     static let colors = [
         "#3b82f6", "#22c55e", "#f97316", "#a855f7", "#ec4899", "#14b8a6",
         "#eab308", "#ef4444", "#6366f1", "#84cc16", "#06b6d4", "#f43f5e",

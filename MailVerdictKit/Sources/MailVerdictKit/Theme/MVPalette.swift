@@ -64,6 +64,12 @@
             Color(hex: avatarColorHex(for: identity))
         }
 
+        /// The initials' ink on the avatar's pale fill, readable in light and dark
+        /// (`avatarInkHex(for:dark:)`).
+        public static func avatarInk(for identity: String) -> Color {
+            Color(light: avatarInkHex(for: identity, dark: false), dark: avatarInkHex(for: identity, dark: true))
+        }
+
         /// Which system colour an order's own `icon` value tints its tile with -- mirrors the
         /// web's identical table (`order-icon.tsx`); an unrecognized value falls back to
         /// `receipt`'s own colour, the same fallback the server itself uses.

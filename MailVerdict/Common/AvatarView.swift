@@ -44,8 +44,8 @@ struct AvatarView: View {
         let color = MVPalette.avatarColor(for: identity)
         let initials = getInitials(displayName)
         return Circle()
-            .fill(color.opacity(0.2))
-            .overlay(initialsMark(initials).foregroundStyle(color))
+            .fill(color.opacity(MVAvatarPalette.fillOpacity))
+            .overlay(initialsMark(initials).foregroundStyle(MVPalette.avatarInk(for: identity)))
     }
 
     /// The initials, or a person's outline for a name with none (a bare phone number).
