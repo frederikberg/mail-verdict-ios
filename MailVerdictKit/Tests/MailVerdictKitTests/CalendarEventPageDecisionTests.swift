@@ -208,8 +208,8 @@ final class CalendarEventPageDecisionTests: XCTestCase {
             page(declined, showsDeclined: true).statusLines.first { $0.kind == .declined }?.action, .hideDeclined)
     }
 
-    /// Declined, not told and not kept are one card about one answer, headed by the worst; the
-    /// line under the bar then adds nothing. One fact alone keeps its own line.
+    /// Not told and not kept are one card about one answer, which does not repeat its lead; the
+    /// line under the bar then adds nothing. That a declined event is hidden is its own grey line.
     func testTwoFactsAboutOneAnswerAreOneCard() async {
         let dead = OwnReply(partstat: .declined, outboxId: UUID(), outboxStatus: "dead", error: nil, updatedAt: Date())
         let troubled = EventInstance(
@@ -222,12 +222,15 @@ final class CalendarEventPageDecisionTests: XCTestCase {
             transparency: .opaque)
         let built = page(troubled)
         XCTAssertNotNil(built.answerBar)
-        let cards = built.statusLines.filter { [.changeNotKept, .answerNotSent, .declined].contains($0.kind) }
+        let cards = built.statusLines.filter { [.changeNotKept, .answerNotSent].contains($0.kind) }
         XCTAssertEqual(cards.count, 1)
         XCTAssertEqual(cards.first?.lead, "You declined, but Mira Klein has not been told.")
         XCTAssertEqual(cards.first?.action, .sendAgain)
-        XCTAssertEqual(cards.first?.secondAction, .showDeclined)
+        XCTAssertFalse(cards.first?.text?.contains("not sent") == true, "the lead says it once")
         XCTAssertTrue(cards.first?.text?.contains("A change you made after answering was not kept") == true)
+        let declinedLine = built.statusLines.first { $0.kind == .declined }
+        XCTAssertEqual(declinedLine?.tone, .plain)
+        XCTAssertEqual(declinedLine?.action, .showDeclined)
         let status = MVAnswerStatus.make(
             event: troubled, sending: false, silent: false, offline: false, ownAddress: sam, now: CalendarFixture.now,
             clock: CalendarFixture.clock)

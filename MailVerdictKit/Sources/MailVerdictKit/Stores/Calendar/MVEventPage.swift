@@ -417,18 +417,16 @@ extension MVEventPage {
     }
 
     /// "You declined, but Ben Fischer has not been told." — the person's answer in one card when
-    /// two or more of these are true of it: the reply was not sent, the server did not keep a
-    /// later change, the answer hides the event. The worst true thing heads it (not told, then
-    /// not kept, then declined), every other is one sentence after it; `nil` when fewer than two
-    /// apply or there is no answer bar, and each then has its own line.
+    /// both are true of it: the reply was not sent, and the server did not keep a later change.
+    /// The lead already says the reply did not go, so the card adds only what to do offline and
+    /// what was not kept. `nil` when fewer than both apply or there is no answer bar: each then has
+    /// its own line. That a declined event is hidden is information, not something that waits,
+    /// and always has its own grey line.
     static func answerCard(_ event: EventInstance, look: MVEventLook, hasBar: Bool, input: MVEventPageInput)
         -> StatusLine?
     {
         guard hasBar, let partstat = event.partstat, partstat != .needsAction else { return nil }
-        let notTold = look.replyNotSent
-        let notKept = event.syncError != nil
-        let declined = look.presence == .declined
-        guard [notTold, notKept, declined].filter({ $0 }).count >= 2 else { return nil }
+        guard look.replyNotSent, event.syncError != nil else { return nil }
         let offline = input.offlineCopySavedAt != nil
         let answered: String
         switch partstat {
@@ -438,41 +436,13 @@ extension MVEventPage {
         }
         let organizer = event.organizer.map(MVReplyConfirmationModel.name) ?? "the organizer"
         var sentences: [String] = []
-        let lead: String
-        if notTold {
-            lead = "\(answered), but \(organizer) has not been told."
-            sentences.append(
-                offline ? "The reply was not sent. Send it again once you are online." : "The reply was not sent.")
-            if notKept {
-                sentences.append(
-                    "A change you made after answering was not kept; this page shows the server's version.")
-            }
-        } else {
-            lead = "Your last change to this event was not kept."
-            sentences.append("The calendar server kept its own version, shown here: \(answered.lowercased()).")
-        }
-        if declined {
-            sentences.append(
-                input.showsDeclined
-                    ? "Declined events are shown in the calendar." : "Declined events are hidden in the calendar.")
-        }
-        let showOrHide: StatusLine.Action = input.showsDeclined ? .hideDeclined : .showDeclined
-        let showOrHideTitle = input.showsDeclined ? "Hide declined events" : "Show declined events"
-        var card: StatusLine
-        if notTold, !offline {
-            card = StatusLine(
-                .answerNotSent, symbol: "exclamationmark.triangle", lead: lead,
-                text: sentences.joined(separator: "\n"), tone: .warning, action: .sendAgain, actionTitle: "Send again")
-            if declined {
-                card.secondAction = showOrHide
-                card.secondActionTitle = showOrHideTitle
-            }
-        } else {
-            card = StatusLine(
-                .answerNotSent, symbol: "exclamationmark.triangle", lead: lead,
-                text: sentences.joined(separator: "\n"), tone: notTold || notKept ? .warning : .plain,
-                action: declined ? showOrHide : nil, actionTitle: declined ? showOrHideTitle : nil)
-        }
+        if offline { sentences.append("Send it again once you are online.") }
+        sentences.append("A change you made after answering was not kept; this page shows the server's version.")
+        var card = StatusLine(
+            .answerNotSent, symbol: "exclamationmark.triangle",
+            lead: "\(answered), but \(organizer) has not been told.",
+            text: sentences.joined(separator: "\n"), tone: .warning, action: offline ? nil : .sendAgain,
+            actionTitle: offline ? nil : "Send again")
         card.isAnswerCard = true
         return card
     }
@@ -504,8 +474,8 @@ extension MVEventPage {
         }
         if !look.cancelled, let held = heldLine(event.heldChange, organizer: event.organizer) { lines.append(held) }
         let bar = answerBar(event, organizedBySelf: organizedBySelf, writable: writable, address: address)
-        // Two or more of "not told", "not kept" and "declined and hidden" about one answer are said
-        // as one card; alone, each keeps its own place.
+        // "Not told" and "not kept" about one answer are said as one card; alone, each keeps its
+        // own place.
         let answerCard = Self.answerCard(event, look: look, hasBar: bar != nil, input: input)
         if let answerCard { lines.append(answerCard) }
         if event.syncError != nil, answerCard == nil {
@@ -542,7 +512,7 @@ extension MVEventPage {
             line.emphasized = (event.overlaps ?? []).map { MVCalendarListBuilder.title($0.summary) }
             lines.append(line)
         }
-        if look.presence == .declined, answerCard == nil {
+        if look.presence == .declined {
             lines.append(declinedLine(showsDeclined: input.showsDeclined))
         }
         // The phone cannot say how one occurrence differs; for a guest that is the organizer's
