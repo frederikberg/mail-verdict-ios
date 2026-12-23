@@ -121,13 +121,16 @@ struct CalendarMonthDayCell: View {
 
     private var number: some View {
         ZStack(alignment: .bottom) {
-            Text("\(day.day.day)")
+            Text(day.numberText)
                 .font(.callout.weight(day.isToday || day.isSelected ? .semibold : .regular).monospacedDigit())
                 .foregroundStyle(numberStyle)
-                .frame(width: 28, height: 28)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, day.numberText.count > 2 ? 6 : 0)
+                .frame(minWidth: 28, minHeight: 28)
                 .background {
                     if day.isSelected {
-                        Circle().fill(day.isToday ? MVPalette.calendarNow : Color.primary)
+                        Capsule().fill(day.isToday ? MVPalette.calendarNow : Color.primary)
                     }
                 }
             if day.isNotKnown {

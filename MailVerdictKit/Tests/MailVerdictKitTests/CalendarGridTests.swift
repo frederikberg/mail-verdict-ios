@@ -492,6 +492,16 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(week.days[2].accessibilityLabel, "Wednesday 23 December, 1 event")
     }
 
+    func testInMonthTheFirstOfAMonthNamesItsMonth() async {
+        let store = await makeStore()
+        let index = MVCalendarMonthIndex(around: today, firstWeekday: .monday)
+        // The week of 28 December 2026 to 3 January 2027.
+        let week = MVCalendarMonthBuilder.week(
+            index.week(of: CalendarFixture.day("2027-01-01")), in: index, focus: CalendarFixture.month(2026, 12),
+            input: MVCalendarGridInput(store: store))
+        XCTAssertEqual(week.days.map(\.numberText), ["28", "29", "30", "31", "1 Jan", "2", "3"])
+    }
+
     // MARK: - Geometry
 
     func testTheGridOpensWithAMinuteAThirdDownWhatIsVisible() async {

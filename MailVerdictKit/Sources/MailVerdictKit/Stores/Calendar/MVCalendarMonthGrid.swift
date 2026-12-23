@@ -44,6 +44,9 @@ public struct MVCalendarMonthDay: Equatable, Sendable, Identifiable {
     public let more: Int
     /// What VoiceOver says for the day.
     public let accessibilityLabel: String
+    /// The number drawn in the cell; the first of a month names its month ("1 Jan"), so a month
+    /// that begins mid-screen is named where it begins, not only told by grey numbers.
+    public var numberText: String = ""
 }
 
 /// An event in a week row: a filled bar across its days for an all-day event or one that runs
@@ -119,7 +122,9 @@ public enum MVCalendarMonthBuilder {
                 day: day, isToday: day == today, isSelected: day == input.selectedDay,
                 isOtherMonth: day.calendarMonth != focus, isNotKnown: notKnown, more: lanes.hiddenPerDay[day] ?? 0,
                 accessibilityLabel: [title, day == today ? "today" : nil, words].compactMap { $0 }.joined(
-                    separator: ", "))
+                    separator: ", "),
+                numberText: day.day == 1
+                    ? "1 \(input.clock.monthName(day.calendarMonth).prefix(3))" : "\(day.day)")
         }
         return MVCalendarMonthWeek(
             index: index, number: MVWeekNumber.number(weekStart: start, firstWeekday: monthIndex.firstWeekday),
