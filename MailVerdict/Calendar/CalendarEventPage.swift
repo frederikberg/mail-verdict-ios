@@ -262,6 +262,7 @@ struct CalendarEventPage: View {
         case .showDeclined: page.showDeclined()
         case .hideDeclined: page.hideDeclined()
         case .sendAgain: ownSide.sendAgain()
+        case .openInvitations: environment.navigationPath.append(.calendarInvitations)
         }
     }
 

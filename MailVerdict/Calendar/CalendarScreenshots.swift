@@ -104,6 +104,9 @@ import MailVerdictKit
                 page("c6-6-phone-off", event(MVCalendarFixtureBackend.trainObjectId)),
                 page("c6-queued", refusedQueuedEvent()),
                 page("c6-deleted", event(CalendarContactsFixtureCorpus.nextObjectId)),
+                // Ada's change and her cancellation by mail, each waiting in the invitations list.
+                page("c6-held-change", event(CalendarContactsFixtureCorpus.teamLunchObjectId)),
+                page("c6-held-cancellation", event(CalendarContactsFixtureCorpus.teamLunchObjectId)),
                 MVScreenshotEntry(
                     id: "c6-loading",
                     destination: .route(.calendarEvent(event(CalendarContactsFixtureCorpus.nextObjectId))),

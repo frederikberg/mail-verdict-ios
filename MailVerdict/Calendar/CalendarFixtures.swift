@@ -80,6 +80,15 @@ import MailVerdictKit
                 )
             case "c6-deleted":
                 return (answering(deleted: [CalendarContactsFixtureCorpus.nextObjectId]), MVMemoryCalendarStorage())
+            case "c6-held-change", "c6-held-cancellation":
+                CalendarContactsFixtureCorpus.register(now: now, calendar: calendar)
+                let held: MVHeldChange = MVFixtureLaunch.targetScreenId() == "c6-held-change" ? .change : .cancellation
+                return (
+                    MVCalendarFixtureBackend(
+                        base: apiClient, behaviour: .answering, now: now, calendar: calendar,
+                        heldChanges: [CalendarContactsFixtureCorpus.teamLunchObjectId: held]),
+                    MVMemoryCalendarStorage()
+                )
             case "c6-loading":
                 return (scripted(.holding(after: thisMonth.adding(months: -30))), MVMemoryCalendarStorage())
             case "c6-no-copy":

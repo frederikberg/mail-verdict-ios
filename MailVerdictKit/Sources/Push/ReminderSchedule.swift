@@ -70,7 +70,7 @@ public enum MVReminderPlan {
                 reminderId: id, firesAt: firesAt, objectId: event.objectId.uuidString.lowercased(),
                 recurrenceId: event.recurrenceId, uid: event.uid, summary: event.summary, start: event.dtstart,
                 end: event.dtend, allDay: event.allDay, place: event.location.map { String($0.prefix(200)) },
-                link: link)
+                link: link, heldChange: event.heldChange == .change)
         }
     }
 

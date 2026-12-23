@@ -49,6 +49,8 @@ public enum PushNotificationKeys {
     public static let allDay = "all_day"
     public static let place = "place"
     public static let link = "link"
+    /// `change` while the organizer's change by mail waits to be applied; absent otherwise.
+    public static let heldChange = "held_change"
     public static let invitation = "invitation"
     /// The day the queue's notice opens the calendar on, `YYYY-MM-DD`.
     public static let day = "day"
@@ -87,6 +89,8 @@ public struct PushPayload: Decodable, Sendable, Equatable {
     public let allDay: Bool?
     public let place: String?
     public let link: String?
+    /// `change` on a reminder whose event the organizer changed by mail, not applied yet.
+    public let heldChange: String?
     /// `new`, `change` or `cancellation`.
     public let invitation: String?
     public let organizer: String?
@@ -97,7 +101,8 @@ public struct PushPayload: Decodable, Sendable, Equatable {
         case v, alertId = "alert_id", kind, title, body, accountId = "account_id",
             messageId = "message_id", folderId = "folder_id", url, badge, resolved,
             objectId = "object_id", recurrenceId = "recurrence_id", uid, reminderId = "reminder_id",
-            firesAt = "fires_at", start, end, allDay = "all_day", place, link, invitation, organizer, summary,
+            firesAt = "fires_at", start, end, allDay = "all_day", place, link, heldChange = "held_change", invitation,
+            organizer, summary,
             overlap
     }
 
@@ -128,6 +133,7 @@ public struct PushPayload: Decodable, Sendable, Equatable {
         allDay = try container.decodeIfPresent(Bool.self, forKey: .allDay)
         place = try container.decodeIfPresent(String.self, forKey: .place)
         link = try container.decodeIfPresent(String.self, forKey: .link)
+        heldChange = try container.decodeIfPresent(String.self, forKey: .heldChange)
         invitation = try container.decodeIfPresent(String.self, forKey: .invitation)
         organizer = try container.decodeIfPresent(String.self, forKey: .organizer)
         summary = try container.decodeIfPresent(String.self, forKey: .summary)
@@ -141,7 +147,8 @@ public struct PushPayload: Decodable, Sendable, Equatable {
         }
         return ReminderFacts(
             reminderId: reminderId, firesAt: firesAt, objectId: objectId, recurrenceId: recurrenceId, uid: uid,
-            summary: title, start: start, end: end, allDay: allDay ?? false, place: place, link: link)
+            summary: title, start: start, end: end, allDay: allDay ?? false, place: place, link: link,
+            heldChange: heldChange == "change")
     }
 
     /// An invitation's push, when its kind is one this build knows.
