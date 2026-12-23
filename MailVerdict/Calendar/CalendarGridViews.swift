@@ -36,20 +36,38 @@ struct CalendarGridPageView: View {
 }
 
 /// How a block's text is set for the width a view gives a column: in Week's seven narrow columns
-/// the title is small, breaks between any two letters instead of hyphenating, and fills the
-/// block, with no second line.
+/// the title is small, breaks at spaces and inside a word only where the word is longer than a
+/// line (`MVCalendarBlockTitle`), fills the block, and has no second line.
 struct CalendarGridDensity: Equatable {
     let isNarrow: Bool
+    /// The width of an average letter of the narrow title at the text size in use.
+    let letterWidth: CGFloat
 
-    init(columns: Int) { isNarrow = columns >= 7 }
+    init(columns: Int, dynamicTypeSize: DynamicTypeSize = .large) {
+        isNarrow = columns >= 7
+        letterWidth = isNarrow ? Self.letterWidth(dynamicTypeSize) : 0
+    }
 
     var titleFont: Font { isNarrow ? .caption2 : .caption }
     var titleLines: Int? { isNarrow ? nil : 2 }
 
-    func title(_ text: String) -> String {
-        // A zero-width space between every two characters lets a line break anywhere, so a word
-        // is never hyphenated into stubs like "De-sign".
-        isNarrow ? text.map(String.init).joined(separator: "\u{200B}") : text
+    /// The title as a block `textWidth` wide sets it; `nil` when it is too narrow for one.
+    func title(_ text: String, textWidth: CGFloat) -> String? {
+        guard isNarrow else { return text }
+        return MVCalendarBlockTitle.narrow(
+            text,
+            lettersPerLine: MVCalendarBlockTitle.lettersPerLine(
+                width: Double(textWidth), letterWidth: Double(letterWidth)))
+    }
+
+    /// Measured on the semibold caption the narrow title uses, with a tenth to spare, so a word
+    /// counted as fitting does fit.
+    private static func letterWidth(_ size: DynamicTypeSize) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        let base = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+        let font = UIFont.systemFont(ofSize: base.pointSize, weight: .semibold)
+        let sample = "Abcdefghijklmnopqrstuvwxyz" as NSString
+        return sample.size(withAttributes: [.font: font]).width / CGFloat(sample.length) * 1.1
     }
 }
 
@@ -61,10 +79,13 @@ struct CalendarGridPageCanvas: View {
     let open: (MVEventKey) -> Void
 
     private let geometry = MVCalendarGridGeometry()
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var columnWidth: CGFloat { width / CGFloat(max(page.columns.count, 1)) }
 
-    private var density: CalendarGridDensity { CalendarGridDensity(columns: page.columns.count) }
+    private var density: CalendarGridDensity {
+        CalendarGridDensity(columns: page.columns.count, dynamicTypeSize: dynamicTypeSize)
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -120,8 +141,9 @@ struct CalendarGridPageCanvas: View {
         let top = geometry.y(minute: Double(block.startMinute))
         let height = geometry.y(minute: Double(block.endMinute)) - top
         let shaking = shakeKey == block.key && block.phase == .normal
-        return CalendarGridBlockView(block: block, density: density) { open(block.key) }
-            .frame(width: max(CGFloat(span.width) - 2, 4), height: max(CGFloat(height) - 1, 4))
+        let blockWidth = max(CGFloat(span.width) - 2, 4)
+        return CalendarGridBlockView(block: block, density: density, width: blockWidth) { open(block.key) }
+            .frame(width: blockWidth, height: max(CGFloat(height) - 1, 4))
             .modifier(CalendarShake(shakes: shaking ? CGFloat(shakes) : 0))
             .offset(x: CGFloat(span.x) + 1, y: CGFloat(top))
             .zIndex(block.phase == .lifted ? 1 : 0)
@@ -191,6 +213,8 @@ struct CalendarGridUnknownDay: View {
 struct CalendarGridBlockView: View {
     let block: MVCalendarGridBlock
     let density: CalendarGridDensity
+    /// The block's width, which decides how its title breaks in a narrow column.
+    let width: CGFloat
     let open: () -> Void
 
     private var color: Color { MVPalette.calendarColor(hex: block.colorHex) }
@@ -241,12 +265,20 @@ struct CalendarGridBlockView: View {
         }
     }
 
+    /// The edge and the text's padding: what is left of the width for the words.
+    private var textWidth: CGFloat {
+        width - (block.style != .free && !lifted ? 3 : 0) - 2 * (density.isNarrow ? 2 : 4)
+    }
+
+    @ViewBuilder
     private var title: some View {
-        Text(density.title(block.title))
-            .font(density.titleFont.weight(block.style == .free ? .regular : .semibold))
-            .strikethrough(block.isStruck)
-            .foregroundStyle(lifted ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
-            .lineLimit(density.titleLines)
+        if let text = density.title(block.title, textWidth: textWidth) {
+            Text(text)
+                .font(density.titleFont.weight(block.style == .free ? .regular : .semibold))
+                .strikethrough(block.isStruck)
+                .foregroundStyle(lifted ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
+                .lineLimit(density.titleLines)
+        }
     }
 
     @ViewBuilder

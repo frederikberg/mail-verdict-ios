@@ -33,12 +33,15 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
     private(set) var focus: MVCalendarMonth
     private var lastReported: (Bool, MVCalendarMonth)?
     private var lastJump: MVCalendarStore.Jump?
+    /// The month of the day the view opened on or jumped to, named until the reader scrolls.
+    private var heldMonth: MVCalendarMonth?
 
     init(store: MVCalendarStore, callbacks: Callbacks) {
         self.store = store
         self.callbacks = callbacks
         index = MVCalendarMonthIndex(around: store.today, firstWeekday: store.clock.firstWeekday)
         focus = store.selectedDay.calendarMonth
+        heldMonth = store.selectedDay.calendarMonth
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -130,7 +133,8 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
 
     private var topWeek: Int { Int(tableView.contentOffset.y / max(rowHeight, 1)) }
 
-    /// Today (or any jump) moves the view onto its day's week, unless that week is in view already.
+    /// Today (or any jump) moves the view onto its day's week, unless that week is in view already,
+    /// and names the day's month.
     private func observeJumps() {
         withObservationTracking {
             _ = store.jump
@@ -151,8 +155,8 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
         let first = topWeek
         let last = Int(
             (tableView.contentOffset.y + tableView.bounds.height - tableView.contentInset.bottom) / rowHeight)
-        guard week <= first || week >= last else { return }
-        scroll(toWeek: week, fraction: 1.0 / 3)
+        heldMonth = day.calendarMonth
+        if week <= first || week >= last { scroll(toWeek: week, fraction: 1.0 / 3) }
         report()
     }
 
@@ -181,13 +185,18 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
         report()
     }
 
+    /// The reader's finger takes over from the day opened: the month follows the rows.
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        heldMonth = nil
+    }
+
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         store.goToToday()
         return false
     }
 
-    /// Reads the months two screens either way, and names the month in view: the month of the
-    /// row's last day at the top of what is visible, after its first third.
+    /// Reads the months two screens either way, and names the month in view
+    /// (`MVCalendarMonthBuilder.monthInView`).
     private func report() {
         guard hasOpened, rowHeight > 0 else { return }
         let visible = tableView.bounds.height - tableView.contentInset.bottom
@@ -197,8 +206,8 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
         let near = max(first - 2 * rows, 0)...min(last + 2 * rows, index.weekCount - 1)
         store.show(months: MVCalendarMonthBuilder.months(weeks: near, in: index))
 
-        let middle = min(first + max(rows / 3, 1), index.weekCount - 1)
-        let month = MVCalendarMonthBuilder.month(ofWeek: middle, in: index)
+        let month = MVCalendarMonthBuilder.monthInView(
+            firstVisibleWeek: first, visibleRows: rows, held: heldMonth, in: index)
         let today = index.week(of: store.today)
         let todayVisible = today >= first && today <= last
         if month != focus {

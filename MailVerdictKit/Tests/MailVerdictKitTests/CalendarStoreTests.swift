@@ -507,6 +507,14 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertEqual(november.state, .notSaved)
         XCTAssertEqual(second.dayState(CalendarFixture.day("2026-12-22")), .free)
 
+        // A day opened in a month not saved: the title names its month, not the last month the
+        // List can show above it.
+        let december = CalendarFixture.month(2026, 12)
+        XCTAssertEqual(second.listMonthInView(top: december), december)
+        second.open(CalendarFixture.day("2026-11-10"))
+        await second.settle()
+        XCTAssertEqual(second.listMonthInView(top: CalendarFixture.month(2026, 10)), CalendarFixture.month(2026, 11))
+
         // Scrolling on offline sends nothing more: the failed and the unconfirmed months wait.
         await offline.clearRanges()
         second.ensureLoaded(Set((10...12).map { CalendarFixture.month(2026, $0) }))

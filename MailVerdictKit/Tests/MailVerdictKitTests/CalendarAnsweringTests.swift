@@ -209,16 +209,50 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertEqual(asked.eventTitle, "Quarterly planning")
         XCTAssertEqual(asked.eventWhen, "Tue 22 Dec · 15:30 – 16:30")
         XCTAssertTrue(asked.offersSeriesChoice)
+        XCTAssertNil(asked.scopeLine)
         XCTAssertEqual(asked.reminderOptions.first?.title, "As in the invitation: 15 min before")
 
-        let answered = copy(invitation(reminders: [EventReminder(offsetMinutes: -15)]), partstat: .accepted)
-        let again = MVReplyConfirmationModel(
-            event: answered, calendar: workCalendar(defaultMinutes: 15), calendars: CalendarFixture.calendars(),
-            fromAddress: "sam@example.com", reply: .accepted, mail: nil, now: CalendarFixture.now,
-            clock: CalendarFixture.clock, purpose: .sendAgain)
-        XCTAssertEqual(again.reminderOptions.first?.title, "Keep: 15 min before")
-        XCTAssertEqual(again.title, "Send your answer again?")
-        XCTAssertNil(again.silentTitle, "an answer sent again has nobody to keep it from")
+        let changing = MVReplyConfirmationModel(
+            event: copy(invitation(reminders: [EventReminder(offsetMinutes: -15)]), partstat: .accepted),
+            calendar: workCalendar(defaultMinutes: 15), calendars: CalendarFixture.calendars(),
+            fromAddress: "sam@example.com", reply: .tentative, mail: nil, now: CalendarFixture.now,
+            clock: CalendarFixture.clock)
+        XCTAssertEqual(changing.reminderOptions.first?.title, "Keep: 15 min before")
+    }
+
+    /// Mailing the answer on record says which answer goes out and asks nothing the answer
+    /// already settled: no scope switch (a line says which events it is for), no reminder, no
+    /// mail to mark read, one button.
+    func testMailingTheAnswerOnRecordNamesItAndAsksNothingAgain() async {
+        let answered = copy(
+            invitation(rrule: "FREQ=MONTHLY;INTERVAL=3", reminders: [EventReminder(offsetMinutes: -15)]),
+            partstat: .accepted)
+        func record(_ purpose: MVReplyConfirmationModel.Purpose, wholeSeries: Bool) -> MVReplyConfirmationModel {
+            MVReplyConfirmationModel(
+                event: answered, calendar: workCalendar(defaultMinutes: 15), calendars: CalendarFixture.calendars(),
+                fromAddress: "sam@example.com", reply: .accepted,
+                mail: MVInvitationMail.MailState(
+                    messageId: CalendarFixture.id(41), accountId: CalendarFixture.id(9), isSeen: false),
+                now: CalendarFixture.now, clock: CalendarFixture.clock, purpose: purpose, wholeSeries: wholeSeries)
+        }
+        let again = record(.sendAgain, wholeSeries: true)
+        XCTAssertEqual(again.title, "Send “Accepted” to Mira Klein again?")
+        XCTAssertEqual(again.scopeLine, "For the whole series")
+        XCTAssertFalse(again.offersSeriesChoice)
+        XCTAssertTrue(again.reminderOptions.isEmpty)
+        XCTAssertNil(again.reminder)
+        XCTAssertFalse(again.offersMarkRead)
+        XCTAssertNil(again.silentTitle, "an answer mailed again has nobody to keep it from")
+        XCTAssertEqual(again.recipient, "Mira Klein")
+        let request = again.request(
+            identityId: CalendarFixture.identity, note: "", reminder: again.reminder, sendReply: true,
+            wholeSeries: true)
+        XCTAssertNil(request.reminders, "the reminders stay as they are")
+        XCTAssertNil(request.recurrenceId)
+
+        let late = record(.sendLate, wholeSeries: false)
+        XCTAssertEqual(late.title, "Send “Accepted” to Mira Klein?")
+        XCTAssertEqual(late.scopeLine, "For this event, Tue 22 Dec")
     }
 
     func testTheInvitationsOwnRemindersAreLeftAloneAndNoneClearsOnlyWhatIsThere() async {
@@ -325,7 +359,7 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertFalse(refused)
         XCTAssertNotNil(ownSide.asking, "the confirmation stays where the answer was given")
         XCTAssertEqual(
-            ownSide.confirmationFailure, "Not sent: This calendar is read-only. Your answer and note are still here.")
+            ownSide.confirmationFailure, "Not sent. This calendar is read-only. Your answer and note are still here.")
         XCTAssertEqual(ownSide.note, "Running ten minutes late")
         XCTAssertEqual(store.event(MVEventKey(invitation()))?.partstat, .needsAction)
         XCTAssertTrue(store.keptDeclined.isEmpty)
@@ -356,12 +390,35 @@ final class CalendarAnsweringTests: XCTestCase {
         let again = try XCTUnwrap(ownSide.asking)
         XCTAssertEqual(again.model.purpose, .sendAgain)
         XCTAssertEqual(again.model.reply, .declined)
+        XCTAssertEqual(again.model.title, "Send “Declined” to Mira Klein again?")
         XCTAssertEqual(ownSide.note, "Away that week")
         await ownSide.confirm(reminder: nil, sendReply: true, markRead: false)
         let sent = await writes.responds
         XCTAssertEqual(sent.count, 2)
         XCTAssertEqual(sent.last?.1.comment, "Away that week")
         XCTAssertEqual(sent.last?.1.partstat, .declined)
+    }
+
+    /// An answer that told nobody can be mailed afterwards: Send one opens the confirmation for
+    /// the answer on record, and its reply carries the note and leaves the reminders alone.
+    func testAnAnswerThatToldNobodyCanBeMailedAfterwards() async throws {
+        let (ownSide, writes, _) = await stores([invitation(reminders: [EventReminder(offsetMinutes: -60)])])
+        _ = await ownSide.answer(.accepted, wholeSeries: true)
+        await ownSide.confirm(reminder: nil, sendReply: false, markRead: false)
+        XCTAssertEqual(ownSide.status?.offersSendOne, true)
+
+        ownSide.sendLate()
+        let late = try XCTUnwrap(ownSide.asking)
+        XCTAssertEqual(late.model.purpose, .sendLate)
+        XCTAssertEqual(late.model.title, "Send “Accepted” to Mira Klein?")
+        ownSide.note = "Sorry, forgot to tell you"
+        await ownSide.confirm(reminder: late.model.reminder, sendReply: true, markRead: false)
+        let responds = await writes.responds
+        let sent = try XCTUnwrap(responds.last?.1)
+        XCTAssertTrue(sent.sendReply)
+        XCTAssertEqual(sent.partstat, .accepted)
+        XCTAssertEqual(sent.comment, "Sorry, forgot to tell you")
+        XCTAssertNil(sent.reminders)
     }
 
     /// Offline nothing is sent: the confirmation stays with a line saying answering needs a
@@ -556,6 +613,22 @@ final class CalendarAnsweringTests: XCTestCase {
             page?.invitationLines,
             ["Replies go out from sam@example.com.", "New invitations land in this calendar."])
         XCTAssertNil(page?.defaultReminderLine, "following the general setting, the value alone says it")
+
+        // Another calendar of the same address names where its invitations land.
+        let shared = CalendarLinksOut(
+            baseRevision: 1,
+            rows: [
+                CalendarLinkRowOut(
+                    identityId: CalendarFixture.identity, identityAddress: "sam@example.com",
+                    accountId: CalendarFixture.identity, calendarIds: [CalendarFixture.personal, CalendarFixture.work],
+                    receivesInvitationsCalendarId: CalendarFixture.work)
+            ])
+        let calendars = CalendarFixture.calendars()
+        let personal = try? XCTUnwrap(calendars.first { $0.id == CalendarFixture.personal })
+        let other = personal.map {
+            MVCalendarPageModel(calendar: $0, links: shared, settings: nil, calendars: calendars)
+        }
+        XCTAssertEqual(other?.invitationLines.last, "New invitations to sam@example.com land in Work.")
     }
 
     func testTheDefaultReminderFollowsTheGeneralSettingOrIsTheCalendarsOwn() async throws {
@@ -600,6 +673,13 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertEqual(status(nil, silent: true)?.text, "Mira Klein was not told: no reply was mailed.")
         // A silent answer read again later: no flag of this page's, and still no reply on record.
         XCTAssertEqual(status(nil)?.text, "No reply to Mira Klein was mailed from MailVerdict.")
+        // Where no reply went out, one can be mailed now; never offline, and never beside a
+        // reply that went out or is on its way.
+        XCTAssertEqual(status(nil)?.offersSendOne, true)
+        XCTAssertEqual(status(nil, silent: true)?.offersSendOne, true)
+        XCTAssertEqual(status(nil, offline: true)?.offersSendOne, false)
+        XCTAssertEqual(status("sent")?.offersSendOne, false)
+        XCTAssertEqual(status("dead")?.offersSendOne, false)
         XCTAssertEqual(
             status("sent", replied: .accepted, answer: .declined)?.text,
             "No reply was mailed for this answer: Mira Klein was last told “Accepted”.")

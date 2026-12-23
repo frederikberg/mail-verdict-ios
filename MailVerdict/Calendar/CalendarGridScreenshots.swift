@@ -11,12 +11,24 @@ import MailVerdictKit
     /// 15:00 on the Dentist beside the quarterly planning it overlaps (c3-overlap), the Dentist
     /// lifted in Week with its new times in the hour column (c3-drag-week), the question over Day
     /// after the design review was dropped an hour later (c3-question), a day opened from Week
-    /// (c3-drilled, "‹ Week") and from Month (c2-drilled, "‹ December"). Today is Clara's birthday
+    /// (c3-drilled, "‹ Week") and from Month (c2-drilled, "‹ Month"), and Month opened on the last day
+    /// of this month, whose week ends in the next one (c2-month-end). Today is Clara's birthday
     /// in the corpus, so every view shows one. Each opens the calendar, chooses its view as the
     /// view menu would, and waits for the months it shows.
     enum CalendarGridScreenshots {
         static let entries: [MVScreenshotEntry] = [
             view("c2-2", .month),
+            MVScreenshotEntry(
+                id: "c2-month-end", destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    let month = store.today.calendarMonth
+                    store.open(
+                        MVCalendarDay(
+                            year: month.year, month: month.month,
+                            day: MVCalendarDay.daysIn(year: month.year, month: month.month)))
+                    await choose(.month, store)
+                }),
             view("c2-4", .list),
             view("c3-1", .day),
             MVScreenshotEntry(
@@ -88,8 +100,7 @@ import MailVerdictKit
                 prepare: { env, conn in
                     let store = await settled(env, conn)
                     await choose(.month, store)
-                    CalendarViewsHolder.shared.choice.open(
-                        store.today, in: .list, from: store.today.calendarMonth, store: store)
+                    CalendarViewsHolder.shared.choice.open(store.today, in: .list, store: store)
                     try? await Task.sleep(for: .milliseconds(300))
                     await store.settle()
                     try? await Task.sleep(for: .milliseconds(500))

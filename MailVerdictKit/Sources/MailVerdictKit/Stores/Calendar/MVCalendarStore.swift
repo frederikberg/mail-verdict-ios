@@ -37,8 +37,8 @@ public final class MVCalendarStore {
         /// The calendar day changed while the screen was open: a jump the List gives up when the
         /// reader's finger is on it, rather than pulling the list from under them.
         public let isNewDay: Bool
-        /// An event just added: the List scrolls only as far as it takes to show its row, and
-        /// the selected day stays where it was.
+        /// An event just added: the List brings its row to the top, the strip the quick sheet
+        /// leaves in sight, and the selected day stays where it was.
         public let reveal: MVEventKey?
         let serial: Int
 
@@ -438,9 +438,9 @@ public final class MVCalendarStore {
         }
     }
 
-    /// An event was just added on `day` from the quick sheet: the List shows its row, moving no
-    /// further than it takes, and the selected day stays (the sheet's default day with it). A day
-    /// outside the List's 24 months is not scrolled to.
+    /// An event was just added on `day` from the quick sheet: the List shows its row at its top
+    /// (`MVCalendarListGeometry.offsetY(revealing:)`), and the selected day stays (the sheet's
+    /// default day with it). A day outside the List's 24 months is not scrolled to.
     public func reveal(_ key: MVEventKey, on day: MVCalendarDay) {
         guard span.contains(day) else { return }
         jumpSerial += 1
@@ -531,6 +531,16 @@ public final class MVCalendarStore {
 
     /// "December", or "January 2027" away from the current year: the month the strip shows.
     public var title: (month: String, year: String?) { title(of: selectedDay.calendarMonth) }
+
+    /// The month the List's title names, given the month of its top row: that month, except while
+    /// the selected day's month is not known (being read, or not saved offline). The List cannot
+    /// bring such a day to its top, since nothing of its month is listed, so the title names the
+    /// month the strip shows instead of the last month above it.
+    public func listMonthInView(top: MVCalendarMonth?) -> MVCalendarMonth {
+        let selected = selectedDay.calendarMonth
+        guard let top, cache.isKnown(selected) else { return selected }
+        return top
+    }
 
     /// A month's name for the top of the screen, the year added away from the current one.
     public func title(of month: MVCalendarMonth) -> (month: String, year: String?) {

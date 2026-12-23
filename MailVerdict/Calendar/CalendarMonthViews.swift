@@ -144,13 +144,24 @@ struct CalendarMonthDayCell: View {
 }
 
 /// An event in a week row: a filled bar for an all-day event or one over several days, else a
-/// chip tinted in the calendar's colour with its title.
+/// chip tinted in the calendar's colour with its title, cut at the chip's edge without an "…",
+/// which in a chip this narrow would cost a letter and say nothing.
 struct CalendarMonthChip: View {
     let item: MVCalendarMonthItem
 
     private var color: Color { MVPalette.calendarColor(hex: item.colorHex) }
 
     var body: some View {
+        // The chip takes the size it is given; the title at its full width overlays it from the
+        // leading edge and the chip's shape cuts it.
+        Color.clear
+            .overlay(alignment: .leading) { title }
+            .background { background }
+            .clipShape(UnevenRoundedRectangle(cornerRadii: corners))
+            .opacity(item.isStruck ? 0.5 : 1)
+    }
+
+    private var title: some View {
         Text(item.title)
             .font(.caption2.weight(.medium))
             .strikethrough(item.isStruck)
@@ -158,12 +169,8 @@ struct CalendarMonthChip: View {
                 item.isFilled && item.style == .solid ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary)
             )
             .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background { background }
-            .clipShape(UnevenRoundedRectangle(cornerRadii: corners))
-            .opacity(item.isStruck ? 0.5 : 1)
+            .fixedSize()
+            .padding(.leading, 4)
     }
 
     @ViewBuilder

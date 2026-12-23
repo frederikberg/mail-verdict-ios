@@ -253,9 +253,14 @@ public struct MVEventPage: Equatable, Sendable {
         /// An occurrence of a series: answer this event or the whole series.
         public let offersSeriesChoice: Bool
 
-        /// "Answer Mira Klein as sam@example.com": whom a tap tells, and as whom.
+        /// "Answer Mira Klein as sam@example.com": whom a tap tells, and as whom. Once an answer is
+        /// on record, "Change your answer to Mira Klein": the switch beside it is then plainly about
+        /// the next tap, never a record of what the answer given covered.
         public var header: String {
-            organizer.map { "Answer \($0) as \(address)" } ?? "Answer as \(address)"
+            guard current == nil else {
+                return organizer.map { "Change your answer to \($0)" } ?? "Change your answer as \(address)"
+            }
+            return organizer.map { "Answer \($0) as \(address)" } ?? "Answer as \(address)"
         }
     }
 

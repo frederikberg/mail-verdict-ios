@@ -130,6 +130,9 @@ final class CalendarEventPageDecisionTests: XCTestCase {
         let bar = page(event(organizer: mira, attendees: [guest(sam, .needsAction)], partstat: .needsAction))
             .answerBar
         XCTAssertEqual(bar?.header, "Answer Mira Klein as sam@example.com")
+        let answered = page(event(organizer: mira, attendees: [guest(sam, .accepted)], partstat: .accepted))
+            .answerBar
+        XCTAssertEqual(answered?.header, "Change your answer to Mira Klein")
     }
 
     /// The person's own row says what became of their reply, as the line under the bar does.

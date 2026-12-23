@@ -55,7 +55,8 @@ public enum MVCalendarView: String, CaseIterable, Sendable, Identifiable {
 /// day. A day tapped in the month view opens in List or Day, whichever of the two was used last.
 ///
 /// Opening a day from Week, 3 Days or Month is a step into it, not a new choice: the view chosen
-/// stays the one remembered, and the day shows one way back ("‹ Week", "‹ December").
+/// stays the one remembered, and the day shows one way back named by the view it returns to
+/// ("‹ Week", "‹ Month"): the title beside it already names the month.
 @Observable
 @MainActor
 public final class MVCalendarViewChoice {
@@ -65,8 +66,6 @@ public final class MVCalendarViewChoice {
     /// A day opened from another view, and the way back to it.
     public struct DrillDown: Equatable, Sendable {
         public let from: MVCalendarView
-        /// The month in view when the day was opened from Month.
-        public let month: MVCalendarMonth?
     }
 
     public private(set) var current: MVCalendarView
@@ -97,15 +96,12 @@ public final class MVCalendarViewChoice {
 
     /// A day tapped in the month view, or a day header tapped in 3 Days or Week: that day becomes
     /// the selected day and opens in `view` (by default List or Day, whichever was used last),
-    /// with the way back to where it was opened from. `month` is the month in view in Month.
-    public func open(
-        _ day: MVCalendarDay, in view: MVCalendarView? = nil, from month: MVCalendarMonth? = nil,
-        store: MVCalendarStore
-    ) {
+    /// with the way back to where it was opened from.
+    public func open(_ day: MVCalendarDay, in view: MVCalendarView? = nil, store: MVCalendarStore) {
         let from = drillDown?.from ?? current
         store.open(day)
         current = view ?? lastDayView
-        drillDown = current == from ? nil : DrillDown(from: from, month: from == .month ? month : nil)
+        drillDown = current == from ? nil : DrillDown(from: from)
     }
 
     /// Back to the view the day was opened from, on the same day.
@@ -116,11 +112,6 @@ public final class MVCalendarViewChoice {
         current = drillDown.from
     }
 
-    /// "Week", or for Month the month that was in view ("December", "January 2027").
-    public func backTitle(store: MVCalendarStore) -> String? {
-        guard let drillDown else { return nil }
-        guard drillDown.from == .month, let month = drillDown.month else { return drillDown.from.title }
-        let title = store.title(of: month)
-        return [title.month, title.year].compactMap { $0 }.joined(separator: " ")
-    }
+    /// The view the way back returns to: "Week", "Month".
+    public var backTitle: String? { drillDown?.from.title }
 }

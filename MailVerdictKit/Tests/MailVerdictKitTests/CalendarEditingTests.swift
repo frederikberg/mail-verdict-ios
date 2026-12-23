@@ -129,23 +129,27 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertEqual(jump.reveal, added)
         XCTAssertEqual(jump.day, CalendarFixture.day("2026-12-22"))
 
-        // The List moves only as far as the row needs: from far above, the row's bottom comes to
-        // the visible bottom; once it is in view, nothing moves.
+        // The row comes to the top of the List, the one strip the sheet leaves in sight, from
+        // above and from below alike; once it is there nothing moves. A keyboard inset larger
+        // than the List itself (the sheet's keyboard reaching the screen under it) changes
+        // nothing about where it lands.
         let heights = Dictionary(uniqueKeysWithValues: MVCalendarRowKind.allCases.map { ($0, 44.0) })
-        let geometry = MVCalendarListGeometry(heights: heights, bottomInset: 80, viewportHeight: 400)
         let rows = store.rows
         let index = try XCTUnwrap(
             rows.firstIndex { row in
                 if case .event(let event) = row { return event.key == added }
                 return false
             })
-        let tops = geometry.tops(rows)
-        let from = max(tops[index] - 2000, 0)
-        let landed = try XCTUnwrap(geometry.offsetY(revealing: added, in: rows, from: from))
-        XCTAssertEqual(landed, tops[index + 1] + 80 - 400, accuracy: 0.001)
-        XCTAssertEqual(geometry.offsetY(revealing: added, in: rows, from: landed), landed)
-        let above = try XCTUnwrap(geometry.offsetY(revealing: added, in: rows, from: tops[index] + 100))
-        XCTAssertEqual(above, tops[index], accuracy: 0.001, "from below, the row's top comes to the top")
+        for bottomInset in [80.0, 560.0] {
+            let geometry = MVCalendarListGeometry(heights: heights, bottomInset: bottomInset, viewportHeight: 400)
+            let tops = geometry.tops(rows)
+            let fromAbove = try XCTUnwrap(
+                geometry.offsetY(revealing: added, in: rows, from: max(tops[index] - 2000, 0)))
+            XCTAssertEqual(fromAbove, tops[index], accuracy: 0.001, "inset \(bottomInset)")
+            XCTAssertEqual(geometry.offsetY(revealing: added, in: rows, from: fromAbove), fromAbove)
+            let fromBelow = try XCTUnwrap(geometry.offsetY(revealing: added, in: rows, from: tops[index] + 100))
+            XCTAssertEqual(fromBelow, tops[index], accuracy: 0.001)
+        }
     }
 
     func testFromAMailOrAPersonTheSheetOpensWithTheSubjectOrTheirNameAndKeepsTheMail() async throws {

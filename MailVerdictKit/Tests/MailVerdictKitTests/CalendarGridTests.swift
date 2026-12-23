@@ -285,12 +285,14 @@ final class CalendarGridTests: XCTestCase {
             let row = page(store, from: first, columns: columns).allDay
             XCTAssertEqual(row.map(\.title), [title], "\(columns) columns")
             XCTAssertEqual(row.first?.colorHex, MVBirthdayCalendar.colorHex)
+            XCTAssertEqual(row.first?.style, .free, "Free, as the List draws it")
         }
         let index = MVCalendarMonthIndex(around: today, firstWeekday: .monday)
         let week = MVCalendarMonthBuilder.week(
             index.week(of: today), in: index, focus: CalendarFixture.month(2026, 12),
             input: MVCalendarGridInput(store: store))
         XCTAssertEqual(week.items.first { $0.title == title }?.isFilled, true)
+        XCTAssertEqual(week.items.first { $0.title == title }?.style, .free)
         // A tap on it opens the person, not an event.
         let key = try? XCTUnwrap(page(store, from: today, columns: 1).allDay.first?.key)
         XCTAssertEqual(key.map(store.destination), .person(.contact(CalendarFixture.id(90))))
@@ -791,6 +793,24 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertTrue(outcome.offersUndo)
     }
 
+    // MARK: - Titles in Week's narrow columns
+
+    func testANarrowBlockBreaksAtSpacesAndOnlyInsideWordsLongerThanALine() {
+        let breakable = "\u{200B}"
+        XCTAssertEqual(MVCalendarBlockTitle.narrow("Team lunch", lettersPerLine: 6), "Team lunch")
+        XCTAssertEqual(MVCalendarBlockTitle.narrow("1:1 with Mira", lettersPerLine: 6), "1:1 with Mira")
+        XCTAssertEqual(
+            MVCalendarBlockTitle.narrow("Bouldering", lettersPerLine: 6),
+            ["B", "o", "u", "l", "d", "e", "r", "i", "n", "g"].joined(separator: breakable))
+        XCTAssertEqual(
+            MVCalendarBlockTitle.narrow("Parents' visit", lettersPerLine: 6),
+            ["P", "a", "r", "e", "n", "t", "s", "'"].joined(separator: breakable) + " visit",
+            "only the word longer than a line may break")
+        XCTAssertNil(MVCalendarBlockTitle.narrow("Quarterly planning", lettersPerLine: 2), "too narrow: no title")
+        XCTAssertEqual(MVCalendarBlockTitle.lettersPerLine(width: 38, letterWidth: 6.2), 6)
+        XCTAssertEqual(MVCalendarBlockTitle.lettersPerLine(width: 0, letterWidth: 6.2), 0)
+    }
+
     // MARK: - Opening a day from another view
 
     func testADayOpenedFromWeekOrMonthKeepsTheChosenViewAndHasAWayBack() async {
@@ -802,18 +822,19 @@ final class CalendarGridTests: XCTestCase {
         let thursday = CalendarFixture.day("2026-12-24")
         choice.open(thursday, in: .day, store: store)
         XCTAssertEqual(choice.current, .day)
-        XCTAssertEqual(choice.backTitle(store: store), "Week")
+        XCTAssertEqual(choice.backTitle, "Week")
         // The next start of the app opens in the view chosen, not the day stepped into.
         XCTAssertEqual(MVCalendarViewChoice(defaults: defaults).current, .week)
         choice.back(store: store)
         XCTAssertEqual(choice.current, .week)
         XCTAssertEqual(store.selectedDay, thursday)
-        XCTAssertNil(choice.backTitle(store: store))
+        XCTAssertNil(choice.backTitle)
 
         choice.select(.month, store: store)
-        choice.open(CalendarFixture.day("2027-01-13"), from: CalendarFixture.month(2027, 1), store: store)
+        choice.open(CalendarFixture.day("2027-01-13"), store: store)
         XCTAssertEqual(choice.current, .list)
-        XCTAssertEqual(choice.backTitle(store: store), "January 2027")
+        // The way back names the view, not the month: the title beside it names the month.
+        XCTAssertEqual(choice.backTitle, "Month")
         choice.back(store: store)
         XCTAssertEqual(choice.current, .month)
         XCTAssertEqual(MVCalendarViewChoice(defaults: defaults).current, .month)
@@ -825,6 +846,33 @@ final class CalendarGridTests: XCTestCase {
     }
 
     // MARK: - Month
+
+    /// The month named is the one the reader looks at: on opening the selected day's, never the
+    /// next month's because a week near the top ends in it; once the reader scrolls, the month
+    /// holding most of the row a third down.
+    func testMonthNamesTheDayOpenedThenTheMonthMostOfTheDecidingWeekBelongsTo() {
+        let index = MVCalendarMonthIndex(around: CalendarFixture.day("2026-12-23"), firstWeekday: .sunday)
+        let december = CalendarFixture.month(2026, 12)
+        let january = CalendarFixture.month(2027, 1)
+        let todaysWeek = index.week(of: CalendarFixture.day("2026-12-23"))
+        // Sunday 27 December to Saturday 2 January: four days of December.
+        XCTAssertEqual(MVCalendarMonthBuilder.month(ofWeek: todaysWeek + 1, in: index), december)
+        // Sunday 3 to Saturday 9 January.
+        XCTAssertEqual(MVCalendarMonthBuilder.month(ofWeek: todaysWeek + 2, in: index), january)
+        // Large text: three rows, today's week on top, the deciding row the one that ends in
+        // January.
+        XCTAssertEqual(
+            MVCalendarMonthBuilder.monthInView(firstVisibleWeek: todaysWeek, visibleRows: 3, held: nil, in: index),
+            december)
+        // Opened on 1 January, whose week is mostly December: January until the reader scrolls.
+        XCTAssertEqual(
+            MVCalendarMonthBuilder.monthInView(
+                firstVisibleWeek: todaysWeek, visibleRows: 5, held: january, in: index),
+            january)
+        XCTAssertEqual(
+            MVCalendarMonthBuilder.monthInView(firstVisibleWeek: todaysWeek, visibleRows: 5, held: nil, in: index),
+            december)
+    }
 
     func testAWeekRowHoldsFourTitlesADayThenSaysHowManyMore() async {
         let busy = (0..<6).map { n in
@@ -858,6 +906,7 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(
             MVCalendarMonthBuilder.months(weeks: row...(row + 1), in: index),
             [CalendarFixture.month(2026, 12), CalendarFixture.month(2027, 1)])
-        XCTAssertEqual(MVCalendarMonthBuilder.month(ofWeek: row + 1, in: index), CalendarFixture.month(2027, 1))
+        // Monday 28 December to Sunday 3 January: four days of December.
+        XCTAssertEqual(MVCalendarMonthBuilder.month(ofWeek: row + 1, in: index), CalendarFixture.month(2026, 12))
     }
 }

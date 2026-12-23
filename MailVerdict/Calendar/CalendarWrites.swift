@@ -29,7 +29,7 @@ enum CalendarWrites {
         /// The screens drawn from this server.
         static let screenIds: Set<String> = [
             "c6-2", "c7-1", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend", "c7-sent", "c7-sending",
-            "c7-not-sent", "c7-silent", "c6-6-change", "c8-1", "c8-2", "c1-birthdays",
+            "c7-not-sent", "c7-silent", "c7-send-one", "c6-6-change", "c8-1", "c8-2", "c1-birthdays",
         ]
 
         /// Set when a sheet a screenshot waits for has appeared.
@@ -48,7 +48,7 @@ enum CalendarWrites {
             case "c7-sent": story = .accepted(outboxStatus: "sent")
             case "c7-sending": story = .accepted(outboxStatus: "pending")
             case "c7-not-sent", "c7-resend": story = .accepted(outboxStatus: "dead")
-            case "c7-silent": story = .acceptedSilently
+            case "c7-silent", "c7-send-one": story = .acceptedSilently
             default: story = .unanswered
             }
             // The refusal a read-only calendar answers with, for the confirmation that keeps the note.

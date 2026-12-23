@@ -123,12 +123,26 @@ public final class MVEventOwnSideStore {
     /// note the reply carried when this phone sent it, so what reaches the organizer is what was
     /// written and the person sees it before it goes.
     public func sendAgain() {
+        guard event != nil else { return }
+        if note.isEmpty, let objectId = event?.objectId, let sent = calendarStore.replyNotes[objectId]?.sent {
+            note = sent
+        }
+        openRecord(purpose: .sendAgain)
+    }
+
+    /// "Send one" under the bar, where no reply was mailed for the answer on record: the
+    /// confirmation for mailing it now.
+    public func sendLate() {
+        openRecord(purpose: .sendLate)
+    }
+
+    /// The answer on record, for the events it is for: a changed occurrence was answered on its
+    /// own, anything else as the series it belongs to (its answer is the series').
+    private func openRecord(purpose: MVReplyConfirmationModel.Purpose) {
         guard let event, canAnswer, let partstat = event.partstat,
             let reply = RespondRequest.Reply(rawValue: partstat.rawValue)
         else { return }
-        if note.isEmpty, let sent = calendarStore.replyNotes[event.objectId]?.sent { note = sent }
-        // A changed occurrence was answered on its own; anything else as the series it belongs to.
-        open(reply, wholeSeries: !event.isException, purpose: .sendAgain)
+        open(reply, wholeSeries: !event.isException, purpose: purpose)
     }
 
     private func open(_ reply: RespondRequest.Reply, wholeSeries: Bool, purpose: MVReplyConfirmationModel.Purpose) {
@@ -138,7 +152,7 @@ public final class MVEventOwnSideStore {
             model: MVReplyConfirmationModel(
                 event: event, calendar: calendarStore.calendar(event.calendarId), calendars: calendarStore.calendars,
                 fromAddress: address, reply: reply, mail: mailState, now: calendarStore.now,
-                clock: calendarStore.clock, purpose: purpose),
+                clock: calendarStore.clock, purpose: purpose, wholeSeries: wholeSeries),
             wholeSeries: wholeSeries)
     }
 

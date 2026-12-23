@@ -500,7 +500,8 @@ public enum MVCalendarGridBuilder {
             if let birthday = input.birthdays[span.key] {
                 return MVCalendarAllDayItem(
                     key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: birthday.title,
-                    colorHex: MVBirthdayCalendar.colorHex, style: .solid, isStruck: false, continuesBefore: before,
+                    // Free, as in the List: a birthday takes no time of the day.
+                    colorHex: MVBirthdayCalendar.colorHex, style: .free, isStruck: false, continuesBefore: before,
                     continuesAfter: after,
                     accessibilityLabel: [birthday.title, range, MVBirthdayCalendar.name, birthday.age]
                         .compactMap { $0 }.joined(separator: ", "))

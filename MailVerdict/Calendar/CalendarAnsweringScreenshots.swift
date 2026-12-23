@@ -9,9 +9,9 @@ import SwiftUI
     /// one (c7-1-all-day), for a decline (c7-1-decline), after the server refused it with a note
     /// typed (c7-1-failed), and for Send again (c7-resend); the line under the answer bar once the
     /// reply is sent, on its way, or not sent (c7-sent, c7-sending, c7-not-sent), and after an
-    /// answer that told nobody, read again (c7-silent); the reminders' Change list (c6-6-change),
-    /// the calendars sheet (c8-1), a calendar's page (c8-2), and the List with a birthday from the
-    /// contacts on today (c1-birthdays).
+    /// answer that told nobody, read again (c7-silent), and its Send one (c7-send-one); the
+    /// reminders' Change list (c6-6-change), the calendars sheet (c8-1), a calendar's page (c8-2),
+    /// and the List with a birthday from the contacts on today (c1-birthdays).
     ///
     /// Each reads `MVCalendarAnswerFixtureBackend` (`CalendarFixtures.backendAndStorage` hands it
     /// over for these ids); the sheets open by themselves for their ids (`open`), and `prepare`
@@ -28,6 +28,7 @@ import SwiftUI
             page("c7-sending", budgetReview()),
             page("c7-not-sent", budgetReview()),
             page("c7-silent", budgetReview()),
+            sheet("c7-send-one", budgetReview()),
             sheet("c6-6-change", event(MVCalendarFixtureBackend.trainObjectId)),
             MVScreenshotEntry(
                 id: "c8-1", destination: .route(.calendar),
@@ -94,7 +95,8 @@ import SwiftUI
                 showsReminders.wrappedValue = true
                 return
             }
-            guard let id, ["c7-1", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend"].contains(id),
+            guard let id,
+                ["c7-1", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend", "c7-send-one"].contains(id),
                 await poll(seconds: 10, { ownSide.canAnswer ? true : nil }) != nil
             else { return }
             switch id {
@@ -102,6 +104,8 @@ import SwiftUI
                 _ = await ownSide.answer(.declined, wholeSeries: true)
             case "c7-resend":
                 ownSide.sendAgain()
+            case "c7-send-one":
+                ownSide.sendLate()
             case "c7-1-failed":
                 _ = await ownSide.answer(.accepted, wholeSeries: true)
                 ownSide.note = "Running ten minutes late, start without me."
