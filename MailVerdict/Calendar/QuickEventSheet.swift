@@ -185,15 +185,20 @@ struct QuickEventSheet: View {
 
     // MARK: - Chips
 
+    /// The value chips scroll; More, the way to the full form, stands fixed at the row's end, so
+    /// it is never the last of a row that shows three and a half.
     private var chipsRow: some View {
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(store.chips) { state in
+                    ForEach(store.chips.filter { $0.chip != .more }) { state in
                         QuickChipButton(state: state, isActive: store.activeChip == state.chip) { tap(state.chip) }
                     }
                 }
                 .padding(.vertical, 2)
+            }
+            if let more = store.chips.first(where: { $0.chip == .more }) {
+                QuickChipButton(state: more, isActive: false) { tap(.more) }
             }
             if lineFocused && store.activeChip == nil {
                 hideKeyboardButton
