@@ -503,10 +503,11 @@ struct CalendarAllDayLanes: View {
     }
 
     private func placed(_ item: MVCalendarAllDayItem, columnWidth: CGFloat) -> some View {
-        let span = CGFloat(item.endColumn - item.startColumn + 1)
+        let frame = item.frame(
+            columnWidth: Double(columnWidth), rowHeight: Double(rowHeight), gap: Double(CalendarAllDayPill.gap))
         return CalendarAllDayPill(item: item, isNarrow: page.columns.count >= 7) { open(item.key) }
-            .frame(width: max(columnWidth * span - 2, 4), height: rowHeight - CalendarAllDayPill.gap)
-            .offset(x: columnWidth * CGFloat(item.startColumn) + 1, y: rowHeight * CGFloat(item.lane))
+            .frame(width: CGFloat(frame.width), height: CGFloat(frame.height))
+            .offset(x: CGFloat(frame.x), y: CGFloat(frame.y))
     }
 }
 
@@ -514,8 +515,11 @@ struct CalendarAllDayLanes: View {
 /// yours or accepted, outlined, striped or pale like a block), a gift for a birthday and the
 /// repeat mark for a series. In Week's narrow columns the title is smaller, has no marks and is
 /// cut at the pill's end without an ellipsis, which would take half of what fits; its first
-/// letters are what tells one event from another there. An end that runs on past the page is
-/// square.
+/// letters are what tells one event from another there. Elsewhere a title too long for the pill
+/// drops the marks first, then ends in an ellipsis. An end that runs on past the page is square.
+///
+/// The pill is exactly as wide as the frame it is given (`MVCalendarAllDayItem.frame`): its
+/// ground fills that frame and the words are laid over it, so a title can never widen it.
 struct CalendarAllDayPill: View {
     let item: MVCalendarAllDayItem
     let isNarrow: Bool
@@ -549,22 +553,52 @@ struct CalendarAllDayPill: View {
     }
 
     private var label: some View {
+        background
+            .overlay(alignment: .leading) { words }
+            .clipShape(UnevenRoundedRectangle(cornerRadii: corners))
+            .contentShape(Rectangle())
+    }
+
+    /// Laid over the ground, so the words take the pill's width and never set it.
+    @ViewBuilder
+    private var words: some View {
+        if isNarrow {
+            narrowTitle
+                .foregroundStyle(textStyle)
+                .padding(.horizontal, 3)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                titleWithMarks
+                titleOnly
+            }
+            .foregroundStyle(textStyle)
+            .padding(.horizontal, 6)
+        }
+    }
+
+    private var titleWithMarks: some View {
         HStack(spacing: 3) {
-            if item.isBirthday && !isNarrow {
+            if item.isBirthday {
                 mark("gift")
             }
-            title
-            if item.repeats && !isNarrow {
+            Text(item.title)
+                .font(.caption.weight(item.style == .free ? .regular : .semibold))
+                .strikethrough(item.isStruck)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            if item.repeats {
                 Spacer(minLength: 0)
                 mark("repeat")
             }
         }
-        .foregroundStyle(textStyle)
-        .padding(.horizontal, isNarrow ? 3 : 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background { background }
-        .clipShape(UnevenRoundedRectangle(cornerRadii: corners))
-        .contentShape(Rectangle())
+    }
+
+    private var titleOnly: some View {
+        Text(item.title)
+            .font(.caption.weight(item.style == .free ? .regular : .semibold))
+            .strikethrough(item.isStruck)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var textStyle: AnyShapeStyle {
@@ -577,25 +611,14 @@ struct CalendarAllDayPill: View {
             bottomTrailing: item.continuesAfter ? 0 : 6, topTrailing: item.continuesAfter ? 0 : 6)
     }
 
-    @ViewBuilder
-    private var title: some View {
-        if isNarrow {
-            narrowTitle
-        } else {
-            Text(item.title)
-                .font(.caption.weight(item.style == .free ? .regular : .semibold))
-                .strikethrough(item.isStruck)
-                .lineLimit(1)
-        }
-    }
-
+    /// Its first letters, cut at the pill's end: the overlay's leading alignment keeps the start
+    /// in place and the pill's clip cuts the rest.
     private var narrowTitle: some View {
         Text(item.title)
             .font(.caption2.weight(item.style == .free ? .regular : .semibold))
             .strikethrough(item.isStruck)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func mark(_ symbol: String) -> some View {

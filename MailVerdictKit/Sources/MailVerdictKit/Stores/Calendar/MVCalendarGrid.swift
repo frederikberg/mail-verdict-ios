@@ -157,6 +157,21 @@ public struct MVCalendarAllDayItem: Equatable, Sendable, Identifiable {
     public let continuesBefore: Bool
     public let continuesAfter: Bool
     public let accessibilityLabel: String
+
+    /// Where the pill is drawn on a page whose columns are `columnWidth` wide, its lane `rowHeight`
+    /// high with `gap` under each pill: exactly across the columns it covers, less a point at
+    /// either end, never wider whatever its title. The pill's view takes this frame as given and
+    /// fits its words into it.
+    public func frame(columnWidth: Double, rowHeight: Double, gap: Double) -> (
+        x: Double, y: Double, width: Double, height: Double
+    ) {
+        let columns = Double(endColumn - startColumn + 1)
+        let inset = min(1, columnWidth * columns / 4)
+        return (
+            columnWidth * Double(startColumn) + inset, rowHeight * Double(lane),
+            max(columnWidth * columns - 2 * inset, 0), max(rowHeight - gap, 0)
+        )
+    }
 }
 
 /// Days of a page whose month is not known, next to each other and for the same reason: said once

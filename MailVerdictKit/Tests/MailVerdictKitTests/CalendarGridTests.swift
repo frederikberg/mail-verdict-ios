@@ -278,6 +278,40 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(three.allDay.count, 5)
     }
 
+    func testEveryPillStaysWithinTheColumnsItCoversInEveryView() async {
+        let store = await makeStore([
+            allDay(20, "No meetings whatsoever, all day long", "2026-12-21"),
+            allDay(21, "Vacation", "2026-12-22", days: 3),
+            allDay(22, "Stand-in for Mira", "2026-12-23", days: 2, calendar: CalendarFixture.work),
+            allDay(23, "Recycling pickup", "2026-12-23"),
+            allDay(24, "Payday", "2026-12-23", rrule: "FREQ=MONTHLY"),
+            allDay(25, "Pick up the bike", "2026-12-24"),
+            allDay(26, "Ada's farewell", "2026-12-24", calendar: CalendarFixture.work),
+        ])
+        // Week on a phone (seven columns of about 47 points), 3 Days, Day, and a column narrower
+        // than any title.
+        for (columns, columnWidth) in [(7, 47.0), (3, 109.0), (1, 330.0), (7, 3.0)] {
+            let page = page(store, from: today, columns: columns)
+            XCTAssertFalse(page.allDay.isEmpty)
+            for item in page.allDay {
+                let frame = item.frame(columnWidth: columnWidth, rowHeight: 25, gap: 2)
+                let label = "\(item.title), \(columns) columns of \(columnWidth)"
+                XCTAssertGreaterThanOrEqual(frame.x, columnWidth * Double(item.startColumn), label)
+                XCTAssertLessThanOrEqual(frame.x + frame.width, columnWidth * Double(item.endColumn + 1), label)
+                XCTAssertGreaterThanOrEqual(frame.width, 0, label)
+                XCTAssertEqual(frame.y, 25 * Double(item.lane), label)
+                XCTAssertEqual(frame.height, 23, label)
+                // Two pills of one lane never share a point.
+                for other in page.allDay where other.lane == item.lane && other.key != item.key {
+                    let next = other.frame(columnWidth: columnWidth, rowHeight: 25, gap: 2)
+                    XCTAssertTrue(
+                        frame.x + frame.width <= next.x || next.x + next.width <= frame.x,
+                        "\(label) against \(other.title)")
+                }
+            }
+        }
+    }
+
     func testTheAllDayAreaShowsUpToThreeRowsAndAHalfAndChangesHeightOnlyWhenThePageTurns() {
         XCTAssertEqual(MVCalendarAllDayArea.rows(lanes: 0), 0)
         XCTAssertEqual(MVCalendarAllDayArea.rows(lanes: 2), 2)
