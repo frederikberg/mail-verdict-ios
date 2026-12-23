@@ -121,10 +121,15 @@ struct CalendarStripPage: View {
             if showsMonth {
                 let weeks = builder.month(day.calendarMonth.adding(months: step))
                 ForEach(weeks) { week in
-                    CalendarStripWeekRow(week: week, showsLetters: week.id == weeks.first?.id) { store.open($0) }
+                    CalendarStripWeekRow(
+                        week: week, showsLetters: week.id == weeks.first?.id, showsNumber: store.showsWeekNumbers
+                    ) { store.open($0) }
                 }
             } else {
-                CalendarStripWeekRow(week: builder.week(containing: day.adding(days: 7 * step)), showsLetters: true) {
+                CalendarStripWeekRow(
+                    week: builder.week(containing: day.adding(days: 7 * step)), showsLetters: true,
+                    showsNumber: store.showsWeekNumbers
+                ) {
                     store.open($0)
                 }
             }
@@ -135,6 +140,8 @@ struct CalendarStripPage: View {
 struct CalendarStripWeekRow: View {
     let week: MVCalendarStripWeek
     let showsLetters: Bool
+    /// Off: the column keeps its width, so the days stand where they always do.
+    let showsNumber: Bool
     let open: (MVCalendarDay) -> Void
 
     var body: some View {
@@ -146,7 +153,9 @@ struct CalendarStripWeekRow: View {
                 .minimumScaleFactor(0.6)
                 .frame(width: 36)
                 .padding(.top, showsLetters ? 30 : 12)
+                .opacity(showsNumber ? 1 : 0)
                 .accessibilityLabel("Week \(week.number)")
+                .accessibilityHidden(!showsNumber)
             ForEach(week.days) { day in
                 Button {
                     open(day.day)

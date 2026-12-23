@@ -25,9 +25,8 @@ public enum MVRootArea: String, Codable, Sendable, CaseIterable, Identifiable {
         }
     }
 
-    /// Whether the bar's search button searches here. Calendar search needs the server's event
-    /// search, which the phone does not call yet.
-    public var offersSearch: Bool { self != .calendar }
+    /// Whether the bar's search button searches here: mail, events, contacts.
+    public var offersSearch: Bool { true }
 
     /// Whether the bar's create button makes this area's thing: a mail, a contact, a new event
     /// from the quick sheet.
@@ -180,11 +179,12 @@ public final class MVShell {
     public var showsSetupRow: Bool { areasAreOffered && hasCalendarServer == false && !setupRowDismissed }
 
     /// "Calendar and contacts" in Settings: wherever the areas are offered, so the set-up page
-    /// (or, with a server, the servers' state) stays reachable after the row was put away.
+    /// (or, with a server, the calendar's settings with the servers' state) stays reachable after
+    /// the row was put away.
     public var showsSettingsRow: Bool { areasAreOffered }
 
     /// Where the Settings row leads.
-    public var settingsRowRoute: Route { hasCalendarServer == true ? .calendarServers : .calendarSetup }
+    public var settingsRowRoute: Route { hasCalendarServer == true ? .calendarSettings : .calendarSetup }
 
     public func allows(_ route: Route, fixtureMode: Bool) -> Bool {
         MVCalendarContactsGate.allowsDestination(

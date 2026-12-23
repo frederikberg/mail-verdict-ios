@@ -89,12 +89,12 @@ struct CalendarScreen: View {
         .onChange(of: environment.shell.request, initial: true) { _, request in
             // The Calendar tab tapped again: back to today. The bar's + and the New Event shortcut
             // open the quick sheet on the selected day; a shortcut's request can be waiting from
-            // before the screen first showed. Search is not offered on the calendar yet
-            // (`MVRootArea.offersSearch`).
+            // before the screen first showed. The bar's search opens event search.
             guard let request, request.area == .calendar else { return }
             environment.shell.finish(request)
             if request.kind == .returnToTop { store.goToToday() }
             if request.kind == .create { newEvent() }
+            if request.kind == .search { environment.navigationPath.append(.calendarSearch) }
         }
     }
 
@@ -136,8 +136,12 @@ struct CalendarScreen: View {
                 } label: {
                     Label("Calendars", systemImage: "circle.grid.2x1")
                 }
-                Button("Invitations") {}.disabled(true)
-                Button("Calendar settings") {}.disabled(true)
+                Button("Invitations", systemImage: "envelope") {
+                    environment.navigationPath.append(.calendarInvitations)
+                }
+                Button("Calendar settings", systemImage: "gearshape") {
+                    environment.navigationPath.append(.calendarSettings)
+                }
                 Button {
                     Task { await store.refresh() }
                 } label: {
@@ -158,10 +162,7 @@ struct CalendarScreen: View {
         // Above "The calendar could not be loaded" a count of invitations reads as if something
         // had loaded.
         if store.blockingFailure == nil, let invitations = store.invitationsLine {
-            // The invitations list is not built yet: the line counts and opens nothing.
-            CalendarLine(
-                symbol: "envelope", tint: MVPalette.calendarWaits, background: MVPalette.calendarWaits.opacity(0.12),
-                bold: invitations, text: nil)
+            CalendarInvitationsLine(text: invitations) { environment.navigationPath.append(.calendarInvitations) }
         }
         if store.isFirstSyncRunning {
             CalendarLine(

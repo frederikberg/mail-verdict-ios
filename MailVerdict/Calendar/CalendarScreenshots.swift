@@ -110,7 +110,7 @@ import MailVerdictKit
                     prepare: { _, _ in try? await Task.sleep(for: .milliseconds(400)) }),
                 page("c6-no-copy", event(CalendarContactsFixtureCorpus.nextObjectId)),
                 page("c6-failed", event(CalendarContactsFixtureCorpus.nextObjectId)),
-            ] + CalendarAnsweringScreenshots.entries
+            ] + CalendarAnsweringScreenshots.entries + CalendarListsScreenshots.entries
 
         /// An event's page, once its own read has ended (shown, deleted or unavailable).
         private static func page(_ id: String, _ key: MVEventKey) -> MVScreenshotEntry {

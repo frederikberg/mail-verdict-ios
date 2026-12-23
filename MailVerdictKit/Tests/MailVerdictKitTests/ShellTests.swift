@@ -265,7 +265,8 @@ final class ShellTests: XCTestCase {
 
     func testSettingsLeadsToTheServersOnceThereIsOne() async {
         let shell = makeShell(on: true, servers: true)
-        XCTAssertEqual(shell.settingsRowRoute, .calendarServers)
+        XCTAssertEqual(shell.settingsRowRoute, .calendarSettings)
+        XCTAssertTrue(shell.allows(.calendarSettings, fixtureMode: false))
         XCTAssertTrue(shell.allows(.calendarServers, fixtureMode: false))
     }
 

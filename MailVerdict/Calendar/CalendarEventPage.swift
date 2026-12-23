@@ -187,9 +187,10 @@ struct CalendarEventPage: View {
 
     @ViewBuilder
     private var answerBar: some View {
-        if let bar = model?.answerBar {
+        if let model, let bar = model.answerBar {
             EventAnswerBar(
-                bar: bar, status: ownSide.status, isBusy: ownSide.isAnswering, wholeSeries: wholeSeries,
+                bar: bar, status: model.barStatus(ownSide.status), isBusy: ownSide.isAnswering,
+                wholeSeries: wholeSeries,
                 answer: answer, sendAgain: { ownSide.sendAgain() }, sendOne: { ownSide.sendLate() })
         }
     }
@@ -260,6 +261,7 @@ struct CalendarEventPage: View {
             }
         case .showDeclined: page.showDeclined()
         case .hideDeclined: page.hideDeclined()
+        case .sendAgain: ownSide.sendAgain()
         }
     }
 

@@ -198,6 +198,14 @@ private struct ConnectedShell: View {
             AreasSetupScreen(environment: environment, connection: connection)
         case .calendarServers where allows(route):
             CalendarServersScreen(environment: environment, connection: connection)
+        case .calendarInvitations where allows(route):
+            CalendarInvitationsScreen(environment: environment, connection: connection)
+        case .calendarSearch where allows(route):
+            CalendarSearchScreen(environment: environment, connection: connection)
+        case .calendarSettings where allows(route):
+            CalendarSettingsScreen(
+                environment: environment, connection: connection,
+                notificationsSection: CalendarSettingsNotificationsPlaceholder())
         case .calendarPage(let id) where allows(route):
             CalendarPageScreen(calendarId: id, environment: environment, connection: connection)
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,

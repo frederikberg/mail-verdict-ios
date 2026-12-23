@@ -53,7 +53,7 @@ import MailVerdictKit
                 return (scripted(.failing), MVMemoryCalendarStorage())
             case "c9-7":
                 return (scripted(.holding(after: thisMonth.adding(months: 2))), MVMemoryCalendarStorage())
-            case "c9-8":
+            case "c9-8", "c9-6-offline", "c8-3-offline", "c8-3-no-copy":
                 return (scripted(.unreachable), copy())
             case "c1-loading":
                 return (scripted(.holding(after: thisMonth.adding(months: -30))), MVMemoryCalendarStorage())
