@@ -61,6 +61,8 @@ import Foundation
         public static let pendingObjectId = id(0x109)
         public static let replacedObjectId = id(0x10a)
         public static let overnightObjectId = id(0x10b)
+        /// Ada's lunch the person answered Tentative.
+        public static let teamLunchObjectId = id(0x10f)
 
         /// The full card of the person page: two numbers, two addresses, a postal address, a
         /// birthday with its year.
@@ -323,7 +325,7 @@ import Foundation
                         attendees: [attendee("Sam Berger", "sam@example.com", .declined)], partstat: .declined))
                 all.append(
                     event(
-                        id(0x10f), "Team lunch", calendar: workCalendarId, start: at(3, 12), end: at(3, 13, 30),
+                        teamLunchObjectId, "Team lunch", calendar: workCalendarId, start: at(3, 12), end: at(3, 13, 30),
                         location: "Mensa",
                         organizer: EventOrganizer(email: "ada@example.org", cn: "Ada Lovelace"),
                         attendees: [attendee("Sam Berger", "sam@example.com", .tentative)], partstat: .tentative))

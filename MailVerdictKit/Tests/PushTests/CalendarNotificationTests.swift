@@ -19,14 +19,14 @@ private func openVector(_ name: String) throws -> PushPayload {
 private func event(
     objectId: UUID = UUID(), recurrenceId: String? = nil, uid: String = "uid-1", summary: String = "Dentist",
     start: String, end: String, allDay: Bool = false, location: String? = nil, url: String? = nil,
-    reminders: [EventReminder], reminds: Bool = true
+    reminders: [EventReminder], reminds: Bool = true, heldChange: MVHeldChange? = nil
 ) -> EventInstance {
     EventInstance(
         objectId: objectId, recurrenceId: recurrenceId, calendarId: UUID(), uid: uid, summary: summary,
         dtstart: instant(start), dtend: instant(end), tz: nil, allDay: allDay, location: location, description: nil,
         status: .confirmed, sequence: 0, rrule: nil, organizer: nil, partstat: nil, isRecurring: false,
         isException: false, pending: false, syncError: nil, ownReply: nil, sourceMessageId: nil, readOnly: false,
-        reminders: reminders, transparency: .opaque, url: url, reminds: reminds)
+        reminders: reminders, transparency: .opaque, url: url, reminds: reminds, heldChange: heldChange)
 }
 
 private func reminder(_ id: String, firesAt: String, offset: Int = -15) -> EventReminder {
@@ -462,6 +462,55 @@ final class ReminderWindowTests: XCTestCase {
         print("BANNER | \(again.title) | \(again.body)")
         XCTAssertEqual(again.body, "Started 15:00 · Praxis Dr. Weber, Theaterstr. 12")
         XCTAssertNil(again.userInfo[PushNotificationKeys.alertId])
+    }
+}
+
+/// The organizer's change or cancellation by mail that waits to be applied.
+final class HeldByMailReminderTests: XCTestCase {
+    private let now = instant("2026-12-21T12:00:00Z")
+    private let firing = rid("held", "2026-12-21T13:45:00Z")
+
+    private func lunch(_ held: MVHeldChange?, reminds: Bool) -> EventInstance {
+        event(
+            summary: "Team lunch", start: "2026-12-21T14:00:00Z", end: "2026-12-21T14:45:00Z", location: "Mensa",
+            reminders: [reminder(firing, firesAt: "2026-12-21T13:45:00Z")], reminds: reminds, heldChange: held)
+    }
+
+    /// The phone's own copy, the push and a snooze of either end the way the server's text does.
+    func testAHeldChangeRemindsAtTheStoredTimeAndSaysTheChangeIsNotAppliedYet() throws {
+        let own = try XCTUnwrap(
+            MVReminderPlan.wanted(events: [lunch(.change, reminds: true)], queue: [], now: now, clock: clock24).first)
+        XCTAssertEqual(own.deliverAt, instant("2026-12-21T13:45:45Z"))
+        XCTAssertEqual(own.body, "15:00 – 15:45 · Mensa · the organizer changed this, not applied yet")
+
+        let json: [String: Any] = [
+            "v": 1, "alert_id": UUID().uuidString, "kind": PushNotificationKeys.reminderKind, "title": "Team lunch",
+            "badge": 0, "reminder_id": firing, "fires_at": "2026-12-21T13:45:00Z", "start": "2026-12-21T14:00:00Z",
+            "end": "2026-12-21T14:45:00Z", "all_day": false, "place": "Mensa", "held_change": "change",
+        ]
+        let payload = try JSONDecoder().decode(PushPayload.self, from: JSONSerialization.data(withJSONObject: json))
+        let pushed = PushBanner(payload: payload, clock: clock24, now: own.deliverAt)
+        XCTAssertEqual(pushed.body, own.body, "the push and the own copy read alike")
+
+        let facts = try XCTUnwrap(ReminderFacts(userInfo: pushed.userInfo))
+        let again = MVReminderPlan.snooze(facts, now: instant("2026-12-21T13:46:00Z"), clock: clock24)
+        XCTAssertTrue(again.body.hasSuffix(" · the organizer changed this, not applied yet"), again.body)
+
+        let plain = try XCTUnwrap(
+            MVReminderPlan.wanted(events: [lunch(nil, reminds: true)], queue: [], now: now, clock: clock24).first)
+        XCTAssertEqual(plain.body, "15:00 – 15:45 · Mensa")
+    }
+
+    /// The server answers `reminds` false for an occurrence whose cancellation by mail is held:
+    /// no own copy is scheduled, and one already pending is taken back.
+    func testAHeldCancellationIsNotScheduledAndAPendingCopyIsTakenBack() {
+        let events = [lunch(.cancellation, reminds: false)]
+        let wanted = MVReminderPlan.wanted(events: events, queue: [], now: now, clock: clock24)
+        XCTAssertTrue(wanted.isEmpty)
+        let changes = MVReminderPlan.changes(
+            pending: [firing], wanted: wanted, known: MVReminderPlan.known(events: events, queue: [], timeZone: berlin),
+            held: [], queue: [], windowIsKnown: true, now: now)
+        XCTAssertEqual(changes.remove, [firing])
     }
 }
 

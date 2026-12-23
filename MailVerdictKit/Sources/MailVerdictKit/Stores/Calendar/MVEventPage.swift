@@ -22,6 +22,8 @@ public struct MVEventPage: Equatable, Sendable {
         public enum Kind: Int, Comparable, Sendable {
             case offline
             case cancelled
+            /// The organizer changed or cancelled it by mail, and that waits to be applied.
+            case heldByMail
             case onThisPhoneOnly
             case couldNotBeSaved
             case changeNotKept
@@ -52,6 +54,8 @@ public struct MVEventPage: Equatable, Sendable {
             case hideDeclined
             /// The reply to the organizer once more, through its confirmation.
             case sendAgain
+            /// The invitations list, where a change or cancellation by mail is applied.
+            case openInvitations
         }
 
         public let kind: Kind
@@ -381,6 +385,26 @@ extension MVEventPage {
 
     /// "You declined." with where declined events are drawn, and the way to change that. A cross
     /// in a circle: a bare cross at a card's edge reads as its close button.
+    /// "Mira Klein changed this by mail." What the page shows is the event as it was; the change
+    /// waits in the invitations list.
+    private static func heldLine(_ held: MVHeldChange?, organizer: EventOrganizer?) -> StatusLine? {
+        let who = organizer.map { name($0.cn, $0.email) } ?? "The organizer"
+        let lead: String
+        let text: String
+        if held == .change {
+            lead = "\(who) changed this by mail."
+            text = "The change is not applied yet; this is the event as it was."
+        } else if held == .cancellation {
+            lead = "\(who) cancelled this by mail."
+            text = "The cancellation is not applied yet, and the event does not remind."
+        } else {
+            return nil
+        }
+        return StatusLine(
+            .heldByMail, symbol: "envelope.badge", lead: lead, text: text, tone: .warning, action: .openInvitations,
+            actionTitle: "Invitations")
+    }
+
     private static func declinedLine(showsDeclined: Bool) -> StatusLine {
         StatusLine(
             .declined, symbol: "xmark.circle", lead: "You declined.",
@@ -476,6 +500,7 @@ extension MVEventPage {
                 : "It stays in this read-only calendar, crossed out."
             lines.append(StatusLine(.cancelled, symbol: "nosign", lead: by, text: rest, tone: .failure))
         }
+        if !look.cancelled, let held = heldLine(event.heldChange, organizer: event.organizer) { lines.append(held) }
         let bar = answerBar(event, organizedBySelf: organizedBySelf, writable: writable, address: address)
         // Two or more of "not told", "not kept" and "declined and hidden" about one answer are said
         // as one card; alone, each keeps its own place.

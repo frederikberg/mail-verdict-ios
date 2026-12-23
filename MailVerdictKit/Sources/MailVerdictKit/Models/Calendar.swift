@@ -10,6 +10,16 @@ public enum MVPartstat: String, Sendable, Equatable, CaseIterable, Codable {
     case tentative
 }
 
+/// An organizer's change or cancellation of an occurrence that arrived by mail and waits in the
+/// invitations list to be applied. Open: a value this build does not know says nothing.
+public struct MVHeldChange: MVOpenString {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let neutral = Self(rawValue: "")
+    public static let change = Self(rawValue: "change")
+    public static let cancellation = Self(rawValue: "cancellation")
+}
+
 public enum MVAttendeeRole: String, Sendable, Equatable, CaseIterable, Codable {
     case chair
     case reqParticipant = "req-participant"
@@ -160,7 +170,7 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
             sequence, rrule, organizer, attendees, partstat, isRecurring = "is_recurring",
             isException = "is_exception", pending, syncError = "sync_error",
             ownReply = "own_reply", sourceMessageId = "source_message_id", readOnly = "read_only",
-            reminders, transparency, url, reminds, mailed, overlaps
+            reminders, transparency, url, reminds, mailed, overlaps, heldChange = "held_change"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -207,6 +217,9 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
     /// declined or cancelled, in shown calendars. A list (possibly empty) only while the person's
     /// own answer is "no answer" or Tentative, `nil` otherwise.
     public let overlaps: [EventOverlap]?
+    /// A change or cancellation by the organizer's mail that waits to be applied; the event is
+    /// still shown as it was. A held cancellation already answers `reminds` false.
+    public internal(set) var heldChange: MVHeldChange?
 
     public init(
         objectId: UUID, recurrenceId: String?, calendarId: UUID, uid: String, summary: String,
@@ -217,7 +230,7 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
         ownReply: OwnReply?, sourceMessageId: UUID?, readOnly: Bool,
         reminders: [EventReminder] = [], transparency: MVEventTransparency, url: String? = nil,
         reminds: Bool = false, mailed: EventMailOut? = nil,
-        overlaps: [EventOverlap]? = nil
+        overlaps: [EventOverlap]? = nil, heldChange: MVHeldChange? = nil
     ) {
         self.objectId = objectId
         self.recurrenceId = recurrenceId
@@ -249,6 +262,7 @@ public struct EventInstance: ContractModel, Codable, Sendable, Equatable, Identi
         self.reminds = reminds
         self.mailed = mailed
         self.overlaps = overlaps
+        self.heldChange = heldChange
     }
 }
 

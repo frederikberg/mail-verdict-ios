@@ -110,10 +110,16 @@ public struct ReminderFacts: Equatable, Sendable {
     public let place: String?
     /// A video meeting's link, never any other kind of address.
     public let link: String?
+    /// The organizer changed the event by mail and the change waits to be applied: the banner
+    /// still names the event as it was, and says so.
+    public let heldChange: Bool
+
+    /// What the server's own reminder text ends with for such an event.
+    public static let heldChangeNote = "the organizer changed this, not applied yet"
 
     public init(
         reminderId: String, firesAt: Date, objectId: String?, recurrenceId: String?, uid: String?, summary: String,
-        start: Date, end: Date, allDay: Bool, place: String?, link: String?
+        start: Date, end: Date, allDay: Bool, place: String?, link: String?, heldChange: Bool = false
     ) {
         self.reminderId = reminderId
         self.firesAt = firesAt
@@ -126,6 +132,7 @@ public struct ReminderFacts: Equatable, Sendable {
         self.allDay = allDay
         self.place = place?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         self.link = link?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        self.heldChange = heldChange
     }
 
     /// A banner shown this long after the start says "Started 09:00": a reminder at the start
@@ -138,21 +145,23 @@ public struct ReminderFacts: Equatable, Sendable {
     }
 
     /// "15:00 – 15:45 · Praxis Dr. Weber", "Wed 23 Dec, 08:12 – 10:47 · Aachen Hbf",
-    /// "Started 09:00 · Video call".
+    /// "Started 09:00 · Video call", "15:00 – 15:45 · the organizer changed this, not applied yet".
     public func body(shownAt: Date, clock: PushBannerClock) -> String {
-        let when: String
-        if !allDay, shownAt.timeIntervalSince(start) >= Self.startedAfter {
-            let sameDay = clock.day(start) == clock.day(shownAt)
-            when =
-                sameDay
-                ? "Started \(clock.time(start))"
-                : "Started \(clock.dayText(clock.day(start), reference: clock.day(shownAt))), \(clock.time(start))"
-        } else {
-            when = CalendarBannerWhen.text(
+        let location: String? = place ?? (link == nil ? nil : "Video call")
+        let note: String? = heldChange ? Self.heldChangeNote : nil
+        let parts: [String?] = [when(shownAt: shownAt, clock: clock), location, note]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func when(shownAt: Date, clock: PushBannerClock) -> String {
+        guard !allDay, shownAt.timeIntervalSince(start) >= Self.startedAfter else {
+            return CalendarBannerWhen.text(
                 start: start, end: end, allDay: allDay, sameDayAs: firesAt, now: shownAt, clock: clock)
         }
-        guard let location = place ?? (link == nil ? nil : "Video call") else { return when }
-        return "\(when) · \(location)"
+        guard clock.day(start) == clock.day(shownAt) else {
+            return "Started \(clock.dayText(clock.day(start), reference: clock.day(shownAt))), \(clock.time(start))"
+        }
+        return "Started \(clock.time(start))"
     }
 
     /// Join for a meeting with a link, otherwise Directions for a place, and always Remind in 10 min.
@@ -186,6 +195,7 @@ public struct ReminderFacts: Equatable, Sendable {
         info[PushNotificationKeys.uid] = uid
         info[PushNotificationKeys.place] = place
         info[PushNotificationKeys.link] = link
+        if heldChange { info[PushNotificationKeys.heldChange] = "change" }
         return info
     }
 
@@ -202,7 +212,8 @@ public struct ReminderFacts: Equatable, Sendable {
             recurrenceId: userInfo[PushNotificationKeys.recurrenceId], uid: userInfo[PushNotificationKeys.uid],
             summary: userInfo[PushNotificationKeys.summary] ?? "", start: start, end: end,
             allDay: userInfo[PushNotificationKeys.allDay] == "true", place: userInfo[PushNotificationKeys.place],
-            link: userInfo[PushNotificationKeys.link])
+            link: userInfo[PushNotificationKeys.link], heldChange: userInfo[PushNotificationKeys.heldChange] == "change"
+        )
     }
 }
 

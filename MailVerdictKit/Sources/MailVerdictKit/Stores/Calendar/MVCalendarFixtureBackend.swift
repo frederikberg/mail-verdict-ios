@@ -33,13 +33,16 @@ import Foundation
         private let deletedObjectIds: Set<UUID>
         /// Every write is refused with this reason, the server's own words for it.
         private let writeRefusal: String?
+        /// Events whose organizer's change or cancellation by mail waits to be applied.
+        private let heldChanges: [UUID: MVHeldChange]
         private let timeZone: TimeZone
 
         /// `pageEvents` adds the events the event page's screens are drawn for (`pageEvents(now:calendar:)`).
         public init(
             base: (any MVCalendarBackend)? = nil, behaviour: Behaviour, now: Date = Date(),
             calendar: Calendar = .current, truncatedMonths: Set<MVCalendarMonth> = [], invitations: Int? = 4,
-            deletedObjectIds: Set<UUID> = [], pageEvents: Bool = false, writeRefusal: String? = nil
+            deletedObjectIds: Set<UUID> = [], pageEvents: Bool = false, writeRefusal: String? = nil,
+            heldChanges: [UUID: MVHeldChange] = [:]
         ) {
             self.base = base
             self.behaviour = behaviour
@@ -51,7 +54,16 @@ import Foundation
             self.invitations = invitations
             self.deletedObjectIds = deletedObjectIds
             self.writeRefusal = writeRefusal
+            self.heldChanges = heldChanges
             timeZone = calendar.timeZone
+        }
+
+        /// The event as the server names it while a change or cancellation by mail is held.
+        private func held(_ event: EventInstance) -> EventInstance {
+            guard let change = heldChanges[event.objectId] else { return event }
+            var held = event
+            held.heldChange = change
+            return held
         }
 
         public func calendars() async throws -> [MVCalendar] {
@@ -99,7 +111,8 @@ import Foundation
             let touching = events.filter { event in
                 MVCalendarCache.touchedMonths(event, timeZone: timeZone).contains { range.contains($0) }
             }
-            return MVCalendarRangeAnswer(events: touching, truncatedMonths: truncatedMonths.filter(range.contains))
+            return MVCalendarRangeAnswer(
+                events: touching.map(held), truncatedMonths: truncatedMonths.filter(range.contains))
         }
 
         public func event(objectId: UUID, recurrenceId: String?, timeZone: TimeZone) async throws -> EventInstance {
@@ -113,7 +126,7 @@ import Foundation
             guard !deletedObjectIds.contains(objectId),
                 let found = (extras + corpus.events).first(where: { $0.id == key })
             else { throw MVError.detail("Event not found", statusCode: 404) }
-            return found
+            return held(found)
         }
 
         /// Answers a create as the server would, with the guests it mailed; nothing is kept, so
