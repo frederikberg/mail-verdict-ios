@@ -90,6 +90,9 @@ final class ReaderScreenModel {
     /// Debug screenshots only: the Options menu's content in a sheet, since a system menu
     /// cannot be opened without a touch.
     var optionsPreview = false
+    /// With `optionsPreview`: only the tools, the Assistant submenu laid open, so the lines that
+    /// lead to calendar and contacts are on the picture.
+    var optionsPreviewShowsTools = false
 
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private let connection: AppEnvironment.Connection
@@ -306,6 +309,8 @@ final class ReaderScreenModel {
             }
         case .phone(let url):
             confirmingPhoneHandoff = url
+            // The question names whose number it is; the book is read from the phone's copy.
+            if offersPhoneToContact { Task { await contactsStore.load() } }
         case .allow, .anchor, .ignore:
             break
         }
@@ -324,6 +329,19 @@ final class ReaderScreenModel {
     /// "Add to a Contact…" beside the call: offered while the contacts show.
     var offersPhoneToContact: Bool { connections.areasAreReachable }
 
+    /// The contact the number in the question belongs to, while the contacts show: the question
+    /// names them and offers their page instead of adding the number to someone.
+    var phoneOwner: MVPhoneOwner? {
+        guard offersPhoneToContact, confirmingPhoneHandoff != nil else { return nil }
+        return contactsStore.owner(ofPhone: phoneHandoffNumber)
+    }
+
+    func showPhoneOwner() {
+        guard let owner = phoneOwner, let route = connections.person(contactId: owner.contactId) else { return }
+        confirmingPhoneHandoff = nil
+        show(route)
+    }
+
     func choosePhoneContact() {
         let number = phoneHandoffNumber
         confirmingPhoneHandoff = nil
@@ -336,8 +354,9 @@ final class ReaderScreenModel {
         ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
     }
 
-    /// Said with Undo, as the person page's "Add to a contact…" is: a row tapped one too high gives
-    /// the number to the wrong person. A number the contact already had is nothing to undo.
+    /// Said with Undo, as the person page's "Add to a Contact…" is: a row tapped one too high gives
+    /// the number to the wrong person. A number the contact already had is nothing to undo, and is
+    /// said as such.
     func addPhone(_ number: String, to contact: ContactResponse) {
         let digits = MVContactSearchIndex.digits(number)
         let alreadyThere = contact.phones.contains { MVContactSearchIndex.digits($0.number) == digits }
@@ -345,11 +364,14 @@ final class ReaderScreenModel {
             do {
                 let store = contactsStore
                 let saved = try await store.addPhone(number, to: contact.id)
-                let message = "Added to \(MVContactNames.shownName(saved))"
                 guard !alreadyThere else {
-                    environment.toasts.show(MVToast(variant: .info, message: message, duration: 2))
+                    environment.toasts.show(
+                        MVToast(
+                            variant: .info, message: "\(MVContactNames.shownName(saved)) already has this number",
+                            duration: 3))
                     return
                 }
+                let message = "Added to \(MVContactNames.shownName(saved))"
                 let id = contact.id
                 let action: @Sendable () -> Void = {
                     Task { @MainActor in try? await store.removePhone(number, from: id) }

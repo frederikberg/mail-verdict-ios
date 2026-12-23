@@ -10,15 +10,20 @@ public struct MailtoLink: Hashable, Sendable {
     public let subject: String?
     /// The `body` parameter, already turned into paragraph HTML for the editor.
     public let bodyHtml: String?
+    /// The account to send from when the app knows a better one than the default: a person's page
+    /// names the account of the newest mail with them. Never part of a `mailto:` URL.
+    public let fromAccountId: UUID?
 
     public init(
-        to: [String] = [], cc: [String] = [], bcc: [String] = [], subject: String? = nil, bodyHtml: String? = nil
+        to: [String] = [], cc: [String] = [], bcc: [String] = [], subject: String? = nil, bodyHtml: String? = nil,
+        fromAccountId: UUID? = nil
     ) {
         self.to = to
         self.cc = cc
         self.bcc = bcc
         self.subject = subject
         self.bodyHtml = bodyHtml
+        self.fromAccountId = fromAccountId
     }
 }
 

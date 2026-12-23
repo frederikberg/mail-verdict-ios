@@ -58,9 +58,11 @@ struct ContactRowView: View {
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
-            .accessibilityLabel("Add to contacts")
+            .accessibilityLabel("Add to Contacts")
         } else if let pill = data.birthdayPill {
-            BirthdayPill(text: pill, isToday: data.birthdayIsToday)
+            // At the accessibility sizes the cake alone, in its colour: the word beside it would
+            // cut the name, which is what the row is for.
+            BirthdayPill(text: pill, isToday: data.birthdayIsToday, showsWord: !dynamicTypeSize.isAccessibilitySize)
         }
     }
 
@@ -99,6 +101,7 @@ struct ContactMatchText: View {
 struct BirthdayPill: View {
     let text: String
     let isToday: Bool
+    var showsWord = true
 
     var body: some View {
         let tint = isToday ? MVPalette.birthdayToday : MVPalette.birthdaySoon
@@ -106,7 +109,7 @@ struct BirthdayPill: View {
         // a hole between the cake and the word.
         HStack(spacing: 4) {
             Image(systemName: "birthday.cake")
-            Text(text)
+            if showsWord { Text(text) }
         }
         .font(.caption.weight(.semibold))
         .lineLimit(1)

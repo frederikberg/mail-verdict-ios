@@ -42,7 +42,7 @@
         }
 
         /// Asks the composer on screen for a recipient's page (`object` is the address), what its
-        /// chip's "Show Contact" opens; a context menu cannot be opened without a touch.
+        /// chip's "Show <name>" opens; a context menu cannot be opened without a touch.
         static let showPersonOverComposer = Notification.Name("ContactsDebugShowPersonOverComposer")
 
         func requestPersonOverComposer(_ address: String) {

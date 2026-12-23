@@ -1,7 +1,7 @@
 import MailVerdictKit
 import SwiftUI
 
-/// "Add to group": the groups of the book, and a new one by name. Picking one closes the sheet.
+/// "Add to Group": the groups of the book, and a new one by name. Picking one closes the sheet.
 struct ContactGroupPicker: View {
     let groups: [String]
     let pick: (String) -> Void
@@ -33,7 +33,7 @@ struct ContactGroupPicker: View {
                     }
                 }
             }
-            .navigationTitle("Add to group")
+            .navigationTitle("Add to Group")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -57,7 +57,7 @@ struct ContactGroupPicker: View {
     }
 }
 
-/// "Add to a contact…": the person's writable contacts, searched as typed; picking one adds the
+/// "Add to a Contact…": the person's writable contacts, searched as typed; picking one adds the
 /// address to it.
 struct ContactPicker: View {
     let store: MVContactsStore

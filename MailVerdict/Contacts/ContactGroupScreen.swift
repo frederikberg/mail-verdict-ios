@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The contacts of one group, opened from a group on a person's page. Pushed, so Back returns to
 /// that page; the main list's chip and search are left as they were. A group is a handful of
-/// people, so a plain list draws every row. "Mail 4" writes one mail to everyone in it who has an
-/// address, the reason people keep groups.
+/// people, so a plain list draws every row, and only a larger group is cut by letter headers.
+/// "Mail 4" writes one mail to everyone in it who has an address, the reason people keep groups.
 struct ContactGroupScreen: View {
     let name: String
     let environment: AppEnvironment
@@ -40,10 +40,10 @@ struct ContactGroupScreen: View {
     private var mailToolbar: some ToolbarContent {
         if !recipients.isEmpty {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(action: mailGroup) {
-                    Label("Mail \(recipients.count)", systemImage: "envelope").labelStyle(.titleAndIcon)
-                }
-                .accessibilityLabel("Mail all \(recipients.count) in \(name)")
+                // Words, not a label: the bar draws a labelled button as its symbol alone, an
+                // envelope that says neither what it does nor to how many.
+                Button("Mail \(recipients.count)", action: mailGroup)
+                    .accessibilityLabel("Mail all \(recipients.count) in \(name)")
             }
         }
     }
@@ -54,8 +54,7 @@ struct ContactGroupScreen: View {
     }
 
     private var countLine: String {
-        let count = sections.reduce(0) { $0 + $1.items.count }
-        return count == 1 ? "1 contact" : "\(count) contacts"
+        count == 1 ? "1 contact" : "\(count) contacts"
     }
 
     @ViewBuilder
@@ -64,15 +63,26 @@ struct ContactGroupScreen: View {
             ContentUnavailableView("No one is in \(name) any more", systemImage: "tag")
         } else {
             List {
-                ForEach(sections) { section in
-                    Section {
-                        ForEach(section.items, id: \.self) { item in row(item) }
-                    } header: {
-                        Text(section.title)
-                    }
+                if count < Self.lettersFrom {
+                    ForEach(sections.flatMap(\.items), id: \.self) { item in row(item) }
+                } else {
+                    ForEach(sections) { section in lettered(section) }
                 }
             }
             .listStyle(.plain)
+        }
+    }
+
+    /// A letter header per person would leave a short group mostly headers.
+    private static let lettersFrom = 12
+
+    private var count: Int { sections.reduce(0) { $0 + $1.items.count } }
+
+    private func lettered(_ section: MVContactsSection) -> some View {
+        Section {
+            ForEach(section.items, id: \.self) { item in row(item) }
+        } header: {
+            Text(section.title)
         }
     }
 

@@ -60,8 +60,13 @@ import UIKit
             ]
             let recentData = (try? encoder.encode(recent)) ?? Data()
             MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/search") { recentData }
-            let mailData = (try? encoder.encode(mailWithLena())) ?? Data()
-            MVFixtureURLProtocol.register(method: "GET", path: "/api/search") { mailData }
+            // Each person's page shows their own mail: Lena's two addresses each find theirs, and
+            // anyone else's finds none.
+            let mailByAddress = mailWithLena().mapValues { (try? encoder.encode($0)) ?? Data() }
+            let noMail = (try? encoder.encode(searchResponse([], query: "", total: 0))) ?? Data()
+            MVFixtureURLProtocol.registerAnswering(method: "GET", path: "/api/search") { url in
+                queryValues(url, "q").lazy.compactMap { mailByAddress[$0.lowercased()] }.first ?? noMail
+            }
             // The row of faces: the contacts last mailed with, newest first.
             let corpus = CalendarContactsFixtureCorpus.make()
             let recentIds = [
@@ -78,7 +83,21 @@ import UIKit
             let recentContactsData = (try? encoder.encode(recentContacts)) ?? Data()
             MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/recent") { recentContactsData }
             let eventsData = (try? encoder.encode(eventsWithLena(corpus))) ?? Data()
-            MVFixtureURLProtocol.register(method: "GET", path: "/api/calendar/events/search") { eventsData }
+            let noEvents = (try? encoder.encode(EventSearchResponse(hits: []))) ?? Data()
+            MVFixtureURLProtocol.registerAnswering(method: "GET", path: "/api/calendar/events/search") { url in
+                let asked = Set(queryValues(url, "attendee").map { $0.lowercased() })
+                return asked.isDisjoint(with: lenasAddresses) ? noEvents : eventsData
+            }
+        }
+
+        static let lenasAddresses: Set<String> = ["lena.hofmann@example.com", "lena@studio-kaltwasser.example.org"]
+
+        /// Every value of one query parameter of a request.
+        private static func queryValues(_ url: URL?, _ name: String) -> [String] {
+            guard let url, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
+                return []
+            }
+            return items.filter { $0.name == name }.compactMap(\.value)
         }
 
         /// The person's next events as the server's search finds them: a lunch tomorrow and the
@@ -157,25 +176,50 @@ import UIKit
             }
         }
 
-        private static func mailWithLena() -> SearchResponse {
+        /// Lena's mail by address: her private address finds three conversations, her studio
+        /// address two, each with the server's own count for that address.
+        private static func mailWithLena() -> [String: SearchResponse] {
             let now = Date()
-            func hit(_ n: Int, _ subject: String, _ snippet: String, daysAgo: Int) -> SearchResult {
+            func hit(_ n: Int, _ subject: String, _ snippet: String, from: String, daysAgo: Int) -> SearchResult {
                 SearchResult(
                     id: UUID(uuidString: String(format: "c0a7ac70-0000-4000-8000-%012x", n))!,
                     accountId: UUID(uuidString: "00000000-0000-0000-0000-0000000b0001")!,
                     folderId: UUID(uuidString: "c0a7ac70-0000-4000-8000-0000000000ff")!,
                     threadId: UUID(uuidString: String(format: "c0a7ac70-0000-4000-8000-%012x", n + 100))!,
-                    subject: subject, fromAddr: "Lena Hofmann <lena.hofmann@example.com>", toAddrs: nil,
+                    subject: subject, fromAddr: "Lena Hofmann <\(from)>", toAddrs: nil,
                     receivedAt: now.addingTimeInterval(TimeInterval(-daysAgo * 24 * 60 * 60 - 3600)),
                     snippet: snippet, mirroredAt: now)
             }
-            return SearchResponse(
-                results: [
-                    hit(1, "Climbing on Saturday?", "Hi Sam, the hall is open from 10 on Saturday.", daysAgo: 0),
-                    hit(2, "Re: Book club: next date", "Thursday works for me, I can bring the cake.", daysAgo: 4),
-                    hit(3, "Photos from the hike", "Here are mine, the one at the dam is my favourite.", daysAgo: 20),
-                ],
-                hasMore: true, nextCursor: nil, query: "lena.hofmann@example.com", total: 47)
+            let home = "lena.hofmann@example.com"
+            let studio = "lena@studio-kaltwasser.example.org"
+            return [
+                home: searchResponse(
+                    [
+                        hit(
+                            1, "Climbing on Saturday?", "Hi Sam, the hall is open from 10 on Saturday.", from: home,
+                            daysAgo: 0),
+                        hit(
+                            2, "Re: Book club: next date", "Thursday works for me, I can bring the cake.", from: home,
+                            daysAgo: 4),
+                        hit(
+                            3, "Photos from the hike", "Here are mine, the one at the dam is my favourite.", from: home,
+                            daysAgo: 20),
+                    ], query: home, total: 30),
+                studio: searchResponse(
+                    [
+                        hit(
+                            4, "Moodboard for the shop", "The second direction is in the folder now.", from: studio,
+                            daysAgo: 2),
+                        hit(
+                            5, "Re: Logo sketches", "Round two attached, the green one is my pick.", from: studio,
+                            daysAgo: 9),
+                    ], query: studio, total: 17),
+            ]
+        }
+
+        private static func searchResponse(_ results: [SearchResult], query: String, total: Int) -> SearchResponse {
+            SearchResponse(
+                results: results, hasMore: total > results.count, nextCursor: nil, query: query, total: total)
         }
     }
 

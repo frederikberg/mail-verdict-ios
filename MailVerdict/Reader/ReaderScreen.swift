@@ -80,7 +80,7 @@ private struct ReaderContent: View {
             }
             .sheet(isPresented: $model.optionsPreview) {
                 NavigationStack {
-                    List { ReaderOptionsMenuContent(model: model) }
+                    List { ReaderOptionsMenuContent(model: model, toolsLaidOpen: model.optionsPreviewShowsTools) }
                         .navigationTitle("Options")
                         .navigationBarTitleDisplayMode(.inline)
                 }
@@ -144,12 +144,10 @@ private struct ReaderContent: View {
                 isPresented: isPresented($model.confirmingPhoneHandoff)
             ) {
                 Button(model.phoneHandoffIsMessage ? "Send Message" : "Call") { model.confirmPhoneHandoff() }
-                if model.offersPhoneToContact {
-                    Button("Add to a Contact…") { model.choosePhoneContact() }
-                }
+                phoneContactButton
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(model.confirmingPhoneHandoff?.absoluteString.split(separator: ":").last.map(String.init) ?? "")
+                Text(phoneQuestionMessage)
             }
             .confirmationDialog(
                 model.confirmingLinkOpen?.host ?? "Open Link",
@@ -158,6 +156,23 @@ private struct ReaderContent: View {
                 Button("Open in App") { model.openLinkInApp() }
                 Button("Open in Browser") { model.openLinkInSystemBrowser() }
             }
+    }
+
+    /// The number, and whose it is when it is a contact's ("Lena Hofmann · mobile").
+    private var phoneQuestionMessage: String {
+        let number = model.confirmingPhoneHandoff?.absoluteString.split(separator: ":").last.map(String.init) ?? ""
+        guard let owner = model.phoneOwner else { return number }
+        return "\(number)\n\(owner.line)"
+    }
+
+    /// A contact's number offers their page; any other number, adding it to someone.
+    @ViewBuilder
+    private var phoneContactButton: some View {
+        if let owner = model.phoneOwner {
+            Button("Show \(owner.name)") { model.showPhoneOwner() }
+        } else if model.offersPhoneToContact {
+            Button("Add to a Contact…") { model.choosePhoneContact() }
+        }
     }
 
     private var deleteForeverMessage: String {
@@ -175,7 +190,7 @@ private struct ReaderContent: View {
                 Text("Sent with your next reply.")
             }
             .sheet(item: $model.phoneForContact) { request in
-                ContactPicker(store: model.contactsStore, title: "Add to a contact") { contact in
+                ContactPicker(store: model.contactsStore, title: "Add to a Contact") { contact in
                     model.addPhone(request.number, to: contact)
                 }
                 .task { await model.contactsStore.load() }
@@ -283,10 +298,12 @@ private struct ReaderContent: View {
 /// The Options menu: `MessageActionSet`'s groups for the current message, in its order.
 struct ReaderOptionsMenuContent: View {
     let model: ReaderScreenModel
+    /// Debug screenshots only: the tools group alone, its Assistant submenu as a section of its own.
+    var toolsLaidOpen = false
 
     var body: some View {
         if let context = model.optionsContext {
-            let groups = MessageActionSet.actions(for: context)
+            let groups = MessageActionSet.actions(for: context).filter { !toolsLaidOpen || $0.kind == .tools }
             ForEach(groups.indices, id: \.self) { index in
                 group(groups[index], context: context)
             }
@@ -316,11 +333,7 @@ struct ReaderOptionsMenuContent: View {
                             Label("Remote Images", systemImage: MVSymbols.remoteImages)
                         }
                     } else if action == .askAboutMail {
-                        Menu {
-                            buttons(group.actions.filter { $0.assistantIntent != nil })
-                        } label: {
-                            Label("Assistant", systemImage: AssistantSymbols.assistant)
-                        }
+                        if !toolsLaidOpen { assistantMenu(group.actions) }
                     } else if action == .originalColoursOnly {
                         // Says why this mail stays white in the dark theme, where the switch would be.
                         Button {
@@ -334,8 +347,19 @@ struct ReaderOptionsMenuContent: View {
                     }
                 }
             }
+            if toolsLaidOpen {
+                Section("Assistant") { buttons(group.actions.filter { $0.assistantIntent != nil }) }
+            }
         case .state, .destructive:
             Section { buttons(group.actions) }
+        }
+    }
+
+    private func assistantMenu(_ actions: [MVMessageUIAction]) -> some View {
+        Menu {
+            buttons(actions.filter { $0.assistantIntent != nil })
+        } label: {
+            Label("Assistant", systemImage: AssistantSymbols.assistant)
         }
     }
 

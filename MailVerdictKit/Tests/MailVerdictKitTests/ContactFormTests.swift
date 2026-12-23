@@ -276,6 +276,27 @@ final class ContactFormTests: XCTestCase {
         XCTAssertEqual(store.form.birthday, birthday)
     }
 
+    /// "Year unknown" switched on and off again gives back the year that was stored, so a look at
+    /// the switch never writes a made-up year to every device; and an edit left that way sends no
+    /// birthday at all.
+    func testYearUnknownOnAndOffAgainKeepsTheStoredYear() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (server, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+        XCTAssertEqual(store.form.birthday?.year, 1992, "the fixture's stored year")
+
+        store.setBirthdayYearUnknown(true)
+        XCTAssertNil(store.form.birthday?.year)
+        store.setBirthdayYearUnknown(false)
+        XCTAssertEqual(store.form.birthday?.year, 1992)
+
+        store.update { $0.notes = "Has the key" }
+        await store.save()
+        let request = await server.updates.first?.request
+        XCTAssertNil(request?.birthday, "the birthday did not change, so nothing is sent for it")
+    }
+
     // MARK: Drafts
 
     func testANewContactsDraftIsTheWholeFormAndComesBackAfterTheAppWasClosed() async {
@@ -347,7 +368,9 @@ final class ContactFormTests: XCTestCase {
         let saved = await store.save()
         XCTAssertNil(saved)
         XCTAssertEqual(
-            store.saveFailure, "Not saved: A contact needs a name, a company, an email address or a phone number")
+            store.saveFailure,
+            "Not saved in “Personal”: A contact needs a name, a company, an email address or a phone number. What you typed is kept."
+        )
         XCTAssertEqual(store.form.given, "Tom")
         let draft = await drafts.load(.new)
         XCTAssertNotNil(draft, "what was typed outlives the app")

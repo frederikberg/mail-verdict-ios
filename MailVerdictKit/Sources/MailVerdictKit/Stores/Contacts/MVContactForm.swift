@@ -276,6 +276,15 @@ public struct MVContactForm: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// What the list and the page will call the contact while no name is typed: its company, else
+    /// its first mail address, else its first number, the order the server names such a card by.
+    /// `nil` while a name is typed, or while nothing could name it (Save then says why it is off).
+    public var borrowedName: String? {
+        guard !Self.filled(given), !Self.filled(family) else { return nil }
+        let candidates = [company] + emails.map(\.value) + phones.map(\.value)
+        return candidates.lazy.map(Self.trimmed).first { !$0.isEmpty }
+    }
+
     // MARK: - What the server is sent
 
     private static func trimmed(_ text: String) -> String {

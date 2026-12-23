@@ -26,6 +26,7 @@ struct ContactsScreen: View {
     @State private var searchPresented = false
     /// Bumped by the Contacts tab pressed again: the list goes back to its top.
     @State private var topRequest = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
@@ -250,15 +251,28 @@ struct ContactsScreen: View {
         }
     }
 
+    /// At the accessibility sizes the quiet lines take their short forms (the count, "Not
+    /// refreshed", the time beside the offline symbol), so none lies over a whole row.
     private var slotLines: some View {
-        VStack(spacing: 8) {
+        let short = dynamicTypeSize.isAccessibilitySize
+        return VStack(spacing: 8) {
             if let outcome = selection.outcome { slotText(outcome, tint: MVPalette.destructive) }
             if selection.isActive, let line = selection.notShownLine { slotText(line, tint: .secondary) }
-            if let progress = store.progressLine, !store.contacts.isEmpty { slotText(progress, tint: .secondary) }
-            if let line = store.refreshFailureLine ?? store.groupFailure { failureLine(line) }
-            if let capsule = store.offlineCapsuleText(reachability: connection.reachability) {
-                ContactsOfflineCapsule(text: capsule)
+            if let progress = store.progressLine(short: short), !store.contacts.isEmpty {
+                slotText(progress, tint: .secondary)
             }
+            if let line = (short ? store.refreshFailureShortLine : store.refreshFailureLine) ?? store.groupFailure {
+                failureLine(line)
+            }
+            offlineCapsule(short: short)
+        }
+    }
+
+    @ViewBuilder
+    private func offlineCapsule(short: Bool) -> some View {
+        if let capsule = store.offlineCapsuleText(reachability: connection.reachability, short: short) {
+            ContactsOfflineCapsule(
+                text: capsule, spoken: store.offlineCapsuleText(reachability: connection.reachability) ?? capsule)
         }
     }
 
@@ -305,7 +319,7 @@ struct ContactsScreen: View {
                 Button {
                     formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
                 } label: {
-                    Label("Add a contact", systemImage: "person.badge.plus")
+                    Label("Add a Contact", systemImage: "person.badge.plus")
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -389,8 +403,10 @@ struct ContactsChipsBar: View {
 }
 
 /// The offline capsule over the list: the app's offline look, with the time by the phone's clock.
+/// VoiceOver reads the whole sentence also where the capsule shows its short form.
 private struct ContactsOfflineCapsule: View {
     let text: String
+    let spoken: String
 
     var body: some View {
         Label(text, systemImage: MVSymbols.offline)
@@ -400,6 +416,8 @@ private struct ContactsOfflineCapsule: View {
             .padding(.vertical, 8)
             .background(.regularMaterial, in: Capsule())
             .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
     }
 }
 
@@ -451,7 +469,7 @@ private struct ContactsSelectionBar: View {
                 recipients.isEmpty ? "Mail" : "Mail \(recipients.count)", symbol: "envelope", tint: MVPalette.tint,
                 enabled: !recipients.isEmpty && !selection.isWorking
             ) { mail(recipients) }
-            item("Add to group", symbol: "tag", tint: MVPalette.tint, enabled: !cannotAct, action: addToGroup)
+            item("Add to Group", symbol: "tag", tint: MVPalette.tint, enabled: !cannotAct, action: addToGroup)
             item("Delete", symbol: "trash", tint: MVPalette.destructive, enabled: !cannotAct, action: delete)
         }
         .padding(.top, 6)
@@ -464,7 +482,7 @@ private struct ContactsSelectionBar: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: symbol).font(.title3)
-                // Two lines at the large sizes rather than "Add to gr…".
+                // Two lines at the large sizes rather than "Add to Gr…".
                 Text(title).font(.caption.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
                     .minimumScaleFactor(0.8)
             }

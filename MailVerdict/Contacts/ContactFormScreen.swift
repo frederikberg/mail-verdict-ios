@@ -70,7 +70,7 @@ struct ContactFormScreen: View {
                     close(.cancelled)
                 }
             }
-            Button("Keep editing", role: .cancel) {}
+            Button("Keep Editing", role: .cancel) {}
         }
         .modifier(
             ContactFormPrompts(
@@ -229,12 +229,18 @@ struct ContactFormScreen: View {
         }
     }
 
+    /// The sentence and its button side by side; at the accessibility sizes the button goes under
+    /// the sentence, which would otherwise wrap into a narrow column beside it.
     private func draftLine(_ text: String, symbol: String, button: String, action: @escaping () -> Void)
         -> some View
     {
-        HStack(alignment: .firstTextBaseline) {
+        let layout =
+            dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        return layout {
             Label(text, systemImage: symbol).font(.subheadline)
-            Spacer(minLength: 8)
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
             Button(button, action: action)
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.borderless)
@@ -293,7 +299,7 @@ struct ContactFormScreen: View {
                         }
                     }
                 } label: {
-                    Text(hasPhoto ? "Change photo" : "Add photo").font(.subheadline.weight(.semibold))
+                    Text(hasPhoto ? "Change Photo" : "Add Photo").font(.subheadline.weight(.semibold))
                 }
                 if let removed = store.removedPhoto {
                     HStack(spacing: 8) {
@@ -382,6 +388,11 @@ struct ContactFormScreen: View {
             LabelledField(
                 label: "Job title", text: binding(\.jobTitle), contentType: .jobTitle, focus: $focus,
                 field: .jobTitle, order: order)
+        } footer: {
+            // Without a name the contact is called by something else; said before Save, not after.
+            if let shownAs = store.form.borrowedName {
+                Text("Without a name, this contact is shown as \(shownAs).")
+            }
         }
     }
 
@@ -555,9 +566,9 @@ struct ContactFormScreen: View {
 
     private func addTitle(_ list: EntryList) -> String {
         switch list {
-        case .phones: "Add phone"
-        case .emails: "Add mail address"
-        case .websites: "Add website"
+        case .phones: "Add Phone"
+        case .emails: "Add Mail Address"
+        case .websites: "Add Website"
         }
     }
 
@@ -592,7 +603,7 @@ struct ContactFormScreen: View {
             ForEach(store.addressRows) { row in
                 addressRowOrRemoved(row)
             }
-            AddRowButton(title: "Add address") {
+            AddRowButton(title: "Add Address") {
                 let address = MVContactForm.Address(label: MVContactLabels.defaultAddressType)
                 store.update { $0.addresses.append(address) }
                 focus = .street(address.id)
@@ -655,7 +666,7 @@ struct ContactFormScreen: View {
             } else if let removed = store.removedBirthday {
                 RemovedRow(removal: removed) { store.undoRemoval(removed.id) }
             } else {
-                AddRowButton(title: "Add birthday", action: addBirthday)
+                AddRowButton(title: "Add Birthday", action: addBirthday)
             }
         }
     }
@@ -686,13 +697,7 @@ struct ContactFormScreen: View {
     private var yearUnknown: Binding<Bool> {
         Binding(
             get: { store.form.birthday?.year == nil },
-            set: { unknown in
-                let year: Int? = unknown ? nil : Calendar.current.component(.year, from: Date()) - 30
-                store.update { form in
-                    form.birthday?.year = year
-                    form.birthday = form.birthday?.clamped
-                }
-            })
+            set: { unknown in store.setBirthdayYearUnknown(unknown) })
     }
 
     private func unreadBirthdayRow(_ unread: String) -> some View {
@@ -728,7 +733,7 @@ struct ContactFormScreen: View {
                     newGroupName = ""
                     askNewGroup = true
                 } label: {
-                    GroupChip(title: "New group", isOn: false, symbol: "plus")
+                    GroupChip(title: "New Group", isOn: false, symbol: "plus")
                 }
                 .buttonStyle(.borderless)
             }
@@ -770,6 +775,8 @@ struct ContactFormScreen: View {
                     Text("\(book.displayName) · \(book.davAccountName)").tag(Optional(book.id))
                 }
             }
+            // A menu on the row: the choice is written on the tap, with no page to go Back from.
+            .pickerStyle(.menu)
         }
     }
 
@@ -778,7 +785,7 @@ struct ContactFormScreen: View {
             Button(role: .destructive) {
                 askDelete = true
             } label: {
-                Label("Delete contact", systemImage: "trash")
+                Label("Delete Contact", systemImage: "trash")
             }
             .disabled(store.isDeleting)
         }

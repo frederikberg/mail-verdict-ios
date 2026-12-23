@@ -194,8 +194,10 @@ final class PersonStoreTests: XCTestCase {
     }
 
     /// A person with two addresses: mail to either is listed, newest first and one row per
-    /// conversation, and no total is claimed that would count a mail to both twice.
-    func testMailWithAPersonCoversEveryAddressAndCountsOnlyWhatItCan() async {
+    /// conversation. "All mail" is a line per address, each naming the address it opens and that
+    /// address's own count: one line called "all" would open the first address's mail alone, and
+    /// the two counts added up would count a mail to both twice.
+    func testMailWithAPersonCoversEveryAddressAndEachAllMailLineSaysWhichAddress() async {
         let lena = ContactsTestData.contact(1, "Lena Hofmann", emails: ["lena@example.com", "Lena@Work.example"])
         let server = FakeContactsServer([lena])
         await server.setMail(
@@ -222,8 +224,10 @@ final class PersonStoreTests: XCTestCase {
         guard case .loaded(let rows, _) = person.mail else { return XCTFail("mail never loaded") }
         XCTAssertEqual(rows.map(\.subject), ["Climbing", "Design review", "Book club"])
         XCTAssertEqual(rows.first?.snippet, "Hi Sam, see you", "search marks are not shown as asterisks")
-        XCTAssertEqual(person.allMail?.title, "All mail with Lena Hofmann")
-        XCTAssertNil(person.allMail?.count, "two addresses are two counts; their sum could count a mail twice")
+        XCTAssertEqual(
+            person.allMail.map(\.title), ["All mail with lena@example.com", "All mail with lena@work.example"])
+        XCTAssertEqual(person.allMail.map(\.count), [47, 1])
+        XCTAssertEqual(person.allMail.map(\.search.query), ["lena@example.com", "lena@work.example"])
     }
 
     func testMailWithAPersonOfOneAddressCarriesTheServersTotal() async {
@@ -239,7 +243,8 @@ final class PersonStoreTests: XCTestCase {
 
         await person.load()
 
-        XCTAssertEqual(person.allMail?.count, 47)
+        XCTAssertEqual(person.allMail.map(\.count), [47])
+        XCTAssertEqual(person.allMail.first?.title, "All mail with Ada Lovelace", "one line names the person")
     }
 
     func testAnAddressThatBelongsToAContactOpensThatContact() async {

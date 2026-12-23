@@ -366,6 +366,22 @@ public final class MVContactsStore {
         byEmail[email.lowercased()].flatMap { byId[$0] }
     }
 
+    /// The contact the book on the phone gives this number to, the number written any way, and the
+    /// label it has there: what the reader's call question names. `nil` for a number no contact
+    /// has, and before the book is on the phone.
+    public func owner(ofPhone number: String) -> MVPhoneOwner? {
+        let digits = MVContactSearchIndex.digits(number)
+        guard !digits.isEmpty else { return nil }
+        for contact in contacts {
+            if let phone = contact.phones.first(where: { MVContactSearchIndex.digits($0.number) == digits }) {
+                return MVPhoneOwner(
+                    contactId: contact.id, name: MVContactNames.shownName(contact),
+                    label: MVContactLabels.phoneTitle(phone.type))
+            }
+        }
+        return nil
+    }
+
     /// Reads one contact again and puts the answer in the book; a 404 removes it.
     func reread(_ id: UUID) async {
         do {
@@ -786,9 +802,13 @@ public final class MVContactsStore {
     }
 
     /// The quiet line in the slot over the list while the first read of the book is under way.
-    public var progressLine: String? {
+    public var progressLine: String? { progressLine(short: false) }
+
+    /// `short` is the form for the accessibility text sizes, where the full line would lie over a
+    /// whole row: the count alone with its noun.
+    public func progressLine(short: Bool) -> String? {
         guard isReading, completedAt == nil else { return nil }
-        return MVContactsProgress.text(fetched: fetchedInPass, total: pass?.total)
+        return MVContactsProgress.text(fetched: fetchedInPass, total: pass?.total, short: short)
     }
 
     /// When the list on screen was last confirmed by the server, for the offline capsule: set
@@ -797,10 +817,12 @@ public final class MVContactsStore {
         lastFailure == .unreachable ? completedAt : nil
     }
 
-    /// The offline capsule over the list: what is wrong and when the list on screen was saved, by
-    /// the phone's clock ("Offline · saved 13:48", "Server unreachable · saved Mon 21 Dec, 13:48").
-    /// `nil` while the server answers.
-    public func offlineCapsuleText(reachability: MVReachability) -> String? {
+    /// The offline capsule over the list: what is wrong and how old the list on screen is, by the
+    /// phone's clock ("Offline · list from 13:48", "Server unreachable · list from Mon 21 Dec,
+    /// 13:48"), the words the failed-refresh line uses for the same fact. `short`, for the
+    /// accessibility text sizes, is the time alone beside the capsule's offline symbol. `nil` while
+    /// the server answers.
+    public func offlineCapsuleText(reachability: MVReachability, short: Bool = false) -> String? {
         let state: String
         switch reachability {
         case .offline: state = "Offline"
@@ -809,8 +831,15 @@ public final class MVContactsStore {
             guard lastFailure == .unreachable else { return nil }
             state = "Server unreachable"
         }
-        let saved = savedCopyAt.map { "saved \(MVContactsClock.moment($0, now: now(), calendar: calendar))" }
-        return [state, saved].compactMap { $0 }.joined(separator: " · ")
+        let moment = savedCopyAt.map { MVContactsClock.moment($0, now: now(), calendar: calendar) }
+        if short, let moment { return moment }
+        return [state, moment.map { "list from \($0)" }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The failed-refresh line at the accessibility text sizes, where the whole sentence would lie
+    /// over a row: "Not refreshed", beside its Retry.
+    public var refreshFailureShortLine: String? {
+        refreshFailureLine == nil ? nil : "Not refreshed"
     }
 
     /// A failed read that is not the server being unreachable, over a list still on screen.
@@ -867,10 +896,20 @@ extension MVContactSearchIndex.Field {
     }
 }
 
+/// Whose number a mail's phone number is: "Lena Hofmann · mobile".
+public struct MVPhoneOwner: Equatable, Sendable {
+    public let contactId: UUID
+    public let name: String
+    public let label: String
+
+    public var line: String { "\(name) · \(label)" }
+}
+
 /// "Fetching contacts, 400 of 1,180": the count gathered by the first read and the total its first
 /// page named; without a total, "Fetching contacts… 200 so far", so the number carries its noun.
+/// The short form, for the accessibility text sizes, is "400 of 1,180 fetched" or "200 fetched".
 public enum MVContactsProgress {
-    public static func text(fetched: Int, total: Int?) -> String {
+    public static func text(fetched: Int, total: Int?, short: Bool = false) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -878,9 +917,9 @@ public enum MVContactsProgress {
         formatter.groupingSeparator = ","
         let shown = formatter.string(from: NSNumber(value: fetched)) ?? String(fetched)
         guard fetched > 0 else { return "Fetching contacts…" }
-        guard let total else { return "Fetching contacts… \(shown) so far" }
+        guard let total else { return short ? "\(shown) fetched" : "Fetching contacts… \(shown) so far" }
         let all = formatter.string(from: NSNumber(value: total)) ?? String(total)
-        return "Fetching contacts, \(shown) of \(all)"
+        return short ? "\(shown) of \(all) fetched" : "Fetching contacts, \(shown) of \(all)"
     }
 }
 
