@@ -15,6 +15,9 @@
             router.register("GET", "/calendar/grid/state") { _ in
                 .encoding(CalendarGridDebugState.shared.snapshot())
             }
+            router.register("GET", "/calendar/fixture-clock") { _ in
+                .encoding(CalendarGridDebugState.shared.clockSnapshot())
+            }
         }
     }
 
@@ -30,6 +33,9 @@
         let selectedDay: String
         let columns: [Column]
         let allDay: [String]
+        /// The hour column's red and moving labels: "now 14:02", "moving 16:45".
+        let gutter: [String]
+        let unknownRuns: [String]
         let folded: [Int]
         let nowText: String?
         let offsetY: Double
@@ -49,6 +55,15 @@
         let bottomInset: Double
     }
 
+    /// Whether a fixture run's calendar events stand at the fixture clock: `holds` is `nil` when
+    /// the screen never read the Dentist (an offline or failing fixture), false when it stands
+    /// anywhere else.
+    struct CalendarClockDebugSnapshot: Encodable, Sendable {
+        let fixtureNow: String
+        let dentistStart: String?
+        let holds: Bool?
+    }
+
     struct CalendarViewsDebugSnapshot: Encodable, Sendable {
         let menu: [String]
         let chosen: String
@@ -64,6 +79,7 @@
         private var grid: CalendarGridDebugSnapshot?
         private var month: CalendarMonthDebugSnapshot?
         private var chosen = MVCalendarView.list
+        private var clock: CalendarClockDebugSnapshot?
 
         func record(_ snapshot: CalendarGridDebugSnapshot) {
             lock.lock()
@@ -81,6 +97,18 @@
             lock.lock()
             defer { lock.unlock() }
             chosen = view
+        }
+
+        func recordClock(_ snapshot: CalendarClockDebugSnapshot) {
+            lock.lock()
+            defer { lock.unlock() }
+            clock = snapshot
+        }
+
+        func clockSnapshot() -> CalendarClockDebugSnapshot {
+            lock.lock()
+            defer { lock.unlock() }
+            return clock ?? CalendarClockDebugSnapshot(fixtureNow: "", dentistStart: nil, holds: nil)
         }
 
         func snapshot() -> CalendarViewsDebugSnapshot {

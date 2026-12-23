@@ -50,6 +50,7 @@ private struct ConnectedShell: View {
                         destination(for: route)
                     }
             }
+            .modifier(CalendarQuickSheetPresenter(environment: environment, connection: connection))
             .onChange(of: environment.navigationPath) { _, path in
                 // A path someone set to an area's root shows that area rather than pushing it.
                 if let normalized = environment.shell.normalized(path) {

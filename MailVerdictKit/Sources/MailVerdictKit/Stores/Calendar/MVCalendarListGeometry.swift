@@ -113,6 +113,27 @@ public struct MVCalendarListGeometry: Equatable, Sendable {
         return clamped(tops[index] - topInset, contentHeight: tops[rows.count])
     }
 
+    /// The offset that shows the row of event `key` (its first row) with the least movement from
+    /// `offsetY`: unchanged when the row is wholly visible between the insets, else its top at the
+    /// visible top or its bottom at the visible bottom, whichever is nearer. `nil` while the row
+    /// is not in the List.
+    public func offsetY(revealing key: MVEventKey, in rows: [MVCalendarRow], from offsetY: Double) -> Double? {
+        guard
+            let index = rows.firstIndex(where: { row in
+                if case .event(let event) = row { return event.key == key }
+                return false
+            })
+        else { return nil }
+        let tops = tops(rows)
+        let top = tops[index]
+        let bottom = tops[index + 1]
+        let visibleTop = offsetY + topInset
+        let visibleBottom = offsetY + viewportHeight - bottomInset
+        if top >= visibleTop, bottom <= visibleBottom { return offsetY }
+        let target = top < visibleTop ? top - topInset : bottom + bottomInset - viewportHeight
+        return clamped(target, contentHeight: tops[rows.count])
+    }
+
     /// Whether the jump to `day` has landed for good: the day's month is known, so no row above it
     /// can still change height because it arrived.
     public static func jumpIsFinal(_ day: MVCalendarDay, in rows: [MVCalendarRow]) -> Bool {

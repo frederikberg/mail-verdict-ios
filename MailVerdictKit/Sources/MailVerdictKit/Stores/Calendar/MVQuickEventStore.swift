@@ -38,15 +38,35 @@ public final class MVQuickEventStore {
         public var minute: Int?
         /// "New event with Lena": her name in the line, no invitation unless asked for.
         public var person: MVEventForm.Guest?
+        /// The line it opens with, from outside the calendar: a mail's subject.
+        public var title: String?
+        /// The mail the event is made from, sent with it as its source.
+        public var sourceMessageId: UUID?
 
-        public init(day: MVCalendarDay? = nil, minute: Int? = nil, person: MVEventForm.Guest? = nil) {
+        public init(
+            day: MVCalendarDay? = nil, minute: Int? = nil, person: MVEventForm.Guest? = nil, title: String? = nil,
+            sourceMessageId: UUID? = nil
+        ) {
             self.day = day
             self.minute = minute
             self.person = person
+            self.title = title
+            self.sourceMessageId = sourceMessageId
+        }
+
+        /// What the quick sheet opens with from a person's page or a mail. A person without an
+        /// address is named in the line and cannot be invited.
+        public init(_ request: MVNewEventRequest) {
+            let person = request.personEmail.map { MVEventForm.Guest(email: $0, name: request.personName) }
+            let named = request.personName.flatMap { name -> String? in
+                guard person == nil else { return nil }
+                return name.split(separator: " ").first.map { "with \($0)" }
+            }
+            self.init(person: person, title: request.title ?? named, sourceMessageId: request.sourceMessageId)
         }
 
         /// Opened by + alone: a kept draft comes back into the line.
-        public var isPlain: Bool { minute == nil && person == nil }
+        public var isPlain: Bool { minute == nil && person == nil && title == nil && sourceMessageId == nil }
     }
 
     public enum Chip: String, CaseIterable, Sendable {
@@ -188,6 +208,7 @@ public final class MVQuickEventStore {
             let first = person.shown.split(separator: " ").first.map(String.init) ?? person.shown
             line = "with \(first)"
         }
+        if let title = context.title { line = line.isEmpty ? title : "\(title) \(line)" }
     }
 
     private func restore(_ draft: MVQuickEventDraft) {
@@ -622,7 +643,10 @@ public final class MVQuickEventStore {
         isAdding = true
         defer { isAdding = false }
         let uid = UUID().uuidString.lowercased()
-        guard let request = form.createRequest(timeZone: clock.timeZone, uid: uid, notify: notify) else { return }
+        guard
+            let request = form.createRequest(
+                timeZone: clock.timeZone, uid: uid, notify: notify, sourceMessageId: context.sourceMessageId)
+        else { return }
         // What the event is made of, as it was when Return was pressed: the person may type on
         // while the add is on its way.
         let typed = line
@@ -644,6 +668,7 @@ public final class MVQuickEventStore {
             added = Added(
                 message: message, key: created.id, objectId: created.objectId, queuedUid: nil, canUndo: invited == 0,
                 draft: sent)
+            calendarStore.reveal(created.id, on: form.startDay)
         } catch let error where error.mvIsServerUnreachable {
             guard form.guests.isEmpty else {
                 notice = MVEventWriteMessage.guestsNeedConnection
@@ -660,6 +685,7 @@ public final class MVQuickEventStore {
             added = Added(
                 message: MVEventWriteMessage.queued, key: nil, objectId: nil, queuedUid: uid, canUndo: true, draft: sent
             )
+            if let queued = calendarStore.queued(uid: uid) { calendarStore.reveal(queued.key, on: form.startDay) }
         } catch {
             notice = "Not added: \(error.mvUserMessage). What you typed is kept."
             await writeDraft()

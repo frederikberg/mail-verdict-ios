@@ -250,7 +250,9 @@ public struct MVEventForm: Codable, Equatable, Sendable {
 
     /// A new event's request. `uid` is made on the phone, so sending it twice creates one event.
     /// `notify` is sent as given: `false` whenever the person was not asked about mail.
-    public func createRequest(timeZone: TimeZone, uid: String, notify: Bool) -> EventCreateRequest? {
+    public func createRequest(
+        timeZone: TimeZone, uid: String, notify: Bool, sourceMessageId: UUID? = nil
+    ) -> EventCreateRequest? {
         guard let calendarId, !trimmedTitle.isEmpty else { return nil }
         let times = createTimes(timeZone: timeZone)
         return EventCreateRequest(
@@ -259,7 +261,7 @@ public struct MVEventForm: Codable, Equatable, Sendable {
             description: notes.isEmpty ? nil : notes, rrule: rrule,
             attendees: guests.isEmpty ? nil : guests.map { EventAttendeeIn(email: $0.email, cn: $0.name) },
             reminders: reminders.isEmpty ? nil : reminders.map(\.wire), transparency: free ? .transparent : nil,
-            uid: uid, notify: notify)
+            uid: uid, sourceMessageId: sourceMessageId, notify: notify)
     }
 
     /// The fields that differ from `base`.

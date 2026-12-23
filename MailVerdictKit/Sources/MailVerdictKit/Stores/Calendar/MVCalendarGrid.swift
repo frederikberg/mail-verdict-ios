@@ -149,21 +149,37 @@ public struct MVCalendarAllDayItem: Equatable, Sendable, Identifiable {
     public let colorHex: String
     public let style: MVCalendarGridBlock.Style
     public let isStruck: Bool
+    /// It runs on before the page's first day or after its last: that end is drawn square.
+    public let continuesBefore: Bool
+    public let continuesAfter: Bool
     public let accessibilityLabel: String
+}
+
+/// Days of a page whose month is not known, next to each other and for the same reason: said once
+/// across them, not once per column.
+public struct MVCalendarUnknownRun: Equatable, Sendable {
+    public let startColumn: Int
+    public let endColumn: Int
+    public let text: String
+    public let isLoading: Bool
 }
 
 /// One page of a time grid: its day columns, the all-day row above them, and the now line.
 public struct MVCalendarGridPage: Equatable, Sendable {
-    /// Rows of the all-day row: the same on every page, so nothing above the grid changes height
-    /// when it pages.
-    public static let allDayLanes = 2
+    /// Rows of the all-day row: the same on every page of a view, so nothing above the grid
+    /// changes height when it pages. Day has one (a day seldom holds two all-day events, and the
+    /// fold opens the List); 3 Days and Week two, where a bar over several days and a day's own
+    /// event often meet.
+    public static func allDayLanes(columns: Int) -> Int { columns == 1 ? 1 : 2 }
 
     public let firstDay: MVCalendarDay
     public let columns: [MVCalendarGridColumn]
     public let allDay: [MVCalendarAllDayItem]
-    /// Per column, how many all-day items do not fit the row ("+3"); a fold takes the second
-    /// lane, so the row never grows.
+    /// Per column, how many all-day items do not fit the row ("+3"). With two lanes a fold takes
+    /// the second; with one it stands at the lane's end; the row never grows.
     public let foldedPerColumn: [Int]
+    public let allDayLanes: Int
+    public let unknownRuns: [MVCalendarUnknownRun]
     /// "14:02" while today is on the page.
     public let nowText: String?
     public let nowMinute: Int?
@@ -202,14 +218,17 @@ public struct MVCalendarGridInput: Sendable {
     public var clock: MVCalendarClock
     public var placed: [MVEventKey: MVCalendarOccurrence]
     public var drag: MVCalendarDragPreview?
+    /// The phone's own Birthdays, when they are shown.
+    public var birthdays: [MVEventKey: MVBirthdayEntry]
 
     public init(
         days: [MVCalendarDay: [MVCalendarDayEntry]], events: [MVEventKey: EventInstance],
         queued: [MVEventKey: MVQueuedEvent], calendars: [UUID: MVCalendar], knownMonths: Set<MVCalendarMonth>,
         loadingMonths: Set<MVCalendarMonth>, failedMonths: [MVCalendarMonth: MVCalendarStore.Failure],
         selectedDay: MVCalendarDay, now: Date, clock: MVCalendarClock, placed: [MVEventKey: MVCalendarOccurrence] = [:],
-        drag: MVCalendarDragPreview? = nil
+        drag: MVCalendarDragPreview? = nil, birthdays: [MVEventKey: MVBirthdayEntry] = [:]
     ) {
+        self.birthdays = birthdays
         self.days = days
         self.events = events
         self.queued = queued
@@ -235,10 +254,16 @@ public struct MVCalendarGridInput: Sendable {
             calendars: Dictionary(store.calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
             knownMonths: Set(store.cache.months.keys), loadingMonths: store.loadingMonths,
             failedMonths: store.failedMonths, selectedDay: store.selectedDay, now: store.now, clock: store.clock,
-            placed: placed, drag: drag)
+            placed: placed, drag: drag, birthdays: store.shownBirthdays)
     }
 
     public var today: MVCalendarDay { MVWallClock(now, in: clock.timeZone).day }
+
+    /// Whether a day's entry under `key` has something to draw from: an event of the server's, one
+    /// waiting on the phone, or a birthday. Nothing else takes a lane or a column.
+    public func draws(_ key: MVEventKey) -> Bool {
+        events[key] != nil || queued[key] != nil || birthdays[key] != nil
+    }
 }
 
 /// Builds the grid's pages: what each day column draws, worked out here so the view only places
@@ -255,7 +280,7 @@ public enum MVCalendarGridBuilder {
         let marks = MVCalendarDays.todayMarks(input.days[today] ?? [], now: input.now)
 
         let columns = pageDays.map { day -> MVCalendarGridColumn in
-            let entries = (days[day] ?? []).filter { !$0.segment.isAllDayRow }
+            let entries = (days[day] ?? []).filter { !$0.segment.isAllDayRow && input.draws($0.occurrence.key) }
             let (known, text) = knownState(day, input: input)
             let blocks =
                 known == .known
@@ -265,11 +290,30 @@ public enum MVCalendarGridBuilder {
                 unknownText: text, blocks: blocks, nowMinute: day == today ? nowMinute : nil)
         }
 
-        let (allDay, folded) = allDayRow(pageDays, days: days, input: input)
+        let lanes = MVCalendarGridPage.allDayLanes(columns: count)
+        let (allDay, folded) = allDayRow(pageDays, days: days, lanes: lanes, input: input)
         let showsToday = pageDays.contains(today)
         return MVCalendarGridPage(
-            firstDay: firstDay, columns: columns, allDay: allDay, foldedPerColumn: folded,
-            nowText: showsToday ? clock.time(minuteOfDay: nowMinute) : nil, nowMinute: showsToday ? nowMinute : nil)
+            firstDay: firstDay, columns: columns, allDay: allDay, foldedPerColumn: folded, allDayLanes: lanes,
+            unknownRuns: unknownRuns(columns), nowText: showsToday ? clock.time(minuteOfDay: nowMinute) : nil,
+            nowMinute: showsToday ? nowMinute : nil)
+    }
+
+    /// Neighbouring columns not known for the same reason, as one run each.
+    static func unknownRuns(_ columns: [MVCalendarGridColumn]) -> [MVCalendarUnknownRun] {
+        var runs: [MVCalendarUnknownRun] = []
+        for (index, column) in columns.enumerated() {
+            guard let text = column.unknownText else { continue }
+            if let last = runs.last, last.endColumn == index - 1, last.text == text {
+                runs[runs.count - 1] = MVCalendarUnknownRun(
+                    startColumn: last.startColumn, endColumn: index, text: text, isLoading: last.isLoading)
+            } else {
+                runs.append(
+                    MVCalendarUnknownRun(
+                        startColumn: index, endColumn: index, text: text, isLoading: column.known == .loading))
+            }
+        }
+        return runs
     }
 
     /// The page's days with the dropped events where they were dropped; and apart from them,
@@ -414,15 +458,17 @@ public enum MVCalendarGridBuilder {
             .compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// The all-day row: up to two rows of bars; when a day holds more, one row of bars and the
-    /// second row says how many more ("+3"), so the row is always two rows high.
+    /// The all-day row, `lanes` rows of bars high. With two lanes, a day holding more keeps one
+    /// row of bars and the second says how many more ("+3"); with one, the first bar stays and
+    /// "+2" stands at the lane's end. Only what can be drawn takes a lane.
     static func allDayRow(
-        _ pageDays: [MVCalendarDay], days: [MVCalendarDay: [MVCalendarDayEntry]], input: MVCalendarGridInput
+        _ pageDays: [MVCalendarDay], days: [MVCalendarDay: [MVCalendarDayEntry]], lanes laneCount: Int,
+        input: MVCalendarGridInput
     ) -> ([MVCalendarAllDayItem], [Int]) {
         guard let first = pageDays.first, let last = pageDays.last else { return ([], []) }
         var spans: [MVEventKey: MVCalendarGridLayout.SpanItem] = [:]
         for day in pageDays {
-            for entry in days[day] ?? [] where entry.segment.isAllDayRow {
+            for entry in days[day] ?? [] where entry.segment.isAllDayRow && input.draws(entry.occurrence.key) {
                 let key = entry.occurrence.key
                 guard spans[key] == nil else { continue }
                 // A timed event's all-day part covers only its whole days in between.
@@ -433,12 +479,10 @@ public enum MVCalendarGridBuilder {
             }
         }
         let items = Array(spans.values)
-        var lanes = MVCalendarGridLayout.lanes(
-            items, from: first, through: last, maxRows: MVCalendarGridPage.allDayLanes)
-        var folds = false
-        if !lanes.hidden.isEmpty {
-            lanes = MVCalendarGridLayout.lanes(
-                items, from: first, through: last, maxRows: MVCalendarGridPage.allDayLanes - 1)
+        var lanes = MVCalendarGridLayout.lanes(items, from: first, through: last, maxRows: laneCount)
+        var folds = !lanes.hidden.isEmpty
+        if folds, laneCount > 1 {
+            lanes = MVCalendarGridLayout.lanes(items, from: first, through: last, maxRows: laneCount - 1)
             folds = true
         }
         let clock = input.clock
@@ -451,13 +495,24 @@ public enum MVCalendarGridBuilder {
                 dayCount > 1
                 ? "all-day, \(clock.dayTitle(span.firstDay, today: input.today)) to \(clock.dayTitle(span.lastDay, today: input.today))"
                 : "all-day"
+            let before = span.firstDay < first
+            let after = span.lastDay > last
+            if let birthday = input.birthdays[span.key] {
+                return MVCalendarAllDayItem(
+                    key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: birthday.title,
+                    colorHex: MVBirthdayCalendar.colorHex, style: .solid, isStruck: false, continuesBefore: before,
+                    continuesAfter: after,
+                    accessibilityLabel: [birthday.title, range, MVBirthdayCalendar.name, birthday.age]
+                        .compactMap { $0 }.joined(separator: ", "))
+            }
             if let queued = input.queued[span.key] {
                 let calendar = input.calendars[queued.calendarId]
                 let title = MVCalendarListBuilder.title(queued.summary)
                 return MVCalendarAllDayItem(
                     key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: title,
                     colorHex: calendar.map(CalendarColor.resolve) ?? MVCalendarListBuilder.fallbackColor,
-                    style: queued.free ? .free : .solid, isStruck: false,
+                    style: queued.free ? .free : .solid, isStruck: false, continuesBefore: before,
+                    continuesAfter: after,
                     accessibilityLabel: [title, range, calendar?.displayName, "not sent yet"].compactMap { $0 }
                         .joined(separator: ", "))
             }
@@ -474,12 +529,65 @@ public enum MVCalendarGridBuilder {
             return MVCalendarAllDayItem(
                 key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: title,
                 colorHex: calendar.map(CalendarColor.resolve) ?? MVCalendarListBuilder.fallbackColor, style: style,
-                isStruck: look.isStruck,
+                isStruck: look.isStruck, continuesBefore: before, continuesAfter: after,
                 accessibilityLabel: [title, range, calendar?.displayName].compactMap { $0 }.joined(separator: ", "))
         }
         .sorted { ($0.lane, $0.startColumn, $0.key) < ($1.lane, $1.startColumn, $1.key) }
         let folded = pageDays.map { folds ? lanes.hiddenPerDay[$0] ?? 0 : 0 }
         return (allDay, folded)
+    }
+}
+
+/// One label of a grid's hour column: an hour at its line, the time now in red, or, while an event
+/// is moved or a new one placed, where it would start and end, at the block's edges and outside
+/// the finger.
+public struct MVCalendarGutterLabel: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case hour
+        case now
+        case moving
+    }
+
+    public let text: String
+    public let minute: Int
+    public let kind: Kind
+}
+
+extension MVCalendarGridBuilder {
+    /// The hour column's labels. An hour label too close to the time now or to a moving edge is
+    /// left out, and the time now gives way to a moving edge, so no two labels overlap. A moving
+    /// event's end is labelled only when it is at least half an hour after its start.
+    public static func gutterLabels(
+        clock: MVCalendarClock, now: Date, showsNow: Bool, moving: MVCalendarDragPreview?
+    ) -> [MVCalendarGutterLabel] {
+        let gap = 15
+        var moved: [MVCalendarGutterLabel] = []
+        if let moving {
+            let start = MVWallClock(moving.start, in: clock.timeZone)
+            let end = MVWallClock(moving.end, in: clock.timeZone)
+            let endMinute = end.day > start.day ? 1440 : end.minuteOfDay
+            moved.append(
+                MVCalendarGutterLabel(
+                    text: clock.time(minuteOfDay: start.minuteOfDay), minute: start.minuteOfDay, kind: .moving))
+            if endMinute - start.minuteOfDay >= 30 {
+                moved.append(
+                    MVCalendarGutterLabel(
+                        text: clock.time(minuteOfDay: end.minuteOfDay), minute: endMinute, kind: .moving))
+            }
+        }
+        var taken = moved.map(\.minute)
+        var labels: [MVCalendarGutterLabel] = []
+        if showsNow {
+            let minute = MVWallClock(now, in: clock.timeZone).minuteOfDay
+            if !taken.contains(where: { abs($0 - minute) <= gap }) {
+                labels.append(MVCalendarGutterLabel(text: clock.time(minuteOfDay: minute), minute: minute, kind: .now))
+                taken.append(minute)
+            }
+        }
+        for hour in 0...24 where !taken.contains(where: { abs($0 - hour * 60) <= gap }) {
+            labels.append(MVCalendarGutterLabel(text: clock.hourLabel(hour), minute: hour * 60, kind: .hour))
+        }
+        return labels + moved
     }
 }
 

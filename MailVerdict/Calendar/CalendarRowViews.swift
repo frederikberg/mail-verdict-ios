@@ -498,17 +498,30 @@ struct CalendarMissingMonthRow: View {
         return Text("\(lead) \(Text(text).foregroundStyle(tint))")
     }
 
+    private var leading: CGFloat {
+        CalendarRowMetrics.titleLeading(timeColumn: timeColumnWidth, stacked: typeSize.isAccessibilitySize)
+    }
+
     var body: some View {
         paragraph
             .font(.subheadline)
             .lineLimit(typeSize.isAccessibilitySize ? 8 : 4, reservesSpace: true)
-            .padding(
-                .leading,
-                CalendarRowMetrics.titleLeading(timeColumn: timeColumnWidth, stacked: typeSize.isAccessibilitySize)
-            )
+            .padding(.leading, leading)
             .padding(.trailing, CalendarRowMetrics.edge)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(alignment: .topLeading) { ring }
+    }
+
+    /// The strip's mark for a day not known, where an event row has its colour bar, so the two
+    /// explain each other.
+    private var ring: some View {
+        Circle()
+            .strokeBorder(Color.secondary, lineWidth: 1)
+            .frame(width: 7, height: 7)
+            .padding(.leading, max(leading - 14, 4))
+            .padding(.top, 18)
+            .accessibilityHidden(true)
     }
 }
 

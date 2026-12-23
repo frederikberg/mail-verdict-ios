@@ -77,6 +77,7 @@ private struct CalendarsList: View {
                 BirthdaysRow(isShown: sheet.birthdaysShown) { manage.setBirthdaysShown(!sheet.birthdaysShown) }
             }
             footer(sheet)
+            CalendarLookLegend()
         }
     }
 
@@ -384,5 +385,40 @@ struct CalendarPalette: View {
         .frame(width: 40, height: 40)
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Circle())
+    }
+}
+
+/// What the looks of an event mean, in the calendar's own drawing: the one place the grid's marks
+/// are explained in words.
+private struct CalendarLookLegend: View {
+    var body: some View {
+        Section("How events are drawn") {
+            row(.solid, struck: false, "Yours, or accepted")
+            row(.outlined, struck: false, "An invitation not answered yet")
+            row(.striped, struck: false, "You answered Tentative")
+            row(.free, struck: false, "Marked Free: does not block the time")
+            row(.free, struck: true, "Cancelled, or declined")
+        }
+    }
+
+    private func row(_ style: MVCalendarGridBlock.Style, struck: Bool, _ text: String) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 0) {
+                if style != .free {
+                    Rectangle().fill(MVPalette.tint.opacity(struck ? 0.5 : 1)).frame(width: 3)
+                }
+                Text("Event")
+                    .font(.caption.weight(style == .free ? .regular : .semibold))
+                    .strikethrough(struck)
+                    .opacity(struck ? 0.55 : 1)
+                    .padding(.horizontal, 4)
+                Spacer(minLength: 0)
+            }
+            .frame(width: 64, height: 24)
+            .background { CalendarBlockBackground(style: style, color: MVPalette.tint, lifted: false) }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .accessibilityHidden(true)
+            Text(text).font(.subheadline)
+        }
     }
 }

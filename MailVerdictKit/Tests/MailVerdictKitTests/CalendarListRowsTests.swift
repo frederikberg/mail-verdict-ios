@@ -275,7 +275,11 @@ final class CalendarListRowsTests: XCTestCase {
         XCTAssertEqual(
             sunday.week(containing: CalendarFixture.day("2026-12-21")).days.first?.day,
             CalendarFixture.day("2026-12-20"))
-        XCTAssertEqual(sunday.week(containing: CalendarFixture.day("2027-01-04")).number, 1)
+        // Where weeks start on Sunday the region counts them: week 1 holds 1 January, so the row
+        // of 27 December 2026 to 2 January 2027 is week 1 and the next one week 2.
+        XCTAssertEqual(sunday.week(containing: CalendarFixture.day("2027-01-01")).number, 1)
+        XCTAssertEqual(sunday.week(containing: CalendarFixture.day("2026-12-26")).number, 52)
+        XCTAssertEqual(sunday.week(containing: CalendarFixture.day("2027-01-04")).number, 2)
     }
 
     /// The open month is one height whatever month it shows, so the List under it never moves

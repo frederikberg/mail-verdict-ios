@@ -730,6 +730,29 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertEqual(eventTitles(reader, on: today), ["Standup", "1:1 with Mira"])
     }
 
+    func testTheFailureLineNamesACopysTimeOnlyForAMonthWhoseOwnReadFailed() async {
+        let storage = MVMemoryCalendarStorage()
+        let first = makeStore(server(), storage: storage)
+        await first.load()
+        first.ensureLoaded([CalendarFixture.month(2027, 3)])
+        await first.settle()
+        for _ in 0..<200 {
+            if let copy = await storage.loadCopy(), copy.cache.isKnown(CalendarFixture.month(2027, 3)) { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+
+        let failing = MVCalendarStore(
+            backend: MVCalendarFixtureBackend(behaviour: .failing, now: CalendarFixture.now),
+            storage: storage, clock: CalendarFixture.clock, now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        await failing.load()
+        await failing.settle()
+        XCTAssertTrue(failing.cache.isKnown(CalendarFixture.month(2027, 3)), "March is on the phone")
+        XCTAssertEqual(
+            failing.refreshFailureLine(for: CalendarFixture.month(2026, 12)), "Could not refresh · copy from 14:02")
+        // March was not read in this run, so its copy is not what failed.
+        XCTAssertEqual(failing.refreshFailureLine(for: CalendarFixture.month(2027, 3)), "Could not refresh")
+    }
+
     func testTheCapsuleAndTheFailureLineSpeakOfTheMonthInView() async {
         let storage = MVMemoryCalendarStorage()
         let first = makeStore(server(), storage: storage)

@@ -36,6 +36,15 @@ final class CalendarStoreHolder {
         if !Self.isFixtureRun { made.phonePreferences = MVCalendarPhonePreferences(defaults: .standard) }
         self.clock = clock
         made.subscribeToLive(connection.liveEventHub)
+        #if DEBUG
+            if MVFixtureLaunch.isEnabled() {
+                Task { @MainActor in
+                    await made.load()
+                    await made.settle()
+                    CalendarGridFixtures.recordClock(made)
+                }
+            }
+        #endif
         store = made
         self.backend = backend
         self.drafts = drafts

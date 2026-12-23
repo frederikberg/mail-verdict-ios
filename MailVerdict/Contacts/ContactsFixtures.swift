@@ -47,7 +47,7 @@ import UIKit
         /// The corpus's contact routes, the recent correspondents a search for "web" finds, and the
         /// newest mail with a person.
         static func registerRoutes() {
-            CalendarContactsFixtureCorpus.register()
+            CalendarContactsFixtureCorpus.register(now: CalendarFixtures.now)
             let encoder = JSONEncoder.mvDefault
             let recent = [
                 ContactSearchHitOut(

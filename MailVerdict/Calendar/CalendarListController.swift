@@ -177,9 +177,27 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             store.cancelJump()
             return
         }
+        if let key = jump.reveal {
+            revealRow(key, of: jump)
+            return
+        }
         guard let target = geometry().offsetY(jumpingTo: jump.day, in: appliedRows) else { return }
         UIView.performWithoutAnimation { write(target) }
         if MVCalendarListGeometry.jumpIsFinal(jump.day, in: appliedRows) { store.jumpLanded(jump) }
+    }
+
+    /// An event just added: the List moves only as far as it takes to show its row, and not at
+    /// all when the row is in view. Waits for the row while its month is still being read.
+    private func revealRow(_ key: MVEventKey, of jump: MVCalendarStore.Jump) {
+        if let target = geometry().offsetY(revealing: key, in: appliedRows, from: offsetY) {
+            UIView.performWithoutAnimation { write(target) }
+            store.jumpLanded(jump)
+        } else if MVCalendarListGeometry.jumpIsFinal(jump.day, in: appliedRows),
+            !store.loadingMonths.contains(jump.day.calendarMonth)
+        {
+            // Read and not listed (a hidden calendar, a declined invitation): nothing to show.
+            store.jumpLanded(jump)
+        }
     }
 
     private var offsetY: Double { Double(tableView.contentOffset.y) }

@@ -38,7 +38,7 @@ public enum MVCalendarRowKind: String, CaseIterable, Hashable, Sendable {
     case month
     case dayHeader
     case event
-    /// An event with a pill ("Now", "in 58 min", "Answer"): the same height as `event` where the
+    /// An event with a pill ("Now", "in 58 min", "No answer"): the same height as `event` where the
     /// pill shares the title's line, one line more where the largest text sizes give it its own.
     case eventWithPill
     case nowLine
@@ -449,7 +449,7 @@ public enum MVCalendarListBuilder {
         let pill: (String, MVCalendarEventRow.PillTone)? = {
             if look.isStruck { return nil }
             if case .running = mark, let text = mark.flatMap(MVCalendarRelativeText.pill) { return (text, .now) }
-            if look.waitsForAnswer { return ("Answer", .waits) }
+            if look.waitsForAnswer { return ("No answer", .waits) }
             if case .next = mark, let text = mark.flatMap(MVCalendarRelativeText.pill) { return (text, .soon) }
             return nil
         }()

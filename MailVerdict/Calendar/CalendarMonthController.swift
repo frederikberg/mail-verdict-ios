@@ -106,12 +106,26 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
         report()
     }
 
-    /// One immediate write: the week's row `fraction` of the way down what is visible.
+    /// One immediate write: the week's row about `fraction` of the way down what is visible, on a
+    /// row boundary, so the top row is always whole and never a sliver of the week before.
     private func scroll(toWeek week: Int, fraction: CGFloat) {
         let visible = tableView.bounds.height - tableView.contentInset.bottom
-        let wanted = CGFloat(week) * rowHeight - (visible - rowHeight) * fraction
+        let rowsAbove = ((visible - rowHeight) * fraction / max(rowHeight, 1)).rounded(.down)
+        let wanted = CGFloat(week) * rowHeight - rowsAbove * rowHeight
         let highest = max(tableView.contentSize.height + tableView.contentInset.bottom - tableView.bounds.height, 0)
         tableView.setContentOffset(CGPoint(x: 0, y: min(max(wanted, 0), highest)), animated: false)
+    }
+
+    /// A scroll comes to rest on a row boundary, every row the same height, so the top row is
+    /// whole wherever the reader stops.
+    func scrollViewWillEndDragging(
+        _ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        guard rowHeight > 0 else { return }
+        let highest = max(scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height, 0)
+        let target = targetContentOffset.pointee.y
+        guard target > 0, target < highest else { return }
+        targetContentOffset.pointee.y = min((target / rowHeight).rounded() * rowHeight, highest)
     }
 
     private var topWeek: Int { Int(tableView.contentOffset.y / max(rowHeight, 1)) }

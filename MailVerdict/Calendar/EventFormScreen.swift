@@ -229,18 +229,35 @@ struct EventFormScreen: View {
         }
         if let title = store.earlierDraftTitle {
             Section {
-                noticeRow("Earlier draft: \(title)", action: "Use") { Task { await store.useEarlierDraft() } }
+                noticeRow(
+                    "Earlier draft: \(title)", action: "Use", perform: { Task { await store.useEarlierDraft() } },
+                    dismiss: { Task { await store.dismissEarlierDraft() } })
+            }
+        } else if store.dismissedEarlier != nil {
+            Section {
+                noticeRow("Earlier draft removed", action: "Undo") { Task { await store.undoDismissEarlier() } }
             }
         }
     }
 
-    private func noticeRow(_ text: String, action: String, perform: @escaping () -> Void) -> some View {
+    /// A notice with its action and, for an earlier draft, the x that puts it away, as the quick
+    /// sheet's line has.
+    private func noticeRow(
+        _ text: String, action: String, perform: @escaping () -> Void, dismiss: (() -> Void)? = nil
+    ) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Label(text, systemImage: "arrow.uturn.backward.circle").font(.subheadline)
             Spacer(minLength: 8)
             Button(action, action: perform)
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.borderless)
+            if let dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Remove earlier draft")
+            }
         }
     }
 
@@ -346,15 +363,21 @@ struct EventFormScreen: View {
     }
 
     /// "Starts", then its day and its time, each a chip that opens its wheel under the row. When
-    /// the chips do not fit beside the word (large text), they go under it.
+    /// the chips do not fit beside the word (large text), they go under it. Starts and Ends decide
+    /// this once for both: each row tries to fit the wider of the two pairs (`widest`, laid out
+    /// hidden under its own), so one card never has one row beside and one under.
     private func whenRow(
         _ label: String, day: String, time: String?, dayPicker: WhenPicker, timePicker: WhenPicker
     ) -> some View {
-        ViewThatFits(in: .horizontal) {
+        let text = store.whenText
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 Text(label).padding(.leading, 40)
                 Spacer(minLength: 8)
-                whenChips(day: day, time: time, dayPicker: dayPicker, timePicker: timePicker)
+                ZStack(alignment: .trailing) {
+                    widest(text)
+                    whenChips(day: day, time: time, dayPicker: dayPicker, timePicker: timePicker)
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(label).padding(.leading, 40)
@@ -362,6 +385,16 @@ struct EventFormScreen: View {
                     .padding(.leading, 40)
             }
         }
+    }
+
+    /// Both rows' chips, invisible, for the width the decision is made by.
+    private func widest(_ text: MVEventFormStore.WhenText) -> some View {
+        ZStack {
+            whenChips(day: text.startDay, time: text.startTime, dayPicker: .startDay, timePicker: .startTime)
+            whenChips(day: text.endDay, time: text.endTime, dayPicker: .endDay, timePicker: .endTime)
+        }
+        .hidden()
+        .accessibilityHidden(true)
     }
 
     private func whenChips(day: String, time: String?, dayPicker: WhenPicker, timePicker: WhenPicker) -> some View {

@@ -179,6 +179,28 @@ while IFS= read -r id; do
       fail=1
     fi
 
+    # A calendar screen whose events were placed by the device's clock instead of the fixture's
+    # shows the afternoon's events at night, and its pictures cannot show what they are for.
+    # The Dentist stands at 58 minutes after the run's 14:02; `holds` is null where the screen
+    # never read it (an offline or failing fixture). The grid's and the List's own state goes
+    # beside the picture, so a reviewer can read what each view drew.
+    case "$id" in
+      c[0-9]*)
+        mkdir -p artifacts/state
+        curl -sS --max-time 3 "http://127.0.0.1:8765/calendar/grid/state" -o "artifacts/state/$id-grid.json" 2>/dev/null || true
+        curl -sS --max-time 3 "http://127.0.0.1:8765/calendar/state" -o "artifacts/state/$id-list.json" 2>/dev/null || true
+        clock=$(curl -sS --max-time 3 "http://127.0.0.1:8765/calendar/fixture-clock" 2>/dev/null || echo "")
+        echo "$id: fixture clock $clock"
+        if [ -z "$clock" ]; then
+          echo "::error::screen '$id' did not answer /calendar/fixture-clock"
+          fail=1
+        elif echo "$clock" | python3 -c "import json,sys; sys.exit(0 if json.load(sys.stdin).get('holds') is False else 1)"; then
+          echo "::error::screen '$id' placed its calendar events by another clock than the fixture's: $clock"
+          fail=1
+        fi
+        ;;
+    esac
+
     # Each AppEnvironment owns a live stream and an intent ledger, and a second one is
     # invisible on screen — it shows up as the server being hammered and the app's own
     # requests timing out behind the extra streams. Two are legitimate: the shell's, and
