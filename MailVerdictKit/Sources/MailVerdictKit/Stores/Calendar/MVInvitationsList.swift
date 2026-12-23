@@ -21,7 +21,7 @@ public struct MVInvitationRow: Equatable, Sendable, Identifiable {
         case openMail(UUID)
         case notNow
         /// A row set aside, back among the counted ones.
-        case backToList
+        case bringBack
 
         public var title: String {
             switch self {
@@ -34,7 +34,7 @@ public struct MVInvitationRow: Equatable, Sendable, Identifiable {
             case .addToCalendar: return "Add to calendar…"
             case .openMail: return "Open mail"
             case .notNow: return "Not now"
-            case .backToList: return "Back to the list"
+            case .bringBack: return "Bring back"
             }
         }
 
@@ -64,7 +64,7 @@ public struct MVInvitationRow: Equatable, Sendable, Identifiable {
     /// "in 1 h 28 min", "Now · 28 min left": an event today, as the event's page and search say it.
     public let pill: MVEventPage.Pill?
     public let buttons: [Button]
-    /// "Not now" or "Back to the list", beside the title.
+    /// "Not now" or "Bring back", beside the title.
     public let aside: Button?
     public let opens: Opens
 
@@ -134,8 +134,7 @@ public enum MVInvitationsList {
         guard setAside > 0 else { return ("No open invitations", "Invitations to answer show up here.") }
         return (
             "No open invitations",
-            setAside == 1
-                ? "1 is set aside, at the end of this list." : "\(setAside) are set aside, at the end of this list."
+            setAside == 1 ? "1 is set aside, below." : "\(setAside) are set aside, below."
         )
     }
 
@@ -193,7 +192,7 @@ public enum MVInvitationsList {
             overlap = MVInvitationLine(sentence, bold: item.overlaps.map { MVCalendarListBuilder.title($0.summary) })
         }
         // Spam is never counted, so there is nothing to set it aside from.
-        let aside: MVInvitationRow.Button? = item.fromSpam ? nil : item.setAside ? .backToList : .notNow
+        let aside: MVInvitationRow.Button? = item.fromSpam ? nil : item.setAside ? .bringBack : .notNow
         // Only what decides the order of work: running now, or later today.
         let pill = MVEventPage.pill(start: item.start, end: item.end, allDay: item.allDay, now: now, clock: clock)
             .flatMap { $0.tone == .plain ? nil : $0 }

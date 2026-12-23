@@ -12,6 +12,10 @@ struct CalendarInvitationRow: View {
     let working: Bool
     /// The confirmation for this row is being prepared or shown.
     let answering: Bool
+    /// The answer pressed on this row, while its confirmation is prepared.
+    let preparing: MVInvitationRow.Button?
+    /// Another row's answer is under way: this row's answers wait for it.
+    let answersWait: Bool
     let act: (MVInvitationRow.Button) -> Void
     let open: () -> Void
 
@@ -30,7 +34,8 @@ struct CalendarInvitationRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             CalendarInvitationButtons(
-                buttons: row.buttons, offline: offline, busy: working || answering, act: act)
+                buttons: row.buttons, offline: offline, busy: working || answering, preparing: preparing,
+                answersWait: answersWait, act: act)
         }
         .padding(.vertical, 6)
     }
@@ -126,6 +131,9 @@ struct CalendarInvitationButtons: View {
     let buttons: [MVInvitationRow.Button]
     let offline: Bool
     let busy: Bool
+    /// Shows a spinner in place of its words, keeping its colour and width.
+    let preparing: MVInvitationRow.Button?
+    let answersWait: Bool
     let act: (MVInvitationRow.Button) -> Void
 
     var body: some View {
@@ -141,10 +149,24 @@ struct CalendarInvitationButtons: View {
         }
     }
 
+    private func title(_ button: MVInvitationRow.Button) -> some View {
+        Text(button.title).fontWeight(.semibold).lineLimit(1).fixedSize()
+            .opacity(button == preparing ? 0 : 1)
+            .overlay { if button == preparing { ProgressView().controlSize(.small) } }
+            .frame(maxWidth: .infinity)
+    }
+
+    /// The pressed answer keeps its colour while it works; a second press on it is ignored by the
+    /// screen, which answers one row at a time.
+    private func isDisabled(_ button: MVInvitationRow.Button) -> Bool {
+        guard button != preparing else { return false }
+        return busy || (offline && button.needsConnection) || (answersWait && Self.isAnswer(button))
+    }
+
     @ViewBuilder
     private func item(_ button: MVInvitationRow.Button, first: Bool) -> some View {
-        let label = Text(button.title).fontWeight(.semibold).lineLimit(1).fixedSize().frame(maxWidth: .infinity)
-        let disabled = busy || (offline && button.needsConnection)
+        let label = title(button)
+        let disabled = isDisabled(button)
         if first && !Self.isAnswer(button) {
             Button {
                 act(button)

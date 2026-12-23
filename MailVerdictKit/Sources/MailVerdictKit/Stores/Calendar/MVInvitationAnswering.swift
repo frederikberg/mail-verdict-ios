@@ -10,6 +10,9 @@ import Observation
 public final class MVInvitationAnswering {
     public let item: InvitationItem
     public let ownSide: MVEventOwnSideStore
+    /// The answer button pressed, while the event is read before its confirmation opens: that
+    /// button shows it is working, and every other row's answers wait.
+    public private(set) var preparing: MVInvitationRow.Button?
 
     public init(
         item: InvitationItem, key: MVEventKey, calendarStore: MVCalendarStore, readBackend: any MVCalendarBackend,
@@ -23,6 +26,8 @@ public final class MVInvitationAnswering {
     /// Reads the event and its calendar's address, then opens the reply confirmation (or answers
     /// at once when nobody organizes the event). Returns why nothing could be answered, if so.
     public func start(_ reply: RespondRequest.Reply) async -> String? {
+        preparing = Self.button(reply)
+        defer { preparing = nil }
         let calendarStore = ownSide.page.calendarStore
         await calendarStore.load()
         await ownSide.page.refresh()
@@ -33,6 +38,14 @@ public final class MVInvitationAnswering {
         await ownSide.readMailState()
         if let reason = ownSide.whyNotAnswerable { return reason }
         return await ownSide.answer(reply, wholeSeries: item.rrule != nil)
+    }
+
+    static func button(_ reply: RespondRequest.Reply) -> MVInvitationRow.Button {
+        switch reply {
+        case .accepted: return .accept
+        case .tentative: return .tentative
+        case .declined: return .decline
+        }
     }
 
     /// The answer was taken: the confirmation is closed and the event carries an answer.
