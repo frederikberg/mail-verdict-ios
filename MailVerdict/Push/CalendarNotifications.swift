@@ -199,8 +199,10 @@ final class CalendarNotifications {
 
 /// The notification centre as the scheduler sees it.
 private struct SystemNotificationCenter: MVLocalNotificationCenter {
-    func pendingIdentifiers() async -> [String] {
-        await UNUserNotificationCenter.current().pendingNotificationRequests().map(\.identifier)
+    func pending() async -> [(identifier: String, userInfo: [String: String])] {
+        await UNUserNotificationCenter.current().pendingNotificationRequests().map { request in
+            (identifier: request.identifier, userInfo: Self.strings(request.content.userInfo))
+        }
     }
 
     func add(_ reminder: MVLocalReminder) async {
@@ -225,12 +227,17 @@ private struct SystemNotificationCenter: MVLocalNotificationCenter {
 
     func delivered() async -> [(identifier: String, userInfo: [String: String])] {
         await UNUserNotificationCenter.current().deliveredNotifications().map { notification in
-            var info: [String: String] = [:]
-            for (key, value) in notification.request.content.userInfo {
-                if let key = key as? String, let value = value as? String { info[key] = value }
-            }
-            return (identifier: notification.request.identifier, userInfo: info)
+            (identifier: notification.request.identifier, userInfo: Self.strings(notification.request.content.userInfo))
         }
+    }
+
+    /// The string pairs a notification carries; everything this code writes there is a string.
+    private static func strings(_ userInfo: [AnyHashable: Any]) -> [String: String] {
+        var info: [String: String] = [:]
+        for (key, value) in userInfo {
+            if let key = key as? String, let value = value as? String { info[key] = value }
+        }
+        return info
     }
 
     func removeDelivered(_ identifiers: [String]) {

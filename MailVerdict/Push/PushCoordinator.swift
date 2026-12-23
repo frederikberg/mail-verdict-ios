@@ -344,6 +344,10 @@ final class PushCoordinator {
             if let day = target.calendarDay {
                 CalendarStoreHolder.shared.store(for: connection, serverURL: environment.backendURL).open(day)
             }
+            // An invitation that reached no calendar: the list opens on its row.
+            if let row = target.invitationsRow {
+                CalendarListsHolder.shared.invitations(for: connection, serverURL: environment.backendURL).reveal(row)
+            }
             environment.land(on: path)
             return
         }

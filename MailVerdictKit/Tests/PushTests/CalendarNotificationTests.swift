@@ -259,7 +259,9 @@ final class ReminderOneNotificationTests: XCTestCase {
         XCTAssertNil(UUID(uuidString: own.identifier), "nor a UUID")
 
         // The push comes first, as it normally does: the own copy must not follow it.
-        let shown = MVReminderPlan.shownList(previous: [], scheduled: [own], now: instant("2026-12-21T12:00:00Z"))
+        let shown = MVReminderPlan.shownList(
+            previous: [], scheduled: [own], pending: [own.identifier], takenBack: [],
+            now: instant("2026-12-21T12:00:00Z"))
         let first = ReminderArrival.decide(
             reminderId: payload.reminderId!, uid: payload.uid, firesAt: payload.firesAt!, shown: shown,
             pending: [own.identifier], now: instant("2026-12-21T13:45:06Z"))
@@ -378,13 +380,15 @@ final class ReminderWindowTests: XCTestCase {
         let wanted = MVReminderPlan.wanted(events: events, queue: [], now: now, clock: clock24)
         let known = MVReminderPlan.known(events: events, queue: [], timeZone: berlin)
         let changes = MVReminderPlan.changes(
-            pending: [old, gone, kept], wanted: wanted, known: known, queue: [], windowIsKnown: true, now: now)
+            pending: [old, gone, kept], wanted: wanted, known: known, held: [], queue: [], windowIsKnown: true,
+            now: now)
         XCTAssertEqual(changes.add.map(\.identifier), [new])
         XCTAssertEqual(changes.remove, [gone, old].sorted())
 
         // With part of the window not on the phone, only what is known to be wrong goes.
         let partial = MVReminderPlan.changes(
-            pending: [old, gone, kept], wanted: wanted, known: known, queue: [], windowIsKnown: false, now: now)
+            pending: [old, gone, kept], wanted: wanted, known: known, held: [], queue: [], windowIsKnown: false,
+            now: now)
         XCTAssertEqual(partial.remove, [old])
     }
 
@@ -398,8 +402,8 @@ final class ReminderWindowTests: XCTestCase {
         ]
         let changes = MVReminderPlan.changes(
             pending: [due, stale], wanted: [],
-            known: MVReminderPlan.known(events: events, queue: [], timeZone: berlin), queue: [], windowIsKnown: true,
-            now: now)
+            known: MVReminderPlan.known(events: events, queue: [], timeZone: berlin), held: [], queue: [],
+            windowIsKnown: true, now: now)
         XCTAssertEqual(changes.remove, [stale])
     }
 
@@ -420,8 +424,8 @@ final class ReminderWindowTests: XCTestCase {
         let after = MVReminderPlan.wanted(events: [saved], queue: [], now: now, clock: clock24)
         let changes = MVReminderPlan.changes(
             pending: wanted.map(\.identifier), wanted: after,
-            known: MVReminderPlan.known(events: [saved], queue: [], timeZone: berlin), queue: [], windowIsKnown: false,
-            now: now)
+            known: MVReminderPlan.known(events: [saved], queue: [], timeZone: berlin), held: [], queue: [],
+            windowIsKnown: false, now: now)
         XCTAssertEqual(changes.remove, wanted.map(\.identifier))
         XCTAssertEqual(changes.add.map(\.identifier), [rid("srv", "2026-12-22T11:15:00Z")])
     }
@@ -468,9 +472,15 @@ final class FakeNotificationCenter: MVLocalNotificationCenter, @unchecked Sendab
     var shownOnScreen: [(identifier: String, userInfo: [String: String])] = []
     var calls = 0
 
-    func pendingIdentifiers() async -> [String] {
+    func pending() async -> [(identifier: String, userInfo: [String: String])] {
         calls += 1
-        return Array(pending.keys)
+        return pending.values.map { (identifier: $0.identifier, userInfo: $0.userInfo) }
+    }
+
+    /// The pending copy fires: it leaves the pending requests and shows.
+    func fire(_ identifier: String) {
+        guard let reminder = pending.removeValue(forKey: identifier) else { return }
+        shownOnScreen.append((identifier, reminder.userInfo))
     }
 
     func add(_ reminder: MVLocalReminder) async { pending[reminder.identifier] = reminder }
@@ -542,6 +552,128 @@ final class ReminderSchedulerTests: XCTestCase {
         XCTAssertEqual(Array(center.pending.keys), ["someone-elses"])
         XCTAssertTrue(center.shownOnScreen.isEmpty)
         XCTAssertTrue(shown.entries.isEmpty)
+    }
+
+    /// The arrival decision the notification extension makes for a push of reminder `name`, from
+    /// what the scheduler left: the shown list and the pending requests.
+    private func pushArrives(
+        _ name: String, at time: String, _ center: FakeNotificationCenter, _ shown: MemoryShownList
+    ) -> ReminderArrival.Decision {
+        ReminderArrival.decide(
+            reminderId: name, uid: "uid-1", firesAt: ReminderName.firesAt(of: name)!, shown: shown.entries,
+            pending: Set(center.pending.keys), now: instant(time))
+    }
+
+    private func dentist(objectId: UUID, reminds: Bool) -> EventInstance {
+        event(
+            objectId: objectId, start: "2026-12-21T14:00:00Z", end: "2026-12-21T15:00:00Z",
+            reminders: [reminder(rid("a", "2026-12-21T13:45:00Z"), firesAt: "2026-12-21T13:45:00Z")],
+            reminds: reminds)
+    }
+
+    func testACopyTakenBackBeforeItFiredLeavesThePushItsSoundInEveryWindow() async {
+        let name = rid("a", "2026-12-21T13:45:00Z")
+        for windowIsKnown in [true, false] {
+            let center = FakeNotificationCenter(), shown = MemoryShownList()
+            let scheduler = make(center, shown)
+            let objectId = UUID()
+            await scheduler.rebuild(
+                .init(
+                    events: [dentist(objectId: objectId, reminds: true)], queue: [], windowIsKnown: windowIsKnown,
+                    remindersOn: true, mayNotify: true))
+            XCTAssertEqual(Array(center.pending.keys), [name], "the copy is scheduled first")
+            // Declined on this phone: the occurrence the phone holds no longer reminds.
+            await scheduler.rebuild(
+                .init(
+                    events: [dentist(objectId: objectId, reminds: false)], queue: [], windowIsKnown: windowIsKnown,
+                    remindersOn: true, mayNotify: true))
+            XCTAssertTrue(center.pending.isEmpty, "window known: \(windowIsKnown)")
+            // Accepted again on the web while the phone slept: the server's push is the reminder.
+            let decision = pushArrives(name, at: "2026-12-21T13:45:05Z", center, shown)
+            XCTAssertFalse(decision.quiet, "window known: \(windowIsKnown)")
+        }
+    }
+
+    func testACopyTakenBackWhileThePhoneMayNotNotifyLeavesThePushItsSound() async {
+        let name = rid("a", "2026-12-21T13:45:00Z")
+        let center = FakeNotificationCenter(), shown = MemoryShownList()
+        let scheduler = make(center, shown)
+        await scheduler.rebuild(
+            .init(events: events, queue: [], windowIsKnown: true, remindersOn: true, mayNotify: true))
+        await scheduler.rebuild(
+            .init(events: events, queue: [], windowIsKnown: true, remindersOn: true, mayNotify: false))
+        XCTAssertTrue(center.pending.isEmpty)
+        XCTAssertFalse(pushArrives(name, at: "2026-12-21T13:45:05Z", center, shown).quiet)
+
+        // Turned off and on again in between: the same.
+        await scheduler.rebuild(
+            .init(events: events, queue: [], windowIsKnown: true, remindersOn: true, mayNotify: true))
+        await scheduler.rebuild(
+            .init(events: events, queue: [], windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertFalse(pushArrives(name, at: "2026-12-21T13:45:05Z", center, shown).quiet)
+    }
+
+    func testACopyThatFiredMakesALatePushQuietAfterAnyRebuild() async {
+        let name = rid("a", "2026-12-21T13:45:00Z")
+        let center = FakeNotificationCenter(), shown = MemoryShownList()
+        await make(center, shown).rebuild(
+            .init(events: events, queue: [], windowIsKnown: true, remindersOn: true, mayNotify: true))
+        center.fire(name)
+        // A rebuild after it fired, with the event declined since, and then with reminders off.
+        let later = MVReminderScheduler(
+            center: center, shown: shown, clock: { clock24 }, now: { instant("2026-12-21T13:50:00Z") })
+        await later.rebuild(
+            .init(
+                events: [dentist(objectId: UUID(), reminds: false)], queue: [], windowIsKnown: true,
+                remindersOn: true, mayNotify: true))
+        XCTAssertTrue(pushArrives(name, at: "2026-12-21T13:52:00Z", center, shown).quiet)
+        await later.rebuild(
+            .init(events: events, queue: [], windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertTrue(pushArrives(name, at: "2026-12-21T13:52:00Z", center, shown).quiet)
+    }
+
+    func testAPushShownBeforeItsTimeIsNotFollowedByTheOwnCopy() async {
+        let name = rid("a", "2026-12-21T13:45:00Z")
+        let center = FakeNotificationCenter(), shown = MemoryShownList()
+        let scheduler = make(center, shown)
+        await scheduler.rebuild(
+            .init(events: events, queue: [], windowIsKnown: false, remindersOn: true, mayNotify: true))
+        // The phone's clock is behind the server's: the push is shown before the reminder's time
+        // here, and the extension took the own copy back.
+        let decision = pushArrives(name, at: "2026-12-21T11:59:58Z", center, shown)
+        XCTAssertFalse(decision.quiet)
+        center.removePending(decision.removePending)
+        center.shownOnScreen.append(
+            (
+                "5c9e2b71-0a3d-4f8e-b6c1-7d2e4f6a8b90",
+                [PushNotificationKeys.kind: PushNotificationKeys.reminderKind, PushNotificationKeys.reminderId: name]
+            ))
+        // The tap on that banner brings the app to the front, which rebuilds.
+        for windowIsKnown in [true, false] {
+            await scheduler.rebuild(
+                .init(events: events, queue: [], windowIsKnown: windowIsKnown, remindersOn: true, mayNotify: true))
+            XCTAssertTrue(center.pending.isEmpty, "window known: \(windowIsKnown)")
+        }
+    }
+
+    func testACopyOfAnOccurrenceThePhoneHoldsGoesWhenItStopsRemindingWhateverTheWindow() async {
+        let center = FakeNotificationCenter(), shown = MemoryShownList()
+        let scheduler = make(center, shown)
+        let objectId = UUID()
+        let other = event(
+            start: "2026-12-21T17:00:00Z", end: "2026-12-21T18:00:00Z",
+            reminders: [reminder(rid("b", "2026-12-21T16:45:00Z"), firesAt: "2026-12-21T16:45:00Z")])
+        await scheduler.rebuild(
+            .init(
+                events: [dentist(objectId: objectId, reminds: true), other], queue: [], windowIsKnown: false,
+                remindersOn: true, mayNotify: true))
+        // The reminder removed from the event, in a month the phone holds; the other event's month
+        // is no longer on the phone, so its copy is not known wrong and stays.
+        let withoutReminder = event(
+            objectId: objectId, start: "2026-12-21T14:00:00Z", end: "2026-12-21T15:00:00Z", reminders: [])
+        await scheduler.rebuild(
+            .init(events: [withoutReminder], queue: [], windowIsKnown: false, remindersOn: true, mayNotify: true))
+        XCTAssertEqual(Array(center.pending.keys), [rid("b", "2026-12-21T16:45:00Z")])
     }
 
     func testTheQueuesNoticeFollowsTheQueue() async {
@@ -730,7 +862,10 @@ final class CalendarRegistrationAndTapTests: XCTestCase {
         let target = PushTapTarget(userInfo: unfiled, timeZone: berlin)
         XCTAssertEqual(target.path, [.calendar, .calendarInvitations])
         XCTAssertEqual(target.resolved(calendarShown: false, userInfo: unfiled), .message(message))
-        XCTAssertEqual(target.resolved(calendarShown: true, userInfo: unfiled), .calendarInvitations)
+        XCTAssertEqual(target.resolved(calendarShown: true, userInfo: unfiled), .calendarInvitations(message: message))
+        // The list opens on that invitation's row, which the list finds by its mail.
+        XCTAssertEqual(target.resolved(calendarShown: true, userInfo: unfiled).invitationsRow, .message(message))
+        XCTAssertNil(PushTapTarget(userInfo: filed, timeZone: berlin).invitationsRow)
     }
 
     func testTheQueuesNoticeOpensTheCalendarOnTheWaitingEventsDay() {
