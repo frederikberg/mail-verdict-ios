@@ -420,18 +420,21 @@ struct CalendarGridGutter: View {
 }
 
 /// Above the grid, paging with it: the day columns' headers in 3 Days and Week (each opens that
-/// day in Day), and the all-day row of two lanes. The row is two lanes high on every page; a day
-/// with more folds into "+3", which opens that day in the List.
+/// day in Day), and under them the all-day area: every all-day event of the page as a pill in its
+/// lane, `allDayRows` rows of `rowHeight` high (`MVCalendarAllDayArea`, which the controller keeps
+/// for every page), scrolling the lanes that do not fit. A page without any has no area. The
+/// area's scroll position belongs to its page: a new page opens at its first lane.
 struct CalendarGridHeaderPage: View {
     let store: MVCalendarStore
     let firstDay: MVCalendarDay
     let columns: Int
     let showsDays: Bool
+    let allDayRows: Double
+    let rowHeight: CGFloat
+    /// Where the area's lanes open: the first, or for a screenshot of a scrolled area the last.
+    let allDayAnchor: UnitPoint
     let openDay: (MVCalendarDay) -> Void
-    let openList: (MVCalendarDay) -> Void
     let open: (MVEventKey) -> Void
-
-    static let laneHeight: CGFloat = 24
 
     var body: some View {
         let page = MVCalendarGridBuilder.page(
@@ -440,11 +443,22 @@ struct CalendarGridHeaderPage: View {
             if showsDays {
                 days(page)
             }
-            CalendarAllDayRow(page: page, openList: openList, open: open)
-                .frame(height: Self.laneHeight * CGFloat(page.allDayLanes))
+            if allDayRows > 0 {
+                allDayArea(page)
+            }
         }
         .padding(.bottom, 4)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func allDayArea(_ page: MVCalendarGridPage) -> some View {
+        ScrollView(.vertical) {
+            CalendarAllDayLanes(page: page, rowHeight: rowHeight, open: open)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(allDayAnchor)
+        .frame(height: rowHeight * CGFloat(allDayRows))
+        .id(page.firstDay)
     }
 
     private func days(_ page: MVCalendarGridPage) -> some View {
@@ -470,10 +484,10 @@ struct CalendarGridHeaderPage: View {
     }
 }
 
-/// The all-day row's bars, each across the days it covers on the page.
-struct CalendarAllDayRow: View {
+/// The all-day area's lanes: each pill across the days it covers on the page, a lane a row.
+struct CalendarAllDayLanes: View {
     let page: MVCalendarGridPage
-    let openList: (MVCalendarDay) -> Void
+    let rowHeight: CGFloat
     let open: (MVEventKey) -> Void
 
     var body: some View {
@@ -481,87 +495,122 @@ struct CalendarAllDayRow: View {
             let columnWidth = proxy.size.width / CGFloat(max(page.columns.count, 1))
             ZStack(alignment: .topLeading) {
                 ForEach(page.allDay) { item in
-                    bar(item, columnWidth: columnWidth)
-                }
-                ForEach(Array(page.foldedPerColumn.enumerated()), id: \.offset) { index, folded in
-                    if folded > 0 {
-                        foldPlaced(folded, index: index, columnWidth: columnWidth)
-                    }
+                    placed(item, columnWidth: columnWidth)
                 }
             }
         }
+        .frame(height: rowHeight * CGFloat(page.allDayLaneCount))
     }
 
-    /// With two lanes the fold takes the second; with one it stands at the lane's end, where the
-    /// bar beside it stops short.
-    private var foldsAtLaneEnd: Bool { page.allDayLanes == 1 }
-    private static let endFoldWidth: CGFloat = 40
-
-    private func foldPlaced(_ count: Int, index: Int, columnWidth: CGFloat) -> some View {
-        let lane = CalendarGridHeaderPage.laneHeight
-        let x =
-            foldsAtLaneEnd ? columnWidth * CGFloat(index + 1) - Self.endFoldWidth : columnWidth * CGFloat(index) + 1
-        return fold(count, day: page.days[index])
-            .frame(width: foldsAtLaneEnd ? Self.endFoldWidth - 1 : columnWidth - 2, height: lane - 2)
-            .offset(x: x, y: foldsAtLaneEnd ? 0 : lane)
-    }
-
-    private func bar(_ item: MVCalendarAllDayItem, columnWidth: CGFloat) -> some View {
-        let color = MVPalette.calendarColor(hex: item.colorHex)
+    private func placed(_ item: MVCalendarAllDayItem, columnWidth: CGFloat) -> some View {
         let span = CGFloat(item.endColumn - item.startColumn + 1)
-        let shortened =
-            foldsAtLaneEnd && page.foldedPerColumn.indices.contains(item.endColumn)
-            && page.foldedPerColumn[item.endColumn] > 0
-        let corners = RectangleCornerRadii(
-            topLeading: item.continuesBefore ? 0 : 5, bottomLeading: item.continuesBefore ? 0 : 5,
-            bottomTrailing: item.continuesAfter ? 0 : 5, topTrailing: item.continuesAfter ? 0 : 5)
-        return Button {
-            open(item.key)
-        } label: {
-            Text(item.title)
-                .font(.caption.weight(.semibold))
-                .strikethrough(item.isStruck)
-                .foregroundStyle(item.style == .solid ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
-                .lineLimit(1)
-                .padding(.horizontal, 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background { allDayBackground(item.style, color: color) }
-                .clipShape(UnevenRoundedRectangle(cornerRadii: corners))
-                .contentShape(Rectangle())
+        return CalendarAllDayPill(item: item, isNarrow: page.columns.count >= 7) { open(item.key) }
+            .frame(width: max(columnWidth * span - 2, 4), height: rowHeight - CalendarAllDayPill.gap)
+            .offset(x: columnWidth * CGFloat(item.startColumn) + 1, y: rowHeight * CGFloat(item.lane))
+    }
+}
+
+/// One all-day event: a pill in the calendar's colour with its title on one line (filled for
+/// yours or accepted, outlined, striped or pale like a block), a gift for a birthday and the
+/// repeat mark for a series. In Week's narrow columns the title is smaller, has no marks and is
+/// cut at the pill's end without an ellipsis, which would take half of what fits; its first
+/// letters are what tells one event from another there. An end that runs on past the page is
+/// square.
+struct CalendarAllDayPill: View {
+    let item: MVCalendarAllDayItem
+    let isNarrow: Bool
+    let open: () -> Void
+
+    /// Room above and below the title inside the pill, and between one lane's pill and the next.
+    static let verticalPadding: CGFloat = 4
+    static let gap: CGFloat = 2
+
+    /// One lane's height at the text size `category`: the title's line in the font the pill draws
+    /// it in, its padding and the gap under it. The header stops growing its text at the largest
+    /// standard size, so the lane does too. The pill is framed to exactly this height less the
+    /// gap, so a title never outgrows its lane at any size.
+    static func rowHeight(for category: UIContentSizeCategory) -> CGFloat {
+        let capped: UIContentSizeCategory = category.isAccessibilityCategory ? .extraExtraExtraLarge : category
+        let font = UIFont.preferredFont(
+            forTextStyle: .caption1, compatibleWith: UITraitCollection(preferredContentSizeCategory: capped))
+        return (font.lineHeight + 2 * verticalPadding).rounded(.up) + gap
+    }
+
+    private var color: Color { MVPalette.calendarColor(hex: item.colorHex) }
+
+    var body: some View {
+        Button(action: open) {
+            label
         }
         .buttonStyle(.plain)
         .opacity(item.isStruck ? 0.5 : 1)
         .accessibilityLabel(item.accessibilityLabel)
-        .frame(
-            width: columnWidth * span - 2 - (shortened ? Self.endFoldWidth : 0),
-            height: CalendarGridHeaderPage.laneHeight - 2
-        )
-        .offset(
-            x: columnWidth * CGFloat(item.startColumn) + 1, y: CalendarGridHeaderPage.laneHeight * CGFloat(item.lane))
+        .accessibilityHint(item.isBirthday ? "Opens the person" : "Opens the event")
+    }
+
+    private var label: some View {
+        HStack(spacing: 3) {
+            if item.isBirthday && !isNarrow {
+                mark("gift")
+            }
+            title
+            if item.repeats && !isNarrow {
+                Spacer(minLength: 0)
+                mark("repeat")
+            }
+        }
+        .foregroundStyle(textStyle)
+        .padding(.horizontal, isNarrow ? 3 : 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background { background }
+        .clipShape(UnevenRoundedRectangle(cornerRadii: corners))
+        .contentShape(Rectangle())
+    }
+
+    private var textStyle: AnyShapeStyle {
+        item.style == .solid ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary)
+    }
+
+    private var corners: RectangleCornerRadii {
+        RectangleCornerRadii(
+            topLeading: item.continuesBefore ? 0 : 6, bottomLeading: item.continuesBefore ? 0 : 6,
+            bottomTrailing: item.continuesAfter ? 0 : 6, topTrailing: item.continuesAfter ? 0 : 6)
     }
 
     @ViewBuilder
-    private func allDayBackground(_ style: MVCalendarGridBlock.Style, color: Color) -> some View {
-        if style == .solid {
-            color
+    private var title: some View {
+        if isNarrow {
+            narrowTitle
         } else {
-            CalendarBlockBackground(style: style, color: color, lifted: false)
+            Text(item.title)
+                .font(.caption.weight(item.style == .free ? .regular : .semibold))
+                .strikethrough(item.isStruck)
+                .lineLimit(1)
         }
     }
 
-    private func fold(_ count: Int, day: MVCalendarDay) -> some View {
-        Button {
-            openList(day)
-        } label: {
-            Text("+\(count)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .padding(.horizontal, 6)
-                .contentShape(Rectangle())
+    private var narrowTitle: some View {
+        Text(item.title)
+            .font(.caption2.weight(item.style == .free ? .regular : .semibold))
+            .strikethrough(item.isStruck)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func mark(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.caption2.weight(.semibold))
+            .opacity(0.8)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var background: some View {
+        if item.style == .solid {
+            color
+        } else {
+            CalendarBlockBackground(style: item.style, color: color, lifted: false)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(count) more all-day events")
-        .accessibilityHint("Opens the day in the List")
     }
 }

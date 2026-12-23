@@ -134,6 +134,46 @@ import XCTest
             XCTAssertTrue(corpus.contacts.contains { $0.readOnly })
             XCTAssertTrue(corpus.groups.contains { $0.isGroupCard })
         }
+
+        /// The screens of a full all-day area picture three days of 2, 4 and 6 all-day events in one
+        /// Week, whatever day the run is on and wherever the phone's week starts; the other
+        /// screens' corpus holds none of it.
+        func testTheAllDayStackHoldsTwoFourAndSixInOneWeekAndOnlyWhereAsked() throws {
+            let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+            for firstWeekday in [1, 2, 7] {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+                calendar.firstWeekday = firstWeekday
+                for offset in 0..<7 {
+                    let now = Date(timeIntervalSince1970: 1_798_000_000 + Double(offset) * 86_400)
+                    let first = CalendarContactsFixtureCorpus.allDayStackDay(now: now, calendar: calendar)
+                    let days = (0..<3).map {
+                        calendar.date(byAdding: .day, value: first + $0, to: calendar.startOfDay(for: now))!
+                    }
+                    let corpus = CalendarContactsFixtureCorpus.make(now: now, calendar: calendar, allDayStack: true)
+                    let counts = days.map { day -> Int in
+                        let parts = calendar.dateComponents([.year, .month, .day], from: day)
+                        var wire = Calendar(identifier: .gregorian)
+                        wire.timeZone = utc
+                        let midnight = wire.date(from: parts)!
+                        let events = corpus.events.filter {
+                            $0.allDay && $0.dtstart <= midnight && midnight < $0.dtend
+                        }
+                        let monthDay = String(format: "-%02d-%02d", parts.month!, parts.day!)
+                        let birthdays = corpus.contacts.filter { $0.birthday?.hasSuffix(monthDay) == true }
+                        return events.count + birthdays.count
+                    }
+                    let label = "first weekday \(firstWeekday), run \(offset)"
+                    XCTAssertEqual(counts, [2, 4, 6], label)
+                    let weeks = Set(days.map { calendar.dateInterval(of: .weekOfYear, for: $0)!.start })
+                    XCTAssertEqual(weeks.count, 1, label)
+                    XCTAssertFalse(days.contains { calendar.component(.weekday, from: $0) == 1 }, label)
+
+                    let plain = CalendarContactsFixtureCorpus.make(now: now, calendar: calendar, allDayStack: false)
+                    XCTAssertFalse(plain.events.contains { $0.summary == "Vacation" }, label)
+                }
+            }
+        }
     }
 
 #endif

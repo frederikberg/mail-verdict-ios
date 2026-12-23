@@ -84,13 +84,20 @@ public enum MVCalendarGridLayout {
         public let allDay: Bool
         /// Minutes from the first day's midnight; orders timed events of one day.
         public let startMinute: Int
+        /// Orders items that start on the same day with the same length, lower first: the caller's
+        /// own order (the grids' all-day row: by calendar, birthdays last). Equal by default.
+        public let rank: Int
 
-        public init(key: MVEventKey, firstDay: MVCalendarDay, lastDay: MVCalendarDay, allDay: Bool, startMinute: Int) {
+        public init(
+            key: MVEventKey, firstDay: MVCalendarDay, lastDay: MVCalendarDay, allDay: Bool, startMinute: Int,
+            rank: Int = 0
+        ) {
             self.key = key
             self.firstDay = firstDay
             self.lastDay = lastDay
             self.allDay = allDay
             self.startMinute = startMinute
+            self.rank = rank
         }
     }
 
@@ -105,8 +112,8 @@ public enum MVCalendarGridLayout {
 
     /// Rows for events over the days `from` to `through` (a week of the month view, the all-day row
     /// above a grid). Each event takes the lowest row free on every visible day it covers, placed by
-    /// its visible part; earlier starts first, then longer spans, all-day before timed, then start
-    /// time and key.
+    /// its visible part; earlier starts first, then longer spans, all-day before timed, then rank,
+    /// start time and key.
     public static func lanes(
         _ items: [SpanItem], from: MVCalendarDay, through: MVCalendarDay, maxRows: Int
     ) -> Lanes {
@@ -122,8 +129,12 @@ public enum MVCalendarGridLayout {
                 endColumn: min(item.lastDay, through).days(since: from))
         }
         .sorted {
-            let a = ($0.startColumn, $1.endColumn - $1.startColumn, $0.item.allDay ? 0 : 1, $0.item.startMinute)
-            let b = ($1.startColumn, $0.endColumn - $0.startColumn, $1.item.allDay ? 0 : 1, $1.item.startMinute)
+            let a = (
+                $0.startColumn, $1.endColumn - $1.startColumn, $0.item.allDay ? 0 : 1, $0.item.rank, $0.item.startMinute
+            )
+            let b = (
+                $1.startColumn, $0.endColumn - $0.startColumn, $1.item.allDay ? 0 : 1, $1.item.rank, $1.item.startMinute
+            )
             return a != b ? a < b : $0.item.key < $1.item.key
         }
 

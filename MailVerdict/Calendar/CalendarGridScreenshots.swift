@@ -13,8 +13,12 @@ import MailVerdictKit
     /// after the design review was dropped an hour later (c3-question), a day opened from Week
     /// (c3-drilled, "‹ Week") and from Month (c2-drilled, "‹ Month"), and Month opened on the last day
     /// of this month, whose week ends in the next one (c2-month-end). Today is Clara's birthday
-    /// in the corpus, so every view shows one. Each opens the calendar, chooses its view as the
-    /// view menu would, and waits for the months it shows.
+    /// in the corpus, so every view shows one. The all-day area full: the three days of the
+    /// corpus' all-day stack (2, 4 and 6 all-day events, one over all three, one over two, a
+    /// birthday) in Day on the day of six (c3-allday-day), 3 Days from the day of two
+    /// (c3-allday-3days), Week (c3-allday-week), and 3 Days with the area scrolled to its last
+    /// lane (c3-allday-scrolled). Each opens the calendar, chooses its view as the view menu
+    /// would, and waits for the months it shows.
     enum CalendarGridScreenshots {
         static let entries: [MVScreenshotEntry] = [
             view("c2-2", .month),
@@ -95,6 +99,10 @@ import MailVerdictKit
                     await store.settle()
                     try? await Task.sleep(for: .milliseconds(500))
                 }),
+            allDay("c3-allday-day", .day, dayOfStack: 2),
+            allDay("c3-allday-3days", .threeDays, dayOfStack: 0),
+            allDay("c3-allday-week", .week, dayOfStack: 1),
+            allDay("c3-allday-scrolled", .threeDays, dayOfStack: 0, scrolledToEnd: true),
             MVScreenshotEntry(
                 id: "c2-drilled", destination: .route(.calendar),
                 prepare: { env, conn in
@@ -106,6 +114,22 @@ import MailVerdictKit
                     try? await Task.sleep(for: .milliseconds(500))
                 }),
         ]
+
+        /// `view` on a day of the corpus' all-day stack (`CalendarContactsFixtureCorpus
+        /// .allDayStackDay`; the corpus holds it for these ids only), `dayOfStack` days into it.
+        private static func allDay(
+            _ id: String, _ view: MVCalendarView, dayOfStack: Int, scrolledToEnd: Bool = false
+        ) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    let first = CalendarContactsFixtureCorpus.allDayStackDay(now: CalendarFixtures.now)
+                    CalendarGridFixtures.allDayScrolledToEnd = scrolledToEnd
+                    store.open(store.today.adding(days: first + dayOfStack))
+                    await choose(view, store)
+                })
+        }
 
         /// The Dentist lifted and dragged to 16:45, as the grid opens.
         @MainActor
