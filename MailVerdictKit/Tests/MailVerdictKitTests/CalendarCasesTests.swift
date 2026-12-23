@@ -19,9 +19,9 @@ final class CalendarCasesTests: XCTestCase {
     /// The SHA-256 of each case file. The Android app's `CalendarCasesTest` holds the same values,
     /// so a case changed in one repository and not the other fails a test in both.
     static let caseFileDigests = [
-        "day-list": "9a8d295e3718bbf683c163efc4e0a59da7336cc5d5883d95848f6900dcaaacf9",
+        "day-list": "5af912f89f97bc8c4e4b3ee56628e4be886347ca87505df936fd6cbea44d4054",
         "grid-layout": "409961bb790f204e5184ef213cecf28061f4461c630f0ffad24c711e3224b0e6",
-        "line-parser": "ddab3244cd73d931a16017ff8539d2feff1363b67456c778f2dff3067fed3381",
+        "line-parser": "50ce3c6ba3721637dc56e44c31bf326e485cf94d9ed53d6ff5b0742c9a4b97bb",
         "repeat-rules": "b1c124c52235aee7462b68e31d7451e172d33abc066d697cd2abbd0812ab332e",
         "time-rules": "92cdc1f1bb6ad0a19d181825019932074bb0a9b397545e16e9771d72c9f60e28",
     ]

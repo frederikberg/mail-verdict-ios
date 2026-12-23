@@ -4,7 +4,7 @@
     "An event is objectId, an optional recurrenceId, start and end instants with their offset as the server sends them, and allDay. Its key in an expectation is objectId, or objectId|recurrenceId for an occurrence of a series. Two events with the same key are one event.",
     "A day entry is written '<key> <segment>': timed (starts and ends that day), starts (first day of a timed event that runs past midnight), continues i/n (a whole day in between, day i of n), ends (its last day), allDay i/n (day i of an all-day event's n days, named in UTC whatever the phone's zone).",
     "bucket: every day that has entries, its entries in order. list: the List's rows for the months firstMonth to lastMonth, written 'month YYYY-MM', 'day YYYY-MM-DD +n' (n days from today, 'empty' after it for a day listed without events), 'entry <entry>', 'notLoaded YYYY-MM'. today: today's entries in order, the mark of each marked entry (finished, running <minutes left>, next <minutes until>), the index of the now line among them, and the pill text of each marked entry that has one.",
-    "dayHeaders: the relative words a day header carries for a distance from today in days: Today, Tomorrow and Yesterday, then days up to 13 days away, whole weeks from 14 days to 56 days, whole months of 30 days beyond (rounded down, past with 'ago'). The running pill reads 'Now · <time> left'. durations: how a number of minutes is written in a pill."
+    "dayHeaders: the relative words a day header carries for a distance from today in days: Today, Tomorrow and Yesterday, then days up to 13 days away, whole weeks from 14 days to 69 days (rounded down: 20 days is 2 weeks, 69 days is 9 weeks), from 70 days months of 30 days rounded to the nearest (half a month up: 74 days is 2 months, 75 days is 3), so never 1 month; the past with 'ago'. The running pill reads 'Now · <time> left'. durations: how a number of minutes is written in a pill."
   ],
   "bucket": [
     {
@@ -322,10 +322,17 @@
     { "offset": 21, "text": "in 3 weeks" },
     { "offset": 56, "text": "in 8 weeks" },
     { "offset": -56, "text": "8 weeks ago" },
-    { "offset": 57, "text": "in 1 month" },
-    { "offset": -57, "text": "1 month ago" },
-    { "offset": 59, "text": "in 1 month" },
-    { "offset": 60, "text": "in 2 months" },
+    { "offset": 57, "text": "in 8 weeks" },
+    { "offset": -57, "text": "8 weeks ago" },
+    { "offset": 59, "text": "in 8 weeks" },
+    { "offset": 60, "text": "in 8 weeks" },
+    { "offset": 63, "text": "in 9 weeks" },
+    { "offset": 69, "text": "in 9 weeks" },
+    { "offset": -69, "text": "9 weeks ago" },
+    { "offset": 70, "text": "in 2 months" },
+    { "offset": -70, "text": "2 months ago" },
+    { "offset": 74, "text": "in 2 months" },
+    { "offset": 75, "text": "in 3 months" },
     { "offset": 365, "text": "in 12 months" },
     { "offset": -400, "text": "13 months ago" }
   ],
