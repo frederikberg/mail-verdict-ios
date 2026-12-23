@@ -39,7 +39,9 @@ struct CalendarMonthWeekRow: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .frame(width: Self.numberColumn, height: Self.dayHeight)
+                    .opacity(store.showsWeekNumbers ? 1 : 0)
                     .accessibilityLabel("Week \(row.number)")
+                    .accessibilityHidden(!store.showsWeekNumbers)
                 CalendarMonthWeekBody(row: row, openDay: openDay, create: create)
             }
         }

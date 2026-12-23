@@ -96,6 +96,14 @@ public final class MVCalendarStore {
             guard let phonePreferences else { return }
             if let declined = phonePreferences.value(for: .showsDeclined) { showsDeclined = declined }
             if let birthdays = phonePreferences.value(for: .showsBirthdays) { showsBirthdays = birthdays }
+            if let weeks = phonePreferences.value(for: .showsWeekNumbers) { showsWeekNumbers = weeks }
+        }
+    }
+    /// Whether the strips, the month view and Week show week numbers; a choice of this phone.
+    public var showsWeekNumbers = true {
+        didSet {
+            guard showsWeekNumbers != oldValue else { return }
+            phonePreferences?.set(showsWeekNumbers, for: .showsWeekNumbers)
         }
     }
     /// Events the person declined while the calendar was open: drawn, struck through, until they
@@ -844,6 +852,21 @@ public final class MVCalendarStore {
             } while self.countAskedAgain
             self.countTask = nil
         }
+    }
+
+    /// The invitations list's own count, computed from the items it draws: the line and the badge
+    /// then say the number opening the list shows.
+    public func takeInvitationCount(_ count: Int) {
+        guard count != invitationCount else { return }
+        invitationCount = count
+        if hasLoadedCopy { saveSoon() }
+    }
+
+    /// The person's defaults for new events as the settings screen last read or wrote them.
+    public func takeEventSettings(_ settings: MVCalendarSettings) {
+        guard settings != eventSettings else { return }
+        eventSettings = settings
+        if hasLoadedCopy { saveSoon() }
     }
 
     // MARK: - Saving

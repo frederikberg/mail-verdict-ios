@@ -1,0 +1,74 @@
+import Foundation
+import MailVerdictKit
+
+#if DEBUG
+
+    /// The invitations list (c8-3: answers owed, a change, an invitation in no calendar, the two
+    /// folded rows; c8-3-empty; c8-3-set-aside with the Undo toast and the set-aside rows open;
+    /// c8-3-offline over the copy; c8-3-no-copy offline with nothing saved), event search (c9-6
+    /// with upcoming and past hits, c9-6-none, c9-6-truncated, c9-6-offline over the calendar's
+    /// copy) and the calendar settings (c8-4; c8-6 with the notifications section's place in its
+    /// "nothing can show" form). Which server each meets is chosen in `CalendarListsFixtures` and,
+    /// for the calendar itself, `CalendarFixtures.backendAndStorage`.
+    enum CalendarListsScreenshots {
+        static let entries: [MVScreenshotEntry] =
+            ["c8-3", "c8-3-empty", "c8-3-offline", "c8-3-no-copy"].map(invitations)
+            + [
+                MVScreenshotEntry(
+                    id: "c8-3-set-aside", destination: .route(.calendarInvitations),
+                    prepare: { env, conn in
+                        let store = await listed(env, conn)
+                        guard let first = store.counted.first else { return }
+                        let change = await store.setAside(first)
+                        env.toasts.show(
+                            MVToast(
+                                variant: .success, message: change.message, duration: 0, actionTitle: "Undo",
+                                action: {}))
+                        try? await Task.sleep(for: .milliseconds(600))
+                    })
+            ]
+            + ["c9-6", "c9-6-none", "c9-6-truncated", "c9-6-offline"].map(search)
+            + ["c8-4", "c8-6"].map(settings)
+
+        private static func invitations(_ id: String) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .route(.calendarInvitations),
+                prepare: { env, conn in
+                    _ = await listed(env, conn)
+                    try? await Task.sleep(for: .milliseconds(500))
+                })
+        }
+
+        private static func search(_ id: String) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .route(.calendarSearch),
+                prepare: { env, conn in
+                    _ = await CalendarScreenshots.settled(env, conn)
+                    // The screen types its query and searches; the fixture server answers at once.
+                    try? await Task.sleep(for: .milliseconds(1200))
+                })
+        }
+
+        private static func settings(_ id: String) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .route(.calendarSettings),
+                prepare: { env, conn in
+                    _ = await CalendarScreenshots.settled(env, conn)
+                    await conn.calendarServers.load()
+                    try? await Task.sleep(for: .milliseconds(800))
+                })
+        }
+
+        /// The list once its first read ended, the calendar's calendars read for the dots.
+        @MainActor
+        private static func listed(_ environment: AppEnvironment, _ connection: AppEnvironment.Connection) async
+            -> MVInvitationsStore
+        {
+            _ = await CalendarScreenshots.settled(environment, connection)
+            let store = CalendarListsHolder.shared.invitations(for: connection, serverURL: environment.backendURL)
+            await store.load()
+            return store
+        }
+    }
+
+#endif

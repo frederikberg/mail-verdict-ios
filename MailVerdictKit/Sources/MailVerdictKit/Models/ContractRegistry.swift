@@ -132,6 +132,10 @@ public enum ContractRegistry {
         EventSearchMatch.self,
         EventSearchHit.self,
         EventSearchResponse.self,
+        // Invitations.swift
+        InvitationItem.self,
+        InvitationListResponse.self,
+        InvitationSetAsideRequest.self,
         // Alert.swift
         AlertResponse.self,
         AlertUnseenCountResponse.self,

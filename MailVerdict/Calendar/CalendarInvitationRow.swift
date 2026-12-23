@@ -1,0 +1,166 @@
+import MailVerdictKit
+import SwiftUI
+
+/// One card of the invitations list: the calendar's dot and the title (a tap opens the event or
+/// the mail), "Not now" beside it, the lines about when and from whom, the overlap in amber, and
+/// the buttons that decide it. At large text the buttons stand one under the other instead of
+/// being cut.
+struct CalendarInvitationRow: View {
+    let row: MVInvitationRow
+    let offline: Bool
+    let working: Bool
+    /// The confirmation for this row is being prepared or shown.
+    let answering: Bool
+    let act: (MVInvitationRow.Button) -> Void
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if let overlap = row.overlap { overlapLine(overlap) }
+            if let failure = row.failure {
+                Text(failure).font(.subheadline).foregroundStyle(MVPalette.destructive)
+            }
+            CalendarInvitationButtons(
+                buttons: row.buttons, offline: offline, busy: working || answering, act: act)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Button(action: open) { summary }
+                .buttonStyle(.plain)
+                .disabled(row.opens == .nothing)
+                .accessibilityHint(row.opens == .nothing ? "" : "Opens it")
+            Spacer(minLength: 4)
+            if let aside = row.aside { asideButton(aside) }
+        }
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let hex = row.colorHex {
+                    Circle().fill(MVPalette.calendarColor(hex: hex)).frame(width: 10, height: 10)
+                        .accessibilityHidden(true)
+                }
+                Text(row.title).font(.headline).foregroundStyle(.primary)
+            }
+            ForEach(Array(row.lines.enumerated()), id: \.offset) { _, line in
+                Text(EventEmphasis.paragraph(line.text, bold: line.bold))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func asideButton(_ button: MVInvitationRow.Button) -> some View {
+        Button(button.title) { act(button) }
+            .buttonStyle(.borderless)
+            .font(.subheadline)
+            .fixedSize()
+            .disabled(offline || working)
+    }
+
+    private func overlapLine(_ overlap: MVInvitationLine) -> some View {
+        Label {
+            Text(EventEmphasis.paragraph(overlap.text, bold: overlap.bold))
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .font(.subheadline)
+        .foregroundStyle(MVPalette.calendarWaits)
+    }
+}
+
+/// The deciding buttons of a card, side by side while they fit, one under the other at large text.
+/// Each is its own button style, so in a list row a tap reaches only the button pressed.
+struct CalendarInvitationButtons: View {
+    let buttons: [MVInvitationRow.Button]
+    let offline: Bool
+    let busy: Bool
+    let act: (MVInvitationRow.Button) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { items }
+            VStack(alignment: .leading, spacing: 8) { items }
+        }
+    }
+
+    private var items: some View {
+        ForEach(Array(buttons.enumerated()), id: \.offset) { index, button in
+            item(button, first: index == 0)
+        }
+    }
+
+    @ViewBuilder
+    private func item(_ button: MVInvitationRow.Button, first: Bool) -> some View {
+        let label = Text(button.title).fontWeight(.semibold).lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+        let disabled = busy || (offline && button.needsConnection)
+        if first && !Self.isAnswer(button) {
+            Button {
+                act(button)
+            } label: {
+                label
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(disabled)
+        } else {
+            Button {
+                act(button)
+            } label: {
+                label
+            }
+            .buttonStyle(.bordered)
+            .tint(Self.tint(button))
+            .disabled(disabled)
+        }
+    }
+
+    private static func isAnswer(_ button: MVInvitationRow.Button) -> Bool {
+        button == .accept || button == .tentative || button == .decline
+    }
+
+    private static func tint(_ button: MVInvitationRow.Button) -> Color {
+        switch button {
+        case .accept: return MVPalette.calendarAccepted
+        case .tentative: return MVPalette.calendarWaits
+        case .decline: return MVPalette.destructive
+        default: return MVPalette.tint
+        }
+    }
+}
+
+/// "4 invitations wait for you" above the List and the grids: amber, with the chevron of
+/// something that opens, and one line at every text size so nothing above the calendar changes
+/// height with the text size or the count.
+struct CalendarInvitationsLine: View {
+    let text: String
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                Image(systemName: "envelope").accessibilityHidden(true)
+                Text(text).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).accessibilityHidden(true)
+            }
+            .font(.subheadline)
+            .foregroundStyle(MVPalette.calendarWaits)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .background(MVPalette.calendarWaits.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+        .accessibilityHint("Opens the invitations")
+    }
+}

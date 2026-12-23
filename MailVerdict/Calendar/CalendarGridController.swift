@@ -637,7 +637,9 @@ struct CalendarGridHeaderGutter: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .frame(maxHeight: .infinity)
+                    .opacity(store.showsWeekNumbers ? 1 : 0)
                     .accessibilityLabel("Week \(weekNumber)")
+                    .accessibilityHidden(!store.showsWeekNumbers)
             } else if view == .threeDays {
                 Color.clear.frame(maxHeight: .infinity)
             }

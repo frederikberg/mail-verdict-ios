@@ -203,6 +203,37 @@ final class CalendarEventPageDecisionTests: XCTestCase {
             page(declined, showsDeclined: true).statusLines.first { $0.kind == .declined }?.action, .hideDeclined)
     }
 
+    /// Declined, not told and not kept are one card about one answer, headed by the worst; the
+    /// line under the bar then adds nothing. One fact alone keeps its own line.
+    func testTwoFactsAboutOneAnswerAreOneCard() async {
+        let dead = OwnReply(partstat: .declined, outboxId: UUID(), outboxStatus: "dead", error: nil, updatedAt: Date())
+        let troubled = EventInstance(
+            objectId: CalendarFixture.id(88), recurrenceId: nil, calendarId: CalendarFixture.work, uid: "88",
+            summary: "Planning", dtstart: CalendarFixture.local("2026-12-21T15:30"),
+            dtend: CalendarFixture.local("2026-12-21T16:30"), tz: "Europe/Berlin", allDay: false, location: nil,
+            description: nil, status: .confirmed, sequence: 0, rrule: nil, organizer: mira,
+            attendees: [guest(sam, .declined)], partstat: .declined, isRecurring: false, isException: false,
+            pending: false, syncError: "kept another version", ownReply: dead, sourceMessageId: nil, readOnly: false,
+            transparency: .opaque)
+        let built = page(troubled)
+        XCTAssertNotNil(built.answerBar)
+        let cards = built.statusLines.filter { [.changeNotKept, .answerNotSent, .declined].contains($0.kind) }
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertEqual(cards.first?.lead, "You declined, but Mira Klein has not been told.")
+        XCTAssertEqual(cards.first?.action, .sendAgain)
+        XCTAssertEqual(cards.first?.secondAction, .showDeclined)
+        XCTAssertTrue(cards.first?.text?.contains("did not keep a later change") == true)
+        let status = MVAnswerStatus.make(
+            event: troubled, sending: false, silent: false, offline: false, ownAddress: sam, now: CalendarFixture.now,
+            clock: CalendarFixture.clock)
+        XCTAssertNotNil(status)
+        XCTAssertNil(built.barStatus(status), "the card says it; the line under the bar does not repeat it")
+
+        let onlyDeclined = page(event(organizer: mira, attendees: [guest(sam, .declined)], partstat: .declined))
+        XCTAssertEqual(onlyDeclined.statusLines.first { $0.kind == .declined }?.lead, "You declined.")
+        XCTAssertFalse(onlyDeclined.statusLines.contains(where: \.isAnswerCard))
+    }
+
     func testAGuestIsNotToldAnOccurrenceDiffersAndReadOnlyIsSaidOnce() async {
         let differing = event(
             organizer: mira, attendees: [guest(sam, .accepted)], partstat: .accepted, rrule: "FREQ=WEEKLY",
