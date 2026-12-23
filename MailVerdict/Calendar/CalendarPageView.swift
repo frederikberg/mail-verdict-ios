@@ -37,13 +37,17 @@ struct CalendarPageView: View {
     private func form(_ page: MVCalendarPageModel) -> some View {
         Form {
             nameSection(page)
-            Section("Colour") {
+            Section {
                 CalendarPalette(
                     palette: page.palette, selected: page.hasColorOverride ? page.colorHex : nil,
                     serverHex: page.serverColorHex
                 ) { hex in
                     Task { report(await manage.setColor(calendarId, hex)) }
                 }
+            } header: {
+                Text("Colour")
+            } footer: {
+                Text(page.colorLine)
             }
             CalendarPageReminders(page: page, manage: manage, report: report)
             invitationsSection(page)
@@ -179,8 +183,9 @@ struct CalendarPageScreen: View {
             #endif
     }
 
+    /// A refusal names what stays and is closed by the person, never by a timer.
     private func report(_ failure: String?) {
         guard let failure else { return }
-        environment.toasts.show(.init(variant: .warning, message: failure))
+        environment.toasts.show(.init(variant: .warning, message: failure, duration: 0))
     }
 }
