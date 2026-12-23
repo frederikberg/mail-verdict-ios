@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-23
+
 ### Added
 
 - Calendar and Contacts. With a MailVerdict server that offers them and a calendar server set up,
@@ -31,6 +33,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A sender's initials skip a title before the name ("Dr. Petra Weber" is PW), and a sender whose name
+  is only a number shows a person's outline instead of two digits.
+
+### Fixed
+
+- A notification keeps its real sender and subject when the server's list of what to withdraw also
+  names a calendar reminder; such a list made the whole notification fall back to the generic text.
+
+## [0.28.0] - 2026-12-22
+
+### Changed
+
 - Mail follows the theme without guessing: the reader asks the server for each mail with its own
   colours paired with dark counterparts, so in the dark theme a mail is drawn dark with its text kept
   readable, dark and brightly coloured parts (a navy header, a red button) stay as the sender
@@ -41,13 +55,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   carried over. A mail that can only be shown in its original colours says so there instead.
 - In the dark theme the reader's page is the same near-black as the canvas under a mail, so a mail no
   longer shows as a lighter band on a black page.
-- A sender's initials skip a title before the name ("Dr. Petra Weber" is PW), and a sender whose name
-  is only a number shows a person's outline instead of two digits.
-
-### Fixed
-
-- A notification keeps its real sender and subject when the server's list of what to withdraw also
-  names a calendar reminder; such a list made the whole notification fall back to the generic text.
 
 ### Added
 
