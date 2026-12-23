@@ -6,14 +6,15 @@ import Push
 
     /// The invitations list (c8-3: answers owed, a change, an invitation in no calendar, the two
     /// folded rows; c8-3-empty; c8-3-set-aside with the Undo toast and the set-aside rows open;
-    /// c8-3-offline over the copy; c8-3-no-copy offline with nothing saved), event search (c9-6
-    /// with upcoming and past hits, c9-6-none, c9-6-truncated, c9-6-offline over the calendar's
-    /// copy) and the calendar settings (c8-4; c8-6 with notifications off for the app, the line on
+    /// c8-3-offline over the copy; c8-3-failed, a server error over the copy; c8-3-no-copy offline
+    /// with nothing saved; c8-3-bring-back, the "…" menu after everything was set aside), event
+    /// search (c9-6 with upcoming and past hits, c9-6-none, c9-6-truncated, c9-6-offline over the
+    /// calendar's copy, c9-6-page-failed with the first page in and the next one refused) and the calendar settings (c8-4; c8-6 with notifications off for the app, the line on
     /// top and both switches saying nothing can show). Which server each meets is chosen in `CalendarListsFixtures` and,
     /// for the calendar itself, `CalendarFixtures.backendAndStorage`.
     enum CalendarListsScreenshots {
         static let entries: [MVScreenshotEntry] =
-            ["c8-3", "c8-3-empty", "c8-3-offline", "c8-3-no-copy"].map(invitations)
+            ["c8-3", "c8-3-empty", "c8-3-offline", "c8-3-failed", "c8-3-no-copy"].map(invitations)
             + [
                 MVScreenshotEntry(
                     id: "c8-3-set-aside", destination: .route(.calendarInvitations),
@@ -28,7 +29,16 @@ import Push
                         try? await Task.sleep(for: .milliseconds(600))
                     })
             ]
-            + ["c9-6", "c9-6-none", "c9-6-truncated", "c9-6-offline"].map(search)
+            + [
+                MVScreenshotEntry(
+                    id: "c8-3-bring-back", destination: .route(.calendarInvitations),
+                    prepare: { env, conn in
+                        let store = await listed(env, conn)
+                        _ = await store.setAllAside()
+                        try? await Task.sleep(for: .milliseconds(500))
+                    })
+            ]
+            + ["c9-6", "c9-6-none", "c9-6-truncated", "c9-6-offline", "c9-6-page-failed"].map(search)
             + [settings("c8-4", authorization: .authorized), settings("c8-6", authorization: .denied)]
 
         private static func invitations(_ id: String) -> MVScreenshotEntry {

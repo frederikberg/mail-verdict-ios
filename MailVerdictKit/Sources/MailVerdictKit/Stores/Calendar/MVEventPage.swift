@@ -419,8 +419,7 @@ extension MVEventPage {
                 offline ? "The reply was not sent. Send it again once you are online." : "The reply was not sent.")
             if notKept {
                 sentences.append(
-                    "The calendar server did not keep a later change of yours to this event; this page shows its version."
-                )
+                    "A change you made after answering was not kept; this page shows the server's version.")
             }
         } else {
             lead = "Your last change to this event was not kept."
@@ -437,7 +436,7 @@ extension MVEventPage {
         if notTold, !offline {
             card = StatusLine(
                 .answerNotSent, symbol: "exclamationmark.triangle", lead: lead,
-                text: sentences.joined(separator: " "), tone: .warning, action: .sendAgain, actionTitle: "Send again")
+                text: sentences.joined(separator: "\n"), tone: .warning, action: .sendAgain, actionTitle: "Send again")
             if declined {
                 card.secondAction = showOrHide
                 card.secondActionTitle = showOrHideTitle
@@ -445,7 +444,7 @@ extension MVEventPage {
         } else {
             card = StatusLine(
                 .answerNotSent, symbol: "exclamationmark.triangle", lead: lead,
-                text: sentences.joined(separator: " "), tone: notTold || notKept ? .warning : .plain,
+                text: sentences.joined(separator: "\n"), tone: notTold || notKept ? .warning : .plain,
                 action: declined ? showOrHide : nil, actionTitle: declined ? showOrHideTitle : nil)
         }
         card.isAnswerCard = true

@@ -91,9 +91,6 @@ public protocol MVEventDraftStorage: Sendable {
     /// first: offered again, never overwritten.
     func loadSetAside() async -> [MVEventDraft]
     func saveSetAside(_ drafts: [MVEventDraft]) async
-    /// The calendar a new event went to last on this phone, which the next one goes to first.
-    func lastCalendarId() async -> UUID?
-    func setLastCalendarId(_ id: UUID) async
 }
 
 extension MVEventDraftStorage {
@@ -173,14 +170,6 @@ public actor MVEventDiskDrafts: MVEventDraftStorage {
         }
     }
 
-    public func lastCalendarId() -> UUID? {
-        read(UUID.self, from: url("last-calendar.json"))
-    }
-
-    public func setLastCalendarId(_ id: UUID) {
-        write(id, to: url("last-calendar.json"))
-    }
-
     private func read<Value: Codable>(_ type: Value.Type, from file: URL) -> Value? {
         guard let data = try? Data(contentsOf: file) else { return nil }
         guard let envelope = try? JSONDecoder.mvDefault.decode(Envelope<Value>.self, from: data),
@@ -210,16 +199,14 @@ public actor MVEventDiskDrafts: MVEventDraftStorage {
 public actor MVMemoryEventDrafts: MVEventDraftStorage {
     private var drafts: [MVEventDraftKey: MVEventDraft]
     private var quick: MVQuickEventDrafts
-    private var lastCalendar: UUID?
     private var setAside: [MVEventDraft] = []
     public private(set) var quickSaves = 0
 
     public init(
-        _ drafts: [MVEventDraft] = [], quick: MVQuickEventDrafts = MVQuickEventDrafts(), lastCalendarId: UUID? = nil
+        _ drafts: [MVEventDraft] = [], quick: MVQuickEventDrafts = MVQuickEventDrafts()
     ) {
         self.drafts = Dictionary(drafts.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
         self.quick = quick
-        lastCalendar = lastCalendarId
     }
 
     public func load(_ key: MVEventDraftKey) -> MVEventDraft? { drafts[key] }
@@ -234,6 +221,4 @@ public actor MVMemoryEventDrafts: MVEventDraftStorage {
 
     public func loadSetAside() -> [MVEventDraft] { setAside }
     public func saveSetAside(_ drafts: [MVEventDraft]) { setAside = drafts }
-    public func lastCalendarId() -> UUID? { lastCalendar }
-    public func setLastCalendarId(_ id: UUID) { lastCalendar = id }
 }

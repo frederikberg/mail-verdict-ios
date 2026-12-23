@@ -57,6 +57,8 @@ public final class MVCalendarStore {
     public private(set) var invitationCount: Int?
     /// The person's defaults for new events (length, calendar, reminder), as last read.
     public private(set) var eventSettings: MVCalendarSettings?
+    /// The calendar a new event went to last on this phone (`calendarPicked`).
+    public private(set) var lastCalendar: MVLastCalendar?
     public private(set) var span: MVCalendarListSpan
     /// The day the strip marks: follows the reader's finger, or the day a jump went to.
     public private(set) var selectedDay: MVCalendarDay
@@ -192,6 +194,7 @@ public final class MVCalendarStore {
                 // is newer than the copy's.
                 self.invitationCount = self.invitationCount ?? copy.invitationCount
                 self.eventSettings = copy.settings
+                self.lastCalendar = self.lastCalendar ?? copy.lastCalendar
             }
             self.queue = await self.storage.loadQueue()
             self.hasLoadedCopy = true
@@ -869,11 +872,27 @@ public final class MVCalendarStore {
         if hasLoadedCopy { saveSoon() }
     }
 
+    /// What a new event starts with on this phone: the quick sheet, the form and the calendars
+    /// sheet's "New events go here" all read this one answer.
+    public var newEventDefaults: MVNewEventDefaults {
+        MVNewEventDefaults(writable: writableCalendars, last: lastCalendar, settings: eventSettings)
+    }
+
+    /// A new event went to `id`: the next one starts there too, until the default calendar setting
+    /// changes.
+    public func calendarPicked(_ id: UUID) {
+        let picked = MVLastCalendar(id: id, defaultWhenPicked: eventSettings?.defaultCalendarId)
+        guard picked != lastCalendar else { return }
+        lastCalendar = picked
+        if hasLoadedCopy { saveSoon() }
+    }
+
     // MARK: - Saving
 
     private var currentCopy: MVCalendarCopy {
         MVCalendarCopy(
-            cache: cache, calendars: calendars, links: links, invitationCount: invitationCount, settings: eventSettings)
+            cache: cache, calendars: calendars, links: links, invitationCount: invitationCount, settings: eventSettings,
+            lastCalendar: lastCalendar)
     }
 
     /// Changes in quick succession (three months arriving, a burst of live updates) are written once.

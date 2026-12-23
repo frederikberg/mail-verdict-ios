@@ -64,6 +64,14 @@ public struct MVEventSearchSections: Equatable, Sendable {
 }
 
 public enum MVEventSearchList {
+    /// Every text the date column of these rows shows, day line and second line apart: the column
+    /// is as wide as the widest of them at the text size in use, the same for every row, so the
+    /// calendars' bars stand in one line.
+    public static func columnTexts(_ sections: MVEventSearchSections) -> (days: [String], seconds: [String]) {
+        let rows = sections.upcoming + sections.past
+        return (Array(Set(rows.map(\.dayText))).sorted(), Array(Set(rows.map(\.secondText))).sorted())
+    }
+
     public static func sections(
         _ hits: [EventSearchHit], query: String, calendars: [MVCalendar], now: Date, clock: MVCalendarClock
     ) -> MVEventSearchSections {
@@ -76,8 +84,8 @@ public enum MVEventSearchList {
         return sections
     }
 
-    /// "Upcoming · 2"; the number only once every hit is read, so it never counts a part of the
-    /// list as the whole.
+    /// "Upcoming · 2"; the number only once every hit is read (`MVEventSearchStore.isComplete`), so
+    /// it never counts a part of the list as the whole.
     public static func header(_ title: String, count: Int, complete: Bool) -> String {
         complete ? "\(title) · \(count)" : title
     }
@@ -120,9 +128,16 @@ public enum MVEventSearchList {
             }
         }
         // Away from this year the second line of the date column carries the year; the time then
-        // goes to the end of the detail line.
+        // ends the first detail line ("Praxis Dr. Weber · 9:30 AM"), or is the line, under the
+        // calendar symbol: a clock would read as a reminder.
         if otherYear, !hit.allDay {
-            details.append(MVEventSearchRow.Detail(symbol: "clock", text: .marking("", in: time)))
+            if let first = details.first {
+                details[0] = MVEventSearchRow.Detail(
+                    symbol: first.symbol,
+                    text: MVMarkedText(pieces: first.text.pieces + [.init(text: " · \(time)", marked: false)]))
+            } else {
+                details.append(MVEventSearchRow.Detail(symbol: "calendar", text: .marking("", in: time)))
+            }
         }
         var pill: String?
         var running = false

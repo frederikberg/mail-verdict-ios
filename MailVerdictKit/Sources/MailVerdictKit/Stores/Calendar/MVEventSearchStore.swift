@@ -80,6 +80,9 @@ public final class MVEventSearchStore {
     public private(set) var searchedQuery: String?
     /// The last search failed for another reason than the server being unreachable.
     public private(set) var failure: String?
+    /// A further page could not be read: the hits shown stay, the end of the list says so, and
+    /// Try again asks for that page again.
+    public private(set) var moreFailure: String?
     /// The server has no event search (an older server).
     public private(set) var isUnsupported = false
     public private(set) var recent: [String]
@@ -102,6 +105,10 @@ public final class MVEventSearchStore {
         recent = recents.load()
     }
 
+    /// Every hit there is was read: the server's search, not cut short, every page in. Only then
+    /// do the sections say how many they hold.
+    public var isComplete: Bool { source == .server && !truncated && nextCursor == nil && moreFailure == nil }
+
     /// Fewer than two characters search nothing: the last searches show instead.
     public var showsRecent: Bool { query.trimmingCharacters(in: .whitespaces).count < 2 }
 
@@ -118,6 +125,7 @@ public final class MVEventSearchStore {
             truncated = false
             nextCursor = nil
             failure = nil
+            moreFailure = nil
             isSearching = false
             return
         }
@@ -157,6 +165,7 @@ public final class MVEventSearchStore {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         isSearching = true
         failure = nil
+        moreFailure = nil
         do {
             let answer = try await backend.searchEvents(
                 query: text, cursor: nil, limit: Self.pageSize, timeZone: calendarStore.clock.timeZone)
@@ -190,6 +199,7 @@ public final class MVEventSearchStore {
         guard let cursor = nextCursor, !isLoadingMore, let searched = searchedQuery else { return }
         let thisGeneration = generation
         isLoadingMore = true
+        moreFailure = nil
         defer { isLoadingMore = false }
         do {
             let answer = try await backend.searchEvents(
@@ -201,9 +211,9 @@ public final class MVEventSearchStore {
             nextCursor = answer.nextCursor
         } catch {
             guard thisGeneration == generation, !error.mvIsCancellation else { return }
-            // The hits shown stay; the end of the list says the rest could not be read.
-            failure = error.mvUserMessage
-            nextCursor = nil
+            // The hits shown stay; the end of the list says the rest could not be read, and the
+            // cursor stays for Try again.
+            moreFailure = error.mvUserMessage
         }
     }
 

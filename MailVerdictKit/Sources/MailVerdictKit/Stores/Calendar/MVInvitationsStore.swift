@@ -89,9 +89,10 @@ public struct MVInvitationsChange: Equatable, Sendable {
 /// `calendar.invitations` and `calendar.object` live events, the stream or network coming back).
 ///
 /// The count is computed here from the items the list draws, never taken from a second source, and
-/// handed to the calendar store (`countChanged`), so the line above the List and the tab's badge
-/// say the number opening the list shows. "Not now" leaves the count at once and is undone through
-/// the same route; a read that left before a write landed is never applied over it.
+/// handed to the calendar store (`countChanged`) after every change of the list, so the line above
+/// the List and the tab's badge say the number opening the list shows. "Not now" leaves the count
+/// at once and is undone through the same route; an answer given in the list takes its row away at
+/// once; a read that left before a write landed is never applied over it.
 @Observable
 @MainActor
 public final class MVInvitationsStore {
@@ -123,6 +124,8 @@ public final class MVInvitationsStore {
     private var serverItems: [InvitationItem] = []
     /// "Not now" or its Undo on its way: item key → the flag sent.
     private var pendingAside: [String: Bool] = [:]
+    /// Items answered in the list, kept off it until the next read, which says what still waits.
+    private var answeredHere: Set<String> = []
     private let backend: any MVInvitationsBackend
     private let storage: any MVInvitationsStorage
     private let clockSource: @Sendable () -> Date
@@ -132,7 +135,6 @@ public final class MVInvitationsStore {
     /// Counts finished writes: a read that began before the last one finished is not applied.
     private var writeSerial = 0
     private var writesInFlight = 0
-    private var lastToldCount: Int?
     private var liveToken: MVSubscriptionToken?
     private var wasConnected: Bool?
 
@@ -161,6 +163,16 @@ public final class MVInvitationsStore {
 
     /// The server cannot be reached and what shows is the copy read at `savedAt`.
     public var isOffline: Bool { lastFailure == .unreachable }
+
+    /// The last read failed for another reason than the server being unreachable, over a list
+    /// already on screen: the line above it says so and offers Retry.
+    public var refreshFailed: Bool {
+        guard hasList, case .failed = lastFailure else { return false }
+        return true
+    }
+
+    /// The items set aside, which "Bring all back" returns to the list.
+    public var setAsideItems: [InvitationItem] { items.filter { $0.setAside && !$0.fromSpam } }
 
     // MARK: - Opening on one row
 
@@ -241,6 +253,7 @@ public final class MVInvitationsStore {
                 return
             }
             let readAt = clockSource()
+            answeredHere = []
             serverItems = answer.items
             savedAt = readAt
             lastFailure = nil
@@ -262,17 +275,27 @@ public final class MVInvitationsStore {
     }
 
     private func applyItems() {
-        let shown = serverItems.map { item -> InvitationItem in
+        let shown = serverItems.filter { !answeredHere.contains($0.item) }.map { item -> InvitationItem in
             guard let aside = pendingAside[item.item], aside != item.setAside else { return item }
             return item.withSetAside(aside)
         }
         if shown != items { items = shown }
         guard hasList, !isUnsupported else { return }
-        let count = self.count
-        if count != lastToldCount {
-            lastToldCount = count
-            countChanged?(count)
-        }
+        // Every time, not only when this list's own number moved: the calendar store also takes
+        // the server's count and live events, and compares for itself.
+        countChanged?(count)
+    }
+
+    // MARK: - Answered here
+
+    /// The reply confirmation of `item` closed with an answer the server took: the row leaves at
+    /// once, and the next read says whether anything of it still waits (an answer for one
+    /// occurrence of a series leaves the series waiting).
+    public func answered(_ item: InvitationItem) async {
+        answeredHere.insert(item.item)
+        writeSerial += 1
+        applyItems()
+        await refresh()
     }
 
     // MARK: - Not now
@@ -288,6 +311,13 @@ public final class MVInvitationsStore {
         let all = counted
         guard !all.isEmpty else { return nil }
         return await write(all, setAside: true)
+    }
+
+    /// "Bring all back": every item set aside, back among the counted ones at once, undone together.
+    public func bringAllBack() async -> MVInvitationsChange? {
+        let all = setAsideItems
+        guard !all.isEmpty else { return nil }
+        return await write(all, setAside: false)
     }
 
     /// The Undo of a change: the same items with the opposite flag.
@@ -341,22 +371,21 @@ public final class MVInvitationsStore {
             failed: false, undo: isUndo ? nil : (keys, !setAside))
     }
 
-    /// "“Quarterly planning Q1” set aside. It stays in your calendar, unanswered. 3 invitations wait
-    /// for you." The number is the server's answer to the write.
+    /// "“Quarterly planning Q1” set aside · 3 still wait", short enough for the toast's two lines
+    /// with the count it exists to carry. The number is the server's answer to the write.
     static func done(_ items: [InvitationItem], setAside: Bool, remaining: Int, isUndo: Bool) -> String {
-        let waits: String
-        switch remaining {
-        case 0: waits = "Nothing else waits for you."
-        case 1: waits = "1 invitation waits for you."
-        default: waits = "\(remaining) invitations wait for you."
-        }
         let one = items.count == 1
         let name = one ? "“\(MVCalendarListBuilder.title(items[0].summary))”" : "\(items.count) invitations"
         if setAside {
-            let stays = one ? "It stays in your calendar, unanswered." : "They stay in your calendar, unanswered."
-            return "\(name) set aside. \(stays) \(waits)"
+            let waits: String
+            switch remaining {
+            case 0: waits = "nothing else waits"
+            case 1: waits = "1 still waits"
+            default: waits = "\(remaining) still wait"
+            }
+            return "\(name) set aside · \(waits)"
         }
-        return "\(name) \(one ? "is" : "are") back in the list. \(waits)"
+        return "\(name) back in the list · \(remaining) \(remaining == 1 ? "waits" : "wait")"
     }
 
     /// "Not set aside: <the server's reason>. “Quarterly planning Q1” is still in the list."
@@ -377,8 +406,8 @@ public final class MVInvitationsStore {
         let title = MVCalendarListBuilder.title(item.summary)
         let done =
             item.method == "CANCEL"
-            ? "Cancellation confirmed: “\(title)” is cancelled in your calendar."
-            : "Change applied: “\(title)” has the organizer's new time in your calendar."
+            ? "“\(title)” is marked as cancelled in your calendar."
+            : "“\(title)” has the organizer's new time in your calendar."
         return await file(item, ImportInvitationRequest(), done: done)
     }
 
@@ -435,6 +464,11 @@ public final class MVInvitationsStore {
         serverItems = []
         items = []
         hasList = false
+        savedAt = nil
+        lastFailure = nil
+        pendingAside = [:]
+        answeredHere = []
+        target = nil
     }
 }
 

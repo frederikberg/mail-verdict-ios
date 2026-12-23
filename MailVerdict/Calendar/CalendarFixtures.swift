@@ -104,8 +104,7 @@ import MailVerdictKit
             }
         }
 
-        /// The drafts a fixture run starts with: the last calendar used is Personal, as drawn; the
-        /// screens about a kept draft start with one.
+        /// The drafts a fixture run starts with: the screens about a kept draft start with one.
         static func drafts() -> any MVEventDraftStorage {
             let now = Self.now
             let zone = Calendar.current.timeZone
@@ -115,8 +114,7 @@ import MailVerdictKit
                 return MVMemoryEventDrafts(
                     quick: MVQuickEventDrafts(
                         current: MVQuickEventDraft(
-                            line: "Call plumber about the boiler fri", contextDay: nil, readAt: typed, savedAt: typed)),
-                    lastCalendarId: CalendarContactsFixtureCorpus.personalCalendarId)
+                            line: "Call plumber about the boiler fri", contextDay: nil, readAt: typed, savedAt: typed)))
             case "c5-earlier":
                 let typed = now.addingTimeInterval(-3 * 86400)
                 let day = MVWallClock(typed, in: zone).day.adding(days: 4)
@@ -124,9 +122,7 @@ import MailVerdictKit
                     title: "Book club: chapter 4", startDay: day,
                     calendarId: CalendarContactsFixtureCorpus.personalCalendarId)
                 book.notes = "Bring the second copy for Ada"
-                return MVMemoryEventDrafts(
-                    [MVEventDraft(kind: .new(book, uid: "c5-earlier-draft"), savedAt: typed)],
-                    lastCalendarId: CalendarContactsFixtureCorpus.personalCalendarId)
+                return MVMemoryEventDrafts([MVEventDraft(kind: .new(book, uid: "c5-earlier-draft"), savedAt: typed)])
             case "c5-6", "c5-discarded":
                 guard
                     let review = CalendarContactsFixtureCorpus.make(now: now, calendar: .current).events.first(where: {
@@ -146,7 +142,7 @@ import MailVerdictKit
             default:
                 break
             }
-            return MVMemoryEventDrafts(lastCalendarId: CalendarContactsFixtureCorpus.personalCalendarId)
+            return MVMemoryEventDrafts()
         }
 
         /// What the phone's reminder check answers in a fixture run: notifications off, or reminders

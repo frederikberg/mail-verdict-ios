@@ -73,7 +73,7 @@ struct CalendarEventPage: View {
                 if gone { Task { await page.calendarCopyChanged() } }
             }
             .onChange(of: Self.reminderObstacle) { _, obstacle in page.reminderObstacle = obstacle }
-            .modifier(NotificationAnswerOpener(key: key, ownSide: ownSide))
+            .modifier(NotificationAnswerOpener(key: key, ownSide: ownSide, environment: environment))
             .modifier(
                 EventPageEditingModifier(
                     editing: $editing, page: page, connection: connection, serverURL: environment.backendURL,
@@ -368,7 +368,8 @@ private struct EventStatusLineView: View {
         }
     }
 
-    /// One paragraph: the lead in bold, the rest after it, and the actions as links at its end,
+    /// One paragraph: the lead in bold, the rest after it (the answer card's under it, a line a
+    /// sentence), and the actions as links at its end,
     /// so a card is as tall as its words. A lead that is a sentence (the overlap) reads in the
     /// text's own colour with only the events it names in bold.
     private var paragraph: AttributedString {
@@ -380,7 +381,8 @@ private struct EventStatusLineView: View {
         } else {
             text = EventEmphasis.paragraph(line.lead, bold: line.emphasized)
         }
-        if let rest = line.text { text += AttributedString(" \(rest)") }
+        // The answer card says several things: each on a line of its own under its lead.
+        if let rest = line.text { text += AttributedString(line.isAnswerCard ? "\n\(rest)" : " \(rest)") }
         if let title = line.actionTitle, line.action != nil {
             text += EventParagraphCard.link(title, url: EventParagraphCard.firstLink)
         }

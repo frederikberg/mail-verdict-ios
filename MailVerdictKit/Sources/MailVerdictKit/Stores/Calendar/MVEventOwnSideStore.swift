@@ -75,6 +75,20 @@ public final class MVEventOwnSideStore {
             calendar: calendarStore.calendar(event.calendarId), links: calendarStore.links) != nil
     }
 
+    /// Why nothing can be answered on this event now, in the words a toast says it; `nil` when it
+    /// can. Read once the page tried to read the event.
+    public var whyNotAnswerable: String? {
+        guard event != nil else {
+            return isOffline
+                ? "Answering needs a connection. Nothing was sent."
+                : "The event could not be read. Nothing was answered."
+        }
+        guard canAnswer else {
+            return "This invitation cannot be answered here: no address is linked to its calendar."
+        }
+        return nil
+    }
+
     /// The note in the confirmation: kept for the event through Cancel, a refusal and leaving the
     /// page, and cleared once the reply carrying it was taken.
     public var note: String {

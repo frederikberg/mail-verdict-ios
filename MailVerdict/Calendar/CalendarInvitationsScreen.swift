@@ -65,7 +65,9 @@ struct CalendarInvitationsScreen: View {
 
     private var sections: MVInvitationSections {
         MVInvitationsList.sections(
-            store.items, calendars: calendarStore.calendars, now: calendarStore.now, clock: calendarStore.clock)
+            store.items, calendars: calendarStore.calendars,
+            places: MVInvitationsList.places(in: calendarStore.cache.events.values), now: calendarStore.now,
+            clock: calendarStore.clock)
     }
 
     private var list: some View {
@@ -107,13 +109,28 @@ struct CalendarInvitationsScreen: View {
             foldSection("From mail marked as spam", sections.spam, isOpen: $showsSpam)
         }
         .listStyle(.insetGrouped)
+        // While a toast shows, the last card's buttons scroll clear of it.
+        .contentMargins(.bottom, environment.toasts.current == nil ? 0 : 96, for: .scrollContent)
     }
 
-    /// Offline: the list is the copy read at a time, and answering waits. Said at the top, where
-    /// the person is looking before pressing anything.
+    /// Offline: the list is the copy read at a time, and answering waits; a read that failed for
+    /// another reason says so with Retry. Said at the top, where the person is looking before
+    /// pressing anything.
     @ViewBuilder
     private var stateLine: some View {
-        if store.isOffline, let saved = store.savedAt {
+        if store.refreshFailed {
+            Section {
+                CalendarLine(
+                    symbol: "exclamationmark.arrow.triangle.2.circlepath", tint: .secondary,
+                    background: Color(uiColor: .secondarySystemFill),
+                    bold: MVCalendarCapsule.refreshFailed(
+                        savedAt: store.savedAt, clock: calendarStore.clock, today: calendarStore.today),
+                    text: nil, action: ("Retry", { Task { await store.refresh() } }), actionTrails: true
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+        } else if store.isOffline, let saved = store.savedAt {
             Section {
                 Label {
                     Text(
@@ -172,16 +189,31 @@ struct CalendarInvitationsScreen: View {
             answering: answering?.item.item == row.id, act: { act($0, on: row) }, open: { open(row) })
     }
 
+    /// "…" only while it holds something to do: setting everything aside, or bringing back what
+    /// was set aside.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button("Set all aside", systemImage: "tray.and.arrow.down") { setAllAside() }
-                    .disabled(store.count == 0 || store.isOffline)
-            } label: {
-                Image(systemName: MVSymbols.options)
+        if store.count > 0 || !store.setAsideItems.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    menuEntries
+                } label: {
+                    Image(systemName: MVSymbols.options)
+                }
+                .accessibilityLabel("More")
             }
-            .accessibilityLabel("More")
+        }
+    }
+
+    @ViewBuilder
+    private var menuEntries: some View {
+        if store.count > 0 {
+            Button("Set all aside", systemImage: "tray.and.arrow.down") { setAllAside() }
+                .disabled(store.isOffline)
+        }
+        if !store.setAsideItems.isEmpty {
+            Button("Bring all back", systemImage: "tray.and.arrow.up") { bringAllBack() }
+                .disabled(store.isOffline)
         }
     }
 
@@ -203,6 +235,10 @@ struct CalendarInvitationsScreen: View {
 
     private func setAllAside() {
         Task { if let change = await store.setAllAside() { show(change) } }
+    }
+
+    private func bringAllBack() {
+        Task { if let change = await store.bringAllBack() { show(change) } }
     }
 
     private func add(_ item: InvitationItem, _ calendar: MVCalendar) {
@@ -228,8 +264,8 @@ struct CalendarInvitationsScreen: View {
         }
     }
 
-    /// The confirmation closed: an answer the server took leaves the list on the next read, and
-    /// the toast says what became of the reply.
+    /// The confirmation closed: an answer the server took leaves the list at once, and the toast
+    /// says what became of the reply.
     private func answered() {
         guard let done = answering else { return }
         answering = nil
@@ -237,7 +273,7 @@ struct CalendarInvitationsScreen: View {
         if let status = done.ownSide.status {
             environment.toasts.show(MVToast(variant: .success, message: status.text))
         }
-        Task { await store.refresh() }
+        Task { await store.answered(done.item) }
     }
 
     private func open(_ row: MVInvitationRow) {

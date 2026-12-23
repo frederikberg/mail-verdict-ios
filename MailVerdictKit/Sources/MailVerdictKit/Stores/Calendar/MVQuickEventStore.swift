@@ -156,7 +156,6 @@ public final class MVQuickEventStore {
     private let clockSource: @Sendable () -> Date
     private let draftDelay: Duration
     private var earlier: [MVQuickEventDraft] = []
-    private var lastCalendarId: UUID?
     private var draftTask: Task<Void, Never>?
 
     /// How long Undo stays as a toast after the sheet closed.
@@ -184,7 +183,6 @@ public final class MVQuickEventStore {
     /// context's values, and a kept draft offered in one line instead of thrown away.
     public func open() async {
         await calendarStore.load()
-        lastCalendarId = await drafts.lastCalendarId()
         var stored = await drafts.loadQuick()
         earlier = stored.earlier
         if let current = stored.current {
@@ -284,11 +282,7 @@ public final class MVQuickEventStore {
         MVWallClock(readAt, in: clock.timeZone).day == today ? now : readAt
     }
 
-    private var defaults: MVNewEventDefaults {
-        MVNewEventDefaults(
-            writable: calendarStore.writableCalendars, lastCalendarId: lastCalendarId,
-            settings: calendarStore.eventSettings)
-    }
+    private var defaults: MVNewEventDefaults { calendarStore.newEventDefaults }
 
     /// The line read now.
     public var result: EventLineResult {
@@ -691,10 +685,7 @@ public final class MVQuickEventStore {
             await writeDraft()
             return
         }
-        if let calendarId = form.calendarId {
-            lastCalendarId = calendarId
-            await drafts.setLastCalendarId(calendarId)
-        }
+        if let calendarId = form.calendarId { calendarStore.calendarPicked(calendarId) }
         clearLine(sent: typed, choices: typedChoices)
         await writeDraft()
     }

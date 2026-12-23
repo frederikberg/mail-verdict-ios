@@ -66,8 +66,8 @@ final class CalendarEditingTests: XCTestCase {
 
     func testDefaultsAreTheSelectedDayAllDayTheLastCalendarAndNoReminderWithoutATime() async {
         let store = await calendarStore(server())
-        let drafts = MVMemoryEventDrafts(lastCalendarId: CalendarFixture.personal)
-        let sheet = await quick(store, drafts: drafts, context: .init(day: CalendarFixture.day("2026-12-22")))
+        store.calendarPicked(CalendarFixture.personal)
+        let sheet = await quick(store, context: .init(day: CalendarFixture.day("2026-12-22")))
         sheet.setLine("Lunch with Lena")
 
         let form = sheet.form

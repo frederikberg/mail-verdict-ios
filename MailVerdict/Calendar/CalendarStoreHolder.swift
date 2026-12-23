@@ -38,6 +38,8 @@ final class CalendarStoreHolder {
         made.subscribeToLive(connection.liveEventHub)
         #if DEBUG
             if MVFixtureLaunch.isEnabled() {
+                // The calendar used last on the phone is Personal, as drawn.
+                made.calendarPicked(CalendarContactsFixtureCorpus.personalCalendarId)
                 Task { @MainActor in
                     await made.load()
                     await made.settle()

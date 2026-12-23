@@ -66,6 +66,12 @@ final class CalendarListsHolder {
                     MVMemoryInvitationsStorage(
                         copy: MVInvitationsCopy(items: items, savedAt: now.addingTimeInterval(-14 * 60)))
                 )
+            case "c8-3-failed":
+                return (
+                    MVCalendarListsFixtures.InvitationsBackend(items: items, failing: true),
+                    MVMemoryInvitationsStorage(
+                        copy: MVInvitationsCopy(items: items, savedAt: now.addingTimeInterval(-14 * 60)))
+                )
             case "c8-3-no-copy":
                 return (
                     MVCalendarListsFixtures.InvitationsBackend(items: items, unreachable: true),
@@ -80,7 +86,7 @@ final class CalendarListsHolder {
             let id = MVFixtureLaunch.targetScreenId() ?? ""
             return MVCalendarListsFixtures.SearchBackend(
                 now: CalendarFixtures.now, truncated: id.hasPrefix("c9-6-truncated"),
-                unreachable: id.hasPrefix("c9-6-offline"))
+                unreachable: id.hasPrefix("c9-6-offline"), pageFails: id == "c9-6-page-failed")
         }
 
         static let settings = MVCalendarListsFixtures.SettingsBackend(

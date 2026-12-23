@@ -116,7 +116,7 @@ final class CalendarInvitationsListTests: XCTestCase {
 
     private func sections(_ store: MVInvitationsStore) -> MVInvitationSections {
         MVInvitationsList.sections(
-            store.items, calendars: CalendarFixture.calendars(), now: now, clock: CalendarFixture.clock)
+            store.items, calendars: CalendarFixture.calendars(), places: [:], now: now, clock: CalendarFixture.clock)
     }
 
     private func until(_ condition: @MainActor () async -> Bool) async {
@@ -156,7 +156,7 @@ final class CalendarInvitationsListTests: XCTestCase {
         await server.releaseWrites()
         let change = await pending.value
         XCTAssertFalse(change.failed)
-        XCTAssertTrue(change.message.contains("2 invitations wait for you"), change.message)
+        XCTAssertTrue(change.message.contains("2 still wait"), change.message)
         XCTAssertNotNil(change.undo)
 
         let undone = await store.undo(change)
@@ -264,6 +264,67 @@ final class CalendarInvitationsListTests: XCTestCase {
         XCTAssertEqual(store.targetRow?.setAside, true)
     }
 
+    /// The line and the badge follow the list after every read, also when another source (the
+    /// count route, a live event) moved the calendar's number while the list's own stayed.
+    func testEveryReadOfTheListTellsTheCalendarItsCount() async {
+        let (store, calendar) = made(HeldInvitationsServer(mixed))
+        await store.load()
+        XCTAssertEqual(calendar.invitationCount, 3)
+        calendar.takeInvitationCount(4)
+        await store.refresh()
+        XCTAssertEqual(calendar.invitationCount, 3)
+    }
+
+    /// An answer given in the list takes its row away when the confirmation closes, before the
+    /// server's next list arrives; that list decides what still waits.
+    func testAnAnswerTakesItsRowAwayAtOnceAndTheNextReadDecides() async {
+        let server = HeldInvitationsServer(mixed)
+        let (store, calendar) = made(server)
+        await store.load()
+        let planning = store.items[0]
+        await server.holdReads()
+        let answering = Task { await store.answered(planning) }
+        await until { await server.waitingReads == 1 }
+        XCTAssertFalse(store.items.contains { $0.item == planning.item }, "the answered row left at once")
+        XCTAssertEqual(calendar.invitationCount, 2)
+        // Answered for one occurrence only: the series still waits, and the server's list says so.
+        await server.releaseReads()
+        await answering.value
+        XCTAssertTrue(store.items.contains { $0.item == planning.item })
+        XCTAssertEqual(calendar.invitationCount, 3)
+    }
+
+    /// "Bring all back" returns every item set aside at once, and is undone together.
+    func testEverythingSetAsideComesBackAtOnce() async {
+        let server = HeldInvitationsServer(mixed)
+        let (store, _) = made(server)
+        await store.load()
+        _ = await store.setAllAside()
+        XCTAssertEqual(store.count, 0)
+        let back = await store.bringAllBack()
+        XCTAssertEqual(store.count, 4, "the three set aside together and the one set aside before")
+        XCTAssertTrue(store.setAsideItems.isEmpty)
+        XCTAssertEqual(back?.failed, false)
+        XCTAssertNotNil(back?.undo)
+    }
+
+    /// A waiting row says when, how it repeats, where and from whom, the dot never starting a line;
+    /// one today says how soon, as the event's page does.
+    func testAWaitingRowSaysWhereAndFromWhomAndHowSoon() {
+        let item = InvitationItem(
+            item: "event:x", kind: .needsAnswer, uid: "x", summary: "Planning", start: now.addingTimeInterval(5280),
+            end: now.addingTimeInterval(8880), organizer: EventOrganizer(email: "mira@example.com", cn: "Mira Klein"),
+            objectId: CalendarFixture.id(70), calendarId: CalendarFixture.work, rrule: "FREQ=MONTHLY;INTERVAL=3")
+        let row = MVInvitationsList.sections(
+            [item], calendars: CalendarFixture.calendars(), places: [CalendarFixture.id(70): "Lothringerstr. 61"],
+            now: now, clock: CalendarFixture.clock
+        ).waiting[0]
+        let second = row.lines[1].text
+        XCTAssertTrue(second.contains("Lothringerstr. 61"), second)
+        XCTAssertTrue(second.hasSuffix("\u{00A0}· from Mira Klein"), second)
+        XCTAssertEqual(row.pill?.tone, .soon)
+    }
+
     /// A server without the list is said to be one; no count is invented for the badge.
     func testAServerWithoutTheListGivesNoCount() async {
         actor Old: MVInvitationsBackend {
@@ -304,7 +365,8 @@ final class CalendarInvitationsListTests: XCTestCase {
     /// pictures never show a count that disagrees with its list.
     func testTheFixtureListCountsWhatTheFixtureLineSays() async throws {
         let items = MVCalendarListsFixtures.invitations(now: now)
-        let drawn = MVInvitationsList.sections(items, calendars: [], now: now, clock: CalendarFixture.clock)
+        let drawn = MVInvitationsList.sections(
+            items, calendars: [], places: [:], now: now, clock: CalendarFixture.clock)
         let line = try await MVCalendarFixtureBackend(behaviour: .answering, now: now).openInvitationCount()
         XCTAssertEqual(drawn.count, line)
         XCTAssertEqual(drawn.setAside.count, 2)

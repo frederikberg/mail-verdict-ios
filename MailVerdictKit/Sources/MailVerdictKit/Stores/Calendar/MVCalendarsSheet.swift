@@ -42,15 +42,17 @@ public struct MVCalendarsSheet: Equatable, Sendable {
     /// "3 to-do lists hold no events"; `nil` when there are none.
     public let todoLine: String?
 
+    /// - Parameter newEventsGoTo: The calendar a new event on this phone starts in
+    ///   (`MVCalendarStore.newEventDefaults`), which its row says.
     public init(
-        calendars: [MVCalendar], links: CalendarLinksOut?, settings: MVCalendarSettings?,
+        calendars: [MVCalendar], links: CalendarLinksOut?, newEventsGoTo: UUID?,
         servers: [DavAccountResponse], birthdaysShown: Bool
     ) {
         let addresses = MVCalendarDrawRules(calendars: calendars, links: links, showsDeclined: false)
             .addressByCalendar
         func row(_ calendar: MVCalendar, sharedAddress: String? = nil) -> Row {
             var parts: [String] = []
-            if calendar.id == settings?.defaultCalendarId { parts.append("New events go here") }
+            if calendar.id == newEventsGoTo { parts.append("New events go here") }
             if let address = addresses[calendar.id], address != sharedAddress { parts.append("Answers as \(address)") }
             if !calendar.isVisible { parts.append("Hidden") }
             return Row(
@@ -265,7 +267,8 @@ public final class MVCalendarManageStore {
 
     public var sheet: MVCalendarsSheet {
         MVCalendarsSheet(
-            calendars: calendarStore.calendars, links: calendarStore.links, settings: settings, servers: servers,
+            calendars: calendarStore.calendars, links: calendarStore.links,
+            newEventsGoTo: calendarStore.newEventDefaults.calendar?.id, servers: servers,
             birthdaysShown: calendarStore.showsBirthdays)
     }
 
@@ -283,7 +286,10 @@ public final class MVCalendarManageStore {
         async let settings = try? backend.getCalendarSettings()
         async let servers = try? backend.listDavAccounts()
         let (readSettings, readServers) = await (settings, servers)
-        if let readSettings { self.settings = readSettings }
+        if let readSettings {
+            self.settings = readSettings
+            calendarStore.takeEventSettings(readSettings)
+        }
         if let readServers { self.servers = readServers }
     }
 
