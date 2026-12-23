@@ -30,14 +30,18 @@ import Foundation
         private let memory = Memory()
         /// An answer the server refuses, in its words.
         private let respondRefusal: String?
+        /// A change of a calendar the server refuses, in its words.
+        private let calendarRefusal: String?
 
         public init(
-            base: MVCalendarFixtureBackend, story: Story, now: Date, calendar: Calendar, respondRefusal: String? = nil
+            base: MVCalendarFixtureBackend, story: Story, now: Date, calendar: Calendar, respondRefusal: String? = nil,
+            calendarRefusal: String? = nil
         ) {
             self.base = base
             self.story = story
             self.now = now
             self.respondRefusal = respondRefusal
+            self.calendarRefusal = calendarRefusal
             corpus = CalendarContactsFixtureCorpus.make(now: now, calendar: calendar)
             extras = [Self.offsite(now: now, calendar: calendar)]
         }
@@ -207,6 +211,7 @@ import Foundation
             guard let current = try await calendars().first(where: { $0.id == id }) else {
                 throw MVError.detail("Calendar not found", statusCode: 404)
             }
+            if let calendarRefusal { throw MVError.detail(calendarRefusal, statusCode: 403) }
             let updated = Self.updated(current, request)
             await memory.keep(updated)
             return updated

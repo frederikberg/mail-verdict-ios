@@ -9,8 +9,10 @@ import Push
     /// c8-3-offline over the copy; c8-3-failed, a server error over the copy; c8-3-no-copy offline
     /// with nothing saved; c8-3-bring-back, the "…" menu after everything was set aside), event
     /// search (c9-6 with upcoming and past hits, c9-6-none, c9-6-truncated, c9-6-offline over the
-    /// calendar's copy, c9-6-page-failed with the first page in and the next one refused) and the calendar settings (c8-4; c8-6 with notifications off for the app, the line on
-    /// top and both switches saying nothing can show). Which server each meets is chosen in `CalendarListsFixtures` and,
+    /// calendar's copy, c9-6-page-failed with the first page in and the next one refused,
+    /// c9-6-birthday with Clara's birthday today among her hits) and the calendar settings (c8-4;
+    /// c8-4-last-pick after a new event went to Work while the default is Personal; c8-6 with
+    /// notifications off for the app, the line on top and both switches saying nothing can show). Which server each meets is chosen in `CalendarListsFixtures` and,
     /// for the calendar itself, `CalendarFixtures.backendAndStorage`.
     enum CalendarListsScreenshots {
         static let entries: [MVScreenshotEntry] =
@@ -38,8 +40,13 @@ import Push
                         try? await Task.sleep(for: .milliseconds(500))
                     })
             ]
-            + ["c9-6", "c9-6-none", "c9-6-truncated", "c9-6-offline", "c9-6-page-failed"].map(search)
-            + [settings("c8-4", authorization: .authorized), settings("c8-6", authorization: .denied)]
+            + ["c9-6", "c9-6-none", "c9-6-truncated", "c9-6-offline", "c9-6-page-failed", "c9-6-birthday"].map(search)
+            + [
+                settings("c8-4", authorization: .authorized),
+                settings(
+                    "c8-4-last-pick", authorization: .authorized, pick: CalendarContactsFixtureCorpus.workCalendarId),
+                settings("c8-6", authorization: .denied),
+            ]
 
         private static func invitations(_ id: String) -> MVScreenshotEntry {
             MVScreenshotEntry(
@@ -55,19 +62,28 @@ import Push
                 id: id, destination: .route(.calendarSearch),
                 prepare: { env, conn in
                     _ = await CalendarScreenshots.settled(env, conn)
+                    if id == "c9-6-birthday" {
+                        let contacts = ContactsStoreHolder.shared.store(for: conn, serverURL: env.backendURL)
+                        await contacts.load()
+                        await contacts.settle()
+                    }
                     // The screen types its query and searches; the fixture server answers at once.
                     try? await Task.sleep(for: .milliseconds(1200))
                 })
         }
 
         /// c8-6: notifications are off for the app, so nothing either switch promises can show.
-        private static func settings(_ id: String, authorization: PushAuthorization) -> MVScreenshotEntry {
+        /// `pick`: the calendar a new event on this phone went to last.
+        private static func settings(_ id: String, authorization: PushAuthorization, pick: UUID? = nil)
+            -> MVScreenshotEntry
+        {
             MVScreenshotEntry(
                 id: id, destination: .route(.calendarSettings),
                 prepare: { env, conn in
                     await PushScreenshots.installCalendar(
                         authorization: authorization, answered: true, environment: env)
-                    _ = await CalendarScreenshots.settled(env, conn)
+                    let store = await CalendarScreenshots.settled(env, conn)
+                    if let pick { store.calendarPicked(pick) }
                     await conn.calendarServers.load()
                     try? await Task.sleep(for: .milliseconds(800))
                 })

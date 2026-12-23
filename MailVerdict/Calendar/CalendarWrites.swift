@@ -29,7 +29,7 @@ enum CalendarWrites {
         /// The screens drawn from this server.
         static let screenIds: Set<String> = [
             "c6-2", "c7-1", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend", "c7-sent", "c7-sending",
-            "c7-not-sent", "c7-silent", "c7-send-one", "c6-6-change", "c8-1", "c8-2", "c1-birthdays",
+            "c7-not-sent", "c7-silent", "c7-send-one", "c6-6-change", "c8-1", "c8-1-refused", "c8-2", "c1-birthdays",
         ]
 
         /// Set when a sheet a screenshot waits for has appeared.
@@ -53,8 +53,12 @@ enum CalendarWrites {
             }
             // The refusal a read-only calendar answers with, for the confirmation that keeps the note.
             let refusal = MVFixtureLaunch.targetScreenId() == "c7-1-failed" ? "This calendar is read-only" : nil
+            // The refusal of a calendar the server will not change, for the sentence in the sheet.
+            let calendarRefusal =
+                MVFixtureLaunch.targetScreenId() == "c8-1-refused" ? "This calendar server is read-only" : nil
             let backend = MVCalendarAnswerFixtureBackend(
-                base: base, story: story, now: now, calendar: .current, respondRefusal: refusal)
+                base: base, story: story, now: now, calendar: .current, respondRefusal: refusal,
+                calendarRefusal: calendarRefusal)
             made = backend
             return backend
         }
