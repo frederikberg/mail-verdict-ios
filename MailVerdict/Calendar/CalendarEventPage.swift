@@ -27,14 +27,10 @@ struct CalendarEventPage: View {
         self.connection = connection
         let holder = CalendarStoreHolder.shared
         let store = holder.store(for: connection, serverURL: environment.backendURL)
-        var obstacle: MVReminderObstacle?
-        #if DEBUG
-            obstacle = CalendarFixtures.reminderObstacle
-        #endif
         _store = State(initialValue: store)
         let page = MVEventPageStore(
             key: key, calendarStore: store, backend: holder.backend ?? connection.apiClient,
-            reminderObstacle: obstacle, now: holder.clock)
+            reminderObstacle: Self.reminderObstacle, now: holder.clock)
         _page = State(initialValue: page)
         _ownSide = State(
             initialValue: MVEventOwnSideStore(
@@ -76,6 +72,8 @@ struct CalendarEventPage: View {
             .onChange(of: store.event(key) == nil) { _, gone in
                 if gone { Task { await page.calendarCopyChanged() } }
             }
+            .onChange(of: Self.reminderObstacle) { _, obstacle in page.reminderObstacle = obstacle }
+            .modifier(NotificationAnswerOpener(key: key, ownSide: ownSide))
             .modifier(
                 EventPageEditingModifier(
                     editing: $editing, page: page, connection: connection, serverURL: environment.backendURL,
@@ -104,7 +102,7 @@ struct CalendarEventPage: View {
             EventPageBody(
                 model: model.withReply(ownSide.status), open: open,
                 openGuest: { environment.navigationPath.append($0.route) },
-                statusAction: perform, changeReminders: { showsReminders = true })
+                statusAction: perform, changeReminders: { showsReminders = true }, turnOn: turnOn)
         case .deleted:
             // A 404 also follows a calendar unshared or switched off: "no longer in your calendars"
             // is true in every case, and names the event the person was reading.
@@ -232,6 +230,27 @@ struct CalendarEventPage: View {
         }
     }
 
+    /// What the phone's own reminder check says, followed while the page is open.
+    private static var reminderObstacle: MVReminderObstacle? {
+        #if DEBUG
+            if MVFixtureLaunch.isEnabled() { return CalendarFixtures.reminderObstacle }
+        #endif
+        return CalendarNotifications.shared.settings?.obstacle
+    }
+
+    /// "Turn on" at the end of the line under the reminders.
+    private func turnOn(_ target: MVEventPage.ObstacleLine.TurnOn) {
+        switch target {
+        case .systemSettings:
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        case .thisPhone:
+            Task { await CalendarNotifications.shared.settings?.setReminders(true) }
+        case .calendar(let id):
+            let manage = MVCalendarManageStore(calendarStore: store, backend: CalendarWrites.backend(connection))
+            Task { report(await manage.setNotifies(id, true)) }
+        }
+    }
+
     private func perform(_ action: MVEventPage.StatusLine.Action) {
         switch action {
         case .discardQueued(let uid): discarding = uid
@@ -269,6 +288,7 @@ private struct EventPageBody: View {
     let openGuest: (MVEventPage.Person) -> Void
     let statusAction: (MVEventPage.StatusLine.Action) -> Void
     let changeReminders: () -> Void
+    let turnOn: (MVEventPage.ObstacleLine.TurnOn) -> Void
 
     var body: some View {
         ScrollView {
@@ -285,7 +305,7 @@ private struct EventPageBody: View {
                 if !model.actions.isEmpty {
                     EventActionButtons(actions: model.actions, joinIsProminent: model.joinIsProminent, open: open)
                 }
-                EventDetailsCard(model: model, open: open, changeReminders: changeReminders)
+                EventDetailsCard(model: model, open: open, changeReminders: changeReminders, turnOn: turnOn)
                 EventPeople(model: model, openGuest: openGuest)
                 if !model.notes.isEmpty { EventNotesView(parts: model.notes) }
                 if model.showsAsFree {
@@ -514,7 +534,7 @@ private struct EventDetailsCard: View {
     let model: MVEventPage
     let open: (MVEventPage.Action) -> Void
     let changeReminders: () -> Void
-    @Environment(\.openURL) private var openURL
+    let turnOn: (MVEventPage.ObstacleLine.TurnOn) -> Void
 
     var body: some View {
         if model.place != nil || model.reminders != nil {
@@ -609,7 +629,7 @@ private struct EventDetailsCard: View {
         paragraph.font = .subheadline.weight(.semibold)
         if obstacle.isWarning { paragraph.foregroundColor = tint }
         if let text = obstacle.text { paragraph += AttributedString(" \(text)") }
-        if obstacle.opensSystemSettings {
+        if obstacle.turnOn != nil {
             paragraph += EventParagraphCard.link("Turn on", url: EventParagraphCard.firstLink)
         }
         return EventParagraphCard(
@@ -618,7 +638,7 @@ private struct EventDetailsCard: View {
                 ? MVPalette.calendarWaits.opacity(0.12) : Color(uiColor: .secondarySystemFill),
             paragraph: paragraph
         ) { _ in
-            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            if let target = obstacle.turnOn { turnOn(target) }
         }
     }
 }

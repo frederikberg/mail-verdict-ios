@@ -226,6 +226,7 @@ final class AppEnvironment {
         MVOfflineCache.removeAll(under: Self.offlineCacheBase)
         ContactsStoreHolder.shared.signedOut()
         CalendarStoreHolder.shared.signedOut()
+        CalendarNotifications.shared.signedOut()
         shell.signedOut()
         clearPushLocally()
         credentials.write(nil)

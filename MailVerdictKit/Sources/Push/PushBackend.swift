@@ -8,6 +8,8 @@ public enum PushSubscriptionChange: Sendable, Equatable {
     case folderScope([UUID]?)
     case label(String?)
     case mutedChannels([String])
+    /// The calendar's notifications on this device; `nil` leaves a value as it is.
+    case calendar(reminders: Bool?, invitations: Bool?, timeZone: String?)
 }
 
 /// The MailVerdict endpoints push needs, as one seam: `MVApiClient` in the app, a fake in tests.
@@ -48,6 +50,9 @@ extension MVApiClient: PushBackend {
         case .folderScope(let ids): update = PushSubscriptionUpdate(alertFolderIds: .some(ids))
         case .label(let label): update = PushSubscriptionUpdate(label: label)
         case .mutedChannels(let channels): update = PushSubscriptionUpdate(mutedChannels: channels)
+        case .calendar(let reminders, let invitations, let timeZone):
+            update = PushSubscriptionUpdate(
+                remindersEnabled: reminders, invitationsEnabled: invitations, timeZone: timeZone)
         }
         return try await updatePushSubscription(id: id, update)
     }

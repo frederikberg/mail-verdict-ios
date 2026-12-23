@@ -74,9 +74,10 @@ public struct PushRegistrationService: Sendable {
     /// The server upserts on the installation id, so this is safe to repeat. A first registration
     /// carries the chosen device name; a refresh sends none, leaving a name or a mute set from
     /// the web alone. Pending folder scope follows as a separate change, since a registration has
-    /// no field for it.
+    /// no field for it. `timeZone` is sent only by a phone that shows the calendar, whose all-day
+    /// reminders the server times in it; `nil` leaves the stored zone alone.
     public func register(
-        apnsToken: String, serverOrigin: String, record: PushRegistrationRecord
+        apnsToken: String, serverOrigin: String, record: PushRegistrationRecord, timeZone: String? = nil
     ) async throws -> PushRegistrationRecord {
         _ = try await Self.checkAvailability(backend: backend, relayURL: relayURL)
 
@@ -103,7 +104,7 @@ public struct PushRegistrationService: Sendable {
         let request = NativeSubscriptionCreate(
             installationId: installation.installationId, relayUrl: relayURL, ticket: ticket.ticket,
             contentKey: installation.contentKey.base64EncodedString(),
-            label: isFirst ? record.pendingLabel : nil, mutedChannels: nil
+            label: isFirst ? record.pendingLabel : nil, mutedChannels: nil, timeZone: timeZone
         )
         let subscription: PushSubscriptionResponse
         do {

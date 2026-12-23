@@ -18,6 +18,40 @@ public enum PushNotificationKeys {
     /// Carries the Mark as Read action; only a mail alert that names its message gets it.
     public static let mailCategory = "mv.mail"
     public static let markReadAction = "mv.markRead"
+
+    /// An event's reminder, from the server's push or the phone's own copy.
+    public static let reminderKind = "reminder"
+    /// An invitation mail, notified as an invitation in place of the plain mail alert.
+    public static let invitationKind = "invitation"
+    /// The phone's own notice that events made here have not reached the server yet.
+    public static let calendarQueueKind = "calendar_queue"
+
+    /// The categories registered together with the mail category; their action titles are fixed
+    /// by registration, the same on every notification of the category.
+    public static let reminderJoinCategory = "mv.reminder.join"
+    public static let reminderDirectionsCategory = "mv.reminder.directions"
+    public static let reminderCategory = "mv.reminder"
+    public static let invitationCategory = "mv.invitation"
+    public static let joinAction = "mv.join"
+    public static let directionsAction = "mv.directions"
+    public static let remindLaterAction = "mv.remindLater"
+    public static let acceptAction = "mv.accept"
+    public static let declineAction = "mv.decline"
+
+    public static let reminderId = "reminder_id"
+    public static let firesAt = "fires_at"
+    public static let objectId = "object_id"
+    public static let recurrenceId = "recurrence_id"
+    public static let uid = "uid"
+    public static let summary = "summary"
+    public static let start = "start"
+    public static let end = "end"
+    public static let allDay = "all_day"
+    public static let place = "place"
+    public static let link = "link"
+    public static let invitation = "invitation"
+    /// The day the queue's notice opens the calendar on, `YYYY-MM-DD`.
+    public static let day = "day"
 }
 
 /// What an alert's envelope carries once opened — the server's `alert_payload`.
@@ -25,7 +59,8 @@ public struct PushPayload: Decodable, Sendable, Equatable {
     public let v: Int
     public let alertId: UUID
     public let kind: String
-    /// Always present, empty when the alert has none. For a mail alert this is the subject.
+    /// Always present, empty when the alert has none. For a mail alert this is the subject; for a
+    /// reminder, the event's title.
     public let title: String
     /// For a mail alert, the sender.
     public let body: String?
@@ -37,10 +72,85 @@ public struct PushPayload: Decodable, Sendable, Equatable {
     public let badge: Int
     /// Alerts dismissed elsewhere recently, whose banners should be withdrawn if still showing.
     public let resolved: [UUID]
+    /// Reminder firings dismissed elsewhere, which the server lists after the alert ids: the
+    /// phone's own copy of exactly that firing is withdrawn, pending or shown.
+    public let resolvedReminderIds: [String]
+
+    // A reminder's and an invitation's keys, absent from every other kind.
+    public let objectId: String?
+    public let recurrenceId: String?
+    public let uid: String?
+    public let reminderId: String?
+    public let firesAt: Date?
+    public let start: Date?
+    public let end: Date?
+    public let allDay: Bool?
+    public let place: String?
+    public let link: String?
+    /// `new`, `change` or `cancellation`.
+    public let invitation: String?
+    public let organizer: String?
+    public let summary: String?
+    public let overlap: String?
 
     enum CodingKeys: String, CodingKey {
         case v, alertId = "alert_id", kind, title, body, accountId = "account_id",
-            messageId = "message_id", folderId = "folder_id", url, badge, resolved
+            messageId = "message_id", folderId = "folder_id", url, badge, resolved,
+            objectId = "object_id", recurrenceId = "recurrence_id", uid, reminderId = "reminder_id",
+            firesAt = "fires_at", start, end, allDay = "all_day", place, link, invitation, organizer, summary,
+            overlap
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        v = try container.decode(Int.self, forKey: .v)
+        alertId = try container.decode(UUID.self, forKey: .alertId)
+        kind = try container.decode(String.self, forKey: .kind)
+        title = try container.decode(String.self, forKey: .title)
+        body = try container.decodeIfPresent(String.self, forKey: .body)
+        accountId = try container.decodeIfPresent(UUID.self, forKey: .accountId)
+        messageId = try container.decodeIfPresent(UUID.self, forKey: .messageId)
+        folderId = try container.decodeIfPresent(UUID.self, forKey: .folderId)
+        url = try container.decodeIfPresent(String.self, forKey: .url)
+        badge = try container.decode(Int.self, forKey: .badge)
+        // Alert ids and reminder ids share one list; a reminder id never parses as a UUID.
+        let names = try container.decodeIfPresent([String].self, forKey: .resolved) ?? []
+        resolved = names.compactMap(UUID.init(uuidString:))
+        resolvedReminderIds = names.filter { UUID(uuidString: $0) == nil }
+
+        objectId = try container.decodeIfPresent(String.self, forKey: .objectId)?.lowercased()
+        recurrenceId = try container.decodeIfPresent(String.self, forKey: .recurrenceId)
+        uid = try container.decodeIfPresent(String.self, forKey: .uid)
+        reminderId = try container.decodeIfPresent(String.self, forKey: .reminderId)
+        firesAt = try container.decodeIfPresent(String.self, forKey: .firesAt).flatMap(PushWireDate.parse)
+        start = try container.decodeIfPresent(String.self, forKey: .start).flatMap(PushWireDate.parse)
+        end = try container.decodeIfPresent(String.self, forKey: .end).flatMap(PushWireDate.parse)
+        allDay = try container.decodeIfPresent(Bool.self, forKey: .allDay)
+        place = try container.decodeIfPresent(String.self, forKey: .place)
+        link = try container.decodeIfPresent(String.self, forKey: .link)
+        invitation = try container.decodeIfPresent(String.self, forKey: .invitation)
+        organizer = try container.decodeIfPresent(String.self, forKey: .organizer)
+        summary = try container.decodeIfPresent(String.self, forKey: .summary)
+        overlap = try container.decodeIfPresent(String.self, forKey: .overlap)
+    }
+
+    /// A reminder's push, when it carries everything its banner is written from.
+    public var reminder: ReminderFacts? {
+        guard kind == PushNotificationKeys.reminderKind, let reminderId, let firesAt, let start, let end else {
+            return nil
+        }
+        return ReminderFacts(
+            reminderId: reminderId, firesAt: firesAt, objectId: objectId, recurrenceId: recurrenceId, uid: uid,
+            summary: title, start: start, end: end, allDay: allDay ?? false, place: place, link: link)
+    }
+
+    /// An invitation's push, when its kind is one this build knows.
+    public var invitationFacts: InvitationFacts? {
+        guard kind == PushNotificationKeys.invitationKind, let kindValue = invitation.flatMap(InvitationFacts.Kind.init)
+        else { return nil }
+        return InvitationFacts(
+            kind: kindValue, organizer: organizer, summary: summary ?? "", start: start, end: end,
+            allDay: allDay ?? false, overlap: overlap, objectId: objectId, recurrenceId: recurrenceId)
     }
 }
 
@@ -52,21 +162,14 @@ public struct PushBanner: Sendable, Equatable {
     public let categoryIdentifier: String?
     public let badge: Int
     public let userInfo: [String: String]
+    /// How a calendar banner may interrupt; `nil` leaves the push's own level, as every other kind
+    /// does.
+    public let interruption: PushInterruption?
 
-    public init(payload: PushPayload) {
-        if payload.kind == PushNotificationKeys.mailKind {
-            // Reads like Mail's own banner: who it is from, then what it is about.
-            title = payload.body.map(Self.senderName).flatMap { $0.isEmpty ? nil : $0 } ?? "New Mail"
-            body = payload.title.isEmpty ? "(no subject)" : payload.title
-            categoryIdentifier = payload.messageId == nil ? nil : PushNotificationKeys.mailCategory
-        } else {
-            title = payload.title.isEmpty ? "MailVerdict" : payload.title
-            body = payload.body ?? ""
-            categoryIdentifier = nil
-        }
-        threadIdentifier = payload.accountId?.uuidString.lowercased()
-        badge = payload.badge
-
+    /// - Parameters:
+    ///   - clock: The phone's zone and clock style, for the times a calendar banner names.
+    ///   - now: When the banner is shown; a reminder shown after its event started says so.
+    public init(payload: PushPayload, clock: PushBannerClock = .current(), now: Date = Date()) {
         var info = [
             PushNotificationKeys.alertId: payload.alertId.uuidString.lowercased(),
             PushNotificationKeys.kind: payload.kind,
@@ -74,6 +177,38 @@ public struct PushBanner: Sendable, Equatable {
         info[PushNotificationKeys.messageId] = payload.messageId?.uuidString.lowercased()
         info[PushNotificationKeys.accountId] = payload.accountId?.uuidString.lowercased()
         info[PushNotificationKeys.url] = payload.url
+        threadIdentifier = payload.accountId?.uuidString.lowercased()
+        badge = payload.badge
+
+        if payload.kind == PushNotificationKeys.mailKind {
+            // Reads like Mail's own banner: who it is from, then what it is about.
+            title = payload.body.map(Self.senderName).flatMap { $0.isEmpty ? nil : $0 } ?? "New Mail"
+            body = payload.title.isEmpty ? "(no subject)" : payload.title
+            categoryIdentifier = payload.messageId == nil ? nil : PushNotificationKeys.mailCategory
+            interruption = nil
+        } else if let reminder = payload.reminder {
+            // The same words the phone's own copy was scheduled with.
+            title = reminder.title
+            body = reminder.body(shownAt: now, clock: clock)
+            categoryIdentifier = reminder.categoryIdentifier
+            interruption = reminder.interruption(shownAt: now)
+            info.merge(reminder.userInfo) { _, own in own }
+        } else if let invitation = payload.invitationFacts {
+            title = invitation.title
+            body = invitation.body(now: now, clock: clock)
+            categoryIdentifier = invitation.categoryIdentifier
+            interruption = .active
+            info[PushNotificationKeys.invitation] = invitation.kind.rawValue
+            info[PushNotificationKeys.objectId] = invitation.objectId
+            info[PushNotificationKeys.recurrenceId] = invitation.recurrenceId
+            info[PushNotificationKeys.start] = invitation.start.map(PushWireDate.string)
+            info[PushNotificationKeys.allDay] = invitation.allDay ? "true" : "false"
+        } else {
+            title = payload.title.isEmpty ? "MailVerdict" : payload.title
+            body = payload.body ?? ""
+            categoryIdentifier = nil
+            interruption = nil
+        }
         userInfo = info
     }
 

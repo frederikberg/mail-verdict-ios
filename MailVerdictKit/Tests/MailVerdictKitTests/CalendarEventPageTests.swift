@@ -274,6 +274,12 @@ final class CalendarEventPageTests: XCTestCase {
         XCTAssertEqual(denied.reminders?.obstacle?.isWarning, true)
         XCTAssertEqual(denied.reminders?.obstacle?.opensSystemSettings, true)
 
+        // Each line's Turn on acts where the reason lies: this phone's switch, or the calendar's.
+        let offHere = page(reminded, calendar: calendar(notifyReminders: false), obstacle: .offOnThisPhone)
+        XCTAssertEqual(offHere.reminders?.obstacle?.turnOn, .thisPhone)
+        XCTAssertEqual(calendarOff?.turnOn, .calendar(calendar(notifyReminders: false).id))
+        XCTAssertNil(page(reminded, obstacle: .noPush).reminders?.obstacle?.turnOn)
+
         // A declined event reminds of nothing, so nothing is said about it.
         let declined = event(
             organizer: EventOrganizer(email: "ben@example.com", cn: nil), partstat: .declined,

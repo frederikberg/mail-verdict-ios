@@ -110,7 +110,7 @@ public struct PushSubscriptionUpdate: ContractModel, Codable, Sendable, Equatabl
     public static let schemaName = "PushSubscriptionUpdate"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case alertFolderIds = "alert_folder_ids", remindersEnabled = "reminders_enabled", label,
-            mutedChannels = "muted_channels"
+            mutedChannels = "muted_channels", invitationsEnabled = "invitations_enabled", timeZone = "time_zone"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -119,15 +119,21 @@ public struct PushSubscriptionUpdate: ContractModel, Codable, Sendable, Equatabl
     public let label: String??
     /// `nil` leaves the muted set alone; `[]` unmutes every channel.
     public let mutedChannels: [String]?
+    public let invitationsEnabled: Bool?
+    /// An IANA region id (`Europe/Berlin`); the server refuses anything it cannot resolve. `nil`
+    /// leaves the stored zone alone.
+    public let timeZone: String?
 
     public init(
         alertFolderIds: [UUID]?? = nil, remindersEnabled: Bool? = nil, label: String?? = nil,
-        mutedChannels: [String]? = nil
+        mutedChannels: [String]? = nil, invitationsEnabled: Bool? = nil, timeZone: String? = nil
     ) {
         self.alertFolderIds = alertFolderIds
         self.remindersEnabled = remindersEnabled
         self.label = label
         self.mutedChannels = mutedChannels
+        self.invitationsEnabled = invitationsEnabled
+        self.timeZone = timeZone
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -148,6 +154,8 @@ public struct PushSubscriptionUpdate: ContractModel, Codable, Sendable, Equatabl
             }
         }
         try container.encodeIfPresent(mutedChannels, forKey: .mutedChannels)
+        try container.encodeIfPresent(invitationsEnabled, forKey: .invitationsEnabled)
+        try container.encodeIfPresent(timeZone, forKey: .timeZone)
     }
 }
 
@@ -157,7 +165,8 @@ public struct PushSubscriptionResponse: ContractModel, Codable, Sendable, Equata
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case id, transport, label, alertFolderIds = "alert_folder_ids",
             remindersEnabled = "reminders_enabled", mutedChannels = "muted_channels",
-            createdAt = "created_at", lastSeenAt = "last_seen_at", failedAt = "failed_at"
+            createdAt = "created_at", lastSeenAt = "last_seen_at", failedAt = "failed_at",
+            invitationsEnabled = "invitations_enabled", timeZone = "time_zone"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -203,11 +212,16 @@ public struct PushSubscriptionResponse: ContractModel, Codable, Sendable, Equata
     public let createdAt: Date
     public let lastSeenAt: Date?
     public let failedAt: Date?
+    /// Whether an invitation mail notifies this device as an invitation instead of as mail; an
+    /// older server omits it.
+    @MVDefaulted<MVDefaultFalse> public var invitationsEnabled: Bool
+    /// The zone this device last reported, which the server times all-day reminders in.
+    public let timeZone: String?
 
     public init(
         id: UUID, transport: Transport, label: String?, alertFolderIds: [UUID]?,
         remindersEnabled: Bool, mutedChannels: [String] = [], createdAt: Date, lastSeenAt: Date?,
-        failedAt: Date?
+        failedAt: Date?, invitationsEnabled: Bool = false, timeZone: String? = nil
     ) {
         self.id = id
         self.transport = transport
@@ -218,6 +232,8 @@ public struct PushSubscriptionResponse: ContractModel, Codable, Sendable, Equata
         self.createdAt = createdAt
         self.lastSeenAt = lastSeenAt
         self.failedAt = failedAt
+        self.invitationsEnabled = invitationsEnabled
+        self.timeZone = timeZone
     }
 }
 
@@ -245,7 +261,7 @@ public struct NativeSubscriptionCreate: ContractModel, Codable, Sendable, Equata
     public static let schemaName = "NativeSubscriptionCreate"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case installationId = "installation_id", relayUrl = "relay_url", ticket,
-            contentKey = "content_key", label, mutedChannels = "muted_channels"
+            contentKey = "content_key", label, mutedChannels = "muted_channels", timeZone = "time_zone"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -256,10 +272,12 @@ public struct NativeSubscriptionCreate: ContractModel, Codable, Sendable, Equata
     public let contentKey: String
     public let label: String?
     public let mutedChannels: [String]?
+    /// Sent only by a phone that shows the calendar; `nil` leaves the stored zone alone.
+    public let timeZone: String?
 
     public init(
         installationId: UUID, relayUrl: String, ticket: String, contentKey: String,
-        label: String? = nil, mutedChannels: [String]? = nil
+        label: String? = nil, mutedChannels: [String]? = nil, timeZone: String? = nil
     ) {
         self.installationId = installationId
         self.relayUrl = relayUrl
@@ -267,6 +285,7 @@ public struct NativeSubscriptionCreate: ContractModel, Codable, Sendable, Equata
         self.contentKey = contentKey
         self.label = label
         self.mutedChannels = mutedChannels
+        self.timeZone = timeZone
     }
 }
 

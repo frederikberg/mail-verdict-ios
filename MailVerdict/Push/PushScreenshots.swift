@@ -13,7 +13,32 @@
             entry("push-settings-allow", .allow),
             entry("push-settings-denied", .denied),
             entry("push-settings-unavailable", .unavailable),
+            calendar("c8-5", authorization: .notDetermined, answered: false),
+            calendar("c8-4-phone", authorization: .authorized, answered: true),
+            calendar("c8-6-phone", authorization: .denied, answered: true),
         ]
+
+        /// The calendar's question (c8-5) and this phone's two switches as Calendar settings shows
+        /// them (c8-4-phone; c8-6-phone with notifications off for the app), over the calendar.
+        private static func calendar(
+            _ id: String, authorization: PushAuthorization, answered: Bool
+        ) -> MVScreenshotEntry {
+            MVScreenshotEntry(id: id, destination: .route(.calendar)) { environment, _ in
+                PushCoordinator.shared.fixtureAuthorization = authorization
+                let now = Date()
+                PushRecordStore().save(
+                    PushRegistrationRecord(
+                        isEnabled: true, subscriptionId: UUID(), apnsToken: "fixture",
+                        ticketExpiresAt: now.addingTimeInterval(80 * 86_400), lastUpsertAt: now),
+                    serverOrigin: PushCoordinator.serverOrigin(environment))
+                var choice = MVCalendarNotificationSettings.Choice()
+                choice.answered = answered
+                choice.reminders = answered
+                await CalendarNotifications.shared.installFixture(choice, environment: environment)
+                // The sheet's own rise.
+                try? await Task.sleep(for: .milliseconds(900))
+            }
+        }
 
         private static func entry(_ id: String, _ state: PushSettingsFixture.Variant) -> MVScreenshotEntry {
             MVScreenshotEntry(id: id, destination: .route(.notificationSettings)) { environment, connection in

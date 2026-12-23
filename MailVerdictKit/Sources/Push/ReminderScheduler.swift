@@ -1,0 +1,135 @@
+import Foundation
+import MailVerdictKit
+import PushEnvelope
+
+/// What the scheduler needs of the notification centre: `UNUserNotificationCenter` in the app, a
+/// fake in tests.
+public protocol MVLocalNotificationCenter: Sendable {
+    func pendingIdentifiers() async -> [String]
+    func add(_ reminder: MVLocalReminder) async
+    func removePending(_ identifiers: [String])
+    func delivered() async -> [(identifier: String, userInfo: [String: String])]
+    func removeDelivered(_ identifiers: [String])
+}
+
+/// Where the shown list lives for the notification extension: the shared Keychain group in the
+/// app, memory in tests.
+public protocol MVReminderShownStoring: Sendable {
+    func load() -> [ReminderShownEntry]
+    func save(_ entries: [ReminderShownEntry])
+}
+
+/// Keeps the phone's own copies equal to the reminders wanted now. One rebuild at a time; a
+/// request while one runs asks for one more after it, with the newest input.
+@MainActor
+public final class MVReminderScheduler {
+    /// What a rebuild works from: the calendar as the phone holds it, and what the phone may show.
+    public struct Input: Sendable {
+        public var events: [EventInstance]
+        public var queue: [MVQueuedEvent]
+        /// Every day the window's reminders can belong to is on the phone.
+        public var windowIsKnown: Bool
+        public var remindersOn: Bool
+        /// The system lets the app notify at all.
+        public var mayNotify: Bool
+
+        public init(
+            events: [EventInstance], queue: [MVQueuedEvent], windowIsKnown: Bool, remindersOn: Bool, mayNotify: Bool
+        ) {
+            self.events = events
+            self.queue = queue
+            self.windowIsKnown = windowIsKnown
+            self.remindersOn = remindersOn
+            self.mayNotify = mayNotify
+        }
+    }
+
+    private let center: any MVLocalNotificationCenter
+    private let shown: any MVReminderShownStoring
+    private let clock: @Sendable () -> PushBannerClock
+    private let now: @Sendable () -> Date
+    private var running: Task<Void, Never>?
+    private var next: Input??
+
+    public init(
+        center: any MVLocalNotificationCenter, shown: any MVReminderShownStoring,
+        clock: @escaping @Sendable () -> PushBannerClock = { .current() },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.center = center
+        self.shown = shown
+        self.clock = clock
+        self.now = now
+    }
+
+    /// Rebuilds from `input`; `nil` takes back everything the phone scheduled (the calendar does
+    /// not show, or the person signed out). Returns once this input was applied.
+    public func rebuild(_ input: Input?) async {
+        next = .some(input)
+        if let running { return await running.value }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while let input = self.next {
+                self.next = nil
+                await self.apply(input)
+            }
+            self.running = nil
+        }
+        running = task
+        await task.value
+    }
+
+    private func apply(_ input: Input?) async {
+        let now = now()
+        let clock = clock()
+        let pending = await center.pendingIdentifiers()
+        let own = pending.filter(ReminderName.isOwn)
+        let delivered = await center.delivered()
+
+        guard let input, input.mayNotify else {
+            center.removePending(own + pending.filter { $0 == MVReminderPlan.queueNoticeIdentifier })
+            if input == nil {
+                center.removeDelivered(
+                    delivered.map(\.identifier).filter {
+                        ReminderName.isOwn($0) || $0 == MVReminderPlan.queueNoticeIdentifier
+                    })
+                shown.save([])
+            }
+            return
+        }
+
+        let wanted =
+            input.remindersOn
+            ? MVReminderPlan.wanted(events: input.events, queue: input.queue, now: now, clock: clock) : []
+        let changes =
+            input.remindersOn
+            ? MVReminderPlan.changes(
+                pending: own, wanted: wanted,
+                known: MVReminderPlan.known(events: input.events, queue: input.queue, timeZone: clock.timeZone),
+                queue: input.queue, windowIsKnown: input.windowIsKnown, now: now)
+            : MVReminderPlan.Changes(add: [], remove: own)
+        if !changes.remove.isEmpty { center.removePending(changes.remove) }
+        for reminder in changes.add { await center.add(reminder) }
+
+        // The queue's notice follows the queue, whether or not reminders are on: it is about the
+        // person's own events, not a reminder.
+        if let notice = MVReminderPlan.queueNotice(queue: input.queue, now: now, clock: clock) {
+            await center.add(notice)
+        } else {
+            center.removePending([MVReminderPlan.queueNoticeIdentifier])
+            if delivered.contains(where: { $0.identifier == MVReminderPlan.queueNoticeIdentifier }) {
+                center.removeDelivered([MVReminderPlan.queueNoticeIdentifier])
+            }
+        }
+
+        let ended = MVReminderPlan.ended(delivered: delivered, now: now)
+        if !ended.isEmpty { center.removeDelivered(ended) }
+        shown.save(MVReminderPlan.shownList(previous: shown.load(), scheduled: wanted, now: now))
+    }
+
+    /// Remind in 10 min, on the reminder a notification carries.
+    public func snooze(userInfo: [String: String]) async {
+        guard let facts = ReminderFacts(userInfo: userInfo) else { return }
+        await center.add(MVReminderPlan.snooze(facts, now: now(), clock: clock()))
+    }
+}
