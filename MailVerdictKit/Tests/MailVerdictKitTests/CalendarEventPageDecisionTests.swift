@@ -58,7 +58,12 @@ final class CalendarEventPageDecisionTests: XCTestCase {
                     guest(sam, .accepted), guest("mira@example.com", .accepted), guest("ben@example.com", .tentative),
                 ],
                 partstat: .accepted))
-        XCTAssertNil(own.guests.first?.answer)
+        // On the person's own meeting the organizer stands apart, so the count heads exactly its
+        // rows.
+        XCTAssertEqual(own.organizedBy?.email, sam)
+        XCTAssertEqual(own.organizedBy?.subtitle, "You")
+        XCTAssertNil(own.invitedBy)
+        XCTAssertEqual(own.guests.map(\.email), ["mira@example.com", "ben@example.com"])
         XCTAssertEqual(own.guestsLine, "2 guests · 1 accepted, 1 tentative")
     }
 

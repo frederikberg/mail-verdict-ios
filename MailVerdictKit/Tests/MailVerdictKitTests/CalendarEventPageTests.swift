@@ -73,10 +73,10 @@ final class CalendarEventPageTests: XCTestCase {
             mine.actions.contains(
                 .mailGuests(addresses: ["mira@example.com", "ben@example.com", "ada@example.org"], subject: "Planning"))
         )
-        XCTAssertEqual(mine.guests.first?.subtitle, "Organizer · you")
-        // The organizer heads the rows without an answer; the count line counts the invited.
-        XCTAssertEqual(mine.guests.count, 4)
-        XCTAssertNil(mine.guests.first?.answer)
+        // The organizer stands under "Organized by"; the count line heads exactly the invited.
+        XCTAssertEqual(mine.organizedBy?.subtitle, "You")
+        XCTAssertNil(mine.organizedBy?.answer)
+        XCTAssertEqual(mine.guests.count, 3)
         XCTAssertEqual(mine.guestsLine, "3 guests · 1 accepted, 1 tentative, 1 no answer")
         XCTAssertEqual(enabledMenu(mine), [.duplicate, .showInCalendar, .shareAsText, .delete])
         XCTAssertTrue(mine.canEdit, "the person's own meeting in a writable calendar")
@@ -94,7 +94,7 @@ final class CalendarEventPageTests: XCTestCase {
         let bar = try? XCTUnwrap(invitation.answerBar)
         XCTAssertEqual(bar?.address, sam)
         XCTAssertNil(bar?.current)
-        XCTAssertEqual(bar?.offersSeriesChoice, true)
+        XCTAssertEqual(bar?.header, "Answer Mira Klein as \(sam)")
         XCTAssertEqual(invitation.invitedBy?.name, "Mira Klein")
         XCTAssertEqual(invitation.guests.map(\.email), [sam], "the organizer is not listed twice")
         XCTAssertEqual(invitation.guestsLine, "1 guest · 1 no answer")
