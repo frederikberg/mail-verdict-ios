@@ -156,7 +156,7 @@ private struct ReminderQuestionSheet: View {
                 )
                 .foregroundStyle(.secondary)
                 Text(
-                    "If the iPhone's own Calendar app has the same calendars, every reminder comes twice. Pick one."
+                    "If the iPhone's own Calendar app has the same calendars, every reminder comes twice. Let only one of them remind you."
                 )
                 .foregroundStyle(.secondary)
                 Text("Invitations notify like the mail they come in. Both are changed any time in Calendar settings.")

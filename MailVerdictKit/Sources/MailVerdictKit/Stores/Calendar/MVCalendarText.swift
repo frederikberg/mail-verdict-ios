@@ -121,12 +121,12 @@ public enum MVWeekNumber {
 }
 
 /// The calendar's offline capsule: what is wrong in one word, when the copy on screen was saved,
-/// and how many events wait on this phone: "Offline · saved 13:48 · 1 waiting", "Server
-/// unreachable · saved Mon 21 December, 13:48". The time is the clock's, never "15m ago", the
-/// same form as the failed-refresh line. `savedAt` is when the month in view was saved, `nil`
+/// and how many events made here are not on the server yet: "Offline · saved 13:48 · 1 unsent",
+/// "Server unreachable · saved Mon 21 December, 13:48". The time is the clock's, never "15m ago",
+/// the same form as the failed-refresh line. `savedAt` is when the month in view was saved, `nil`
 /// when that month is not on the phone, so over a month that says it is not saved the capsule
-/// says only what is wrong. Beside the Today pill it shortens to the saved time (its symbol says
-/// offline), so Today always fits.
+/// says only what is wrong. Beside the Today pill it drops "saved" ("Offline · 13:48 · 1
+/// unsent"), so Today fits and the capsule still says what is wrong.
 public enum MVCalendarCapsule {
     public static func text(
         reachability: MVReachability, serverUnreachable: Bool, savedAt: Date?, waiting: Int, besideToday: Bool,
@@ -143,9 +143,8 @@ public enum MVCalendarCapsule {
             state = "Server unreachable"
         }
         let saved = savedAt.map { clock.savedTime($0, today: today) }
-        let waitingText = waiting > 0 ? "\(waiting) waiting" : nil
-        let parts: [String?] =
-            besideToday ? [saved ?? state, waitingText] : [state, saved.map { "saved \($0)" }, waitingText]
+        let unsent = waiting > 0 ? "\(waiting) unsent" : nil
+        let parts: [String?] = [state, besideToday ? saved : saved.map { "saved \($0)" }, unsent]
         return parts.compactMap { $0 }.joined(separator: " · ")
     }
 

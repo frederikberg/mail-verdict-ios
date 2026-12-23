@@ -785,12 +785,14 @@ final class CalendarStoreTests: XCTestCase {
                 savedAt: away.offlineSavedAt(month), waiting: 1, besideToday: besideToday, clock: away.clock,
                 today: away.today)
         }
-        XCTAssertEqual(capsule(.offline, CalendarFixture.month(2026, 11)), "Offline · 1 waiting")
-        XCTAssertEqual(capsule(.offline, CalendarFixture.month(2026, 12)), "Offline · saved 14:02 · 1 waiting")
+        XCTAssertEqual(capsule(.offline, CalendarFixture.month(2026, 11)), "Offline · 1 unsent")
+        XCTAssertEqual(capsule(.offline, CalendarFixture.month(2026, 12)), "Offline · saved 14:02 · 1 unsent")
         // The network path is up, the server does not answer: the capsule says which.
         XCTAssertEqual(
-            capsule(.online, CalendarFixture.month(2026, 12)), "Server unreachable · saved 14:02 · 1 waiting")
-        XCTAssertEqual(capsule(.offline, CalendarFixture.month(2026, 12), besideToday: true), "14:02 · 1 waiting")
+            capsule(.online, CalendarFixture.month(2026, 12)), "Server unreachable · saved 14:02 · 1 unsent")
+        // Beside Today it stays a state, not a bare time.
+        XCTAssertEqual(
+            capsule(.offline, CalendarFixture.month(2026, 12), besideToday: true), "Offline · 14:02 · 1 unsent")
         XCTAssertNil(away.refreshFailureLine(for: CalendarFixture.month(2026, 12)), "unreachable is the capsule's")
 
         let failing = MVCalendarStore(
