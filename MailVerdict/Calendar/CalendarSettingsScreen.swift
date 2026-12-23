@@ -32,7 +32,8 @@ struct CalendarSettingsScreen: View {
         Form {
             warning
             CalendarSettingsNewEvents(store: store)
-            thisPhone
+            notifications
+            display
             calendars
             CalendarServersSection(store: connection.calendarServers, sheet: servers)
         }
@@ -68,11 +69,20 @@ struct CalendarSettingsScreen: View {
         }
     }
 
-    private var thisPhone: some View {
-        Section {
-            if let settings = CalendarNotifications.shared.settings {
+    /// The two notification switches under a header that says what they switch.
+    @ViewBuilder
+    private var notifications: some View {
+        if let settings = CalendarNotifications.shared.settings {
+            Section {
                 CalendarNotificationRows(settings: settings, environment: environment)
+            } header: {
+                Text("Notifications on this phone")
             }
+        }
+    }
+
+    private var display: some View {
+        Section {
             Toggle(isOn: weekNumbers) {
                 Text("Week numbers")
             }
@@ -80,7 +90,7 @@ struct CalendarSettingsScreen: View {
                 CalendarSettingsLabel(title: "Show declined events", detail: "Struck through, in every view")
             }
         } header: {
-            Text("This phone")
+            Text("Display")
         } footer: {
             Text("The first day of the week and the 12- or 24-hour clock follow the phone's Language & Region.")
         }
@@ -123,6 +133,9 @@ struct CalendarSettingsNewEvents: View {
                 Text(failure).foregroundStyle(.secondary)
             } else {
                 calendarPicker
+                if let note = store.lastPickNote {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                }
                 lengthPicker
                 reminderPicker
             }
@@ -133,13 +146,14 @@ struct CalendarSettingsNewEvents: View {
         }
     }
 
-    @ViewBuilder
+    /// A refusal stands above the explanation, which stays.
     private var footer: some View {
-        if let failure = store.failure {
-            Text(failure).foregroundStyle(MVPalette.destructive)
-        } else {
+        VStack(alignment: .leading, spacing: 6) {
+            if let failure = store.failure {
+                Text(failure).foregroundStyle(MVPalette.destructive)
+            }
             Text(
-                "What a new event starts with, on the web and on every phone. A calendar picked for one event is kept for the next on that phone."
+                "What a new event starts with, on the web and on every phone. A calendar picked for one event is kept for the next on this phone."
             )
         }
     }
