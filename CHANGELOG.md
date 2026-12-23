@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-23
+
+### Changed
+
+- The calendar's Day, 3 Days and Week views list a day's all-day events one under the other at the
+  top, up to three and a half rows, and scroll when there are more, instead of folding them into
+  "+2". An event over several days stays one bar across them, above each day's own events, and
+  birthdays come last. The area takes its height when you turn to another day and never changes
+  under you while you read.
+
 ## [0.29.0] - 2026-12-23
 
 ### Added
