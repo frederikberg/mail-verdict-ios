@@ -46,19 +46,54 @@ public struct MVCalendarGridGeometry: Equatable, Sendable {
         }
     }
 
+    /// Half the height of an hour label, which is centred on its line.
+    public static let labelHalfHeight = 8.0
+
     /// The offset a grid opens at: `minute` a third of the way down what is visible between the
-    /// insets, kept inside the content.
+    /// insets, kept inside the content, and moved up a little where an hour's label would
+    /// otherwise be cut in half by the top edge.
     public func openingOffset(minute: Int, viewportHeight: Double, topInset: Double, bottomInset: Double) -> Double {
         let visible = max(viewportHeight - topInset - bottomInset, 0)
         let wanted = y(minute: Double(minute)) - visible / 3 - topInset
-        let lowest = -topInset
-        let highest = max(contentHeight + bottomInset - viewportHeight, lowest)
-        return min(max(wanted, lowest), highest)
+        return wholeTopLabel(
+            clamped(wanted, viewportHeight: viewportHeight, topInset: topInset, bottomInset: bottomInset))
     }
 
-    /// The minute a grid opens on: now on today, 08:00 on any other day.
-    public static func openingMinute(showsToday: Bool, now: Date, timeZone: TimeZone) -> Int {
-        showsToday ? MVWallClock(now, in: timeZone).minuteOfDay : 8 * 60
+    /// Where a page opens: today with the time now a third down what is visible; any other day
+    /// with its first timed event about an hour below the top (the hour before it, at the top,
+    /// its label whole), or 07:00 at the top when the page has none. Never on the night before a
+    /// day's first event.
+    public func openingOffset(for page: MVCalendarGridPage, viewportHeight: Double, bottomInset: Double) -> Double {
+        if let now = page.nowMinute {
+            return openingOffset(minute: now, viewportHeight: viewportHeight, topInset: 0, bottomInset: bottomInset)
+        }
+        let top = y(minute: Double(Self.topMinute(of: page))) - Self.edgePadding
+        return clamped(top, viewportHeight: viewportHeight, topInset: 0, bottomInset: bottomInset)
+    }
+
+    /// The hour at the top of a page that does not show today: the hour before its first timed
+    /// event starts, or before 08:00 when it has none.
+    public static func topMinute(of page: MVCalendarGridPage) -> Int {
+        let first = page.columns.flatMap(\.blocks).filter { $0.phase == .normal }.map(\.startMinute).min()
+        return max((first ?? 8 * 60) / 60 - 1, 0) * 60
+    }
+
+    private func clamped(_ offset: Double, viewportHeight: Double, topInset: Double, bottomInset: Double) -> Double {
+        let lowest = -topInset
+        let highest = max(contentHeight + bottomInset - viewportHeight, lowest)
+        return min(max(offset, lowest), highest)
+    }
+
+    /// An offset that would cut an hour's label at the top edge, moved up until the label is
+    /// whole. Moving up only, it never passes the content's end.
+    func wholeTopLabel(_ offset: Double) -> Double {
+        for hour in 0...24 {
+            let line = y(minute: Double(hour * 60))
+            if offset > line - Self.labelHalfHeight, offset < line + Self.labelHalfHeight {
+                return max(line - Self.edgePadding, 0)
+            }
+        }
+        return offset
     }
 }
 

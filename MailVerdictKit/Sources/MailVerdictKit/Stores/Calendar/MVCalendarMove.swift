@@ -19,6 +19,8 @@ public enum MVCalendarLift: Equatable, Sendable {
     case refuse(String)
 
     public static let needsConnection = "Moving needs a connection"
+    /// Said with the same shake when an all-day pill is long-pressed: it does not lift.
+    public static let allDay = "All-day events are moved from their page"
 
     public static func decide(
         _ entry: MVCalendarDayEntry, event: EventInstance?, isQueued: Bool, isSaving: Bool, rules: MVCalendarDrawRules,

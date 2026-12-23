@@ -13,7 +13,7 @@ struct CalendarScreen: View {
 
     @State private var store: MVCalendarStore
     @State private var showsMonth = false
-    @State private var todayVisible = true
+    @State private var today: MVTodayDirection = .inView
     @State private var topMonth: MVCalendarMonth?
     @State private var slotHeight: CGFloat = 0
     /// What covers the List's bottom edge from the outside: the home indicator, and the bar's
@@ -55,7 +55,7 @@ struct CalendarScreen: View {
             } else {
                 CalendarTimeViews(
                     environment: environment, connection: connection, store: store, choice: views,
-                    slotHeight: slotHeight, todayVisible: $todayVisible
+                    slotHeight: slotHeight, today: $today
                 ) { lines }
             }
         }
@@ -205,24 +205,24 @@ struct CalendarScreen: View {
         CalendarListController.Callbacks(
             open: { environment.navigationPath.append(store.destination(for: $0)) },
             retry: { store.retry($0) },
-            position: { visible, month in
-                todayVisible = visible
+            position: { direction, month in
+                today = direction
                 topMonth = month
             })
     }
 
-    private var showsToday: Bool { !todayVisible && store.blockingFailure == nil }
+    private var showsToday: Bool { today != .inView && store.blockingFailure == nil }
 
     /// The shared slot: the offline capsule and the Today pill side by side, the capsule in its
     /// short form beside Today, both stepping aside for a toast. It keeps the pill's height while
     /// the pill is away, so the List's bottom inset does not change as today scrolls in and out.
     private var slot: some View {
         ZStack {
-            CalendarTodayPill {}.hidden()
+            CalendarTodayPill(symbol: nil) {}.hidden()
             ShellSlot(toasts: environment.toasts, todayWanted: showsToday) { besideToday in
                 if let capsule = capsuleText(besideToday: besideToday) { CalendarCapsule(text: capsule) }
             } today: {
-                CalendarTodayPill { store.goToToday() }
+                CalendarTodayPill(symbol: today.symbol(in: views.current)) { store.goToToday() }
             }
         }
         .padding(.horizontal, 16)
@@ -310,13 +310,15 @@ struct CalendarMonthHeader: View {
     }
 }
 
-/// "Today", in the slot at the bottom whenever today is off screen.
+/// "Today", in the slot at the bottom whenever today is off screen, its arrow pointing where
+/// today is (`MVTodayDirection`).
 struct CalendarTodayPill: View {
+    let symbol: String?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label("Today", systemImage: "chevron.up")
+            Label("Today", systemImage: symbol ?? "chevron.up")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)

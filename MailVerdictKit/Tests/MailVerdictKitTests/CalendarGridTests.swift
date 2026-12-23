@@ -494,14 +494,9 @@ final class CalendarGridTests: XCTestCase {
 
     // MARK: - Geometry
 
-    func testTheGridOpensWithNowOrEightAThirdDownWhatIsVisible() async {
+    func testTheGridOpensWithAMinuteAThirdDownWhatIsVisible() async {
         let geometry = MVCalendarGridGeometry()
         XCTAssertEqual(geometry.minute(y: geometry.y(minute: 615)), 615, accuracy: 0.0001)
-        XCTAssertEqual(
-            MVCalendarGridGeometry.openingMinute(showsToday: true, now: CalendarFixture.now, timeZone: berlin),
-            14 * 60 + 2)
-        XCTAssertEqual(
-            MVCalendarGridGeometry.openingMinute(showsToday: false, now: CalendarFixture.now, timeZone: berlin), 480)
         let offset = geometry.openingOffset(minute: 480, viewportHeight: 600, topInset: 0, bottomInset: 90)
         // 08:00 sits a third down the 510 points the slot leaves visible.
         XCTAssertEqual(geometry.y(minute: 480) - offset, 170, accuracy: 0.0001)
@@ -510,6 +505,53 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(late, geometry.contentHeight + 90 - 600, accuracy: 0.0001)
         XCTAssertEqual(geometry.column(x: 130, width: 350, columns: 7), 2)
         XCTAssertEqual(geometry.column(x: 400, width: 350, columns: 7), 6)
+    }
+
+    func testAnotherDayOpensAnHourAboveItsFirstEventAndTodayOnNow() async {
+        let store = await makeStore()
+        let geometry = MVCalendarGridGeometry()
+        // The Haircut at 17:30 is the first timed event of its page: 16:00 stands at the top,
+        // its label whole under the edge.
+        let haircut = page(store, from: CalendarFixture.day("2027-01-12"), columns: 3)
+        let opened = geometry.openingOffset(for: haircut, viewportHeight: 400, bottomInset: 90)
+        XCTAssertEqual(geometry.minute(y: opened + MVCalendarGridGeometry.edgePadding), 16 * 60, accuracy: 0.0001)
+        XCTAssertGreaterThanOrEqual(geometry.y(minute: 16 * 60) - opened, MVCalendarGridGeometry.labelHalfHeight)
+        // A free day opens on the morning, not the night.
+        let free = page(store, from: CalendarFixture.day("2026-12-22"), columns: 1)
+        XCTAssertEqual(MVCalendarGridGeometry.topMinute(of: free), 7 * 60)
+        // Today keeps the time now a third down.
+        let today = page(store, from: CalendarFixture.day("2026-12-21"), columns: 1)
+        XCTAssertEqual(
+            geometry.openingOffset(for: today, viewportHeight: 600, bottomInset: 90),
+            geometry.openingOffset(minute: 14 * 60 + 2, viewportHeight: 600, topInset: 0, bottomInset: 90))
+    }
+
+    func testTheGridNeverOpensWithAnHourLabelCutByTheTopEdge() {
+        let geometry = MVCalendarGridGeometry()
+        for minute in stride(from: 0, through: 1440, by: 7) {
+            let offset = geometry.openingOffset(minute: minute, viewportHeight: 600, topInset: 0, bottomInset: 90)
+            for hour in 0...24 {
+                let line = geometry.y(minute: Double(hour * 60))
+                XCTAssertFalse(
+                    offset > line - MVCalendarGridGeometry.labelHalfHeight
+                        && offset < line + MVCalendarGridGeometry.labelHalfHeight,
+                    "opening on minute \(minute) cuts the \(hour):00 label")
+            }
+        }
+    }
+
+    func testTheTodayArrowPointsWhereTodayIs() {
+        let today = CalendarFixture.day("2026-12-21")
+        let nextWeek = MVTodayDirection.of(
+            today, first: CalendarFixture.day("2026-12-28"), last: CalendarFixture.day("2027-01-03"))
+        XCTAssertEqual(nextWeek, .earlier)
+        XCTAssertEqual(nextWeek.symbol(in: .week), "chevron.left")
+        XCTAssertEqual(nextWeek.symbol(in: .list), "chevron.up")
+        let lastMonth = MVTodayDirection.of(
+            today, first: CalendarFixture.day("2026-11-01"), last: CalendarFixture.day("2026-11-30"))
+        XCTAssertEqual(lastMonth.symbol(in: .day), "chevron.right")
+        XCTAssertEqual(lastMonth.symbol(in: .month), "chevron.down")
+        XCTAssertNil(MVTodayDirection.of(today, first: today, last: today).symbol(in: .threeDays))
     }
 
     func testHourLabelsFollowThePhonesClock() async {
@@ -917,18 +959,21 @@ final class CalendarGridTests: XCTestCase {
 
     // MARK: - Titles in Week's narrow columns
 
-    func testANarrowBlockBreaksAtSpacesAndOnlyInsideWordsLongerThanALine() {
-        let breakable = "\u{200B}"
-        XCTAssertEqual(MVCalendarBlockTitle.narrow("Team lunch", lettersPerLine: 6), "Team lunch")
-        XCTAssertEqual(MVCalendarBlockTitle.narrow("1:1 with Mira", lettersPerLine: 6), "1:1 with Mira")
+    func testANarrowBlockBreaksAtSpacesAndCutsAWordLongerThanALineWithNothingAfterIt() {
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Team lunch", lettersPerLine: 6), ["Team", "lunch"])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("1:1 with Mira", lettersPerLine: 6), ["1:1", "with", "Mira"])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Go to the gym", lettersPerLine: 6), ["Go to", "the", "gym"])
+        // A word longer than a line is cut at the line's end, and nothing of it, or after it, goes
+        // on: no line starts with a stub.
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Haircut", lettersPerLine: 6), ["Haircu"])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Parents' visit", lettersPerLine: 6), ["Parent"])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Go bouldering", lettersPerLine: 6), ["Go", "boulde"])
         XCTAssertEqual(
-            MVCalendarBlockTitle.narrow("Bouldering", lettersPerLine: 6),
-            ["B", "o", "u", "l", "d", "e", "r", "i", "n", "g"].joined(separator: breakable))
+            MVCalendarBlockTitle.lines("Design review: navigation", lettersPerLine: 6), ["Design", "review"])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Haircut", lettersPerLine: 7), ["Haircut"])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Tea", lettersPerLine: 3), ["Tea"])
         XCTAssertEqual(
-            MVCalendarBlockTitle.narrow("Parents' visit", lettersPerLine: 6),
-            ["P", "a", "r", "e", "n", "t", "s", "'"].joined(separator: breakable) + " visit",
-            "only the word longer than a line may break")
-        XCTAssertNil(MVCalendarBlockTitle.narrow("Quarterly planning", lettersPerLine: 2), "too narrow: no title")
+            MVCalendarBlockTitle.lines("Quarterly planning", lettersPerLine: 2), [], "too narrow: no title")
         XCTAssertEqual(MVCalendarBlockTitle.lettersPerLine(width: 38, letterWidth: 6.2), 6)
         XCTAssertEqual(MVCalendarBlockTitle.lettersPerLine(width: 0, letterWidth: 6.2), 0)
     }

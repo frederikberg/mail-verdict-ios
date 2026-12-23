@@ -50,6 +50,30 @@ public enum MVCalendarView: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
+/// Where today lies from what a view shows: the Today pill shows while it is not in view, and its
+/// arrow points to it.
+public enum MVTodayDirection: Equatable, Sendable {
+    case inView
+    case earlier
+    case later
+
+    /// Where today lies from the days `first` through `last` on screen.
+    public static func of(_ today: MVCalendarDay, first: MVCalendarDay, last: MVCalendarDay) -> Self {
+        today < first ? .earlier : today > last ? .later : .inView
+    }
+
+    /// The pill's arrow: sideways in a time grid, which pages sideways; up or down in the List and
+    /// Month, which scroll. `nil` while today is in view.
+    public func symbol(in view: MVCalendarView) -> String? {
+        let sideways = view.gridColumns != nil
+        switch self {
+        case .inView: return nil
+        case .earlier: return sideways ? "chevron.left" : "chevron.up"
+        case .later: return sideways ? "chevron.right" : "chevron.down"
+        }
+    }
+}
+
 /// Which view the calendar shows, remembered on this phone; the List by default. The day stays
 /// the calendar store's selected day whichever view shows it, so switching views never loses the
 /// day. A day tapped in the month view opens in List or Day, whichever of the two was used last.
