@@ -2,6 +2,7 @@
   "description": [
     "Typed lines of the quick event sheet and what each must be read as. Shared byte for byte by the iPhone and Android test suites; a change here is made in both repositories.",
     "context: the defaults every case starts from; a case's own context replaces single keys. now is an instant with its offset, zone an IANA name, selectedDay the day selected when the sheet opened (null: today), calendars the writable calendars a /name can pick. The phone's clock style and week start are not inputs: a line reads the same on every phone.",
+    "A weekday alone means its next start still ahead of now: typed on that weekday it is today when a time typed with it is later than now, and a week later when that time is now or earlier or when no time is typed.",
     "keep: texts the person has taken back; a reading covering exactly one of them (any case) is not made, wherever it stands in the line.",
     "expect.start and expect.end: local wall-clock 'YYYY-MM-DDTHH:MM' for a timed event, the first and the inclusive last day 'YYYY-MM-DD' for an all-day one.",
     "expect.readings: every reading kept, in line order, as its kind and the exact text it covers. place, calendar, rrule and duration are null when absent; dayFromContext and earlierToday are false when absent."
@@ -1477,7 +1478,7 @@
       }
     },
     {
-      "name": "a weekday typed on that weekday is a week later",
+      "name": "a weekday typed on that weekday without a time is a week later",
       "line": "Call fri",
       "context": {
         "now": "2026-12-25T09:00:00+01:00"
@@ -1491,6 +1492,98 @@
           {
             "kind": "day",
             "text": "fri"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a weekday typed on that weekday with a time still ahead is today",
+      "line": "Zahnarzt Mi 15 Uhr",
+      "context": {
+        "now": "2026-12-23T14:02:00+01:00"
+      },
+      "expect": {
+        "title": "Zahnarzt",
+        "allDay": false,
+        "start": "2026-12-23T15:00",
+        "end": "2026-12-23T16:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "Mi"
+          },
+          {
+            "kind": "time",
+            "text": "15 Uhr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a weekday typed on that weekday with a time already past is a week later",
+      "line": "Dentist wed 10:00",
+      "context": {
+        "now": "2026-12-23T14:02:00+01:00"
+      },
+      "expect": {
+        "title": "Dentist",
+        "allDay": false,
+        "start": "2026-12-30T10:00",
+        "end": "2026-12-30T11:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "wed"
+          },
+          {
+            "kind": "time",
+            "text": "10:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a weekday typed on that weekday at the minute it is now is a week later",
+      "line": "Call wed 14:02",
+      "context": {
+        "now": "2026-12-23T14:02:00+01:00"
+      },
+      "expect": {
+        "title": "Call",
+        "allDay": false,
+        "start": "2026-12-30T14:02",
+        "end": "2026-12-30T15:02",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "wed"
+          },
+          {
+            "kind": "time",
+            "text": "14:02"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a weekday typed on that weekday with a time range starting later today is today",
+      "line": "Workshop on wed from 4 to 6",
+      "context": {
+        "now": "2026-12-23T14:02:00+01:00"
+      },
+      "expect": {
+        "title": "Workshop",
+        "allDay": false,
+        "start": "2026-12-23T16:00",
+        "end": "2026-12-23T18:00",
+        "readings": [
+          {
+            "kind": "day",
+            "text": "on wed"
+          },
+          {
+            "kind": "time",
+            "text": "from 4 to 6"
           }
         ]
       }

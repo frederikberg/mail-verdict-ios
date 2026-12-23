@@ -247,8 +247,9 @@ public enum MVCalendarRelativeText {
         }
     }
 
-    /// "Today", "Tomorrow", "Yesterday", "in 3 days", "3 days ago"; from 14 days away whole weeks
-    /// ("in 2 weeks"), beyond 8 weeks whole 30-day months ("in 2 months"), rounded down.
+    /// "Today", "Tomorrow", "Yesterday", "in 3 days", "3 days ago"; from 14 days away whole weeks,
+    /// rounded down ("in 2 weeks" up to "in 9 weeks"); from 70 days months of 30 days, rounded to
+    /// the nearest ("in 2 months"), so a day nearly two months away is never "in 1 month".
     public static func dayHeader(fromToday days: Int) -> String {
         switch days {
         case 0: return "Today"
@@ -259,11 +260,10 @@ public enum MVCalendarRelativeText {
             let distance: String
             if away < 14 {
                 distance = "\(away) days"
-            } else if away <= 56 {
+            } else if away < 70 {
                 distance = "\(away / 7) weeks"
             } else {
-                let months = away / 30
-                distance = "\(months) \(months == 1 ? "month" : "months")"
+                distance = "\((away + 15) / 30) months"
             }
             return days > 0 ? "in \(distance)" : "\(distance) ago"
         }

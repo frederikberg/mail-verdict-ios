@@ -324,6 +324,9 @@ private struct TimeAtom {
 private struct DayValue {
     let first: MVCalendarDay
     let last: MVCalendarDay
+    /// A bare weekday naming today's weekday, read as a week later; a time typed with it that is
+    /// still ahead of now brings it back to today.
+    var todaysWeekday = false
 }
 
 private enum Value {
@@ -569,9 +572,10 @@ private struct Scanner {
 
     func day(_ i: Int) -> Match? {
         var best: Match?
-        func offer(_ count: Int, _ first: MVCalendarDay, _ last: MVCalendarDay? = nil) {
+        func offer(_ count: Int, _ first: MVCalendarDay, _ last: MVCalendarDay? = nil, todaysWeekday: Bool = false) {
             if count > best?.count ?? 0, allowed(i, count) {
-                best = Match(first: i, count: count, value: .day(DayValue(first: first, last: last ?? first)))
+                let value = DayValue(first: first, last: last ?? first, todaysWeekday: todaysWeekday)
+                best = Match(first: i, count: count, value: .day(value))
             }
         }
         guard let (w, _) = bareWord(i) else { return nil }
@@ -595,7 +599,7 @@ private struct Scanner {
             if let (date, count) = date(k + 1) {
                 offer(k + 1 + count - i, date)
             } else {
-                offer(k + 1 - i, today.next(weekday, includingToday: false))
+                offer(k + 1 - i, today.next(weekday, includingToday: false), todaysWeekday: weekday == today.weekday)
             }
         }
         if let (date, count) = date(k) { offer(k + count - i, date) }
@@ -800,6 +804,12 @@ private struct Scanner {
             first = value.first
             last = value.last
             dayFromContext = false
+            // "Dentist wed 15:00" typed on a Wednesday at 14:02 is this afternoon; at 16:00, or with
+            // no time, the weekday's next start still ahead is a week away.
+            if value.todaysWeekday, case .time(let startMinute, _)? = kept[.time]?.value, startMinute > nowMinute {
+                first = today
+                last = today
+            }
         } else if let rule = repeatRule, rule.weekdays.count == 1 {
             first = today.next(rule.weekdays[0], includingToday: true)
             last = first
