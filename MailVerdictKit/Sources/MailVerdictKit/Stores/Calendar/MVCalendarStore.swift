@@ -887,6 +887,13 @@ public final class MVCalendarStore {
         if hasLoadedCopy { saveSoon() }
     }
 
+    /// The person picked the default calendar setting's own calendar: new events go there again.
+    public func forgetCalendarPick() {
+        guard lastCalendar != nil else { return }
+        lastCalendar = nil
+        if hasLoadedCopy { saveSoon() }
+    }
+
     // MARK: - Saving
 
     private var currentCopy: MVCalendarCopy {

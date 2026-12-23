@@ -245,7 +245,7 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
         let reminder = try body(updates[2])
         XCTAssertEqual(reminder.keys.sorted(), ["default_reminder_minutes"])
         XCTAssertTrue(reminder["default_reminder_minutes"] is NSNull, "no reminder is sent as null, not left out")
-        XCTAssertEqual(store.lengthText, "30 minutes")
+        XCTAssertEqual(store.lengthText, "30 min")
         XCTAssertEqual(store.reminderText, "None")
         XCTAssertEqual(calendar.eventSettings?.defaultCalendarId, CalendarFixture.work)
         let defaults = calendar.newEventDefaults
@@ -281,6 +281,29 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
         XCTAssertEqual(calendar.newEventDefaults.calendar?.id, CalendarFixture.hidden)
     }
 
+    /// The settings row names where new events go on this phone, the answer the calendars sheet
+    /// and the quick sheet read; while the phone's last pick outranks the setting the row says so,
+    /// and picking the setting's own calendar takes the phone back to it without a write.
+    func testTheRowSaysWhereNewEventsGoAndPickingTheDefaultTakesThePhoneBack() async {
+        let server = SettingsServer()
+        let calendar = await calendarStore()
+        let store = MVCalendarSettingsStore(calendarStore: calendar, backend: server)
+        await store.load()
+        XCTAssertNil(store.lastPickNote)
+
+        calendar.calendarPicked(CalendarFixture.work)
+        XCTAssertEqual(store.calendar?.id, CalendarFixture.work)
+        XCTAssertEqual(store.calendar?.id, calendar.newEventDefaults.calendar?.id)
+        XCTAssertEqual(store.lastPickNote?.contains("Your default is Personal"), true)
+
+        await store.setCalendar(CalendarFixture.calendars()[0])
+        let written = await server.updates
+        XCTAssertTrue(written.isEmpty, "the setting already names it")
+        XCTAssertEqual(store.calendar?.id, CalendarFixture.personal)
+        XCTAssertEqual(calendar.newEventDefaults.calendar?.id, CalendarFixture.personal)
+        XCTAssertNil(store.lastPickNote)
+    }
+
     /// A refused change puts the value back and says which value stays.
     func testARefusedChangeKeepsTheOldValueAndSaysWhich() async {
         let server = SettingsServer()
@@ -289,9 +312,9 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
         await store.load()
         await server.setRefusal(MVError.detail("Settings are read-only", statusCode: 403))
         await store.setLength(90)
-        XCTAssertEqual(store.lengthText, "1 hour")
+        XCTAssertEqual(store.lengthText, "1 h")
         XCTAssertEqual(store.failure?.contains("Settings are read-only"), true)
-        XCTAssertEqual(store.failure?.contains("The length stays 1 hour."), true)
+        XCTAssertEqual(store.failure?.contains("The length stays 1 h."), true)
         XCTAssertEqual(calendar.eventSettings?.defaultEventDurationMinutes, 60)
     }
 
