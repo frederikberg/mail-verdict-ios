@@ -260,6 +260,9 @@ public final class MVInvitationsStore {
             isUnsupported = false
             hasList = true
             applyItems()
+            // A notification's invitation answered or withdrawn before the list read it: the list
+            // owes no scroll to it, and a later open must not jump to it.
+            if target != nil, targetRow == nil { target = nil }
             await storage.save(MVInvitationsCopy(items: answer.items, savedAt: readAt))
         } catch {
             guard !error.mvIsCancellation else { return }
@@ -300,7 +303,7 @@ public final class MVInvitationsStore {
 
     // MARK: - Not now
 
-    /// "Not now" on one item, or "Back to the list" with `setAside` false. The row moves at once;
+    /// "Not now" on one item, or "Bring back" with `setAside` false. The row moves at once;
     /// the message is the server's answer, and offers Undo. A refusal puts the row back and says so.
     public func setAside(_ item: InvitationItem, _ setAside: Bool = true) async -> MVInvitationsChange {
         await write([item], setAside: setAside)

@@ -264,6 +264,15 @@ final class CalendarInvitationsListTests: XCTestCase {
         XCTAssertEqual(store.targetRow?.setAside, true)
     }
 
+    /// A notification's invitation the server no longer lists (answered elsewhere before the tap)
+    /// is dropped by the read that lacks it, so no later open of the list jumps to it.
+    func testATargetNoReadHoldsIsDropped() async {
+        let (store, _) = made(HeldInvitationsServer(mixed))
+        store.reveal(.item("mail:gone:INBOX:9"))
+        await store.load()
+        XCTAssertNil(store.target)
+    }
+
     /// The line and the badge follow the list after every read, also when another source (the
     /// count route, a live event) moved the calendar's number while the list's own stayed.
     func testEveryReadOfTheListTellsTheCalendarItsCount() async {

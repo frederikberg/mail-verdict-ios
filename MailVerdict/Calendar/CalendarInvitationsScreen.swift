@@ -184,9 +184,11 @@ struct CalendarInvitationsScreen: View {
     }
 
     private func rowView(_ row: MVInvitationRow) -> some View {
-        CalendarInvitationRow(
-            row: row, offline: store.isOffline, working: store.working.contains(row.id),
-            answering: answering?.item.item == row.id, act: { act($0, on: row) }, open: { open(row) })
+        let mine = answering?.item.item == row.id
+        return CalendarInvitationRow(
+            row: row, offline: store.isOffline, working: store.working.contains(row.id), answering: mine,
+            preparing: mine ? answering?.preparing : nil, answersWait: answering != nil && !mine,
+            act: { act($0, on: row) }, open: { open(row) })
     }
 
     /// "…" only while it holds something to do: setting everything aside, or bringing back what
@@ -229,7 +231,7 @@ struct CalendarInvitationsScreen: View {
         case .addToCalendar: filing = row.item
         case .openMail(let messageId): openMail(messageId)
         case .notNow: Task { show(await store.setAside(row.item)) }
-        case .backToList: Task { show(await store.setAside(row.item, false)) }
+        case .bringBack: Task { show(await store.setAside(row.item, false)) }
         }
     }
 
