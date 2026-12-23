@@ -7,8 +7,13 @@ import MailVerdictKit
     /// the month view (c2-2), the view menu (c2-4: a fixture cannot open a menu, so the screen is
     /// the calendar under it and `/calendar/grid/state` lists the menu with the view ticked), Day on
     /// today (c3-1), the Dentist lifted and dragged to 16:45 (c3-2), the Dentist dropped there with
-    /// the Undo toast (c3-3), 3 Days (c3-4) and Week (c3-5). Each opens the calendar, chooses its
-    /// view as the view menu would, and waits for the months it shows.
+    /// the Undo toast (c3-3), 3 Days (c3-4) and Week (c3-5). Beyond the design's ids: Day opened at
+    /// 15:00 on the Dentist beside the quarterly planning it overlaps (c3-overlap), the Dentist
+    /// lifted in Week with its new times in the hour column (c3-drag-week), the question over Day
+    /// after the design review was dropped an hour later (c3-question), a day opened from Week
+    /// (c3-drilled, "‹ Week") and from Month (c2-drilled, "‹ December"). Today is Clara's birthday
+    /// in the corpus, so every view shows one. Each opens the calendar, chooses its view as the
+    /// view menu would, and waits for the months it shows.
     enum CalendarGridScreenshots {
         static let entries: [MVScreenshotEntry] = [
             view("c2-2", .month),
@@ -18,11 +23,7 @@ import MailVerdictKit
                 id: "c3-2", destination: .route(.calendar),
                 prepare: { env, conn in
                     let store = await settled(env, conn)
-                    if let dentist = dentist(store) {
-                        CalendarGridFixtures.lifted = MVCalendarDragPreview(
-                            key: dentist.id, start: dentist.dtstart.addingTimeInterval(105 * 60),
-                            end: dentist.dtend.addingTimeInterval(105 * 60))
-                    }
+                    liftDentist(store)
                     await choose(.day, store)
                 }),
             MVScreenshotEntry(
@@ -40,7 +41,69 @@ import MailVerdictKit
                 }),
             view("c3-4", .threeDays),
             view("c3-5", .week),
+            MVScreenshotEntry(
+                id: "c3-overlap", destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    CalendarGridFixtures.openingMinute = 15 * 60 + 30
+                    await choose(.day, store)
+                }),
+            MVScreenshotEntry(
+                id: "c3-drag-week", destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    liftDentist(store)
+                    await choose(.week, store)
+                }),
+            MVScreenshotEntry(
+                id: "c3-question", destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    let moves = CalendarViewsHolder.shared.moves(for: store, connection: conn)
+                    if let review = store.cache.events.values.first(where: {
+                        $0.objectId == CalendarContactsFixtureCorpus.designReviewObjectId
+                            && MVWallClock($0.dtstart, in: store.clock.timeZone).day == store.today
+                    }) {
+                        let start = review.dtstart.addingTimeInterval(3600)
+                        let end = review.dtend.addingTimeInterval(3600)
+                        if let question = moves.question(for: review, start: start, end: end) {
+                            CalendarGridFixtures.question = CalendarDropQuestion(
+                                event: review, start: start, end: end, question: question)
+                        }
+                    }
+                    await choose(.day, store)
+                }),
+            MVScreenshotEntry(
+                id: "c3-drilled", destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    await choose(.week, store)
+                    CalendarViewsHolder.shared.choice.open(store.today.adding(days: 1), in: .day, store: store)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    await store.settle()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }),
+            MVScreenshotEntry(
+                id: "c2-drilled", destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    await choose(.month, store)
+                    CalendarViewsHolder.shared.choice.open(
+                        store.today, in: .list, from: store.today.calendarMonth, store: store)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    await store.settle()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }),
         ]
+
+        /// The Dentist lifted and dragged to 16:45, as the grid opens.
+        @MainActor
+        private static func liftDentist(_ store: MVCalendarStore) {
+            guard let dentist = dentist(store) else { return }
+            CalendarGridFixtures.lifted = MVCalendarDragPreview(
+                key: dentist.id, start: dentist.dtstart.addingTimeInterval(105 * 60),
+                end: dentist.dtend.addingTimeInterval(105 * 60))
+        }
 
         /// The calendar in `view`, once the months it shows are read.
         private static func view(_ id: String, _ view: MVCalendarView) -> MVScreenshotEntry {

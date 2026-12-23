@@ -45,6 +45,9 @@ public final class MVEventFormStore {
     /// "Earlier draft: …, Use". Nothing typed is thrown away by opening the form.
     public private(set) var earlierDraft: MVEventDraft?
 
+    /// The earlier draft just put away with its x, which Undo brings back.
+    public private(set) var dismissedEarlier: MVEventDraft?
+
     /// The earlier draft's title, for its line: "Earlier draft: Book club".
     public var earlierDraftTitle: String? {
         guard case .new(let saved, _) = earlierDraft?.kind else { return nil }
@@ -229,10 +232,29 @@ public final class MVEventFormStore {
         form = saved
         uid = savedUid
         earlierDraft = aside.first
+        dismissedEarlier = nil
         restoredLine = nil
         removal = nil
         saveFailure = nil
         await writeDraft()
+    }
+
+    /// The x on the earlier draft: put away, with Undo in its place until the next one.
+    public func dismissEarlierDraft() async {
+        var aside = await drafts.loadSetAside()
+        guard !aside.isEmpty else { return }
+        dismissedEarlier = aside.removeFirst()
+        await drafts.saveSetAside(aside)
+        earlierDraft = aside.first
+    }
+
+    public func undoDismissEarlier() async {
+        guard let dismissed = dismissedEarlier else { return }
+        dismissedEarlier = nil
+        var aside = await drafts.loadSetAside()
+        aside.insert(dismissed, at: 0)
+        await drafts.saveSetAside(aside)
+        earlierDraft = aside.first
     }
 
     // MARK: - Typing

@@ -122,6 +122,11 @@ struct EventQuestionSheet: View {
         } action: { value in
             buttonsHeight = value
         }
+        // The buttons stand on the sheet's own ground, down through the home indicator's room,
+        // so the scrolled text never shows through behind them.
+        .background {
+            Rectangle().fill(.background).ignoresSafeArea(edges: .bottom)
+        }
     }
 
     private var header: some View {

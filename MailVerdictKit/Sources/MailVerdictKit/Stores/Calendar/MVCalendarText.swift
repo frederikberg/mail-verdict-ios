@@ -97,13 +97,26 @@ public struct MVCalendarClock: Equatable, Sendable {
     }
 }
 
-/// The week number the strips show: the ISO 8601 week (Monday first, week 1 holds the year's
-/// first Thursday), whatever day the phone starts its week on.
+/// The ISO 8601 week (Monday first, week 1 holds the year's first Thursday) of a day.
 public enum MVISOWeek {
     public static func number(of day: MVCalendarDay) -> Int {
         let thursday = day.adding(days: MVWeekday.thursday.rawValue - day.weekday.rawValue)
         let januaryFirst = MVCalendarDay(year: thursday.year, month: 1, day: 1)
         return thursday.days(since: januaryFirst) / 7 + 1
+    }
+}
+
+/// The number of a week row as the phone's region counts weeks: ISO 8601 where weeks start on
+/// Monday; where they start on another day (Sunday in the US), week 1 is the week holding 1
+/// January, the count the region's own calendars show. Every day of the row has that number.
+public enum MVWeekNumber {
+    public static func number(weekStart: MVCalendarDay, firstWeekday: MVWeekday) -> Int {
+        guard firstWeekday != .monday else { return MVISOWeek.number(of: weekStart.adding(days: 3)) }
+        let year = weekStart.adding(days: 6).year
+        let januaryFirst = MVCalendarDay(year: year, month: 1, day: 1)
+        let firstWeek = januaryFirst.adding(
+            days: -((januaryFirst.weekday.rawValue - firstWeekday.rawValue + 7) % 7))
+        return weekStart.days(since: firstWeek) / 7 + 1
     }
 }
 

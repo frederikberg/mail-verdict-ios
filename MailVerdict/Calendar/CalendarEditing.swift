@@ -1,6 +1,7 @@
 import Foundation
 import MailVerdictKit
 import Observation
+import SwiftUI
 
 /// Which quick sheet to show, as a sheet's item: its store is made when it opens, so a kept draft
 /// is read once.
@@ -52,4 +53,21 @@ final class CalendarEditing {
         /// A screenshot presses the quick sheet's Guests chip.
         var quickShowsGuests = false
     #endif
+}
+
+/// Presents the quick sheet over whatever the stack shows: the calendar, a person's page, a mail.
+/// It hangs on the app's one navigation stack, so every way in opens the same sheet once.
+struct CalendarQuickSheetPresenter: ViewModifier {
+    let environment: AppEnvironment
+    let connection: AppEnvironment.Connection
+
+    @State private var editing = CalendarEditing.shared
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $editing.quickSheet) { request in
+            QuickEventSheet(
+                store: request.store, connection: connection, serverURL: environment.backendURL,
+                toasts: environment.toasts)
+        }
+    }
 }

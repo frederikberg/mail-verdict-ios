@@ -35,8 +35,9 @@ final class CalendarViewsHolder {
     }
 }
 
-/// The view menu: List, Day, 3 Days, Week, Month, the one shown ticked; its button shows the
-/// view's symbol.
+/// The view menu: List, Day, 3 Days, Week, Month, each with its own symbol, the one shown ticked;
+/// its button names the view shown ("Week ⌄"), so the button says what is on and that it opens a
+/// choice.
 struct CalendarViewMenu: View {
     let choice: MVCalendarViewChoice
     let store: MVCalendarStore
@@ -50,7 +51,11 @@ struct CalendarViewMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Image(systemName: choice.current.symbol)
+            HStack(spacing: 3) {
+                Text(choice.current.title)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }
+            .lineLimit(1)
         }
         .accessibilityLabel("View")
         .accessibilityValue(choice.current.title)
@@ -84,7 +89,7 @@ struct CalendarTimeViews<Lines: View>: View {
     /// the bar shows; with the slot, the grid's and the month's bottom inset, as the List's.
     @State private var bottomSafeArea: CGFloat = 0
     /// A drop waiting for the one question's answer.
-    @State private var asking: CalendarDropQuestion?
+    @State private var asking: CalendarDropQuestion? = CalendarTimeViews.initialQuestion
     /// The event the open question is about, until it is answered.
     @State private var unanswered: MVEventKey?
 
@@ -134,11 +139,25 @@ struct CalendarTimeViews<Lines: View>: View {
         if choice.current == .month {
             CalendarMonthTitle(title: store.title(of: monthInView ?? store.selectedDay.calendarMonth))
         } else {
-            CalendarMonthHeader(title: store.title, isOpen: showsMonth) {
+            CalendarMonthHeader(title: store.title, isOpen: showsMonth, back: back) {
                 showsMonth.toggle()
             }
         }
     }
+
+    /// The way back from a day opened in Week, 3 Days or Month.
+    private var back: CalendarDrillBack? {
+        guard let title = choice.backTitle(store: store) else { return nil }
+        return CalendarDrillBack(title: title) { choice.back(store: store) }
+    }
+
+    #if DEBUG
+        /// A screenshot of the question over a grid after a drop: the Design review, of a series
+        /// with guests, dropped an hour later.
+        @MainActor static var initialQuestion: CalendarDropQuestion? { CalendarGridFixtures.question }
+    #else
+        static var initialQuestion: CalendarDropQuestion? { nil }
+    #endif
 
     @ViewBuilder
     private func content(bottomInset: CGFloat) -> some View {
@@ -154,18 +173,19 @@ struct CalendarTimeViews<Lines: View>: View {
 
     private var gridCallbacks: CalendarGridController.Callbacks {
         CalendarGridController.Callbacks(
-            open: { environment.navigationPath.append(.calendarEvent($0)) },
+            open: { environment.navigationPath.append(store.destination(for: $0)) },
             openDay: { choice.open($0, in: .day, store: store) },
             openList: { choice.open($0, in: .list, store: store) },
             drop: { event, start, end in drop(event, start: start, end: end) },
             refuse: { reason in environment.toasts.show(MVToast(variant: .info, message: reason, duration: 4)) },
+            reachability: { connection.reachability },
             create: { day, minute in newEvent(MVQuickEventStore.Context(day: day, minute: minute)) },
             todayVisible: { todayVisible = $0 })
     }
 
     private var monthCallbacks: CalendarMonthController.Callbacks {
         CalendarMonthController.Callbacks(
-            openDay: { choice.open($0, store: store) },
+            openDay: { choice.open($0, from: monthInView, store: store) },
             create: { day in newEvent(MVQuickEventStore.Context(day: day)) },
             position: { visible, month in
                 todayVisible = visible
@@ -228,17 +248,17 @@ struct CalendarDropQuestion: Identifiable {
     var id: MVEventKey { event.id }
 }
 
-/// The toast after a drop: what happened, and Undo when the move can be taken back.
+/// The toast after a drop: what happened, and Undo when the move can be taken back. The Undo
+/// takes back the move it stands beside, never a later one.
 @MainActor
 enum CalendarMoveToast {
     static func show(_ outcome: MVCalendarMoveOutcome, moves: MVCalendarMoveStore, toasts: MVToastStore) {
         var undo: (@Sendable () -> Void)?
-        if outcome.offersUndo {
+        if let record = outcome.undo {
             undo = {
                 Task { @MainActor in
-                    if let back = await moves.undo() {
-                        toasts.show(MVToast(variant: back.failed ? .error : .info, message: back.message, duration: 4))
-                    }
+                    let back = await moves.undo(record)
+                    toasts.show(MVToast(variant: back.failed ? .error : .info, message: back.message, duration: 4))
                 }
             }
         }

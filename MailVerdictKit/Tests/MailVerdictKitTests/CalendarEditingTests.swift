@@ -117,6 +117,58 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertNil(kept.current, "nothing is left to restore once the server has the event")
     }
 
+    func testAnAddShowsItsRowInTheListWithoutMovingTheSelectedDay() async throws {
+        let store = await calendarStore(server())
+        let sheet = await quick(store, context: .init(day: CalendarFixture.day("2026-12-22")))
+        sheet.setLine("Lunch with Lena 12:30")
+        await sheet.add()
+
+        let added = try XCTUnwrap(sheet.added?.key)
+        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2026-12-21"), "the strip stays where it was")
+        let jump = try XCTUnwrap(store.jump)
+        XCTAssertEqual(jump.reveal, added)
+        XCTAssertEqual(jump.day, CalendarFixture.day("2026-12-22"))
+
+        // The List moves only as far as the row needs: from far above, the row's bottom comes to
+        // the visible bottom; once it is in view, nothing moves.
+        let heights = Dictionary(uniqueKeysWithValues: MVCalendarRowKind.allCases.map { ($0, 44.0) })
+        let geometry = MVCalendarListGeometry(heights: heights, bottomInset: 80, viewportHeight: 400)
+        let rows = store.rows
+        let index = try XCTUnwrap(
+            rows.firstIndex { row in
+                if case .event(let event) = row { return event.key == added }
+                return false
+            })
+        let tops = geometry.tops(rows)
+        let from = max(tops[index] - 2000, 0)
+        let landed = try XCTUnwrap(geometry.offsetY(revealing: added, in: rows, from: from))
+        XCTAssertEqual(landed, tops[index + 1] + 80 - 400, accuracy: 0.001)
+        XCTAssertEqual(geometry.offsetY(revealing: added, in: rows, from: landed), landed)
+        let above = try XCTUnwrap(geometry.offsetY(revealing: added, in: rows, from: tops[index] + 100))
+        XCTAssertEqual(above, tops[index], accuracy: 0.001, "from below, the row's top comes to the top")
+    }
+
+    func testFromAMailOrAPersonTheSheetOpensWithTheSubjectOrTheirNameAndKeepsTheMail() async throws {
+        let server = server()
+        let store = await calendarStore(server)
+        let mail = UUID()
+        let fromMail = await quick(
+            store, context: .init(.from(subject: "Re: AW: Climbing on Saturday?", messageId: mail)))
+        XCTAssertEqual(fromMail.line, "Climbing on Saturday?")
+        fromMail.setLine("Climbing on Saturday? 10:00")
+        await fromMail.add()
+        let sent = await server.creates.last
+        XCTAssertEqual(sent?.sourceMessageId, mail)
+
+        let lena = await quick(
+            store, context: .init(MVNewEventRequest(personName: "Lena Hofmann", personEmail: "lena@example.com")))
+        XCTAssertEqual(lena.line, "with Lena")
+        XCTAssertEqual(lena.preview?.uninvited, "Lena Hofmann is not a guest")
+        let nameOnly = await quick(store, context: .init(MVNewEventRequest(personName: "Lena Hofmann")))
+        XCTAssertEqual(nameOnly.line, "with Lena")
+        XCTAssertNil(nameOnly.preview?.uninvited, "without an address there is no one to invite")
+    }
+
     func testAnEmptyTitleIsNeverSaved() async {
         let server = server()
         let sheet = await quick(await calendarStore(server))
@@ -735,6 +787,15 @@ final class CalendarEditingTests: XCTestCase {
         await more.useEarlierDraft()
         XCTAssertEqual(more.form.title, "Book club")
         XCTAssertEqual(more.earlierDraftTitle, "Lunch with Lena", "what the form held is kept in turn")
+
+        // Its x puts the earlier draft away, and Undo brings it back.
+        await more.dismissEarlierDraft()
+        XCTAssertNil(more.earlierDraftTitle)
+        let afterDismiss = await drafts.loadSetAside()
+        XCTAssertTrue(afterDismiss.isEmpty)
+        await more.undoDismissEarlier()
+        XCTAssertEqual(more.earlierDraftTitle, "Lunch with Lena")
+        XCTAssertNil(more.dismissedEarlier)
     }
 
     func testUndoAfterAnAddBringsBackTheChoicesAndNeverOverwritesANewLine() async {

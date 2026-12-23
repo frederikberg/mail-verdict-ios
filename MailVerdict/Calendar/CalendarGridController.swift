@@ -14,8 +14,10 @@ import UIKit
 ///
 /// A long press on an event lifts it (or shakes it, with the reason it cannot move); the finger
 /// then moves it in steps of a quarter hour, with a tick per step, across days, scrolling the
-/// grid when held near its top or bottom edge and paging when held at its left or right edge.
-/// Dropping hands the new times to the screen, which saves them.
+/// grid when held near its top or bottom edge and paging when held outside the day columns (over
+/// the hour column, or at the far right edge), never while it is aimed at the first or last day.
+/// The new start and end stand in the hour column while the finger is down. Dropping hands the
+/// new times to the screen, which saves them.
 @MainActor
 final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     struct Callbacks {
@@ -26,6 +28,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         var openList: (MVCalendarDay) -> Void
         var drop: (EventInstance, Date, Date) -> Void
         var refuse: (String) -> Void
+        /// Whether the server can be reached now: a move is refused at the lift without it.
+        var reachability: () -> MVReachability
         /// A long press on empty time: a new event at that day and minute. `nil` until the quick
         /// sheet can take it; then empty time does nothing on a long press.
         var create: ((MVCalendarDay, Int) -> Void)?
@@ -37,6 +41,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     static let gutterWidth: CGFloat = 44
     static let trailingMargin: CGFloat = 8
     private static let edgeHold: TimeInterval = 0.6
+    /// At the right edge the zone reaches this far into the last column, at most a quarter of it.
+    private static let rightZone: CGFloat = 24
     /// The block a long press on empty time places, before it is an event.
     private static let newBlockKey = MVEventKey(objectId: "new", recurrenceId: nil)
 
@@ -79,6 +85,9 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private var edgeTimer: Timer?
     private let selection = UISelectionFeedbackGenerator()
     private let impact = UIImpactFeedbackGenerator(style: .light)
+    /// Lit while a held finger is about to turn the page, so the paging is never a surprise.
+    private let edgeGlow = UIView()
+    private var lastJump: MVCalendarStore.Jump?
 
     init(store: MVCalendarStore, moves: MVCalendarMoveStore, view: MVCalendarView, callbacks: Callbacks) {
         self.store = store
@@ -122,7 +131,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         view.addSubview(vertical)
         vertical.addSubview(pager)
 
-        let gutter = host(CalendarGridGutter(store: store, showsNow: false, width: Self.gutterWidth))
+        let gutter = host(CalendarGridGutter(store: store, drag: drag, showsNow: false, width: Self.gutterWidth))
         vertical.addSubview(gutter.view)
         gutterHost = gutter
         let headerGutter = host(CalendarGridHeaderGutter(store: store, firstDay: firstDay, view: shownView))
@@ -137,6 +146,11 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
             headerPager.addSubview(header.view)
             headerHosts.append(header)
         }
+
+        edgeGlow.backgroundColor = UIColor.tintColor.withAlphaComponent(0.18)
+        edgeGlow.isUserInteractionEnabled = false
+        edgeGlow.isHidden = true
+        view.addSubview(edgeGlow)
 
         let press = UILongPressGestureRecognizer(target: self, action: #selector(longPress(_:)))
         press.minimumPressDuration = 0.4
@@ -179,7 +193,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private func showPages() {
         for (index, host) in pageHosts.enumerated() { host.rootView = pageView(index - 1) }
         for (index, host) in headerHosts.enumerated() { host.rootView = headerView(index - 1) }
-        gutterHost?.rootView = CalendarGridGutter(store: store, showsNow: showsToday, width: Self.gutterWidth)
+        gutterHost?.rootView = CalendarGridGutter(
+            store: store, drag: drag, showsNow: showsToday, width: Self.gutterWidth)
         headerGutterHost?.rootView = CalendarGridHeaderGutter(store: store, firstDay: firstDay, view: shownView)
         for host in pageHosts + [gutterHost].compactMap({ $0 }) { host.view.layoutIfNeeded() }
         for host in headerHosts { host.view.layoutIfNeeded() }
@@ -264,28 +279,54 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         guard !hasOpened, vertical.bounds.height > 0 else { return }
         hasOpened = true
         showPages()
-        let minute = MVCalendarGridGeometry.openingMinute(
-            showsToday: showsToday, now: store.now, timeZone: store.clock.timeZone)
+        let minute =
+            fixtureOpeningMinute
+            ?? MVCalendarGridGeometry.openingMinute(
+                showsToday: showsToday, now: store.now, timeZone: store.clock.timeZone)
         let offset = geometry.openingOffset(
             minute: minute, viewportHeight: Double(vertical.bounds.height), topInset: 0,
             bottomInset: Double(vertical.contentInset.bottom))
         vertical.setContentOffset(CGPoint(x: 0, y: CGFloat(offset)), animated: false)
     }
 
+    /// A screenshot's own opening minute.
+    private var fixtureOpeningMinute: Int? {
+        #if DEBUG
+            return CalendarGridFixtures.openingMinute
+        #else
+            return nil
+        #endif
+    }
+
     // MARK: - The store
 
-    /// A day chosen elsewhere (the strip, Today, a new day) moves the pages onto it.
+    /// A day chosen elsewhere (the strip, Today, a new day) moves the pages onto it; a jump to
+    /// today (Today, the tab tapped again) also brings the time now back a third down.
     private func observeStore() {
         withObservationTracking {
             _ = store.selectedDay
             _ = store.today
+            _ = store.jump
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.followSelectedDay()
+                self.followJumpToToday()
                 self.observeStore()
             }
         }
+    }
+
+    private func followJumpToToday() {
+        guard let jump = store.jump, jump != lastJump else { return }
+        lastJump = jump
+        guard jump.reveal == nil, jump.day == store.today, showsToday, hasOpened, lift == nil else { return }
+        let minute = MVCalendarGridGeometry.openingMinute(
+            showsToday: true, now: store.now, timeZone: store.clock.timeZone)
+        let offset = geometry.openingOffset(
+            minute: minute, viewportHeight: Double(vertical.bounds.height), topInset: 0,
+            bottomInset: Double(vertical.contentInset.bottom))
+        vertical.setContentOffset(CGPoint(x: 0, y: CGFloat(offset)), animated: false)
     }
 
     private func followSelectedDay() {
@@ -400,7 +441,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         let event = store.event(block.key)
         let decision = MVCalendarLift.decide(
             entry, event: event, isQueued: store.queued(block.key) != nil, isSaving: moves.isSaving(block.key),
-            rules: store.drawRules)
+            rules: store.drawRules, reachability: callbacks.reachability())
         guard case .lift = decision, let event else {
             if case .refuse(let reason) = decision { refuse(block.key, reason: reason) }
             return
@@ -461,12 +502,15 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         holdAtEdge()
     }
 
-    /// Held near the left or right edge, the grid pages after a moment, and again while held.
+    /// Held over the hour column, or at the far right edge, the grid pages after a moment, and
+    /// again while held; the edge lights while it waits. A finger aiming at the first or last day
+    /// of a Week is inside its column and never pages.
     private func holdAtEdge() {
         let x = fingerInView.x
-        let left = Self.gutterWidth + 24
-        let right = view.bounds.width - Self.trailingMargin - 24
-        let step = x < left ? -1 : x > right ? 1 : 0
+        let columnWidth = pageWidth / CGFloat(columns)
+        let right = view.bounds.width - Self.trailingMargin - min(Self.rightZone, columnWidth / 4)
+        let step = x < Self.gutterWidth ? -1 : x > right ? 1 : 0
+        showEdgeGlow(step)
         guard step != 0 else {
             edgeTimer?.invalidate()
             edgeTimer = nil
@@ -506,6 +550,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         autoScroll = nil
         edgeTimer?.invalidate()
         edgeTimer = nil
+        showEdgeGlow(0)
         pager.isScrollEnabled = true
         vertical.isScrollEnabled = true
         if dropping, let event = liftedEvent, let proposal, !proposal.isUnchanged {
@@ -522,6 +567,18 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         newBlockMinute = nil
         drag.preview = nil
         if pager.contentOffset.x != pageWidth { settle() }
+    }
+
+    private func showEdgeGlow(_ step: Int) {
+        guard step != 0 else {
+            edgeGlow.isHidden = true
+            return
+        }
+        let width: CGFloat = 6
+        let x = step < 0 ? Self.gutterWidth - width : view.bounds.width - width
+        edgeGlow.frame = CGRect(x: x, y: vertical.frame.minY, width: width, height: vertical.frame.height)
+        edgeGlow.isHidden = false
+        view.bringSubviewToFront(edgeGlow)
     }
 
     /// The dropped event lies under the slot: the grid scrolls just enough to show it.
@@ -553,6 +610,10 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
                             })
                     },
                     allDay: page.allDay.map { "\($0.title) \($0.startColumn)-\($0.endColumn) lane \($0.lane)" },
+                    gutter: MVCalendarGridBuilder.gutterLabels(
+                        clock: store.clock, now: store.now, showsNow: showsToday, moving: drag.preview
+                    ).filter { $0.kind != .hour }.map { "\($0.kind) \($0.text)" },
+                    unknownRuns: page.unknownRuns.map { "\($0.startColumn)-\($0.endColumn) \($0.text)" },
                     folded: page.foldedPerColumn, nowText: page.nowText, offsetY: Double(vertical.contentOffset.y),
                     viewportHeight: Double(vertical.bounds.height), bottomInset: Double(vertical.contentInset.bottom),
                     headerHeight: Double(headerHeight), pageWidth: Double(pageWidth),
@@ -570,13 +631,13 @@ struct CalendarGridHeaderGutter: View {
     var body: some View {
         VStack(spacing: 4) {
             if view == .week {
-                Text("W\(MVISOWeek.number(of: firstDay.adding(days: 3)))")
+                Text("W\(weekNumber)")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .frame(maxHeight: .infinity)
-                    .accessibilityLabel("Week \(MVISOWeek.number(of: firstDay.adding(days: 3)))")
+                    .accessibilityLabel("Week \(weekNumber)")
             } else if view == .threeDays {
                 Color.clear.frame(maxHeight: .infinity)
             }
@@ -587,7 +648,8 @@ struct CalendarGridHeaderGutter: View {
                 .minimumScaleFactor(0.6)
                 .frame(height: CalendarGridHeaderPage.laneHeight)
                 .frame(
-                    maxHeight: CalendarGridHeaderPage.laneHeight * CGFloat(MVCalendarGridPage.allDayLanes),
+                    maxHeight: CalendarGridHeaderPage.laneHeight
+                        * CGFloat(MVCalendarGridPage.allDayLanes(columns: view.gridColumns ?? 1)),
                     alignment: .top
                 )
                 .accessibilityHidden(true)
@@ -595,6 +657,10 @@ struct CalendarGridHeaderGutter: View {
         .padding(.bottom, 4)
         .padding(.horizontal, 2)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var weekNumber: Int {
+        MVWeekNumber.number(weekStart: firstDay, firstWeekday: store.clock.firstWeekday)
     }
 }
 

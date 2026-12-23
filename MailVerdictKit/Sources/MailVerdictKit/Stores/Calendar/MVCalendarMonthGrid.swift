@@ -86,12 +86,18 @@ public enum MVCalendarMonthBuilder {
         var spans: [MVEventKey: MVCalendarGridLayout.SpanItem] = [:]
         var countPerDay: [MVCalendarDay: Int] = [:]
         for day in weekDays where input.knownMonths.contains(day.calendarMonth) {
-            for entry in input.days[day] ?? [] {
+            for entry in input.days[day] ?? [] where input.draws(entry.occurrence.key) {
+                // A timed event shorter than a day is a chip on the day it starts, also when it
+                // runs past midnight: a bar across two days would read as two days taken.
+                let isShort =
+                    !entry.occurrence.allDay && entry.occurrence.end.timeIntervalSince(entry.occurrence.start) < 86_400
+                let lastDay = isShort ? entry.firstDay : entry.lastDay
+                guard day <= lastDay else { continue }
                 countPerDay[day, default: 0] += 1
                 let key = entry.occurrence.key
                 guard spans[key] == nil else { continue }
                 spans[key] = MVCalendarGridLayout.SpanItem(
-                    key: key, firstDay: entry.firstDay, lastDay: entry.lastDay, allDay: entry.occurrence.allDay,
+                    key: key, firstDay: entry.firstDay, lastDay: lastDay, allDay: entry.occurrence.allDay,
                     startMinute: entry.firstDay == day ? entry.startMinute : 0)
             }
         }
@@ -116,7 +122,8 @@ public enum MVCalendarMonthBuilder {
                     separator: ", "))
         }
         return MVCalendarMonthWeek(
-            index: index, number: MVISOWeek.number(of: start.adding(days: 3)), days: days, items: items)
+            index: index, number: MVWeekNumber.number(weekStart: start, firstWeekday: monthIndex.firstWeekday),
+            days: days, items: items)
     }
 
     static func item(
@@ -126,6 +133,14 @@ public enum MVCalendarMonthBuilder {
         let startColumn = max(span.firstDay, weekStart).days(since: weekStart)
         let endColumn = min(span.lastDay, weekEnd).days(since: weekStart)
         let filled = span.allDay || span.firstDay != span.lastDay
+        let before = span.firstDay < weekStart
+        let after = span.lastDay > weekEnd
+        if let birthday = input.birthdays[span.key] {
+            return MVCalendarMonthItem(
+                key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: birthday.title,
+                colorHex: MVBirthdayCalendar.colorHex, isFilled: true, style: .solid, isStruck: false,
+                continuesBefore: before, continuesAfter: after)
+        }
         if let queued = input.queued[span.key] {
             return MVCalendarMonthItem(
                 key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane,

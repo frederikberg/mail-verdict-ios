@@ -11,30 +11,41 @@ extension MVApiClient: MVCalendarMoveBackend {}
 
 /// Whether a long press on an event in a time grid lifts it, and if not, the sentence that says
 /// why. An event of a series, or one the person organizes with guests, lifts; the drop then asks
-/// the one question (`MVCalendarMoveStore.question`).
+/// the one question (`MVCalendarMoveStore.question`). A timed event shorter than a day lifts from
+/// either of its parts when it runs past midnight, so whatever was dragged there can be dragged
+/// back.
 public enum MVCalendarLift: Equatable, Sendable {
     case lift
     case refuse(String)
 
+    public static let needsConnection = "Moving needs a connection"
+
     public static func decide(
-        _ entry: MVCalendarDayEntry, event: EventInstance?, isQueued: Bool, isSaving: Bool, rules: MVCalendarDrawRules
+        _ entry: MVCalendarDayEntry, event: EventInstance?, isQueued: Bool, isSaving: Bool, rules: MVCalendarDrawRules,
+        reachability: MVReachability = .online
     ) -> MVCalendarLift {
         if isQueued { return .refuse("It can be moved once it is saved") }
         guard let event else { return .refuse("This event is no longer here") }
         if isSaving { return .refuse("\(MVCalendarListBuilder.title(event.summary)) is still being saved") }
         if event.readOnly { return .refuse("This calendar is read-only") }
         if !rules.organizedBySelf(event) { return .refuse("Only the organizer can move this") }
-        if event.allDay || entry.firstDay != entry.lastDay {
-            return .refuse("Events over a whole day or several days cannot be moved by dragging")
+        if event.allDay || (entry.firstDay != entry.lastDay && event.dtend.timeIntervalSince(event.dtstart) >= 86_400) {
+            return .refuse(
+                "Events over a whole day or several days cannot be moved by dragging. Open one to change its time.")
         }
+        // Refused at the lift, not after the drag: the drop could not be saved.
+        if reachability != .online { return .refuse(needsConnection) }
         return .lift
     }
 }
 
 /// Where a lifted event lands while the finger moves: its start snaps to the quarter hour under
-/// the finger, in the day column under the finger, keeping the event's length. The finger keeps
-/// holding the event where it took it, so a press near the bottom of a long block does not make
-/// the block jump up under the finger.
+/// the finger, keeping the event's length, and the finger keeps holding the event where it took
+/// it, so a press near the bottom of a long block does not make the block jump up under the
+/// finger. An event that fitted in one day keeps fitting in the day under the finger (it can
+/// start no later than its length before midnight), so a drop never makes it one that runs into
+/// the next day; one that already ran past midnight may start up to 23:45 and stays touching
+/// that day.
 public struct MVCalendarDrag: Equatable, Sendable {
     public static let stepMinutes = 15
 
@@ -44,6 +55,8 @@ public struct MVCalendarDrag: Equatable, Sendable {
     /// Minutes from the event's start to where the finger took it.
     let grabMinutes: Int
     let originalStart: MVWallClock
+    let lengthMinutes: Int
+    let crossesMidnight: Bool
 
     /// `day` and `minute` are where the finger pressed, in the column of `day`.
     public init(key: MVEventKey, start: Date, end: Date, day: MVCalendarDay, minute: Double, timeZone: TimeZone) {
@@ -52,6 +65,8 @@ public struct MVCalendarDrag: Equatable, Sendable {
         self.end = end
         originalStart = MVWallClock(start, in: timeZone)
         grabMinutes = day.days(since: originalStart.day) * 1440 + Int(minute.rounded()) - originalStart.minuteOfDay
+        lengthMinutes = max(Int((end.timeIntervalSince(start) / 60).rounded()), 0)
+        crossesMidnight = originalStart.minuteOfDay + lengthMinutes > 1440
     }
 
     public struct Proposal: Equatable, Sendable {
@@ -65,24 +80,34 @@ public struct MVCalendarDrag: Equatable, Sendable {
         public let isUnchanged: Bool
     }
 
-    /// The finger over minute `minute` of `day`'s column. The start stays inside that day (00:00
-    /// to 23:45), and a finger that has not moved a whole step leaves the event where it was,
-    /// also when its start is not on a quarter hour.
+    /// The finger over minute `minute` of `day`'s column. A finger that has not moved a whole step
+    /// leaves the event where it was, also when its start is not on a quarter hour.
     public func proposal(day: MVCalendarDay, minute: Double, timeZone: TimeZone) -> Proposal {
-        let wanted = minute - Double(grabMinutes)
-        let snapped = Int((wanted / Double(Self.stepMinutes)).rounded()) * Self.stepMinutes
-        let clamped = min(max(snapped, 0), 1440 - Self.stepMinutes)
-        let originalStep = Int((Double(originalStart.minuteOfDay) / Double(Self.stepMinutes)).rounded())
-        if day == originalStart.day, clamped / Self.stepMinutes == originalStep {
+        let step = Self.stepMinutes
+        let dayStart = day.days(since: originalStart.day) * 1440
+        // Minutes from the midnight the event started after.
+        let wanted = Double(dayStart) + minute - Double(grabMinutes)
+        let snapped = Int((wanted / Double(step)).rounded()) * step
+        let originalStep = Int((Double(originalStart.minuteOfDay) / Double(step)).rounded())
+        if snapped / step == originalStep {
             return Proposal(
                 start: start, end: end, wallStart: originalStart,
-                step: day.dayNumber * 96 + originalStep, isUnchanged: true)
+                step: originalStart.day.dayNumber * 96 + originalStep, isUnchanged: true)
         }
-        let wall = MVWallClock(day: day, minutes: clamped)
+        let latest =
+            crossesMidnight
+            ? 1440 - step : max(Int((Double(1440 - lengthMinutes) / Double(step)).rounded(.down)) * step, 0)
+        let earliest = crossesMidnight ? min(-((lengthMinutes + step - 1) / step - 1) * step, 0) : 0
+        let clamped = min(max(snapped - dayStart, earliest), latest) + dayStart
+        let wall = MVWallClock(day: originalStart.day, minutes: clamped)
         let newStart = wall.instant(in: timeZone)
+        let unchanged = clamped / step == originalStep
         return Proposal(
-            start: newStart, end: newStart.addingTimeInterval(end.timeIntervalSince(start)), wallStart: wall,
-            step: day.dayNumber * 96 + clamped / Self.stepMinutes, isUnchanged: false)
+            start: unchanged ? start : newStart,
+            end: unchanged ? end : newStart.addingTimeInterval(end.timeIntervalSince(start)),
+            wallStart: unchanged ? originalStart : wall,
+            step: originalStart.day.dayNumber * 96 + clamped / step,
+            isUnchanged: unchanged)
     }
 }
 
@@ -152,15 +177,18 @@ public struct MVCalendarMovePlan: Equatable, Sendable {
     }
 }
 
-/// What a drop or an Undo said: the toast's words, whether it offers Undo, and whether it failed.
+/// What a drop or an Undo said: the toast's words, the move its Undo takes back (`nil`: no
+/// Undo), and whether it failed.
 public struct MVCalendarMoveOutcome: Equatable, Sendable {
     public let message: String
-    public let offersUndo: Bool
+    public let undo: MVCalendarMoveStore.Record?
     public let failed: Bool
 
-    public init(message: String, offersUndo: Bool, failed: Bool) {
+    public var offersUndo: Bool { undo != nil }
+
+    public init(message: String, undo: MVCalendarMoveStore.Record? = nil, failed: Bool) {
         self.message = message
-        self.offersUndo = offersUndo
+        self.undo = undo
         self.failed = failed
     }
 }
@@ -168,15 +196,16 @@ public struct MVCalendarMoveOutcome: Equatable, Sendable {
 /// Moving events by dragging them in a time grid. A dropped event is drawn at once where it was
 /// dropped (`placed`), also while the one question is open, and saved through the calendar
 /// store, whose answer then takes its place in the same turn, so the block draws once. A refused
-/// or failed save puts it back where it was and says so. The last move can be undone as long as
-/// nothing was mailed; the server's `mailed` is what says whether anything was.
+/// or failed save puts it back where it was and says so. Each move's toast undoes that move, as
+/// long as nothing was mailed (the server's `mailed` says whether anything was) and the event was
+/// not moved again since.
 @Observable
 @MainActor
 public final class MVCalendarMoveStore {
     /// Events dropped and not yet answered, drawn where they were dropped.
     public private(set) var placed: [MVEventKey: MVCalendarOccurrence] = [:]
-    /// The last move, while it can still be undone.
-    public private(set) var undoable: Record?
+    /// Each event's last move, while its toast can still take it back.
+    public private(set) var undoable: [MVEventKey: Record] = [:]
 
     public struct Record: Equatable, Sendable {
         public let key: MVEventKey
@@ -244,7 +273,7 @@ public final class MVCalendarMoveStore {
         let clock = store.clock
         let title = MVCalendarListBuilder.title(event.summary)
         placed[key] = MVCalendarOccurrence(key: key, start: start, end: end, allDay: false)
-        undoable = nil
+        undoable[key] = nil
         do {
             let plan: MVCalendarMovePlan
             if wholeSeries, event.isRecurring, event.recurrenceId != nil {
@@ -257,29 +286,32 @@ public final class MVCalendarMoveStore {
             let answer = try await store.update(key, objectId: plan.objectId, plan.request)
             await show(answer, for: plan.request)
             placed[key] = nil
-            let told = answer.mailed?.count ?? 0
-            let at = Self.when(start, from: event.dtstart, clock: clock)
-            guard told == 0 else {
-                return MVCalendarMoveOutcome(
-                    message: "\(title) moved to \(at), \(told == 1 ? "1 guest" : "\(told) guests") told",
-                    offersUndo: false, failed: false)
+            let message = MVEventWriteMessage.moved(
+                title, to: Self.when(start, from: event.dtstart, clock: clock), answer: answer, mailChosen: mail)
+            guard (answer.mailed?.count ?? 0) == 0 else {
+                return MVCalendarMoveOutcome(message: message, failed: false)
             }
-            undoable = Record(key: key, title: title, undo: plan.undo, previousStart: event.dtstart, movedStart: start)
-            return MVCalendarMoveOutcome(message: "\(title) moved to \(at)", offersUndo: true, failed: false)
+            let record = Record(
+                key: key, title: title, undo: plan.undo, previousStart: event.dtstart, movedStart: start)
+            undoable[key] = record
+            return MVCalendarMoveOutcome(message: message, undo: record, failed: false)
         } catch {
             placed[key] = nil
             let stays = Self.when(event.dtstart, from: event.dtstart, clock: clock)
             return MVCalendarMoveOutcome(
-                message: "\(title) was not moved: \(Self.reason(error)) It stays at \(stays).", offersUndo: false,
-                failed: true)
+                message: "\(title) was not moved: \(Self.reason(error)) It stays at \(stays).", failed: true)
         }
     }
 
-    /// Puts the last move back: through the server's revert for an occurrence that followed its
-    /// series, else by writing its previous times.
-    public func undo() async -> MVCalendarMoveOutcome? {
-        guard let record = undoable else { return nil }
-        undoable = nil
+    /// Puts `record`'s move back: through the server's revert for an occurrence that followed its
+    /// series, else by writing its previous times. A move that is no longer the event's last (it
+    /// was moved again since) is not undone, and the words say so.
+    public func undo(_ record: Record) async -> MVCalendarMoveOutcome {
+        guard undoable[record.key] == record else {
+            return MVCalendarMoveOutcome(
+                message: "\(record.title) was moved again since. Open it to change its time.", failed: true)
+        }
+        undoable[record.key] = nil
         let clock = store.clock
         do {
             switch record.undo {
@@ -294,12 +326,12 @@ public final class MVCalendarMoveStore {
             return MVCalendarMoveOutcome(
                 message:
                     "\(record.title) is back at \(Self.when(record.previousStart, from: record.movedStart, clock: clock))",
-                offersUndo: false, failed: false)
+                failed: false)
         } catch {
             let stays = Self.when(record.movedStart, from: record.movedStart, clock: clock)
             return MVCalendarMoveOutcome(
                 message: "\(record.title) was not moved back: \(Self.reason(error)) It stays at \(stays).",
-                offersUndo: false, failed: true)
+                failed: true)
         }
     }
 
@@ -312,11 +344,6 @@ public final class MVCalendarMoveStore {
         } else {
             store.take(answer)
         }
-    }
-
-    /// The toast that offered Undo is gone: the move stays.
-    public func forgetUndo() {
-        undoable = nil
     }
 
     /// "16:45", or "Wed 23 Dec, 16:45" when the day is not the one it is compared with.

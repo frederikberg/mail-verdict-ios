@@ -37,7 +37,17 @@ public final class MVCalendarStore {
         /// The calendar day changed while the screen was open: a jump the List gives up when the
         /// reader's finger is on it, rather than pulling the list from under them.
         public let isNewDay: Bool
+        /// An event just added: the List scrolls only as far as it takes to show its row, and
+        /// the selected day stays where it was.
+        public let reveal: MVEventKey?
         let serial: Int
+
+        init(day: MVCalendarDay, isNewDay: Bool, reveal: MVEventKey? = nil, serial: Int) {
+            self.day = day
+            self.isNewDay = isNewDay
+            self.reveal = reveal
+            self.serial = serial
+        }
     }
 
     public private(set) var calendars: [MVCalendar] = []
@@ -93,6 +103,8 @@ public final class MVCalendarStore {
     public private(set) var keptDeclined: Set<String> = []
     /// The phone's own Birthdays calendar, drawn from the contacts on the phone.
     public private(set) var birthdays: [MVEventKey: MVBirthdayEntry] = [:]
+    /// The birthdays drawn: none while Birthdays is hidden.
+    public var shownBirthdays: [MVEventKey: MVBirthdayEntry] { showsBirthdays ? birthdays : [:] }
     /// Whether Birthdays is drawn; a choice remembered on this phone, not on the server.
     public var showsBirthdays = true {
         didSet {
@@ -426,6 +438,15 @@ public final class MVCalendarStore {
         }
     }
 
+    /// An event was just added on `day` from the quick sheet: the List shows its row, moving no
+    /// further than it takes, and the selected day stays (the sheet's default day with it). A day
+    /// outside the List's 24 months is not scrolled to.
+    public func reveal(_ key: MVEventKey, on day: MVCalendarDay) {
+        guard span.contains(day) else { return }
+        jumpSerial += 1
+        jump = Jump(day: day, isNewDay: false, reveal: key, serial: jumpSerial)
+    }
+
     /// The List landed on the jump's day for good.
     public func jumpLanded(_ landed: Jump) {
         if jump == landed { jump = nil }
@@ -465,7 +486,7 @@ public final class MVCalendarStore {
         let rules = drawRules
         let drawn = cache.events.values.filter(rules.draws)
         let queuedByKey = Dictionary(queue.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        let shownBirthdays = showsBirthdays ? birthdays : [:]
+        let shownBirthdays = self.shownBirthdays
         let occurrences =
             drawn.map(MVCalendarOccurrence.init) + queue.map(\.occurrence) + shownBirthdays.values.map(\.occurrence)
         let days = MVCalendarDays.bucket(occurrences, timeZone: clock.timeZone)
@@ -554,11 +575,14 @@ public final class MVCalendarStore {
     }
 
     /// A read failed for another reason than the server being unreachable, over a List that shows
-    /// what the phone has: that it failed, and when the copy of the month in view was saved, in the
-    /// offline capsule's form ("Could not refresh · copy from 13:48").
+    /// what the phone has: that it failed, and, when the month in view's own read is the one that
+    /// failed, when its copy was saved, in the offline capsule's form ("Could not refresh · copy
+    /// from 13:48"); "Could not refresh" alone when the month in view is not the one.
     public func refreshFailureLine(for month: MVCalendarMonth) -> String? {
         guard case .failed = lastFailure, !cache.months.isEmpty else { return nil }
-        return MVCalendarCapsule.refreshFailed(savedAt: cache.months[month]?.savedAt, clock: clock, today: today)
+        let ownReadFailed = unconfirmedMonths.contains(month)
+        return MVCalendarCapsule.refreshFailed(
+            savedAt: ownReadFailed ? cache.months[month]?.savedAt : nil, clock: clock, today: today)
     }
 
     /// The server could not be reached on the last read, while the network path may be up: what
@@ -574,6 +598,8 @@ public final class MVCalendarStore {
     }
 
     public func queued(_ key: MVEventKey) -> MVQueuedEvent? { queue.first { $0.key == key } }
+
+    public func queued(uid: String) -> MVQueuedEvent? { queue.first { $0.uid == uid } }
 
     public func calendar(_ id: UUID) -> MVCalendar? { calendars.first { $0.id == id } }
 

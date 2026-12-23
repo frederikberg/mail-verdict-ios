@@ -44,7 +44,7 @@ struct CalendarScreen: View {
         Group {
             if views.current == .list {
                 VStack(spacing: 0) {
-                    CalendarMonthHeader(title: store.title(of: monthInView), isOpen: showsMonth) {
+                    CalendarMonthHeader(title: store.title(of: monthInView), isOpen: showsMonth, back: back) {
                         showsMonth.toggle()
                     }
                     CalendarStripView(store: store, showsMonth: $showsMonth)
@@ -63,11 +63,6 @@ struct CalendarScreen: View {
         .navigationTitle(titleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
-        .sheet(item: $editing.quickSheet) { request in
-            QuickEventSheet(
-                store: request.store, connection: connection, serverURL: environment.backendURL,
-                toasts: environment.toasts)
-        }
         .modifier(
             CalendarScreenExtras(
                 store: store, manage: manage, environment: environment, connection: connection,
@@ -90,14 +85,22 @@ struct CalendarScreen: View {
             // Back in front after the night: the clock is read at once, not at the next tick.
             if phase == .active { store.tick() }
         }
-        .onChange(of: environment.shell.request) { _, request in
-            // The Calendar tab tapped again: back to today. The bar's + opens the quick sheet on
-            // the selected day. Search is not offered on the calendar yet (`MVRootArea.offersSearch`).
+        .onChange(of: environment.shell.request, initial: true) { _, request in
+            // The Calendar tab tapped again: back to today. The bar's + and the New Event shortcut
+            // open the quick sheet on the selected day; a shortcut's request can be waiting from
+            // before the screen first showed. Search is not offered on the calendar yet
+            // (`MVRootArea.offersSearch`).
             guard let request, request.area == .calendar else { return }
             environment.shell.finish(request)
             if request.kind == .returnToTop { store.goToToday() }
             if request.kind == .create { newEvent() }
         }
+    }
+
+    /// The way back from a day opened in Month.
+    private var back: CalendarDrillBack? {
+        guard let title = views.backTitle(store: store) else { return nil }
+        return CalendarDrillBack(title: title) { views.back(store: store) }
     }
 
     /// The quick sheet, on the day selected in the strip.
@@ -238,14 +241,48 @@ struct CalendarScreen: View {
     }
 }
 
+/// The way back from a day opened in another view: "‹ Week", "‹ December".
+struct CalendarDrillBack {
+    let title: String
+    let action: () -> Void
+}
+
 /// The month in view, large and on the left under the bar, the way the calendar is drawn: a tap
-/// opens or closes the month strip.
+/// opens or closes the month strip. A day opened from another view has the way back before it.
 struct CalendarMonthHeader: View {
     let title: (month: String, year: String?)
     let isOpen: Bool
+    var back: CalendarDrillBack?
     let toggle: () -> Void
 
     var body: some View {
+        HStack(spacing: 8) {
+            if let back { backButton(back) }
+            monthButton
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    private func backButton(_ back: CalendarDrillBack) -> some View {
+        Button(action: back.action) {
+            HStack(spacing: 2) {
+                Image(systemName: "chevron.left").fontWeight(.semibold)
+                Text(back.title)
+            }
+            .font(.body)
+            .lineLimit(1)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MVPalette.tint)
+        .fixedSize()
+        .accessibilityLabel("Back to \(back.title)")
+    }
+
+    private var monthButton: some View {
         HStack(spacing: 0) {
             Button(action: toggle) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -267,10 +304,7 @@ struct CalendarMonthHeader: View {
             .accessibilityLabel([title.month, title.year].compactMap { $0 }.joined(separator: " "))
             .accessibilityHint(isOpen ? "Closes the month" : "Opens the month")
             .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }
 

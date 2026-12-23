@@ -501,8 +501,10 @@ import Foundation
 
         // MARK: - Routes
 
-        /// Answers every route the calendar and contacts models call in a fixture run.
-        public static func register(now: Date = Date(), calendar: Calendar = .current) {
+        /// Answers every route the calendar and contacts models call in a fixture run. `now` is
+        /// the run's one fixture clock, never the device's: the table is shared, the last
+        /// registration wins, and every calendar screen reads its events from it.
+        public static func register(now: Date, calendar: Calendar = .current) {
             let corpus = make(now: now, calendar: calendar)
             let encoder = JSONEncoder.mvDefault
 

@@ -31,14 +31,6 @@ struct CalendarScreenExtras: ViewModifier {
 
     private func feedBirthdays() async {
         let book = ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
-        #if DEBUG
-            // Making the contacts store in a fixture run registers the shared corpus at the real
-            // clock; the calendar's events are placed at the fixture clock's 14:02, and later
-            // registrations win, so the calendar's are put back.
-            if MVFixtureLaunch.isEnabled() {
-                CalendarContactsFixtureCorpus.register(now: CalendarFixtures.now, calendar: .current)
-            }
-        #endif
         contacts = book
         store.setBirthdays(from: book.contacts)
         await book.load()

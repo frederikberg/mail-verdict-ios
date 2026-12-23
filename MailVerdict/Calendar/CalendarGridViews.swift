@@ -35,6 +35,24 @@ struct CalendarGridPageView: View {
     }
 }
 
+/// How a block's text is set for the width a view gives a column: in Week's seven narrow columns
+/// the title is small, breaks between any two letters instead of hyphenating, and fills the
+/// block, with no second line.
+struct CalendarGridDensity: Equatable {
+    let isNarrow: Bool
+
+    init(columns: Int) { isNarrow = columns >= 7 }
+
+    var titleFont: Font { isNarrow ? .caption2 : .caption }
+    var titleLines: Int? { isNarrow ? nil : 2 }
+
+    func title(_ text: String) -> String {
+        // A zero-width space between every two characters lets a line break anywhere, so a word
+        // is never hyphenated into stubs like "De-sign".
+        isNarrow ? text.map(String.init).joined(separator: "\u{200B}") : text
+    }
+}
+
 struct CalendarGridPageCanvas: View {
     let page: MVCalendarGridPage
     let width: CGFloat
@@ -46,9 +64,15 @@ struct CalendarGridPageCanvas: View {
 
     private var columnWidth: CGFloat { width / CGFloat(max(page.columns.count, 1)) }
 
+    private var density: CalendarGridDensity { CalendarGridDensity(columns: page.columns.count) }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             CalendarGridLines(columns: page.columns.count)
+            weekNowLine
+            ForEach(Array(page.unknownRuns.enumerated()), id: \.offset) { _, run in
+                unknownRun(run)
+            }
             ForEach(Array(page.columns.enumerated()), id: \.element.id) { index, column in
                 columnLayer(column, index: index)
             }
@@ -56,11 +80,29 @@ struct CalendarGridPageCanvas: View {
         .frame(width: width, height: CGFloat(geometry.contentHeight), alignment: .topLeading)
     }
 
+    /// With several columns, a hairline across the page joins the hour column's dot to today's
+    /// stronger line, so the two read as one mark.
+    @ViewBuilder
+    private var weekNowLine: some View {
+        if page.columns.count > 1, let now = page.nowMinute {
+            Rectangle()
+                .fill(MVPalette.calendarNow.opacity(0.5))
+                .frame(width: width, height: 1)
+                .offset(y: CGFloat(geometry.y(minute: Double(now))) - 0.5)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Days not known, said once across the columns they share.
+    private func unknownRun(_ run: MVCalendarUnknownRun) -> some View {
+        let span = CGFloat(run.endColumn - run.startColumn + 1)
+        return CalendarGridUnknownDay(text: run.text, isLoading: run.isLoading)
+            .frame(width: columnWidth * span, alignment: .top)
+            .offset(x: columnWidth * CGFloat(run.startColumn))
+    }
+
     private func columnLayer(_ column: MVCalendarGridColumn, index: Int) -> some View {
         ZStack(alignment: .topLeading) {
-            if let text = column.unknownText {
-                CalendarGridUnknownDay(text: text, isLoading: column.known == .loading)
-            }
             if let now = column.nowMinute {
                 CalendarGridNowLine()
                     .offset(y: CGFloat(geometry.y(minute: Double(now))) - 1)
@@ -78,7 +120,7 @@ struct CalendarGridPageCanvas: View {
         let top = geometry.y(minute: Double(block.startMinute))
         let height = geometry.y(minute: Double(block.endMinute)) - top
         let shaking = shakeKey == block.key && block.phase == .normal
-        return CalendarGridBlockView(block: block) { open(block.key) }
+        return CalendarGridBlockView(block: block, density: density) { open(block.key) }
             .frame(width: max(CGFloat(span.width) - 2, 4), height: max(CGFloat(height) - 1, 4))
             .modifier(CalendarShake(shakes: shaking ? CGFloat(shakes) : 0))
             .offset(x: CGFloat(span.x) + 1, y: CGFloat(top))
@@ -120,7 +162,7 @@ struct CalendarGridNowLine: View {
     }
 }
 
-/// A day whose month the phone does not know: loading, not saved, or failed, in words.
+/// Days whose month the phone does not know: loading, not saved, or failed, in words, once.
 struct CalendarGridUnknownDay: View {
     let text: String
     let isLoading: Bool
@@ -141,11 +183,14 @@ struct CalendarGridUnknownDay: View {
 }
 
 /// One event's block: the calendar's colour as tint and left edge (an outline for an invitation
-/// not answered, stripes for Tentative, a pale block without the edge for Free), its title and,
-/// with room, a second line. A finished block of today is faded; a lifted one is solid and shows
-/// its new times.
+/// not answered, stripes for Tentative, a pale block without the edge for Free), its title at the
+/// top, where the eye reads the start, and with room a second line. The ground is opaque, so no
+/// hour line or now line runs through the words. A finished block of today keeps its ground and
+/// fades only its words, so it never looks like a Free one; a cancelled or declined one is struck
+/// through on a pale ground; a lifted one is solid and shows its new times.
 struct CalendarGridBlockView: View {
     let block: MVCalendarGridBlock
+    let density: CalendarGridDensity
     let open: () -> Void
 
     private var color: Color { MVPalette.calendarColor(hex: block.colorHex) }
@@ -156,50 +201,57 @@ struct CalendarGridBlockView: View {
             label
         }
         .buttonStyle(.plain)
-        .opacity(opacity)
+        .opacity(block.phase == .ghost ? 0.35 : 1)
         .shadow(color: .black.opacity(lifted ? 0.25 : 0), radius: lifted ? 8 : 0, y: lifted ? 4 : 0)
         .accessibilityLabel(block.accessibilityLabel)
         .accessibilityHint("Opens the event")
     }
 
-    private var opacity: Double {
-        switch block.phase {
-        case .ghost: return 0.35
-        case .lifted: return 1
-        case .normal: return block.isDimmed || block.isStruck ? 0.5 : 1
-        }
+    /// The words fade when the event is over today, or cancelled or declined.
+    private var textOpacity: Double {
+        guard block.phase == .normal else { return 1 }
+        return block.isDimmed || block.isStruck ? 0.55 : 1
     }
 
+    /// A cancelled or declined block is drawn on the pale ground whatever its style.
+    private var groundStyle: MVCalendarGridBlock.Style { block.isStruck ? .free : block.style }
+
     private var label: some View {
-        HStack(spacing: 0) {
-            if block.style != .free && !lifted {
-                Rectangle().fill(color).frame(width: 3)
-            }
+        HStack(alignment: .top, spacing: 0) {
+            edge
             VStack(alignment: .leading, spacing: 0) {
                 title
                 detail
             }
-            .padding(.horizontal, 4)
+            .opacity(textOpacity)
+            .padding(.horizontal, density.isNarrow ? 2 : 4)
             .padding(.vertical, 2)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { CalendarBlockBackground(style: block.style, color: color, lifted: lifted) }
+        .background { CalendarBlockBackground(style: groundStyle, color: color, lifted: lifted) }
         .clipShape(RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
     }
 
+    @ViewBuilder
+    private var edge: some View {
+        if block.style != .free && !lifted {
+            Rectangle().fill(color.opacity(block.isStruck ? 0.5 : 1)).frame(width: 3)
+        }
+    }
+
     private var title: some View {
-        Text(block.title)
-            .font(.caption.weight(block.style == .free ? .regular : .semibold))
+        Text(density.title(block.title))
+            .font(density.titleFont.weight(block.style == .free ? .regular : .semibold))
             .strikethrough(block.isStruck)
             .foregroundStyle(lifted ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
-            .lineLimit(2)
+            .lineLimit(density.titleLines)
     }
 
     @ViewBuilder
     private var detail: some View {
-        if let detail = block.detail {
+        if let detail = block.detail, !density.isNarrow {
             Text(detail)
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(detailStyle)
@@ -214,7 +266,8 @@ struct CalendarGridBlockView: View {
     }
 }
 
-/// A block's or bar's ground by its style; always the calendar's colour, nothing else.
+/// A block's or bar's ground by its style; always the calendar's colour, nothing else, mixed
+/// over the page's own background so it is opaque: a line under it never shows through.
 struct CalendarBlockBackground: View {
     let style: MVCalendarGridBlock.Style
     let color: Color
@@ -224,18 +277,24 @@ struct CalendarBlockBackground: View {
         if lifted {
             color
         } else {
-            switch style {
-            case .solid:
-                color.opacity(0.22)
-            case .free:
-                color.opacity(0.1)
-            case .outlined:
-                RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(color, lineWidth: 1.5)
-                    .background(Color(uiColor: .systemBackground))
-            case .striped:
-                CalendarStripes(color: color)
+            ZStack {
+                Color(uiColor: .systemBackground)
+                tint
             }
+        }
+    }
+
+    @ViewBuilder
+    private var tint: some View {
+        switch style {
+        case .solid:
+            color.opacity(0.22)
+        case .free:
+            color.opacity(0.1)
+        case .outlined:
+            RoundedRectangle(cornerRadius: 5).strokeBorder(color, lineWidth: 1.5)
+        case .striped:
+            CalendarStripes(color: color)
         }
     }
 }
@@ -273,11 +332,14 @@ struct CalendarShake: GeometryEffect {
     }
 }
 
-/// The hour column left of the grid, scrolling with it: an hour's label at its line, and while
-/// today is on the page the time now in red with a dot where the now line starts. An hour label
-/// the time now would sit on is left out. Labels shrink rather than cut at large text.
+/// The hour column left of the grid, scrolling with it: an hour's label at its line; while today
+/// is on the page the time now in red with a dot where the now line starts; while an event is
+/// moved or placed, where it would start and end, in the tint, at the block's edges, where the
+/// finger does not cover them. Which labels show is `MVCalendarGridBuilder.gutterLabels`'s.
+/// Labels shrink rather than cut at large text.
 struct CalendarGridGutter: View {
     let store: MVCalendarStore
+    let drag: CalendarGridDragModel
     /// The page shows today: the time now is drawn.
     let showsNow: Bool
     let width: CGFloat
@@ -285,19 +347,17 @@ struct CalendarGridGutter: View {
     private let geometry = MVCalendarGridGeometry()
 
     var body: some View {
-        let now = MVWallClock(store.now, in: store.clock.timeZone).minuteOfDay
+        let labels = MVCalendarGridBuilder.gutterLabels(
+            clock: store.clock, now: store.now, showsNow: showsNow, moving: drag.preview)
         ZStack(alignment: .topLeading) {
-            ForEach(0...24, id: \.self) { hour in
-                if !showsNow || abs(hour * 60 - now) > 15 {
-                    label(store.clock.hourLabel(hour), minute: hour * 60, color: .secondary)
-                }
+            ForEach(labels, id: \.minute) { item in
+                label(item)
             }
             if showsNow {
-                label(store.clock.time(minuteOfDay: now), minute: now, color: MVPalette.calendarNow)
                 Circle()
                     .fill(MVPalette.calendarNow)
                     .frame(width: 8, height: 8)
-                    .offset(x: width - 4, y: CGFloat(geometry.y(minute: Double(now))) - 4)
+                    .offset(x: width - 4, y: CGFloat(geometry.y(minute: Double(nowMinute))) - 4)
             }
         }
         .frame(width: width, height: CGFloat(geometry.contentHeight), alignment: .topLeading)
@@ -305,14 +365,25 @@ struct CalendarGridGutter: View {
         .accessibilityHidden(true)
     }
 
-    private func label(_ text: String, minute: Int, color: Color) -> some View {
-        Text(text)
-            .font(.caption2.weight(color == .secondary ? .regular : .semibold).monospacedDigit())
+    private var nowMinute: Int { MVWallClock(store.now, in: store.clock.timeZone).minuteOfDay }
+
+    private func label(_ item: MVCalendarGutterLabel) -> some View {
+        let color: Color =
+            switch item.kind {
+            case .hour: .secondary
+            case .now: MVPalette.calendarNow
+            case .moving: MVPalette.tint
+            }
+        return Text(item.text)
+            .font(.caption2.weight(item.kind == .hour ? .regular : .semibold).monospacedDigit())
             .foregroundStyle(color)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .frame(width: width - 6, height: 16, alignment: .trailing)
-            .offset(y: CGFloat(geometry.y(minute: Double(minute))) - 8)
+            .background {
+                if item.kind == .moving { Color(uiColor: .systemBackground) }
+            }
+            .offset(y: CGFloat(geometry.y(minute: Double(item.minute))) - 8)
     }
 }
 
@@ -338,7 +409,7 @@ struct CalendarGridHeaderPage: View {
                 days(page)
             }
             CalendarAllDayRow(page: page, openList: openList, open: open)
-                .frame(height: Self.laneHeight * CGFloat(MVCalendarGridPage.allDayLanes))
+                .frame(height: Self.laneHeight * CGFloat(page.allDayLanes))
         }
         .padding(.bottom, 4)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -382,18 +453,36 @@ struct CalendarAllDayRow: View {
                 }
                 ForEach(Array(page.foldedPerColumn.enumerated()), id: \.offset) { index, folded in
                     if folded > 0 {
-                        fold(folded, day: page.days[index])
-                            .frame(width: columnWidth - 2, height: CalendarGridHeaderPage.laneHeight - 2)
-                            .offset(x: columnWidth * CGFloat(index) + 1, y: CalendarGridHeaderPage.laneHeight)
+                        foldPlaced(folded, index: index, columnWidth: columnWidth)
                     }
                 }
             }
         }
     }
 
+    /// With two lanes the fold takes the second; with one it stands at the lane's end, where the
+    /// bar beside it stops short.
+    private var foldsAtLaneEnd: Bool { page.allDayLanes == 1 }
+    private static let endFoldWidth: CGFloat = 40
+
+    private func foldPlaced(_ count: Int, index: Int, columnWidth: CGFloat) -> some View {
+        let lane = CalendarGridHeaderPage.laneHeight
+        let x =
+            foldsAtLaneEnd ? columnWidth * CGFloat(index + 1) - Self.endFoldWidth : columnWidth * CGFloat(index) + 1
+        return fold(count, day: page.days[index])
+            .frame(width: foldsAtLaneEnd ? Self.endFoldWidth - 1 : columnWidth - 2, height: lane - 2)
+            .offset(x: x, y: foldsAtLaneEnd ? 0 : lane)
+    }
+
     private func bar(_ item: MVCalendarAllDayItem, columnWidth: CGFloat) -> some View {
         let color = MVPalette.calendarColor(hex: item.colorHex)
         let span = CGFloat(item.endColumn - item.startColumn + 1)
+        let shortened =
+            foldsAtLaneEnd && page.foldedPerColumn.indices.contains(item.endColumn)
+            && page.foldedPerColumn[item.endColumn] > 0
+        let corners = RectangleCornerRadii(
+            topLeading: item.continuesBefore ? 0 : 5, bottomLeading: item.continuesBefore ? 0 : 5,
+            bottomTrailing: item.continuesAfter ? 0 : 5, topTrailing: item.continuesAfter ? 0 : 5)
         return Button {
             open(item.key)
         } label: {
@@ -405,13 +494,16 @@ struct CalendarAllDayRow: View {
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .background { allDayBackground(item.style, color: color) }
-                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .clipShape(UnevenRoundedRectangle(cornerRadii: corners))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(item.isStruck ? 0.5 : 1)
         .accessibilityLabel(item.accessibilityLabel)
-        .frame(width: columnWidth * span - 2, height: CalendarGridHeaderPage.laneHeight - 2)
+        .frame(
+            width: columnWidth * span - 2 - (shortened ? Self.endFoldWidth : 0),
+            height: CalendarGridHeaderPage.laneHeight - 2
+        )
         .offset(
             x: columnWidth * CGFloat(item.startColumn) + 1, y: CalendarGridHeaderPage.laneHeight * CGFloat(item.lane))
     }

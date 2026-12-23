@@ -302,6 +302,15 @@ public enum MVEventWriteMessage {
         return mailChosen ? "\(verb). \(notMailed)" : verb
     }
 
+    /// "Dentist moved to 16:45", "… 16:45, 3 guests told"; with mail chosen and none sent, "Dentist
+    /// moved to 16:45. The guests were not mailed.": the drop's words, by the same rule as
+    /// `changed`.
+    public static func moved(_ title: String, to when: String, answer: EventInstance, mailChosen: Bool) -> String {
+        let told = answer.mailed?.count ?? 0
+        if told > 0 { return "\(title) moved to \(when), \(MVEventQuestion.guests(told)) told" }
+        return mailChosen ? "\(title) moved to \(when). \(notMailed)" : "\(title) moved to \(when)"
+    }
+
     /// "Event deleted, 3 guests told", read from who the server says it sent a cancellation to.
     /// `mailed` is `nil` only from a server that answers a delete without a body; then the words
     /// follow what the person chose.

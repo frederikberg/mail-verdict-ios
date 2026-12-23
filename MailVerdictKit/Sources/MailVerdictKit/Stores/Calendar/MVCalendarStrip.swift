@@ -79,9 +79,8 @@ public struct MVCalendarStripBuilder: Sendable {
                 dots: dots,
                 isNotKnown: !known)
         }
-        // The ISO week of the strip's Thursday-or-later middle: the same number whichever day the
-        // week starts on.
-        return MVCalendarStripWeek(number: MVISOWeek.number(of: start.adding(days: 3)), days: days)
+        return MVCalendarStripWeek(
+            number: MVWeekNumber.number(weekStart: start, firstWeekday: firstWeekday), days: days)
     }
 
     /// Every month strip has this many week rows, the weeks after the month filling the rest, so

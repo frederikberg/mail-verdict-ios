@@ -13,7 +13,8 @@ struct QuickEventSheet: View {
     let serverURL: String
     let toasts: MVToastStore
 
-    @State private var contentHeight: CGFloat = 280
+    @State private var contentHeight: CGFloat = 230
+    @State private var chipsHeight: CGFloat = 50
     @State private var choosingGuests = false
     /// "More": the full form with everything typed so far.
     @State private var moreForm: EventFormRequest?
@@ -22,7 +23,10 @@ struct QuickEventSheet: View {
     @Environment(\.scenePhase) private var scenePhase
 
     /// The sheet is as tall as what it holds; when that is more than the screen allows (large
-    /// text, a long notice) the content scrolls instead of running off the top.
+    /// text, a long notice) the content scrolls instead of running off the top. The chips stay
+    /// pinned at the sheet's bottom, above the keyboard or a picker, outside what scrolls: they are
+    /// the correction under the thumb, and the scrolling part ends above them, so nothing of the
+    /// preview runs under the keyboard.
     var body: some View {
         ScrollView {
             content
@@ -33,7 +37,18 @@ struct QuickEventSheet: View {
                 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .presentationDetents([.height(contentHeight)])
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            chipsRow
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color(uiColor: .systemBackground))
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { value in
+                    chipsHeight = value
+                }
+        }
+        .presentationDetents([.height(contentHeight + chipsHeight)])
         .presentationDragIndicator(.visible)
         .presentationBackgroundInteraction(.disabled)
         .sheet(isPresented: $choosingGuests) { guestPicker }
@@ -73,11 +88,10 @@ struct QuickEventSheet: View {
                 QuickEventPreviewCard(
                     preview: preview, takeBack: { store.takeBack($0) }, invite: { store.invitePerson() })
             }
-            chipsRow
         }
         .padding(.horizontal, 16)
         .padding(.top, 20)
-        .padding(.bottom, 8)
+        .padding(.bottom, 2)
     }
 
     /// The line and, at its end, Add: Return is not the only way, since the keyboard can be
@@ -584,15 +598,22 @@ struct QuickLineField<Picker: View>: UIViewRepresentable {
             if parent.isFocused { parent.isFocused = false }
         }
 
-        /// A picker chip puts its panel where the keyboard was, at the keyboard's height, so the
-        /// sheet does not move; none brings the keyboard back.
+        /// A picker chip puts its panel where the keyboard was, so the sheet does not jump; none
+        /// brings the keyboard back. The panel is as tall as it lays out at the text size (never
+        /// less than a keyboard, never more than half the screen, the rest scrolling inside it),
+        /// so the system leaves it that room and nothing of it is drawn over the chips above.
         func showPicker(_ chip: MVQuickEventStore.Chip?, in view: UITextView) {
             guard chip != shownChip else { return }
             shownChip = chip
             if let chip {
                 let controller = UIHostingController(rootView: parent.picker(chip))
-                controller.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 290)
+                let width = view.window?.bounds.width ?? view.bounds.width
+                let fitting = controller.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+                let screen = view.window?.bounds.height ?? 800
+                let height = min(max(fitting.height, 290), screen * 0.5)
+                controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
                 controller.view.autoresizingMask = [.flexibleWidth]
+                controller.view.clipsToBounds = true
                 controller.view.backgroundColor = .secondarySystemBackground
                 host = controller
                 view.inputView = controller.view
@@ -665,13 +686,15 @@ private struct QuickPickerPanel: View {
                 }
                 .buttonStyle(.bordered)
             }
-            Spacer()
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Spacer()
+            Spacer(minLength: 4)
+            Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            Spacer(minLength: 4)
             Button("Done", action: done).fontWeight(.semibold)
         }
+        .lineLimit(1)
         .padding(.horizontal, 16)
-        .frame(height: 48)
+        .frame(minHeight: 48)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private var title: String {
@@ -724,14 +747,11 @@ private struct QuickPickerPanel: View {
         .padding(.bottom, 8)
     }
 
-    /// The common lengths in one row, or two when large text does not fit five.
+    /// The common lengths in one row, which scrolls sideways when large text does not fit five.
     private var lengthRows: some View {
-        ViewThatFits(in: .horizontal) {
+        ScrollView(.horizontal, showsIndicators: false) {
             lengthRow([15, 30, 45, 60, 120])
-            VStack(spacing: 6) {
-                lengthRow([15, 30, 45])
-                lengthRow([60, 120])
-            }
+                .padding(.horizontal, 16)
         }
     }
 
