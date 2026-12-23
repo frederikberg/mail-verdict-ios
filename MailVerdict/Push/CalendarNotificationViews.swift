@@ -106,7 +106,6 @@ struct CalendarNotificationsWarning: View {
 struct CalendarReminderQuestion: ViewModifier {
     let environment: AppEnvironment
     @State private var asking = false
-    @State private var showsSection = false
 
     /// A swipe down leaves the question for the next launch rather than asking on every visit.
     @MainActor private static var askedThisLaunch = false
@@ -121,16 +120,11 @@ struct CalendarReminderQuestion: ViewModifier {
                 }
                 .presentationDetents([.medium, .large])
             }
-            .sheet(isPresented: $showsSection) { fixtureSection }
     }
 
     private func decide() {
         #if DEBUG
-            switch MVFixtureLaunch.targetScreenId() {
-            case "c8-5": asking = true
-            case "c8-4-phone", "c8-6-phone": showsSection = true
-            default: break
-            }
+            if MVFixtureLaunch.targetScreenId() == "c8-5" { asking = true }
             if MVFixtureLaunch.isEnabled() { return }
         #endif
         guard !Self.askedThisLaunch, CalendarNotifications.shared.calendarShown,
@@ -138,28 +132,6 @@ struct CalendarReminderQuestion: ViewModifier {
         else { return }
         Self.askedThisLaunch = true
         asking = true
-    }
-
-    /// The two rows and the line over them, as Calendar settings draws them, for a fixture run
-    /// before that screen holds them.
-    @ViewBuilder
-    private var fixtureSection: some View {
-        #if DEBUG
-            if let settings = CalendarNotifications.shared.settings {
-                NavigationStack {
-                    Form {
-                        CalendarNotificationsWarning(settings: settings, environment: environment)
-                            .listRowInsets(EdgeInsets())
-                            .listRowBackground(Color.clear)
-                        Section("This phone") {
-                            CalendarNotificationRows(settings: settings, environment: environment)
-                        }
-                    }
-                    .navigationTitle("Calendar settings")
-                    .navigationBarTitleDisplayMode(.inline)
-                }
-            }
-        #endif
     }
 }
 

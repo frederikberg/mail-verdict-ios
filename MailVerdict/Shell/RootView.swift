@@ -203,9 +203,7 @@ private struct ConnectedShell: View {
         case .calendarSearch where allows(route):
             CalendarSearchScreen(environment: environment, connection: connection)
         case .calendarSettings where allows(route):
-            CalendarSettingsScreen(
-                environment: environment, connection: connection,
-                notificationsSection: CalendarSettingsNotificationsPlaceholder())
+            CalendarSettingsScreen(environment: environment, connection: connection)
         case .calendarPage(let id) where allows(route):
             CalendarPageScreen(calendarId: id, environment: environment, connection: connection)
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,

@@ -1,15 +1,14 @@
 import MailVerdictKit
+import Push
 import SwiftUI
 
-/// The calendar's settings on one screen: what new events start with (the person's server
-/// settings, the same on the web and every phone), what this phone shows, the calendars, and the
-/// calendar servers with their state. `notificationsSection` is the notification switches of this
-/// phone, drawn as the first rows of "This phone"; it is passed in, so the screen does not know
-/// how notifications are decided.
-struct CalendarSettingsScreen<NotificationsSection: View>: View {
+/// The calendar's settings on one screen: on top, when something keeps reminders or invitations
+/// from showing, the line that says so; what new events start with (the person's server settings,
+/// the same on the web and every phone); what this phone shows, its two notification switches
+/// first; the calendars; and the calendar servers with their state.
+struct CalendarSettingsScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
-    let notificationsSection: NotificationsSection
 
     @State private var store: MVCalendarSettingsStore
     @State private var calendarStore: MVCalendarStore
@@ -17,13 +16,9 @@ struct CalendarSettingsScreen<NotificationsSection: View>: View {
     @State private var servers = CalendarServersSheetState()
     @State private var showsCalendars = false
 
-    init(
-        environment: AppEnvironment, connection: AppEnvironment.Connection,
-        notificationsSection: NotificationsSection
-    ) {
+    init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
         self.connection = connection
-        self.notificationsSection = notificationsSection
         let calendar = CalendarStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
         _calendarStore = State(initialValue: calendar)
         _store = State(
@@ -35,6 +30,7 @@ struct CalendarSettingsScreen<NotificationsSection: View>: View {
 
     var body: some View {
         Form {
+            warning
             CalendarSettingsNewEvents(store: store)
             thisPhone
             calendars
@@ -62,9 +58,21 @@ struct CalendarSettingsScreen<NotificationsSection: View>: View {
         #endif
     }
 
+    /// What keeps reminders or invitations from showing, on top, where it is read first.
+    @ViewBuilder
+    private var warning: some View {
+        if let settings = CalendarNotifications.shared.settings {
+            CalendarNotificationsWarning(settings: settings, environment: environment)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+        }
+    }
+
     private var thisPhone: some View {
         Section {
-            notificationsSection
+            if let settings = CalendarNotifications.shared.settings {
+                CalendarNotificationRows(settings: settings, environment: environment)
+            }
             Toggle(isOn: weekNumbers) {
                 Text("Week numbers")
             }
@@ -221,24 +229,5 @@ struct CalendarSettingsLink: View {
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
-    }
-}
-
-/// The place the notification switches of this phone take in Calendar settings until their own
-/// section is passed in: nothing in a release, a marked row in a fixture run so the pictures show
-/// where they go.
-struct CalendarSettingsNotificationsPlaceholder: View {
-    var body: some View {
-        #if DEBUG
-            if MVFixtureLaunch.targetScreenId() == "c8-6" {
-                CalendarSettingsLabel(title: "Event reminders · Invitations", detail: "On, but nothing can show")
-                    .foregroundStyle(MVPalette.calendarWaits)
-            } else if MVFixtureLaunch.isEnabled() {
-                CalendarSettingsLabel(
-                    title: "Notifications", detail: "Event reminders and invitations: their switches go here"
-                )
-                .foregroundStyle(.secondary)
-            }
-        #endif
     }
 }
