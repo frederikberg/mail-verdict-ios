@@ -390,6 +390,14 @@ final class ReaderScreenModel {
         UIApplication.shared.open(url)
     }
 
+    /// A number offered for a call can take a text message instead.
+    func messagePhone() {
+        let number = phoneHandoffNumber.filter { $0.isNumber || $0 == "+" }
+        confirmingPhoneHandoff = nil
+        guard !number.isEmpty, let url = URL(string: "sms:\(number)") else { return }
+        UIApplication.shared.open(url)
+    }
+
     func openLinkInApp() {
         guard let url = confirmingLinkOpen else { return }
         confirmingLinkOpen = nil

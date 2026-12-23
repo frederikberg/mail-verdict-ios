@@ -58,19 +58,22 @@ struct ContactGroupPicker: View {
 }
 
 /// "Add to a Contact…": the person's writable contacts, searched as typed; picking one adds the
-/// address to it.
+/// address to it, once: a second tap while the sheet closes writes nothing.
 struct ContactPicker: View {
     let store: MVContactsStore
     let title: String
     let pick: (ContactResponse) -> Void
 
     @State private var query = ""
+    @State private var picked = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List(store.writableContacts(matching: query)) { contact in
                 Button {
+                    guard !picked else { return }
+                    picked = true
                     pick(contact)
                     dismiss()
                 } label: {

@@ -155,15 +155,6 @@ final class PersonPageTests: XCTestCase {
         XCTAssertEqual(
             form.birthday, MVContactForm.Birthday(day: 12, month: 3, year: nil), "the form says Year unknown")
     }
-
-    // MARK: Notes
-
-    func testLinksInNotesAreFoundWithoutTheirClosingPunctuation() {
-        let runs = MVLinkRuns.runs("See www.example.org/a, or https://x.example.com/b.")
-        XCTAssertEqual(
-            runs.compactMap(\.url?.absoluteString), ["https://www.example.org/a", "https://x.example.com/b"])
-        XCTAssertEqual(runs.map(\.text).joined(), "See www.example.org/a, or https://x.example.com/b.")
-    }
 }
 
 @MainActor

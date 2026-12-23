@@ -114,7 +114,7 @@ private struct ReaderContent: View {
                     Button(person.title) { model.show(person.route) }
                 }
                 Button("Copy Address") { model.copy(choice.address) }
-                Button("New Message to \(choice.address)") { model.compose(to: choice.address) }
+                Button("New Mail to \(choice.address)") { model.compose(to: choice.address) }
                 if choice.field != .from, choice.line.count > 1 {
                     Button(choice.field == .cc ? "Copy All Cc" : "Copy All To") {
                         model.copy(choice.line.joined(separator: ", "))
@@ -144,6 +144,9 @@ private struct ReaderContent: View {
                 isPresented: isPresented($model.confirmingPhoneHandoff)
             ) {
                 Button(model.phoneHandoffIsMessage ? "Send Message" : "Call") { model.confirmPhoneHandoff() }
+                if !model.phoneHandoffIsMessage {
+                    Button("Send a Message") { model.messagePhone() }
+                }
                 phoneContactButton
                 Button("Cancel", role: .cancel) {}
             } message: {

@@ -269,39 +269,3 @@ public struct MVPersonPage: Equatable, Sendable {
         return lines.joined(separator: "\n")
     }
 }
-
-/// Splits text into runs of plain text and web links, for a contact's notes: links in them are
-/// tappable, everything else is shown as written.
-public enum MVLinkRuns {
-    public struct Run: Equatable, Sendable {
-        public let text: String
-        public let url: URL?
-    }
-
-    public static func runs(_ text: String) -> [Run] {
-        guard
-            let pattern = try? NSRegularExpression(pattern: #"(https?://|www\.)[^\s<>"]+"#, options: [.caseInsensitive])
-        else { return [Run(text: text, url: nil)] }
-        let ns = text as NSString
-        var runs: [Run] = []
-        var cursor = 0
-        for found in pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            var range = found.range
-            // A sentence's closing punctuation is not part of the link.
-            while range.length > 0,
-                ".,;:!?)".contains(ns.substring(with: NSRange(location: range.upperBound - 1, length: 1)))
-            {
-                range.length -= 1
-            }
-            if range.location > cursor {
-                runs.append(
-                    Run(text: ns.substring(with: NSRange(location: cursor, length: range.location - cursor)), url: nil))
-            }
-            let linkText = ns.substring(with: range)
-            runs.append(Run(text: linkText, url: MVPersonPage.webURL(linkText)))
-            cursor = range.upperBound
-        }
-        if cursor < ns.length { runs.append(Run(text: ns.substring(from: cursor), url: nil)) }
-        return runs
-    }
-}
