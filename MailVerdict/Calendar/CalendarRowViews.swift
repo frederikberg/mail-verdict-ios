@@ -387,15 +387,23 @@ struct CalendarPill: View {
         }
     }
 
+    /// A pill that waits for the person carries the invitation's envelope and the amber outline,
+    /// so it is told apart by shape where its hue stops standing out.
     var body: some View {
-        Text(text)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.15), in: Capsule())
+        HStack(spacing: 3) {
+            if tone == .waits { Image(systemName: "envelope").imageScale(.small).accessibilityHidden(true) }
+            Text(text)
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(color)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.15), in: Capsule())
+        .overlay {
+            if tone == .waits { Capsule().strokeBorder(MVPalette.calendarWaitsOutline, lineWidth: 1) }
+        }
     }
 }
 

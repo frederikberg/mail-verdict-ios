@@ -350,7 +350,10 @@ private struct EventStatusLineView: View {
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            EventParagraphCard(symbol: line.symbol, tint: tint, background: background, paragraph: paragraph) { url in
+            EventParagraphCard(
+                symbol: line.symbol, tint: tint, background: background,
+                outline: line.tone == .warning ? MVPalette.calendarWaitsOutline : nil, paragraph: paragraph
+            ) { url in
                 act(url)
             }
         }
@@ -399,6 +402,8 @@ struct EventParagraphCard: View {
     let symbol: String
     let tint: Color
     let background: Color
+    /// The amber outline of a card that waits for the person.
+    var outline: Color?
     let paragraph: AttributedString
     let act: (URL) -> Void
 
@@ -417,6 +422,9 @@ struct EventParagraphCard: View {
         }
         .padding(12)
         .background(background, in: RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            if let outline { RoundedRectangle(cornerRadius: 14).strokeBorder(outline, lineWidth: 1) }
+        }
     }
 
     static func link(_ title: String, url: String) -> AttributedString {
@@ -636,7 +644,7 @@ private struct EventDetailsCard: View {
             symbol: "bell.slash", tint: tint,
             background: obstacle.isWarning
                 ? MVPalette.calendarWaits.opacity(0.12) : Color(uiColor: .secondarySystemFill),
-            paragraph: paragraph
+            outline: obstacle.isWarning ? MVPalette.calendarWaitsOutline : nil, paragraph: paragraph
         ) { _ in
             if let target = obstacle.turnOn { turnOn(target) }
         }

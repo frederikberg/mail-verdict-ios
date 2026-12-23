@@ -199,6 +199,7 @@ struct CalendarInvitationsLine: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 40)
             .background(MVPalette.calendarWaits.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(MVPalette.calendarWaitsOutline, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

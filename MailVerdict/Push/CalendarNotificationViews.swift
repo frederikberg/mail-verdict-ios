@@ -85,7 +85,7 @@ struct CalendarNotificationsWarning: View {
         paragraph += EventParagraphCard.link(warning.actionTitle, url: EventParagraphCard.firstLink)
         return EventParagraphCard(
             symbol: "bell.slash", tint: MVPalette.calendarWaits, background: MVPalette.calendarWaits.opacity(0.12),
-            paragraph: paragraph
+            outline: MVPalette.calendarWaitsOutline, paragraph: paragraph
         ) { _ in
             act(warning.action)
         }

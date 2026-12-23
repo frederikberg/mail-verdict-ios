@@ -49,6 +49,9 @@
         public static let calendarNow = Color.red
         public static let calendarSoon = Color.blue
         public static let calendarWaits = Color(light: "#b45309", dark: "#fbbf24")
+        /// The thin outline around every amber container ("waits for you"): amber stays fixed, and
+        /// on a warm background the outline is what still tells the container apart.
+        public static let calendarWaitsOutline = calendarWaits.opacity(0.4)
         /// A guest's answer on an event's page: Accepted is green, Tentative amber, Declined red.
         public static let calendarAccepted = Color(light: "#15803d", dark: "#4ade80")
 
