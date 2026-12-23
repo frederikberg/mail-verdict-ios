@@ -335,9 +335,14 @@ final class ContactsGeometryAndCopyTests: XCTestCase {
             .calendar,
         ]
         for route in areaRoutes {
-            XCTAssertFalse(MVCalendarContactsGate.allowsDestination(route, fixtureMode: false), "\(route)")
-            XCTAssertTrue(MVCalendarContactsGate.allowsDestination(route, fixtureMode: true), "\(route)")
+            XCTAssertFalse(off(route, fixtureMode: false), "\(route)")
+            XCTAssertTrue(off(route, fixtureMode: true), "\(route)")
         }
-        XCTAssertTrue(MVCalendarContactsGate.allowsDestination(.orders, fixtureMode: false))
+        XCTAssertTrue(off(.orders, fixtureMode: false))
+    }
+
+    private func off(_ route: Route, fixtureMode: Bool) -> Bool {
+        MVCalendarContactsGate.allowsDestination(
+            route, areasAreReachable: false, areasAreOffered: false, fixtureMode: fixtureMode)
     }
 }

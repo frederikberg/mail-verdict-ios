@@ -83,21 +83,6 @@ final class CalendarContactsModelTests: XCTestCase {
 
     // MARK: Reaching the areas
 
-    func testTheAreasAreOffInThisBuild() {
-        XCTAssertFalse(MVCalendarContactsGate.isOn)
-    }
-
-    func testTheAreasNeedTheSwitchTheServerAndACalendarServer() {
-        func reachable(_ switchIsOn: Bool, _ server: Bool, _ calendarServer: Bool) -> Bool {
-            MVCalendarContactsGate.areasAreReachable(
-                switchIsOn: switchIsOn, serverSupportsAreas: server, hasCalendarServer: calendarServer)
-        }
-        XCTAssertTrue(reachable(true, true, true))
-        XCTAssertFalse(reachable(false, true, true))
-        XCTAssertFalse(reachable(true, false, true))
-        XCTAssertFalse(reachable(true, true, false))
-    }
-
     func testASavedPathNeverRestoresADestinationOfAnAreaThatIsOff() {
         let routes: [Route] = [
             .settings, .calendar,

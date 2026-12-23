@@ -166,8 +166,9 @@ final class AppEnvironment {
         self.colorScheme = Self.colorScheme(from: defaults.string(forKey: Self.colorSchemeKey))
         self.darkensMail = defaults.object(forKey: Self.darkensMailKey) as? Bool ?? true
         self.router = Router(gate: .needsConfiguration)
-        self.navigationPath = MVPersistedPath.load(from: defaults)
-        self.shell = Self.makeShell(defaults: defaults)
+        let shell = Self.makeShell(defaults: defaults)
+        self.shell = shell
+        self.navigationPath = MVPersistedPath.load(from: defaults, areasAreReachable: shell.areasAreReachable)
 
         #if DEBUG
             ShellDebugState.shared.noteEnvironmentCreated()
@@ -282,9 +283,14 @@ final class AppEnvironment {
     /// Lands on a shortcut's target. A composer already open stays: it is modal and may hold unsent
     /// text, so a new message never replaces it and everything else arrives underneath it.
     func open(_ target: MVShortcutTarget) {
-        // Into the calendar or contacts only while they show; otherwise the app opens as it was.
+        // Into the calendar or contacts only while they show; otherwise the set-up page or the
+        // reason, and the app as it was underneath.
         if target.area != nil {
-            if let path = shell.landInArea(target) { navigationPath = path }
+            if let path = shell.landInArea(target) {
+                navigationPath = path
+            } else if connection != nil, let fallback = shell.areaShortcutFallback {
+                openAreaShortcutFallback(fallback)
+            }
             return
         }
         if case .orders(let view) = target { requestedOrderView = view }
@@ -303,6 +309,19 @@ final class AppEnvironment {
         }
     }
 
+    /// Whether the server offers the calendar and contacts areas, from each answer to who is signed
+    /// in; a server that stops offering them takes them off the screen.
+    private func serverAnswered(_ me: MeResponse) {
+        if let path = shell.serverAnswered(features: me.features, path: navigationPath) { navigationPath = path }
+    }
+
+    private func openAreaShortcutFallback(_ fallback: MVAreaShortcutFallback) {
+        switch fallback {
+        case .path(let path): navigationPath = path
+        case .notice(let message): toasts.show(MVToast(variant: .info, message: message))
+        }
+    }
+
     /// Replaces the stack with a path from outside it (a shortcut, a push tap), in the area the path
     /// belongs to. With the calendar and contacts areas unreachable this is the path exactly.
     func land(on path: [Route]) {
@@ -313,7 +332,7 @@ final class AppEnvironment {
     /// on every mutation, so a rapid sequence of pushes during one navigation gesture writes once
     /// rather than once per frame.
     func persistNavigationPath() {
-        MVPersistedPath.save(navigationPath, to: defaults)
+        MVPersistedPath.save(navigationPath, areasAreReachable: shell.areasAreReachable, to: defaults)
     }
 
     /// The live stream closes in the background and reconnects the moment the app is back. Left
@@ -415,6 +434,7 @@ final class AppEnvironment {
             transport: client, persistence: Self.intentPersistence(serverURL: backendURL),
             connectivity: connectivity, toasts: toasts)
         let me = MeStore(apiClient: client)
+        me.onAnswer = { [weak self] answer in self?.serverAnswered(answer) }
         me.subscribeToLive(liveEventHub)
         Task { await me.load() }
         let assistant = AssistantStatusStore(apiClient: client)

@@ -15,13 +15,13 @@ final class PersistedPathTests: XCTestCase {
         let folderId = UUID(), accountId = UUID()
         let routes: [Route] = [.list(.folder(accountId: accountId, folderId: folderId), aroundMessageId: nil)]
 
-        MVPersistedPath.save(routes, to: defaults)
+        MVPersistedPath.save(routes, areasAreReachable: false, to: defaults)
 
-        XCTAssertEqual(MVPersistedPath.load(from: defaults), routes)
+        XCTAssertEqual(MVPersistedPath.load(from: defaults, areasAreReachable: false), routes)
     }
 
     func testNothingSavedLoadsAsEmpty() {
-        XCTAssertEqual(MVPersistedPath.load(from: makeDefaults()), [])
+        XCTAssertEqual(MVPersistedPath.load(from: makeDefaults(), areasAreReachable: false), [])
     }
 
     /// Cold launch restores the list at most, never a reader — Apple Mail's own behaviour.
@@ -33,13 +33,14 @@ final class PersistedPathTests: XCTestCase {
             .reader(ReaderContext(source: .list(scope), messageId: messageId)),
         ]
         XCTAssertEqual(
-            MVPersistedPath.sanitizedForColdLaunch(routes), [.list(scope, aroundMessageId: nil)]
+            MVPersistedPath.sanitizedForColdLaunch(routes, areasAreReachable: false),
+            [.list(scope, aroundMessageId: nil)]
         )
     }
 
     func testAPathWithNoReaderIsUnchanged() {
         let routes: [Route] = [.settings, .accounts]
-        XCTAssertEqual(MVPersistedPath.sanitizedForColdLaunch(routes), routes)
+        XCTAssertEqual(MVPersistedPath.sanitizedForColdLaunch(routes, areasAreReachable: false), routes)
     }
 
     func testSavingStripsTheReaderBeforePersistingToo() {
@@ -49,8 +50,9 @@ final class PersistedPathTests: XCTestCase {
             .list(scope, aroundMessageId: nil),
             .reader(ReaderContext(source: .list(scope), messageId: UUID())),
         ]
-        MVPersistedPath.save(routes, to: defaults)
-        XCTAssertEqual(MVPersistedPath.load(from: defaults), [.list(scope, aroundMessageId: nil)])
+        MVPersistedPath.save(routes, areasAreReachable: false, to: defaults)
+        XCTAssertEqual(
+            MVPersistedPath.load(from: defaults, areasAreReachable: false), [.list(scope, aroundMessageId: nil)])
     }
 
     /// `FixtureBootstrap` clears the app's own persistent domain at launch, in `MailVerdict/`
@@ -64,11 +66,11 @@ final class PersistedPathTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
 
-        MVPersistedPath.save([.settings], to: defaults)
-        XCTAssertFalse(MVPersistedPath.load(from: defaults).isEmpty)
+        MVPersistedPath.save([.settings], areasAreReachable: false, to: defaults)
+        XCTAssertFalse(MVPersistedPath.load(from: defaults, areasAreReachable: false).isEmpty)
 
         defaults.removePersistentDomain(forName: suite)
 
-        XCTAssertTrue(MVPersistedPath.load(from: defaults).isEmpty)
+        XCTAssertTrue(MVPersistedPath.load(from: defaults, areasAreReachable: false).isEmpty)
     }
 }

@@ -20,9 +20,11 @@ final class ShellTests: XCTestCase {
         return UserDefaults(suiteName: name)!
     }
 
-    /// A shell with the switch as given and the calendar servers as last read (`nil`: not read).
+    /// A real run's shell, its server offering the areas (`on`) or not, with the calendar servers
+    /// as last read (`nil`: not read).
     private func makeShell(on: Bool, servers: Bool?, defaults: UserDefaults? = nil) -> MVShell {
-        let shell = MVShell(defaults: defaults ?? freshDefaults(), switchIsOn: on)
+        let shell = MVShell(defaults: defaults ?? freshDefaults())
+        _ = shell.serverAnswered(features: on ? ["calendar_contacts"] : [], path: [])
         if let servers { _ = shell.serversChanged(hasCalendarServer: servers, path: []) }
         return shell
     }
@@ -82,12 +84,11 @@ final class ShellTests: XCTestCase {
         for route in mailPaths.flatMap({ $0 }) {
             XCTAssertTrue(shell.allows(route, fixtureMode: false), "\(route)")
         }
-        XCTAssertFalse(MVCalendarContactsGate.areasAreOffered())
     }
 
-    func testTheSwitchIsOffInThisBuild() async {
+    func testARealRunOffersNothingBeforeTheServerSaysSo() async {
         let shell = MVShell(defaults: freshDefaults())
-        XCTAssertFalse(shell.switchIsOn)
+        XCTAssertNil(shell.switchIsOn)
         XCTAssertFalse(shell.areasAreOffered)
     }
 
@@ -138,7 +139,7 @@ final class ShellTests: XCTestCase {
         let defaults = freshDefaults()
         let before = makeShell(on: true, servers: true, defaults: defaults)
         before.select(.contacts)
-        let after = MVShell(defaults: defaults, switchIsOn: true)
+        let after = MVShell(defaults: defaults)
         XCTAssertEqual(after.shownArea, .contacts, "the area and the last known server came back")
         XCTAssertTrue(after.barShows(path: []))
 
@@ -242,7 +243,7 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(shell.shownArea, .mail)
         XCTAssertNil(shell.hasCalendarServer)
         XCTAssertFalse(shell.rootSelectionActive)
-        XCTAssertNil(MVShell(defaults: defaults, switchIsOn: true).hasCalendarServer)
+        XCTAssertNil(MVShell(defaults: defaults).hasCalendarServer)
     }
 
     // MARK: Without a calendar server
@@ -255,7 +256,7 @@ final class ShellTests: XCTestCase {
         XCTAssertTrue(shell.showsSetupRow)
         shell.dismissSetupRow()
         XCTAssertFalse(shell.showsSetupRow)
-        let relaunched = MVShell(defaults: defaults, switchIsOn: true)
+        let relaunched = MVShell(defaults: defaults)
         XCTAssertFalse(relaunched.showsSetupRow, "put away on this phone for good")
         XCTAssertTrue(relaunched.showsSettingsRow, "the page stays in Settings")
         XCTAssertEqual(relaunched.settingsRowRoute, .calendarSetup)
@@ -291,7 +292,7 @@ final class ShellTests: XCTestCase {
         XCTAssertFalse(shell.takeAnnouncement(path: [.settings]), "not under a pushed screen")
         XCTAssertTrue(shell.takeAnnouncement(path: []))
         XCTAssertFalse(shell.takeAnnouncement(path: []))
-        XCTAssertFalse(MVShell(defaults: defaults, switchIsOn: true).takeAnnouncement(path: []))
+        XCTAssertFalse(MVShell(defaults: defaults).takeAnnouncement(path: []))
     }
 
     func testTheSlotShowsAToastAloneElseTheCapsuleAndTodaySideBySide() async {
@@ -303,6 +304,73 @@ final class ShellTests: XCTestCase {
         let alone = MVShellSlot.layout(toastShowing: false, todayWanted: false)
         XCTAssertTrue(alone.showsCapsule)
         XCTAssertFalse(alone.showsToday || alone.capsuleBesideToday, "alone, the capsule is written out")
+    }
+
+    // MARK: The server's answer
+
+    func testOnlyAServerListingTheFeatureOffersTheAreas() async {
+        let answers: [([String], Bool)] = [
+            ([], false), (["something_later"], false), (["something_later", "calendar_contacts"], true),
+        ]
+        for (features, offered) in answers {
+            let shell = MVShell(defaults: freshDefaults())
+            _ = shell.serverAnswered(features: features, path: [])
+            _ = shell.serversChanged(hasCalendarServer: true, path: [])
+            XCTAssertEqual(shell.areasAreOffered, offered, "\(features)")
+            XCTAssertEqual(shell.barShows(path: []), offered, "\(features)")
+            XCTAssertEqual(shell.mailboxesKeepsItsBar, !offered, "\(features)")
+        }
+    }
+
+    /// Without a connection at launch the phone keeps what the server said last: the areas do not
+    /// vanish under a person who had them yesterday, and a saved path into them comes back.
+    func testALaunchWithoutAnAnswerKeepsWhatTheServerSaidLast() async {
+        let defaults = freshDefaults()
+        let yesterday = makeShell(on: true, servers: true, defaults: defaults)
+        yesterday.select(.calendar)
+        MVPersistedPath.save([event], areasAreReachable: yesterday.areasAreReachable, to: defaults)
+
+        let today = MVShell(defaults: defaults)
+        XCTAssertTrue(today.areasAreOffered)
+        XCTAssertTrue(today.barShows(path: []))
+        XCTAssertEqual(today.shownArea, .calendar)
+        XCTAssertEqual(MVPersistedPath.load(from: defaults, areasAreReachable: today.areasAreReachable), [event])
+
+        let never = MVShell(defaults: freshDefaults())
+        XCTAssertFalse(never.areasAreOffered, "a phone the server never answered shows today's app")
+    }
+
+    func testAServerThatStopsOfferingTheAreasTakesThemAway() async {
+        let defaults = freshDefaults()
+        let inCalendar = makeShell(on: true, servers: true, defaults: defaults)
+        inCalendar.select(.calendar)
+        XCTAssertEqual(inCalendar.serverAnswered(features: [], path: [event]), [])
+        XCTAssertEqual(inCalendar.shownArea, .mail)
+        XCTAssertFalse(inCalendar.barShows(path: []))
+        XCTAssertFalse(inCalendar.showsSetupRow)
+        XCTAssertFalse(MVShell(defaults: defaults).areasAreOffered, "and the next launch knows it")
+
+        let inMail = makeShell(on: true, servers: true)
+        let list = Route.list(folder, aroundMessageId: nil)
+        XCTAssertEqual(inMail.serverAnswered(features: [], path: [list, .person(.contact(UUID()))]), [list])
+        XCTAssertNil(inMail.serverAnswered(features: [], path: [list]), "the same answer again changes nothing")
+    }
+
+    func testSigningOutForgetsWhatTheServerSaid() async {
+        let defaults = freshDefaults()
+        makeShell(on: true, servers: true, defaults: defaults).signedOut()
+        XCTAssertFalse(MVShell(defaults: defaults).areasAreOffered)
+    }
+
+    /// A fixture run decides by its own switch, so a mail screen's picture is the released app's
+    /// whatever the fixture server lists.
+    func testAFixtureRunsSwitchOutranksTheServer() async {
+        let off = MVShell(defaults: freshDefaults(), switchIsOn: false)
+        _ = off.serverAnswered(features: ["calendar_contacts"], path: [])
+        XCTAssertFalse(off.areasAreOffered)
+        let on = MVShell(defaults: freshDefaults(), switchIsOn: true)
+        _ = on.serverAnswered(features: [], path: [])
+        XCTAssertTrue(on.areasAreOffered)
     }
 
     func testTheBadgeCountsWaitingInvitationsOnly() async {

@@ -529,7 +529,8 @@ final class PushTapLandingTests: XCTestCase {
             let name = "push-landing-\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: name)!
             defer { defaults.removePersistentDomain(forName: name) }
-            let shell = MVShell(defaults: defaults, switchIsOn: switchIsOn)
+            let shell = MVShell(defaults: defaults)
+            _ = shell.serverAnswered(features: switchIsOn ? ["calendar_contacts"] : [], path: [])
             _ = shell.serversChanged(hasCalendarServer: true, path: [])
             for (target, path) in expected {
                 guard let path else { continue }

@@ -208,8 +208,8 @@ private struct ConnectedShell: View {
             CalendarPageScreen(calendarId: id, environment: environment, connection: connection)
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
             .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks, .calendarServers:
-            // `MVCalendarContactsGate` keeps these unreachable until each area's screens exist; a
-            // screen replaces its case here.
+            // A destination of the two areas the gate refuses here (no longer offered, the last
+            // calendar server gone) draws nothing; the shell takes it off the path.
             EmptyView()
         }
     }
