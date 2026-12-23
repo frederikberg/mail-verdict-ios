@@ -194,10 +194,13 @@ final class CalendarInvitationsListTests: XCTestCase {
         let change = await store.setAside(store.items[0])
         XCTAssertFalse(change.failed)
         // The answer that left before the write arrives; the read after the write is held.
+        let readsBefore = await server.reads
         await server.releaseOneRead()
-        await until { await server.waitingReads == 1 }
-        let reads = await server.reads
-        XCTAssertEqual(reads, 2)
+        await until {
+            let reads = await server.reads
+            let waiting = await server.waitingReads
+            return reads == readsBefore + 1 && waiting == 1
+        }
         XCTAssertTrue(store.items[0].setAside, "the older answer drew the row back")
         XCTAssertEqual(store.count, 2)
         await server.releaseReads()

@@ -1,5 +1,6 @@
 import Foundation
 import MailVerdictKit
+import Push
 
 #if DEBUG
 
@@ -7,8 +8,8 @@ import MailVerdictKit
     /// folded rows; c8-3-empty; c8-3-set-aside with the Undo toast and the set-aside rows open;
     /// c8-3-offline over the copy; c8-3-no-copy offline with nothing saved), event search (c9-6
     /// with upcoming and past hits, c9-6-none, c9-6-truncated, c9-6-offline over the calendar's
-    /// copy) and the calendar settings (c8-4; c8-6 with the notifications section's place in its
-    /// "nothing can show" form). Which server each meets is chosen in `CalendarListsFixtures` and,
+    /// copy) and the calendar settings (c8-4; c8-6 with notifications off for the app, the line on
+    /// top and both switches saying nothing can show). Which server each meets is chosen in `CalendarListsFixtures` and,
     /// for the calendar itself, `CalendarFixtures.backendAndStorage`.
     enum CalendarListsScreenshots {
         static let entries: [MVScreenshotEntry] =
@@ -28,7 +29,7 @@ import MailVerdictKit
                     })
             ]
             + ["c9-6", "c9-6-none", "c9-6-truncated", "c9-6-offline"].map(search)
-            + ["c8-4", "c8-6"].map(settings)
+            + [settings("c8-4", authorization: .authorized), settings("c8-6", authorization: .denied)]
 
         private static func invitations(_ id: String) -> MVScreenshotEntry {
             MVScreenshotEntry(
@@ -49,10 +50,13 @@ import MailVerdictKit
                 })
         }
 
-        private static func settings(_ id: String) -> MVScreenshotEntry {
+        /// c8-6: notifications are off for the app, so nothing either switch promises can show.
+        private static func settings(_ id: String, authorization: PushAuthorization) -> MVScreenshotEntry {
             MVScreenshotEntry(
                 id: id, destination: .route(.calendarSettings),
                 prepare: { env, conn in
+                    await PushScreenshots.installCalendar(
+                        authorization: authorization, answered: true, environment: env)
                     _ = await CalendarScreenshots.settled(env, conn)
                     await conn.calendarServers.load()
                     try? await Task.sleep(for: .milliseconds(800))
