@@ -65,6 +65,25 @@ final class MeStoreTests: XCTestCase {
         XCTAssertNotNil(store.errorMessage)
     }
 
+    /// An older server sends no `features`: the answer still arrives, listing nothing, so the app
+    /// stays the mail app. A failed read tells nobody, so what was known stays.
+    func testEveryAnswerIsPassedOnWithItsFeaturesAndAFailureIsNot() async {
+        let store = makeStore()
+        var answers: [[String]] = []
+        store.onAnswer = { answers.append($0.features) }
+
+        MVStubURLProtocol.stub = MVOidcFixtures.ok(me(role: "user"))
+        await store.load()
+        let withList = me(role: "user").replacingOccurrences(
+            of: "\"disabled\":false", with: "\"disabled\":false,\"features\":[\"calendar_contacts\"]")
+        MVStubURLProtocol.stub = MVOidcFixtures.ok(withList)
+        await store.load()
+        MVStubURLProtocol.stub = .init(statusCode: 0, headers: [:], body: Data(), failure: .notConnectedToInternet)
+        await store.load()
+
+        XCTAssertEqual(answers, [[], ["calendar_contacts"]])
+    }
+
     func testClearForgetsTheUser() async {
         MVStubURLProtocol.stub = MVOidcFixtures.ok(me(role: "admin"))
         let store = makeStore()

@@ -333,9 +333,13 @@ final class CalendarListRowsTests: XCTestCase {
             .calendarPage(UUID()), .calendarSetup,
         ]
         for route in routes {
-            XCTAssertFalse(MVCalendarContactsGate.allowsDestination(route, fixtureMode: false), "\(route)")
-            XCTAssertTrue(MVCalendarContactsGate.allowsDestination(route, fixtureMode: true), "\(route)")
+            XCTAssertFalse(off(route, fixtureMode: false), "\(route)")
+            XCTAssertTrue(off(route, fixtureMode: true), "\(route)")
         }
-        XCTAssertFalse(MVCalendarContactsGate.isOn)
+    }
+
+    private func off(_ route: Route, fixtureMode: Bool) -> Bool {
+        MVCalendarContactsGate.allowsDestination(
+            route, areasAreReachable: false, areasAreOffered: false, fixtureMode: fixtureMode)
     }
 }

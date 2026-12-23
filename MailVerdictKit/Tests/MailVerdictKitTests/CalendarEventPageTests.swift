@@ -178,6 +178,36 @@ final class CalendarEventPageTests: XCTestCase {
         XCTAssertEqual(troubled.statusLines.first?.lead, "Offline · saved 13:48")
     }
 
+    /// The organizer's change or cancellation by mail is not on the event yet: the page says so
+    /// and leads to the invitations list, where it is applied; once applied, it says nothing more.
+    func testAChangeOrCancellationByMailWaitingToBeAppliedSaysSoAndLeadsToTheInvitations() {
+        let ada = EventOrganizer(email: "ada@example.org", cn: "Ada Lovelace")
+        var lunch = event(organizer: ada, attendees: [guest(sam, .tentative)], partstat: .tentative)
+
+        lunch.heldChange = .change
+        let changed = page(lunch).statusLines.first { $0.kind == .heldByMail }
+        XCTAssertEqual(changed?.lead, "Ada Lovelace changed this by mail.")
+        XCTAssertEqual(changed?.action, .openInvitations)
+        XCTAssertNotNil(changed?.actionTitle)
+
+        lunch.heldChange = .cancellation
+        let cancelled = page(lunch)
+        XCTAssertEqual(
+            cancelled.statusLines.first { $0.kind == .heldByMail }?.lead, "Ada Lovelace cancelled this by mail.")
+        XCTAssertFalse(cancelled.isStruck, "not cancelled until it is applied")
+
+        for held in [nil, MVHeldChange(rawValue: "something_later")] as [MVHeldChange?] {
+            lunch.heldChange = held
+            XCTAssertFalse(page(lunch).statusLines.contains { $0.kind == .heldByMail }, "\(String(describing: held))")
+        }
+
+        var applied = event(status: .cancelled, organizer: ada, partstat: .tentative)
+        applied.heldChange = .cancellation
+        let kinds = page(applied).statusLines.map(\.kind)
+        XCTAssertTrue(kinds.contains(.cancelled))
+        XCTAssertFalse(kinds.contains(.heldByMail), "the cancelled card says it all")
+    }
+
     func testDecliningSaysTheEventIsHiddenOnlyWhileDeclinedEventsAre() {
         let declined = event(organizer: EventOrganizer(email: "ben@example.com", cn: nil), partstat: .declined)
         XCTAssertEqual(page(declined).statusLines.first?.action, .showDeclined)
@@ -453,11 +483,13 @@ final class CalendarEventPageTests: XCTestCase {
                 partstat: .needsAction))
         let routes = ([invitation.invitedBy].compactMap { $0 } + invitation.guests).map(\.route) + [.calendar]
         XCTAssertEqual(routes.count, 4)
-        for route in routes {
-            XCTAssertFalse(MVCalendarContactsGate.allowsDestination(route, fixtureMode: false), "\(route)")
-        }
-        XCTAssertFalse(
+        let off = { (route: Route) -> Bool in
             MVCalendarContactsGate.allowsDestination(
-                .calendarEvent(MVEventKey(objectId: "e", recurrenceId: nil)), fixtureMode: false))
+                route, areasAreReachable: false, areasAreOffered: false, fixtureMode: false)
+        }
+        for route in routes {
+            XCTAssertFalse(off(route), "\(route)")
+        }
+        XCTAssertFalse(off(.calendarEvent(MVEventKey(objectId: "e", recurrenceId: nil))))
     }
 }

@@ -5,9 +5,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 Native SwiftUI client for [MailVerdict](https://github.com/frederikberg/mail-verdict), a
-self-hosted mail client with an AI spam layer. This app talks to a MailVerdict backend over its
-REST and SSE API — it never speaks IMAP or SMTP itself, and the web UI there is the source of
-truth for what this app ports.
+self-hosted mail client with an AI spam layer: mail, and against a server that carries them, its
+calendars and contacts. This app talks to a MailVerdict backend over its REST and SSE API — it
+never speaks IMAP, SMTP, CalDAV or CardDAV itself, and the web UI there is the source of truth for
+what this app ports.
 
 ## Connecting
 
@@ -76,6 +77,40 @@ on a train, or while the server or the VPN in front of it is down.
   saved message the server no longer has leaves the screen; a message is marked read only once
   the server has answered for it.
 
+## Calendar and contacts
+
+A server whose `GET /api/me` lists `calendar_contacts` in `features` (one whose PostIMAP mirrors
+calendars and contacts) offers two more areas. A person with a calendar server finds Mail,
+Calendar and Contacts on a bar at the bottom of the root screens; a person without one finds a
+row on Mailboxes that sets one up through the assistant or the web, which Not Interested puts
+away, and Settings → Calendar and contacts leads to the same place. Against a server that does not
+list the feature, or an older one, the app is the mail app alone. The phone keeps the server's last
+answer, so a launch without a connection keeps the areas a person had.
+
+- **Calendar:** the List with a week strip, Day, 3 Days, Week and Month; an event's page with its
+  guests, links and the person's answer; a quick sheet that reads a typed line ("Lunch tomorrow
+  12:30") and the full form, both kept as drafts; answering invitations with a reminder and the
+  overlap named; the invitations list with Not now; search; calendars, their colours and
+  reminders; Birthdays from the contacts; moving an event by dragging it. Calendars are readable
+  offline, and an event made offline is saved on the phone and sent once the server answers.
+- **A change by mail:** when an organizer's change or cancellation arrives by mail and waits in the
+  invitations list, the event's page says so and leads there; the event shows as it was until it
+  is applied.
+- **Contacts:** the whole address book kept on the phone, searched in every field, with groups, a
+  row of the people recently in your mail and selecting several to mail, group or delete; a
+  person's page with Mail, Call, Message and Directions, their newest mail and their next events;
+  the form with photo, structured name and address, labels and birthday. An edit changes only the
+  lines it touches, so other contact apps reading the same address book see the rest unchanged.
+- **From mail:** a sender or recipient opens their page, a phone number in a mail can be added to
+  a contact, an invitation's Open event opens the event, and a recipient chip in the composer
+  shows the person over the message.
+- **Notifications:** on first opening the calendar the phone asks whether it should remind. With
+  Event reminders on it schedules its own copy of the next two days' reminders, so they come also
+  without reception, and the server's push for the same reminder is one notification with it.
+  Invitations notify with Accept and Decline. Both switches are in Calendar settings, per phone.
+  A reminder for an event the organizer changed by mail ends "the organizer changed this, not
+  applied yet"; one whose cancellation waits does not come.
+
 ## Orders and tickets
 
 Orders & Tickets (from Mailboxes) is the wallet for what the server's order register collects from
@@ -121,9 +156,9 @@ assistant keeps working while the app is closed.
 - **Receipts:** the changes one step made to many things of a kind fold into one line ("Moved 25
   mails to Newsletters") with one Undo, unfolding to the things it names. A step that failed says
   why.
-- **Chips:** an event or a contact opens a read-only sheet (the app has no calendar or contacts
-  screens); a mail, an order, an account or a folder opens its screen, and Back returns to the
-  chat.
+- **Chips:** an event or a contact opens its page where calendar and contacts show, a read-only
+  sheet otherwise; a mail, an order, an account or a folder opens its screen, and Back returns to
+  the chat.
 - **From a mail:** Options → Assistant asks about the mail, summarises it, drafts a reply or adds
   what it describes to the calendar; Add Rule… opens a chat about a rule for mail like it. The
   last three start the assistant at once with that request as your first message.
@@ -174,9 +209,11 @@ MailVerdict. A share is sent from inside the sheet, which has to stay open until
 
 The Shortcuts app lists MailVerdict's actions: New Message, New Assistant Chat (a new chat with
 the keyboard up), Open Tickets, Tickets, Open Orders,
-Orders & Tickets, Open Unified View (asks which one) and Search Mail. Each brings the app to the
-front on that screen, so Add to Home Screen on a shortcut built from one makes a one-tap icon. The
-same actions answer Siri and Spotlight.
+Orders & Tickets, Open Unified View (asks which one), Search Mail, New Event (the calendar with
+its quick sheet up) and New Contact. Each brings the app to the front on that screen, so Add to
+Home Screen on a shortcut built from one makes a one-tap icon. The same actions answer Siri and
+Spotlight. Where the calendar and contacts do not show, New Event and New Contact open the page
+that sets a calendar server up, or say that the server does not offer them.
 
 New Message, New Assistant Chat and Open Tickets are also controls, for Control Center, the Lock Screen and the
 Action button: add them from Control Center's edit mode, under MailVerdict.

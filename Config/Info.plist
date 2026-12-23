@@ -14,10 +14,19 @@
         <true/>
     </dict>
     <!-- The server's silent read-sync push wakes the app to withdraw notifications read
-         elsewhere and correct the badge. Without this key it is never delivered at all. -->
+         elsewhere and correct the badge. Without this key it is never delivered at all. `fetch`
+         lets the phone rebuild its own calendar reminders now and then while the app is closed;
+         it is asked for only while this phone keeps reminders (`ReminderBackgroundRefresh`). -->
     <key>UIBackgroundModes</key>
     <array>
         <string>remote-notification</string>
+        <string>fetch</string>
+    </array>
+    <!-- The one background task the app registers; registering an identifier missing here ends
+         the app. -->
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+        <string>com.frederikberg.mailverdict.reminders</string>
     </array>
 </dict>
 </plist>

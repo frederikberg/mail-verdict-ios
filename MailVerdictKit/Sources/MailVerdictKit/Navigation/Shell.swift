@@ -111,9 +111,15 @@ public enum MVAreasSetupOffer: Equatable, Sendable {
 public final class MVShell {
     /// What the first time the bar shows says, once, in the slot.
     public nonisolated static let barAnnouncement = "Calendar and Contacts are now at the bottom of this screen."
+    /// What a calendar or contacts shortcut says against a server that does not offer the areas.
+    public nonisolated static let areasNotOffered = "This MailVerdict server does not offer calendar and contacts."
 
-    /// The build switch as this run sees it: `MVCalendarContactsGate.isOn` in a released build.
-    public var switchIsOn: Bool
+    /// A fixture run's switch, which offers the areas or not whatever the server says; `nil` in
+    /// every real run, where the server's own answer decides.
+    public var switchIsOn: Bool?
+    /// Whether the server last said it offers the two areas (`GET /api/me`). Kept on the phone,
+    /// so a launch without a connection keeps the areas a person had yesterday.
+    public private(set) var serverOffersAreas: Bool
     /// Whether the person has a calendar server, `nil` until known. Starts from the last answer
     /// this phone saw, so a cold start restores the area at once.
     public private(set) var hasCalendarServer: Bool?
@@ -131,14 +137,16 @@ public final class MVShell {
 
     private enum Key {
         static let area = "shell.area"
+        static let serverOffersAreas = "shell.serverOffersAreas"
         static let hasCalendarServer = "shell.hasCalendarServer"
         static let setupRowDismissed = "shell.setupRowDismissed"
         static let barAnnounced = "shell.barAnnounced"
     }
 
-    public init(defaults: UserDefaults, switchIsOn: Bool = MVCalendarContactsGate.isOn) {
+    public init(defaults: UserDefaults, switchIsOn: Bool? = nil) {
         self.defaults = defaults
         self.switchIsOn = switchIsOn
+        serverOffersAreas = defaults.bool(forKey: Key.serverOffersAreas)
         hasCalendarServer = defaults.object(forKey: Key.hasCalendarServer) as? Bool
         area = defaults.string(forKey: Key.area).flatMap(MVRootArea.init(rawValue:)) ?? .mail
         setupRowDismissed = defaults.bool(forKey: Key.setupRowDismissed)
@@ -157,7 +165,7 @@ public final class MVShell {
 
     // MARK: What shows
 
-    public var areasAreOffered: Bool { MVCalendarContactsGate.areasAreOffered(switchIsOn: switchIsOn) }
+    public var areasAreOffered: Bool { switchIsOn ?? serverOffersAreas }
 
     public var areasAreReachable: Bool {
         MVCalendarContactsGate.areasAreReachable(offered: areasAreOffered, hasCalendarServer: hasCalendarServer == true)
@@ -251,6 +259,15 @@ public final class MVShell {
         return []
     }
 
+    /// What a calendar or contacts shortcut does where `landInArea` has nowhere to land: the
+    /// set-up page for a person known to have no calendar server, so the shortcut says how to get
+    /// one; the reason in words where this server does not offer the areas; nothing while the
+    /// person's calendar servers are not known yet.
+    public var areaShortcutFallback: MVAreaShortcutFallback? {
+        guard areasAreOffered else { return .notice(Self.areasNotOffered) }
+        return hasCalendarServer == false ? .path([.calendarSetup]) : nil
+    }
+
     /// "Show in calendar" on an event's page. In the Calendar area: its List with nothing above
     /// it. Anywhere else (a mail, a person, an assistant chat): the List goes on top of the page,
     /// so Back returns to the event and then to where it was opened; a List the stack already
@@ -269,12 +286,28 @@ public final class MVShell {
         return Array(path.dropFirst())
     }
 
-    /// The calendar servers as last read. Without one the areas leave: a person in Calendar or
-    /// Contacts is put on Mailboxes, and nothing of theirs stays pushed. `nil` when the path
-    /// stays as it is.
+    /// The server's answer to who is signed in, each time it arrives. A server that stops
+    /// offering the areas takes them away as the last calendar server going does. `nil` when the
+    /// path stays as it is.
+    public func serverAnswered(features: [String], path: [Route]) -> [Route]? {
+        let offers = MVCalendarContactsGate.areasAreOffered(serverFeatures: features)
+        guard offers != serverOffersAreas else { return nil }
+        serverOffersAreas = offers
+        defaults.set(offers, forKey: Key.serverOffersAreas)
+        return leavingUnreachableAreas(path: path)
+    }
+
+    /// The calendar servers as last read. Without one the areas leave. `nil` when the path stays
+    /// as it is.
     public func serversChanged(hasCalendarServer: Bool, path: [Route]) -> [Route]? {
         self.hasCalendarServer = hasCalendarServer
         defaults.set(hasCalendarServer, forKey: Key.hasCalendarServer)
+        return leavingUnreachableAreas(path: path)
+    }
+
+    /// While the areas are not reachable a person in Calendar or Contacts is put on Mailboxes,
+    /// and nothing of theirs stays pushed.
+    private func leavingUnreachableAreas(path: [Route]) -> [Route]? {
         guard !areasAreReachable else { return nil }
         if area != .mail {
             setArea(.mail)
@@ -284,11 +317,13 @@ public final class MVShell {
         return cut.map { Array(path[..<$0]) }
     }
 
-    /// Signed out: the next person's calendar servers are not known yet, so their app opens on
-    /// Mailboxes. What this phone was told ("Not Interested", the announcement) stays.
+    /// Signed out: the next sign-in's server and calendar servers are not known yet, so their app
+    /// opens on Mailboxes. What this phone was told ("Not Interested", the announcement) stays.
     public func signedOut() {
         hasCalendarServer = nil
         defaults.removeObject(forKey: Key.hasCalendarServer)
+        serverOffersAreas = false
+        defaults.removeObject(forKey: Key.serverOffersAreas)
         setArea(.mail)
         rootSelectionActive = false
         request = nil
@@ -304,6 +339,12 @@ public final class MVShell {
         guard let first = path.first, first.area.rootRoute == first else { return path }
         return Array(path.dropFirst())
     }
+}
+
+/// A calendar or contacts shortcut's way out while the areas do not show.
+public enum MVAreaShortcutFallback: Equatable, Sendable {
+    case path([Route])
+    case notice(String)
 }
 
 /// The Calendar tab's badge: the number of waiting invitation items, none at zero.

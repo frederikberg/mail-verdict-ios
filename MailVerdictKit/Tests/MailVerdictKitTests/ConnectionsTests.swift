@@ -106,7 +106,8 @@ final class AreaShortcutTests: XCTestCase {
     private func makeShell(on: Bool, servers: Bool) -> MVShell {
         let name = "area-shortcut-tests-\(UUID().uuidString)"
         suiteNames.append(name)
-        let shell = MVShell(defaults: UserDefaults(suiteName: name)!, switchIsOn: on)
+        let shell = MVShell(defaults: UserDefaults(suiteName: name)!)
+        _ = shell.serverAnswered(features: on ? ["calendar_contacts"] : [], path: [])
         _ = shell.serversChanged(hasCalendarServer: servers, path: [])
         return shell
     }
@@ -138,6 +139,25 @@ final class AreaShortcutTests: XCTestCase {
         XCTAssertEqual(shell.request?.area, .calendar)
 
         XCTAssertNil(shell.landInArea(.newMessage), "a mail shortcut lands the way it always did")
+    }
+
+    /// The two shortcuts are listed for everyone: where the areas do not show, a run of one opens
+    /// the set-up page or says why, never a page the app does not draw.
+    func testWhereTheAreasDoNotShowAShortcutSetsThemUpOrSaysWhy() async {
+        guard case .notice(let words)? = makeShell(on: false, servers: true).areaShortcutFallback else {
+            return XCTFail("a server without the areas says so")
+        }
+        XCTAssertFalse(words.isEmpty)
+
+        let withoutServer = makeShell(on: true, servers: false)
+        XCTAssertEqual(withoutServer.areaShortcutFallback, .path([.calendarSetup]))
+        XCTAssertTrue(withoutServer.allows(.calendarSetup, fixtureMode: false), "the set-up page draws")
+
+        let name = "area-shortcut-tests-\(UUID().uuidString)"
+        suiteNames.append(name)
+        let unknown = MVShell(defaults: UserDefaults(suiteName: name)!)
+        _ = unknown.serverAnswered(features: ["calendar_contacts"], path: [])
+        XCTAssertNil(unknown.areaShortcutFallback, "nothing while the calendar servers are not known yet")
     }
 }
 

@@ -49,15 +49,15 @@ struct OpenOpenOrdersIntent: AppIntent {
     }
 }
 
-// The calendar and contacts shortcuts. Until those areas ship they are kept out of the Shortcuts
-// app and Spotlight (`isDiscoverable`) and out of `MailVerdictShortcuts`, and a run of one changes
-// nothing (`MVShell.landInArea`), so the app is the one without the two areas.
+// The calendar and contacts shortcuts. An app's App Shortcuts are fixed at build time, so New
+// Event and New Contact are listed for everyone; where the areas do not show, a run opens the
+// set-up page or says the server does not offer them (`MVShell.areaShortcutFallback`). Open
+// Calendar stays out of the Shortcuts app and Spotlight (`isDiscoverable`), within Apple's ten.
 
 struct NewEventIntent: AppIntent {
     static var title: LocalizedStringResource { "New Event" }
     static var description: IntentDescription { IntentDescription("Add an event to your calendar.") }
     static var openAppWhenRun: Bool { true }
-    static var isDiscoverable: Bool { false }
 
     @MainActor
     func perform() async throws -> some IntentResult {
@@ -81,7 +81,6 @@ struct NewContactIntent: AppIntent {
     static var title: LocalizedStringResource { "New Contact" }
     static var description: IntentDescription { IntentDescription("Add someone to your contacts.") }
     static var openAppWhenRun: Bool { true }
-    static var isDiscoverable: Bool { false }
 
     @MainActor
     func perform() async throws -> some IntentResult {
@@ -179,5 +178,13 @@ struct MailVerdictShortcuts: AppShortcutsProvider {
             intent: OpenSearchIntent(),
             phrases: ["Search \(.applicationName)", "\(.applicationName) search"],
             shortTitle: "Search Mail", systemImageName: "magnifyingglass")
+        AppShortcut(
+            intent: NewEventIntent(),
+            phrases: ["New event in \(.applicationName)", "New \(.applicationName) event"],
+            shortTitle: "New Event", systemImageName: "calendar.badge.plus")
+        AppShortcut(
+            intent: NewContactIntent(),
+            phrases: ["New contact in \(.applicationName)", "New \(.applicationName) contact"],
+            shortTitle: "New Contact", systemImageName: "person.crop.circle.badge.plus")
     }
 }

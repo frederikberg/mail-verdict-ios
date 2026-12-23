@@ -3,7 +3,8 @@ import Foundation
 /// `GET /api/me` — who the token belongs to. `role` is the effective one (the instance owner is an
 /// admin whatever the users table says, a scoped access key never is), which is all the app needs
 /// to decide whether to offer admin screens. `access` is what this sign-in may do; a server without
-/// access keys sends none.
+/// access keys sends none. `features` names the areas beyond mail the server carries in full; a
+/// server older than the list sends none.
 public struct MeResponse: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "MeResponse"
     public enum ContractKeys: String, CodingKey, CaseIterable {
@@ -13,6 +14,7 @@ public struct MeResponse: ContractModel, Codable, Sendable, Equatable {
         case role
         case disabled
         case access
+        case features
     }
     public typealias CodingKeys = ContractKeys
 
@@ -27,10 +29,11 @@ public struct MeResponse: ContractModel, Codable, Sendable, Equatable {
     public let role: Role
     public let disabled: Bool
     public let access: AccessResponse?
+    @MVDefaulted<MVDefaultEmptyArray<String>> public var features: [String]
 
     public init(
         userId: UUID, email: String?, displayName: String, role: Role, disabled: Bool,
-        access: AccessResponse? = nil
+        access: AccessResponse? = nil, features: [String] = []
     ) {
         self.userId = userId
         self.email = email
@@ -38,6 +41,7 @@ public struct MeResponse: ContractModel, Codable, Sendable, Equatable {
         self.role = role
         self.disabled = disabled
         self.access = access
+        self.features = features
     }
 
     public var isAdmin: Bool { role == .admin }

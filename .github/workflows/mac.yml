@@ -143,6 +143,11 @@ jobs:
             || { echo '::error::app Info.plist has no UIBackgroundModes — silent pushes never reach the app'; cat /tmp/built-info.txt; exit 1; }
           grep -q 'remote-notification' /tmp/built-info.txt \
             || { echo '::error::UIBackgroundModes does not contain remote-notification'; cat /tmp/built-info.txt; exit 1; }
+          grep -q '"fetch"' /tmp/built-info.txt \
+            || { echo '::error::UIBackgroundModes does not contain fetch — the reminders background refresh never registers'; cat /tmp/built-info.txt; exit 1; }
+          grep -q 'BGTaskSchedulerPermittedIdentifiers' /tmp/built-info.txt \
+            && grep -q 'com.frederikberg.mailverdict.reminders' /tmp/built-info.txt \
+            || { echo '::error::BGTaskSchedulerPermittedIdentifiers does not list com.frederikberg.mailverdict.reminders'; cat /tmp/built-info.txt; exit 1; }
 
           plutil -p "$appex/Info.plist" > /tmp/appex-info.txt
           fail=0

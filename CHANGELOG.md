@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Calendar and Contacts. With a MailVerdict server that offers them and a calendar server set up,
+  Mail, Calendar and Contacts sit on a bar at the bottom of the screen. Without a calendar server,
+  Mailboxes has a row that sets one up; a server that does not offer them leaves the app as it was.
+  - The calendar opens on a List of the coming days with a week strip, and switches to Day, 3 Days,
+    Week or Month. Tap + and type "Lunch tomorrow 12:30" to add an event, or open the full form for
+    repeats, guests and reminders; a half-typed event survives leaving the app. Drag an event in
+    the day and week views to move it, with Undo.
+  - Invitations are answered from the event's page or from the invitations list, with a reminder
+    and what they overlap; Not now puts one aside. A change or cancellation that came by mail and
+    is not applied yet is said on the event's page, with the way to the list.
+  - Contacts holds the whole address book on the phone, so it opens at once and searches every
+    field, also offline. A person's page shows their newest mail and their next events; tapping a
+    sender in a mail opens it.
+  - Reminders come as notifications, also without reception, after the calendar asks once
+    whether this phone should remind you; invitations can notify with Accept and Decline. Both are
+    switched per phone in Calendar settings.
+  - The calendar can be read offline, and an event without guests added offline is sent once the
+    server can be reached.
+- New Event and New Contact in the Shortcuts app, Siri and Spotlight.
+
 ### Changed
 
 - Mail follows the theme without guessing: the reader asks the server for each mail with its own

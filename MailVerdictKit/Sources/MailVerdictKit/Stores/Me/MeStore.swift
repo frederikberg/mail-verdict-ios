@@ -9,6 +9,9 @@ import Observation
 public final class MeStore {
     public private(set) var me: MeResponse?
     public private(set) var errorMessage: String?
+    /// Told every answer the server gives, never a failure: what the server offers follows the
+    /// answer, and a failed read leaves what was known.
+    @ObservationIgnored public var onAnswer: (@MainActor (MeResponse) -> Void)?
 
     private let apiClient: MVApiClient
     private var liveSubscriptionToken: MVSubscriptionToken?
@@ -28,8 +31,10 @@ public final class MeStore {
     /// screens away from an admin mid-use.
     public func load() async {
         do {
-            me = try await apiClient.getMe()
+            let answer = try await apiClient.getMe()
+            me = answer
             errorMessage = nil
+            onAnswer?(answer)
         } catch {
             errorMessage = error.mvUserMessage
         }
