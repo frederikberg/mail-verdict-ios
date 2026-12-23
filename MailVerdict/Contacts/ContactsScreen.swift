@@ -171,8 +171,9 @@ struct ContactsScreen: View {
         let selection = selection
         let undo: @Sendable () -> Void = {
             Task { @MainActor in
+                // A refusal stays until it is closed, as the person page's do.
                 if let failure = await selection.undo(addition) {
-                    toasts.show(MVToast(variant: .error, message: failure))
+                    toasts.show(MVToast(variant: .error, message: failure, duration: 0))
                 }
             }
         }
@@ -365,13 +366,24 @@ struct ContactsScreen: View {
 
 /// All, each group with its count, and the address books when there are several. A group card of
 /// the server and a read-only address book carry a lock: they narrow the list but cannot be
-/// changed here.
+/// changed here. The chosen chip is brought into view when the list opens on it and whenever the
+/// choice changes, by the least scroll that shows it, so a row that already shows it stays still.
 struct ContactsChipsBar: View {
     let chips: [MVContactsChip]
     let selected: MVContactsFilter
     let choose: (MVContactsFilter) -> Void
 
     var body: some View {
+        ScrollViewReader { proxy in
+            row
+                .onAppear { proxy.scrollTo(selected) }
+                .onChange(of: selected) { _, chosen in
+                    withAnimation { proxy.scrollTo(chosen) }
+                }
+        }
+    }
+
+    private var row: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(chips) { chip in
@@ -394,6 +406,7 @@ struct ContactsChipsBar: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(chip.filter == selected ? .isSelected : [])
+                    .id(chip.filter)
                 }
             }
             .padding(.horizontal, 16)

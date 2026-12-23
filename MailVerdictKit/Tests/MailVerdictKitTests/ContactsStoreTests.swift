@@ -514,6 +514,19 @@ final class ContactsStoreTests: XCTestCase {
         XCTAssertEqual(names[4], ["42 Taxi", "zz@example.org"], "a nameless contact sorts by its address under #")
     }
 
+    func testAPrefixStoredApartFilesTheNameWithoutItAndOneTypedInStays() async {
+        let typed = ContactsTestData.contact(1, "Dr. Petra Weber")
+        let base = ContactsTestData.contact(2, "Dr. Paul Adler")
+        let apart = ContactResponse(
+            id: base.id, addressbookId: base.addressbookId, addressbookName: "Personal", readOnly: false,
+            summary: base.summary, name: ContactNameIO(given: "Paul", family: "Adler", prefix: "Dr."))
+        let store = makeStore(FakeContactsServer([typed, apart, ContactsTestData.contact(3, "Otto")]))
+        await store.refresh()
+        XCTAssertEqual(MVContactNames.sectionKey(apart), "P")
+        XCTAssertEqual(MVContactNames.sectionKey(typed), "D")
+        XCTAssertEqual(store.sections.map(\.title), ["D", "O", "P"])
+    }
+
     func testAGroupChipShowsTheGroupsMembersAndCountsThem() async {
         let book = [
             ContactsTestData.contact(1, "Ada", categories: ["Work"]), ContactsTestData.contact(2, "Ben"),

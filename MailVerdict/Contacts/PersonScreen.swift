@@ -509,9 +509,13 @@ struct PersonPageView: View {
         }
     }
 
+    /// Read by the event page's rule (`MVEventNotes`): a web link opens the browser, a mail
+    /// address a new mail here (plain text where no mail can start), a number the phone's call.
+    /// A long press copies the whole note.
     private func notesCard(_ notes: String) -> some View {
         PersonSection(title: "Notes") {
             Text(linked(notes))
+                .environment(\.openURL, OpenURLAction(handler: openNoteLink))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .secondarySystemGroupedBackground)))
@@ -524,12 +528,23 @@ struct PersonPageView: View {
 
     private func linked(_ text: String) -> AttributedString {
         var result = AttributedString()
-        for run in MVLinkRuns.runs(text) {
-            var part = AttributedString(run.text)
-            if let url = run.url { part.link = url }
-            result += part
+        for part in MVEventNotes.parts(text) {
+            switch part {
+            case .text(let plain):
+                result += AttributedString(plain)
+            case .link(let shown, let url):
+                var link = AttributedString(shown)
+                if compose != nil || !url.hasPrefix("mailto:") { link.link = URL(string: url) }
+                result += link
+            }
         }
         return result
+    }
+
+    private func openNoteLink(_ url: URL) -> OpenURLAction.Result {
+        guard url.scheme == "mailto", let compose else { return .systemAction }
+        compose(String(url.absoluteString.dropFirst("mailto:".count)))
+        return .handled
     }
 
     /// Chips that open the group; where nothing can be opened (over the composer), the names as
@@ -615,7 +630,8 @@ struct PersonPageView: View {
         }
     }
 
-    /// "All mail with Lena · 47 messages", or with several addresses one line per address, naming it.
+    /// "All mail with Lena · 47 mails", or with several addresses one line per address, naming it.
+    /// "Message" is kept for text messages.
     private func allMailRow(_ line: MVPersonAllMail) -> some View {
         PersonTapRow(action: openAllMail.map { open in { open(line.search) } }) {
             HStack(alignment: .firstTextBaseline) {
@@ -623,7 +639,7 @@ struct PersonPageView: View {
                     .foregroundStyle(openAllMail == nil ? Color.primary : MVPalette.tint)
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                Text(line.count == 1 ? "1 message" : "\(line.count) messages").foregroundStyle(.secondary)
+                Text(line.count == 1 ? "1 mail" : "\(line.count) mails").foregroundStyle(.secondary)
                 if openAllMail != nil {
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                 }

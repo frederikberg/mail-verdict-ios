@@ -29,7 +29,17 @@ public enum MVContactNames {
     /// removed ("Ö" is under O), `#` for anything else.
     public static func sectionKey(_ contact: ContactResponse) -> String {
         guard hasOwnName(contact) else { return otherSection }
-        return sectionKey(forName: shownName(contact))
+        return sectionKey(forName: filedName(contact))
+    }
+
+    /// The name the contact is filed by: the shown name without a prefix the card stores apart
+    /// ("Dr." in its own field files "Dr. Petra Weber" under P). A title typed into the name
+    /// itself is part of the name and stays.
+    static func filedName(_ contact: ContactResponse) -> String {
+        let name = shownName(contact)
+        let prefix = hasOwnName(contact) ? contact.name?.prefix.trimmingCharacters(in: .whitespaces) ?? "" : ""
+        guard !prefix.isEmpty, name.hasPrefix(prefix + " ") else { return name }
+        return String(name.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
     }
 
     static func sectionKey(forName name: String) -> String {
@@ -49,7 +59,7 @@ public enum MVContactNames {
     /// The order of the list: by section (A to Z, then `#`), then by shown name compared without
     /// case or accents and with numbers by value, then by id so equal names keep one order.
     public static func sorted(_ contacts: [ContactResponse]) -> [ContactResponse] {
-        let keyed = contacts.map { (contact: $0, section: sectionKey($0), name: fold(shownName($0))) }
+        let keyed = contacts.map { (contact: $0, section: sectionKey($0), name: fold(filedName($0))) }
         return keyed.sorted { lhs, rhs in
             if lhs.section != rhs.section { return sectionRank(lhs.section) < sectionRank(rhs.section) }
             let order = lhs.name.compare(rhs.name, options: [.numeric])
