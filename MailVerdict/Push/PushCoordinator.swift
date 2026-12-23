@@ -392,6 +392,7 @@ struct PushCoordination: ViewModifier {
                 PushCoordinator.shared.attach(environment)
             }
             .onChange(of: scenePhase) { _, phase in
+                if phase == .background { ReminderBackgroundRefresh.schedule() }
                 guard phase == .active else { return }
                 Task { await PushCoordinator.shared.didBecomeActive() }
             }

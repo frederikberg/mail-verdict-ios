@@ -17,6 +17,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        ReminderBackgroundRefresh.register()
         Task { await PushCoordinator.shared.applicationDidLaunch() }
         return true
     }
