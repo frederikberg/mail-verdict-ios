@@ -11,10 +11,13 @@ actor FakeCalendarWrites: MVCalendarWriteBackend {
     private(set) var updates: [(UUID, EventUpdateRequest)] = []
     private(set) var calendarUpdates: [(UUID, CalendarUpdateRequest)] = []
     var failure: Error?
+    /// How long a calendar's change takes to be answered.
+    var calendarDelay: Duration?
 
     init(server: FakeCalendarServer) { self.server = server }
 
     func setFailure(_ error: Error?) { failure = error }
+    func setCalendarDelay(_ delay: Duration?) { calendarDelay = delay }
 
     func respondToEvent(objectId: UUID, _ request: RespondRequest) async throws -> EventInstance {
         responds.append((objectId, request))
@@ -44,6 +47,7 @@ actor FakeCalendarWrites: MVCalendarWriteBackend {
 
     func updateCalendar(id: UUID, _ request: CalendarUpdateRequest) async throws -> MVCalendar {
         calendarUpdates.append((id, request))
+        if let calendarDelay { try? await Task.sleep(for: calendarDelay) }
         if let failure { throw failure }
         let current = try await server.calendars().first { $0.id == id }!
         return MVCalendar(
@@ -540,6 +544,35 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertEqual(encoded.count, 2, "an empty name renames nothing")
         XCTAssertEqual(encoded[0]?.keys.sorted(), ["is_visible"])
         XCTAssertEqual(encoded[1]?.keys.sorted(), ["notify_reminders"])
+    }
+
+    /// A tap on a calendar's circle moves it at once, before the server answers; a refusal puts it
+    /// back and says what stays. A calendar following the general reminder says so in its value.
+    func testACircleFlipsAtOnceAndGoesBackWithASentenceWhenRefused() async throws {
+        let server = FakeCalendarServer(
+            events: [], calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin)
+        let store = MVCalendarStore(
+            backend: server, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        await store.load()
+        await store.settle()
+        let writes = FakeCalendarWrites(server: server)
+        let manage = MVCalendarManageStore(calendarStore: store, backend: writes)
+        await manage.load()
+        XCTAssertEqual(manage.page(CalendarFixture.work)?.defaultReminderValue, "General (15 min)")
+
+        await writes.setCalendarDelay(.milliseconds(300))
+        await writes.setFailure(URLError(.notConnectedToInternet))
+        let tap = Task { await manage.toggleShown(CalendarFixture.work) }
+        for _ in 0..<100 where store.calendar(CalendarFixture.work)?.isVisible == true {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let pending = await writes.calendarUpdates.count
+        XCTAssertEqual(pending, 1)
+        XCTAssertEqual(store.calendar(CalendarFixture.work)?.isVisible, false, "hidden on the tap, not on the answer")
+        let refusal = await tap.value
+        XCTAssertEqual(store.calendar(CalendarFixture.work)?.isVisible, true, "put back when refused")
+        XCTAssertEqual(refusal?.hasSuffix("Work is still shown."), true, refusal ?? "no sentence")
     }
 
     /// Two calendars of one server answering as one address say it once, under the group, and

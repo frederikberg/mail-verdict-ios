@@ -2,12 +2,14 @@ import MailVerdictKit
 import SwiftUI
 
 /// The calendars sheet, from the calendar's "...": every calendar by server with its circle (a tap
-/// on the row shows or hides it, on every device and the web, which the list says under the
+/// on the row shows or hides it, on every device and the web, which the list says above the
 /// calendars), what is special about it, its lock, and (i) for its page; the phone's own
-/// Birthdays; then New calendar, the calendars not shown in the list, and the to-do lists that
-/// hold no events.
+/// Birthdays; then New calendar, the calendars not shown in the list, and the task lists, which
+/// hold no events. A refusal is said in the sheet itself, over whichever of its pages shows, and
+/// stays until it is closed.
 struct CalendarsSheet: View {
     let manage: MVCalendarManageStore
+    let toasts: MVToastStore
     let report: @MainActor (String?) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -27,6 +29,7 @@ struct CalendarsSheet: View {
                 }
         }
         .environment(path)
+        .overlay { ToastOverlay(store: toasts) }
         .task { await manage.load() }
         #if DEBUG
             .onAppear { CalendarAnswerFixtures.sheetShown = true }
@@ -60,6 +63,12 @@ private struct CalendarsList: View {
             // The calendar servers' own section, with Sync now and the password, is Calendar
             // settings'; here only the line that says a server cannot sync.
             if !sheet.serverErrors.isEmpty { errors(sheet.serverErrors) }
+            // First, above every server: what the screen's main gesture does, everywhere.
+            Text(sheet.visibilityLine)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 0, trailing: 20))
             ForEach(sheet.groups) { group in
                 Section {
                     ForEach(group.rows) { row in
@@ -71,7 +80,7 @@ private struct CalendarsList: View {
                     // The server's address wraps after its "@" or a dot, never hyphenated inside a word.
                     Text(MVAddressBreaks.wrappable(group.title)).accessibilityLabel(group.title)
                 } footer: {
-                    groupFooter(group, isLast: group.id == sheet.groups.last?.id, sheet: sheet)
+                    if let line = group.answersLine { Text(MVAddressBreaks.wrappable(line)) }
                 }
             }
             Section("On this phone") {
@@ -79,16 +88,6 @@ private struct CalendarsList: View {
             }
             footer(sheet)
             CalendarLookLegend()
-        }
-    }
-
-    /// What the group's calendars answer as, said once, and under the last group what a tap on a
-    /// calendar does.
-    @ViewBuilder
-    private func groupFooter(_ group: MVCalendarsSheet.Group, isLast: Bool, sheet: MVCalendarsSheet) -> some View {
-        let lines = [group.answersLine, isLast ? sheet.visibilityLine : nil].compactMap { $0 }
-        if !lines.isEmpty {
-            Text(MVAddressBreaks.wrappable(lines.joined(separator: "\n")))
         }
     }
 
@@ -194,7 +193,7 @@ private struct BirthdaysRow: View {
                 CalendarCircle(colorHex: MVBirthdayCalendar.colorHex, isFilled: isShown)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(MVBirthdayCalendar.name).foregroundStyle(.primary)
-                    Text("From your contacts, on this phone only").font(.subheadline).foregroundStyle(.secondary)
+                    Text(MVCalendarsSheet.birthdaysLine).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }

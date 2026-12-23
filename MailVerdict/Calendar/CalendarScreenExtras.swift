@@ -17,7 +17,7 @@ struct CalendarScreenExtras: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $showsCalendars) {
-                CalendarsSheet(manage: manage, report: report)
+                CalendarsSheet(manage: manage, toasts: environment.toasts, report: report)
             }
             .task { await feedBirthdays() }
             .onChange(of: contacts?.contacts) { _, latest in
@@ -36,8 +36,9 @@ struct CalendarScreenExtras: ViewModifier {
         await book.load()
     }
 
+    /// A refusal names what stays and is closed by the person, never by a timer.
     private func report(_ failure: String?) {
         guard let failure else { return }
-        environment.toasts.show(.init(variant: .warning, message: failure))
+        environment.toasts.show(.init(variant: .warning, message: failure, duration: 0))
     }
 }

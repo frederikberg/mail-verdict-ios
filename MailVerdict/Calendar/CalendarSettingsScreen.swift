@@ -41,8 +41,8 @@ struct CalendarSettingsScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(CalendarServersPasswordSheet(store: connection.calendarServers, sheet: servers))
         .sheet(isPresented: $showsCalendars) {
-            CalendarsSheet(manage: manage) { failure in
-                if let failure { environment.toasts.show(MVToast(variant: .warning, message: failure)) }
+            CalendarsSheet(manage: manage, toasts: environment.toasts) { failure in
+                if let failure { environment.toasts.show(MVToast(variant: .warning, message: failure, duration: 0)) }
             }
         }
         .task {

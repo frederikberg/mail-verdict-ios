@@ -3,8 +3,8 @@ import Observation
 
 /// The calendars sheet: every calendar grouped by its server, a circle for shown or hidden, a
 /// second line only where a calendar is special, then the phone's own Birthdays, and at the end
-/// New calendar, the calendars taken out of the list (the way back to them) and the to-do lists
-/// that hold no events.
+/// New calendar, the calendars taken out of the list (the way back to them) and the task lists,
+/// which hold no events.
 public struct MVCalendarsSheet: Equatable, Sendable {
     public struct Row: Equatable, Sendable, Identifiable {
         public let id: UUID
@@ -29,7 +29,7 @@ public struct MVCalendarsSheet: Equatable, Sendable {
     }
 
     public let groups: [Group]
-    /// Under the calendars: what a tap on one does, and where. The circle and the row hide a
+    /// Above the calendars: what a tap on one does, and where. The circle and the row hide a
     /// calendar on every device and on the web, which nothing else on the row could say.
     public let visibilityLine = "A tap shows or hides a calendar on every device and on the web."
     /// A calendar server that cannot sync, in the server's words: "Home server: <error>".
@@ -39,8 +39,10 @@ public struct MVCalendarsSheet: Equatable, Sendable {
     public let notShown: [Row]
     /// "2 calendars not shown in this list"; `nil` when there are none.
     public let notShownLine: String?
-    /// "3 to-do lists hold no events"; `nil` when there are none.
+    /// "1 task list is not shown here: it holds tasks, not events."; `nil` when there are none.
     public let todoLine: String?
+    /// Under Birthdays: where they come from and where they show.
+    public static let birthdaysLine = "From your MailVerdict contacts · shown on this phone only"
 
     /// - Parameter newEventsGoTo: The calendar a new event on this phone starts in
     ///   (`MVCalendarStore.newEventDefaults`), which its row says.
@@ -97,7 +99,11 @@ public struct MVCalendarsSheet: Equatable, Sendable {
                 ? "1 calendar not shown in this list" : "\(notShown.count) calendars not shown in this list"
         let todos = calendars.filter { !$0.holdsEvents }.count
         todoLine =
-            todos == 0 ? nil : todos == 1 ? "1 to-do list holds no events" : "\(todos) to-do lists hold no events"
+            todos == 0
+            ? nil
+            : todos == 1
+                ? "1 task list is not shown here: it holds tasks, not events."
+                : "\(todos) task lists are not shown here: they hold tasks, not events."
     }
 
     /// "Personal and Work", "Personal, Work and Family".
@@ -135,11 +141,14 @@ public struct MVCalendarPageModel: Equatable, Sendable {
     public let hasColorOverride: Bool
     /// The twelve colours, the web's palette.
     public let palette: [String]
+    /// Under the colours: where the colour picked here shows.
+    public let colorLine =
+        "Shows in MailVerdict on every device and on the web. Other calendar apps keep the server's colour."
     public let defaultReminder: DefaultReminder
-    /// "10 min", "None", "15 min".
+    /// "10 min", "None", "General (15 min)".
     public let defaultReminderValue: String
     /// "Overrides the general setting (15 min) for this calendar"; `nil` while it follows the
-    /// general setting, which the picked value already says.
+    /// general setting, which the value "General (15 min)" already says.
     public let defaultReminderLine: String?
     public let defaultReminderOptions: [DefaultReminderOption]
     /// "Reminders from this calendar"; `nil` from a server that does not say, so no switch shows.
@@ -187,7 +196,7 @@ public struct MVCalendarPageModel: Equatable, Sendable {
             defaultReminderLine = "Overrides the general setting (\(generalText)) for this calendar"
         } else {
             defaultReminder = .general
-            defaultReminderValue = general.map(Self.minutesText) ?? "None"
+            defaultReminderValue = "General (\(generalText))"
             defaultReminderLine = nil
         }
         var options = [DefaultReminderOption(value: .general, title: "General setting (\(generalText))")]
@@ -296,33 +305,50 @@ public final class MVCalendarManageStore {
     /// The circle: shown or hidden, on every device.
     public func toggleShown(_ id: UUID) async -> String? {
         guard let calendar = calendarStore.calendar(id) else { return nil }
-        return await update(id, CalendarUpdateRequest(isVisible: !calendar.isVisible))
+        let stays = calendar.isVisible ? "is still shown" : "is still hidden"
+        return await update(id, CalendarUpdateRequest(isVisible: !calendar.isVisible)) {
+            "Not changed: \($1). \($0.displayName) \(stays)."
+        }
     }
 
     /// "Show in Calendars": in the list, or taken out of it.
     public func setEnabled(_ id: UUID, _ enabled: Bool) async -> String? {
-        await update(id, CalendarUpdateRequest(isEnabled: enabled))
+        await update(id, CalendarUpdateRequest(isEnabled: enabled)) {
+            "Not changed: \($1). \($0.displayName) is still \($0.isEnabled ? "in" : "not shown in") the list."
+        }
     }
 
     /// Renames the calendar on its server. An empty name changes nothing.
     public func rename(_ id: UUID, to name: String) async -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != calendarStore.calendar(id)?.displayName else { return nil }
-        return await update(id, CalendarUpdateRequest(displayName: trimmed))
+        // Not drawn ahead of the answer: a refusal would then hand the page's field the old name
+        // over what was typed, which stays there to send again.
+        return await update(id, CalendarUpdateRequest(displayName: trimmed), drawsAtOnce: false) {
+            "Not renamed: \($1). It is still called “\($0.displayName)”."
+        }
     }
 
     /// One of the palette's colours over the server's own; `nil` goes back to the server's.
     public func setColor(_ id: UUID, _ hex: String?) async -> String? {
-        await update(id, CalendarUpdateRequest(colorOverride: .some(hex)))
+        await update(id, CalendarUpdateRequest(colorOverride: .some(hex))) {
+            "Not changed: \($1). \($0.displayName) keeps its colour."
+        }
     }
 
     public func setDefaultReminder(_ id: UUID, _ value: MVCalendarPageModel.DefaultReminder) async -> String? {
-        await update(id, MVCalendarPageModel.request(for: value))
+        let settings = self.settings
+        return await update(id, MVCalendarPageModel.request(for: value)) { calendar, reason in
+            let kept = MVCalendarPageModel(calendar: calendar, links: nil, settings: settings).defaultReminderValue
+            return "Not changed: \(reason). New events in \(calendar.displayName) still start with \(kept)."
+        }
     }
 
     /// "Reminders from this calendar", for the person on every device.
     public func setNotifies(_ id: UUID, _ on: Bool) async -> String? {
-        await update(id, CalendarUpdateRequest(notifyReminders: .some(on)))
+        await update(id, CalendarUpdateRequest(notifyReminders: .some(on))) {
+            "Not changed: \($1). Reminders from \($0.displayName) stay \($0.notifyReminders == false ? "off" : "on")."
+        }
     }
 
     public func setBirthdaysShown(_ shown: Bool) {
@@ -357,14 +383,42 @@ public final class MVCalendarManageStore {
         }
     }
 
-    private func update(_ id: UUID, _ request: CalendarUpdateRequest) async -> String? {
+    /// Applies the change to the calendar store at once, so the circle, the List and the page move
+    /// on the tap; the server's answer then replaces it, and a refusal puts the calendar back as it
+    /// was, with a sentence naming what stays (`refusal` gets the calendar as it was and the reason).
+    private func update(
+        _ id: UUID, _ request: CalendarUpdateRequest, drawsAtOnce: Bool = true,
+        refusal: (MVCalendar, String) -> String
+    ) async -> String? {
+        guard let before = calendarStore.calendar(id) else { return nil }
+        if drawsAtOnce { calendarStore.take(before.applying(request)) }
         saving.insert(id)
         defer { saving.remove(id) }
         do {
             calendarStore.take(try await backend.updateCalendar(id: id, request))
             return nil
         } catch {
-            return error.mvIsCancellation ? nil : error.mvUserMessage
+            guard !error.mvIsCancellation else { return nil }
+            calendarStore.take(before)
+            return refusal(before, error.mvUserMessage)
         }
+    }
+}
+
+extension MVCalendar {
+    /// The calendar as the change will leave it, for drawing it before the server answers. What the
+    /// server works out from it (the resolved default reminder) stays until its answer arrives.
+    func applying(_ request: CalendarUpdateRequest) -> MVCalendar {
+        MVCalendar(
+            id: id, davAccountId: davAccountId, davAccountName: davAccountName,
+            displayName: request.displayName ?? displayName, color: color,
+            colorOverride: request.colorOverride ?? colorOverride, isVisible: request.isVisible ?? isVisible,
+            isEnabled: request.isEnabled ?? isEnabled, readOnly: readOnly, identityId: request.identityId ?? identityId,
+            intake: request.intake ?? intake, supportedComponents: supportedComponents, holdsEvents: holdsEvents,
+            syncError: syncError, initialSyncDone: initialSyncDone, totalCount: totalCount,
+            defaultReminderMinutes: request.defaultReminderMinutes ?? defaultReminderMinutes,
+            remindersEnabled: request.remindersEnabled ?? remindersEnabled,
+            resolvedDefaultReminderMinutes: resolvedDefaultReminderMinutes,
+            notifyReminders: request.notifyReminders.map { $0 ?? true } ?? notifyReminders)
     }
 }
