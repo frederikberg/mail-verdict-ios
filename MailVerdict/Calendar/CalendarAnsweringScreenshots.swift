@@ -10,7 +10,8 @@ import SwiftUI
     /// typed (c7-1-failed), and for Send again (c7-resend); the line under the answer bar once the
     /// reply is sent, on its way, or not sent (c7-sent, c7-sending, c7-not-sent), and after an
     /// answer that told nobody, read again (c7-silent), and its Send one (c7-send-one); the
-    /// reminders' Change list (c6-6-change), the calendars sheet (c8-1), a calendar's page (c8-2),
+    /// reminders' Change list (c6-6-change), the calendars sheet (c8-1), the sheet after the server
+    /// refused hiding Work, its sentence over the sheet (c8-1-refused), a calendar's page (c8-2),
     /// and the List with a birthday from the contacts on today (c1-birthdays).
     ///
     /// Each reads `MVCalendarAnswerFixtureBackend` (`CalendarFixtures.backendAndStorage` hands it
@@ -34,6 +35,17 @@ import SwiftUI
                 id: "c8-1", destination: .route(.calendar),
                 prepare: { _, _ in
                     await waitForSheet()
+                }),
+            MVScreenshotEntry(
+                id: "c8-1-refused", destination: .route(.calendar),
+                prepare: { env, conn in
+                    await waitForSheet()
+                    let store = CalendarStoreHolder.shared.store(for: conn, serverURL: env.backendURL)
+                    let manage = MVCalendarManageStore(calendarStore: store, backend: CalendarWrites.backend(conn))
+                    if let refusal = await manage.toggleShown(CalendarContactsFixtureCorpus.workCalendarId) {
+                        env.toasts.show(MVToast(variant: .warning, message: refusal, duration: 0))
+                    }
+                    try? await Task.sleep(for: .milliseconds(600))
                 }),
             MVScreenshotEntry(
                 id: "c8-2", destination: .route(.calendarPage(CalendarContactsFixtureCorpus.workCalendarId)),

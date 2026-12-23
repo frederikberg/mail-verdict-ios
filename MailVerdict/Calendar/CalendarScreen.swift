@@ -33,7 +33,9 @@ struct CalendarScreen: View {
             initialValue: MVCalendarManageStore(calendarStore: store, backend: CalendarWrites.backend(connection)))
         #if DEBUG
             _showsMonth = State(initialValue: MVFixtureLaunch.targetScreenId() == "c2-1")
-            _showsCalendars = State(initialValue: MVFixtureLaunch.targetScreenId() == "c8-1")
+            let calendarsIds: Set<String> = ["c8-1", "c8-1-refused"]
+            _showsCalendars = State(
+                initialValue: MVFixtureLaunch.targetScreenId().map { calendarsIds.contains($0) } ?? false)
         #endif
     }
 
