@@ -143,9 +143,11 @@ public enum MVReminderPlan {
     ///   - known: Every reminder the phone knows of at any time (`known(events:queue:timeZone:)`).
     ///   - windowIsKnown: Whether the phone holds every day the window's reminders can belong to.
     ///     While it does not, a pending copy is only taken back when the phone knows it is wrong:
-    ///     its reminder now fires at another time, or its event left the queue.
+    ///     its reminder now fires at another time, its occurrence is on the phone without it
+    ///     (`held`), or its event left the queue.
+    ///   - held: The pending copies whose occurrence the phone holds (`held(pending:events:)`).
     public static func changes(
-        pending: [String], wanted: [MVLocalReminder], known: Set<String>, queue: [MVQueuedEvent],
+        pending: [String], wanted: [MVLocalReminder], known: Set<String>, held: Set<String>, queue: [MVQueuedEvent],
         windowIsKnown: Bool, now: Date
     ) -> Changes {
         let wantedIds = Set(wanted.map(\.identifier))
@@ -161,11 +163,46 @@ public enum MVReminderPlan {
             // the reminder is still one the phone knows.
             if let firesAt = ReminderName.firesAt(of: name), firesAt <= now, known.contains(name) { return false }
             if windowIsKnown { return true }
+            // Declined, cancelled or without this reminder now, in a month the phone holds.
+            if held.contains(name), !known.contains(name) { return true }
             if let key = ReminderName.key(of: name), let moved = wantedKeys[key], moved != name { return true }
             return false
         }
         let pendingIds = Set(pending)
         return Changes(add: wanted.filter { !pendingIds.contains($0.identifier) }, remove: remove.sorted())
+    }
+
+    /// The pending own copies whose occurrence is among `events`, which the phone holds: such a
+    /// copy is the phone's to judge by that occurrence alone, whether or not the rest of the window
+    /// is on the phone.
+    public static func held(pending: [(identifier: String, userInfo: [String: String])], events: [EventInstance])
+        -> Set<String>
+    {
+        let occurrences = Set(events.map { occurrence($0.objectId.uuidString.lowercased(), $0.recurrenceId) })
+        return Set(
+            pending.compactMap { item in
+                guard ReminderName.isOwn(item.identifier),
+                    let objectId = item.userInfo[PushNotificationKeys.objectId],
+                    occurrences.contains(
+                        occurrence(objectId.lowercased(), item.userInfo[PushNotificationKeys.recurrenceId]))
+                else { return nil }
+                return item.identifier
+            })
+    }
+
+    private static func occurrence(_ objectId: String, _ recurrenceId: String?) -> String {
+        "\(objectId)|\(recurrenceId ?? "-")"
+    }
+
+    /// The reminders a notification on screen already shows, by the reminder id it carries: a push
+    /// that arrived while the phone's clock was still before the reminder's time took the own copy
+    /// back, and a rebuild before that time must not schedule it again.
+    public static func onScreen(delivered: [(identifier: String, userInfo: [String: String])]) -> Set<String> {
+        Set(
+            delivered.compactMap { item in
+                item.userInfo[PushNotificationKeys.kind] == PushNotificationKeys.reminderKind
+                    ? item.userInfo[PushNotificationKeys.reminderId] : nil
+            })
     }
 
     /// The own copies on screen whose event has ended, which nothing else takes back: the server
@@ -179,14 +216,26 @@ public enum MVReminderPlan {
         }
     }
 
-    /// The shown list after a rebuild: what was scheduled now, plus every earlier entry until a
-    /// day after its time, which is what the extension needs to tell a late push from a first one.
+    /// The shown list after a rebuild: what was scheduled now, plus every earlier entry whose copy
+    /// may have shown, until a day after its time: one still pending, or one whose time has passed
+    /// and that this rebuild did not take back. A copy taken back before it could fire leaves the
+    /// list with it, so a later push for that reminder shows as the reminder, never quietly.
+    ///
+    /// - Parameters:
+    ///   - pending: The own copies pending once this rebuild is applied.
+    ///   - takenBack: The own copies this rebuild took back.
     public static func shownList(
-        previous: [ReminderShownEntry], scheduled: [MVLocalReminder], now: Date
+        previous: [ReminderShownEntry], scheduled: [MVLocalReminder], pending: Set<String>, takenBack: Set<String>,
+        now: Date
     ) -> [ReminderShownEntry] {
         let fresh = scheduled.compactMap(\.shownEntry)
         let names = Set(fresh.map(\.name))
-        let kept = previous.filter { !names.contains($0.name) && $0.firesAt.addingTimeInterval(86400) > now }
+        let kept = previous.filter { entry in
+            guard !names.contains(entry.name), entry.firesAt.addingTimeInterval(86400) > now,
+                !takenBack.contains(entry.name)
+            else { return false }
+            return pending.contains(entry.name) || entry.firesAt <= now
+        }
         return (kept + fresh).sorted { ($0.firesAt, $0.name) < ($1.firesAt, $1.name) }
     }
 }

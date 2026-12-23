@@ -5,7 +5,8 @@ import PushEnvelope
 /// What the scheduler needs of the notification centre: `UNUserNotificationCenter` in the app, a
 /// fake in tests.
 public protocol MVLocalNotificationCenter: Sendable {
-    func pendingIdentifiers() async -> [String]
+    /// Every pending request, with the `userInfo` it carries.
+    func pending() async -> [(identifier: String, userInfo: [String: String])]
     func add(_ reminder: MVLocalReminder) async
     func removePending(_ identifiers: [String])
     func delivered() async -> [(identifier: String, userInfo: [String: String])]
@@ -82,7 +83,8 @@ public final class MVReminderScheduler {
     private func apply(_ input: Input?) async {
         let now = now()
         let clock = clock()
-        let pending = await center.pendingIdentifiers()
+        let pendingRequests = await center.pending()
+        let pending = pendingRequests.map(\.identifier)
         let own = pending.filter(ReminderName.isOwn)
         let delivered = await center.delivered()
 
@@ -94,19 +96,27 @@ public final class MVReminderScheduler {
                         ReminderName.isOwn($0) || $0 == MVReminderPlan.queueNoticeIdentifier
                     })
                 shown.save([])
+            } else {
+                shown.save(
+                    MVReminderPlan.shownList(
+                        previous: shown.load(), scheduled: [], pending: [], takenBack: Set(own), now: now))
             }
             return
         }
 
+        let onScreen = MVReminderPlan.onScreen(delivered: delivered)
         let wanted =
             input.remindersOn
-            ? MVReminderPlan.wanted(events: input.events, queue: input.queue, now: now, clock: clock) : []
+            ? MVReminderPlan.wanted(events: input.events, queue: input.queue, now: now, clock: clock).filter {
+                !onScreen.contains($0.identifier)
+            } : []
         let changes =
             input.remindersOn
             ? MVReminderPlan.changes(
                 pending: own, wanted: wanted,
                 known: MVReminderPlan.known(events: input.events, queue: input.queue, timeZone: clock.timeZone),
-                queue: input.queue, windowIsKnown: input.windowIsKnown, now: now)
+                held: MVReminderPlan.held(pending: pendingRequests, events: input.events), queue: input.queue,
+                windowIsKnown: input.windowIsKnown, now: now)
             : MVReminderPlan.Changes(add: [], remove: own)
         if !changes.remove.isEmpty { center.removePending(changes.remove) }
         for reminder in changes.add { await center.add(reminder) }
@@ -124,7 +134,11 @@ public final class MVReminderScheduler {
 
         let ended = MVReminderPlan.ended(delivered: delivered, now: now)
         if !ended.isEmpty { center.removeDelivered(ended) }
-        shown.save(MVReminderPlan.shownList(previous: shown.load(), scheduled: wanted, now: now))
+        let takenBack = Set(changes.remove)
+        let pendingAfter = Set(own).subtracting(takenBack).union(changes.add.map(\.identifier))
+        shown.save(
+            MVReminderPlan.shownList(
+                previous: shown.load(), scheduled: wanted, pending: pendingAfter, takenBack: takenBack, now: now))
     }
 
     /// Remind in 10 min, on the reminder a notification carries.

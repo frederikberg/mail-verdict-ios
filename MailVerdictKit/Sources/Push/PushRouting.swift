@@ -17,8 +17,9 @@ public enum PushTapTarget: Sendable, Equatable {
     /// A reminder, or an invitation that reached a calendar: the event's page over the calendar,
     /// which shows `day` when the person goes back.
     case calendarEvent(MVEventKey, day: MVCalendarDay?)
-    /// An invitation that reached no calendar: the invitations list, where it waits.
-    case calendarInvitations
+    /// An invitation that reached no calendar: the invitations list, opened on the row of the mail
+    /// it came in.
+    case calendarInvitations(message: UUID?)
     /// The queue's notice: the calendar on the day of the event that waits.
     case calendarDay(MVCalendarDay?)
 
@@ -62,7 +63,9 @@ extension PushTapTarget {
             if kind == PushNotificationKeys.reminderKind, let uid = userInfo[PushNotificationKeys.uid] {
                 return .calendarEvent(MVEventKey(objectId: "queued:\(uid)", recurrenceId: nil), day: day)
             }
-            return kind == PushNotificationKeys.invitationKind ? .calendarInvitations : nil
+            guard kind == PushNotificationKeys.invitationKind else { return nil }
+            return .calendarInvitations(
+                message: userInfo[PushNotificationKeys.messageId].flatMap(UUID.init(uuidString:)))
         case PushNotificationKeys.calendarQueueKind:
             return .calendarDay(userInfo[PushNotificationKeys.day].flatMap { MVCalendarDay(isoString: $0) })
         default:
@@ -110,6 +113,12 @@ extension PushTapTarget {
         case .calendarInvitations: return [.calendar, .calendarInvitations]
         case .calendarDay: return [.calendar]
         }
+    }
+
+    /// The row the invitations list opens on, handed to `MVInvitationsStore.reveal` before it shows.
+    public var invitationsRow: MVInvitationsStore.Target? {
+        guard case .calendarInvitations(let message?) = self else { return nil }
+        return .message(message)
     }
 
     /// The day the calendar under the landing shows.
