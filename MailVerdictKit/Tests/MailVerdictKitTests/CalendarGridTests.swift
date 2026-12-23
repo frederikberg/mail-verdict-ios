@@ -508,11 +508,12 @@ final class CalendarGridTests: XCTestCase {
         let geometry = MVCalendarGridGeometry()
         XCTAssertEqual(geometry.minute(y: geometry.y(minute: 615)), 615, accuracy: 0.0001)
         let offset = geometry.openingOffset(minute: 480, viewportHeight: 600, topInset: 0, bottomInset: 90)
-        // 08:00 sits a third down the 510 points the slot leaves visible.
-        XCTAssertEqual(geometry.y(minute: 480) - offset, 170, accuracy: 0.0001)
+        // 08:00 a third down the 510 points the slot leaves visible would put the edge inside 04:00;
+        // the grid opens at 04:00 instead, 08:00 a little lower.
+        XCTAssertEqual(geometry.minute(y: offset + MVCalendarGridGeometry.edgePadding), 4 * 60, accuracy: 0.0001)
         // Late in the day the grid cannot scroll past its end.
         let late = geometry.openingOffset(minute: 1430, viewportHeight: 600, topInset: 0, bottomInset: 90)
-        XCTAssertEqual(late, geometry.contentHeight + 90 - 600, accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(late, geometry.contentHeight + 90 - 600)
         XCTAssertEqual(geometry.column(x: 130, width: 350, columns: 7), 2)
         XCTAssertEqual(geometry.column(x: 400, width: 350, columns: 7), 6)
     }
@@ -525,7 +526,6 @@ final class CalendarGridTests: XCTestCase {
         let haircut = page(store, from: CalendarFixture.day("2027-01-12"), columns: 3)
         let opened = geometry.openingOffset(for: haircut, viewportHeight: 400, bottomInset: 90)
         XCTAssertEqual(geometry.minute(y: opened + MVCalendarGridGeometry.edgePadding), 16 * 60, accuracy: 0.0001)
-        XCTAssertGreaterThanOrEqual(geometry.y(minute: 16 * 60) - opened, MVCalendarGridGeometry.labelHalfHeight)
         // A free day opens on the morning, not the night.
         let free = page(store, from: CalendarFixture.day("2026-12-22"), columns: 1)
         XCTAssertEqual(MVCalendarGridGeometry.topMinute(of: free), 7 * 60)
@@ -536,18 +536,48 @@ final class CalendarGridTests: XCTestCase {
             geometry.openingOffset(minute: 14 * 60 + 2, viewportHeight: 600, topInset: 0, bottomInset: 90))
     }
 
-    func testTheGridNeverOpensWithAnHourLabelCutByTheTopEdge() {
+    /// The edge where a grid opens is always an hour: its label whole, and no block that hour
+    /// started cut through its title, whatever the viewport (the header grows at large text) and
+    /// wherever the minute meant a third down falls; the minute stays in sight.
+    func testTheGridAlwaysOpensAtAnHourWithTheMinuteInSight() {
         let geometry = MVCalendarGridGeometry()
-        for minute in stride(from: 0, through: 1440, by: 7) {
-            let offset = geometry.openingOffset(minute: minute, viewportHeight: 600, topInset: 0, bottomInset: 90)
-            for hour in 0...24 {
-                let line = geometry.y(minute: Double(hour * 60))
-                XCTAssertFalse(
-                    offset > line - MVCalendarGridGeometry.labelHalfHeight
-                        && offset < line + MVCalendarGridGeometry.labelHalfHeight,
-                    "opening on minute \(minute) cuts the \(hour):00 label")
+        for viewport in [400.0, 510.67, 600, 700] {
+            for minute in stride(from: 0, through: 1439, by: 7) {
+                let offset = geometry.openingOffset(
+                    minute: minute, viewportHeight: viewport, topInset: 0, bottomInset: 104)
+                let y = geometry.y(minute: Double(minute))
+                let highest = geometry.contentHeight + 104 - viewport
+                // Only at the very end of the day, where the grid cannot scroll further, may the
+                // edge stay inside an hour.
+                if offset < highest - MVCalendarGridGeometry.hourHeight {
+                    let top = geometry.minute(y: offset + MVCalendarGridGeometry.edgePadding)
+                    XCTAssertEqual(
+                        top.truncatingRemainder(dividingBy: 60), 0, accuracy: 0.0001, "\(viewport) \(minute)")
+                }
+                XCTAssertTrue(y >= offset && y <= offset + viewport - 104, "\(minute) out of sight in \(viewport)")
             }
         }
+        // The case of the large-text Week: now at 14:02 in a 510.67 point viewport put the edge 10
+        // points into 11:00, cutting its label and the 11:00 blocks' titles.
+        let large = geometry.openingOffset(minute: 14 * 60 + 2, viewportHeight: 510.67, topInset: 0, bottomInset: 104)
+        XCTAssertEqual(geometry.minute(y: large + MVCalendarGridGeometry.edgePadding), 11 * 60, accuracy: 0.0001)
+    }
+
+    func testOnlyWholeTitleLinesAreDrawnInABlock() {
+        // A 45-minute block (36 points, one less drawn) holds two lines of 13.13 under its top room.
+        XCTAssertEqual(MVCalendarBlockTitle.linesThatFit(blockHeight: 35, lineHeight: 13.13), 2)
+        // 30 minutes: "Call / plumb" had its second line cut; one whole line fits.
+        XCTAssertEqual(MVCalendarBlockTitle.linesThatFit(blockHeight: 23, lineHeight: 13.13), 1)
+        // A line exactly as tall as the room fits; a hair taller does not.
+        XCTAssertEqual(MVCalendarBlockTitle.linesThatFit(blockHeight: 2 * 13 + 2, lineHeight: 13), 2)
+        XCTAssertEqual(MVCalendarBlockTitle.linesThatFit(blockHeight: 2 * 13 + 2, lineHeight: 13.1), 1)
+        // At large text an hour block holds two lines of 17.9, not the third that was cut.
+        XCTAssertEqual(MVCalendarBlockTitle.linesThatFit(blockHeight: 47, lineHeight: 17.9), 2)
+        // The shortest block keeps its one line whole, centred instead of under the room above.
+        XCTAssertEqual(MVCalendarBlockTitle.linesThatFit(blockHeight: 15, lineHeight: 14.3), 1)
+        XCTAssertEqual(MVCalendarBlockTitle.topPadding(blockHeight: 15, lineHeight: 14.3), 0.35, accuracy: 0.0001)
+        XCTAssertEqual(MVCalendarBlockTitle.topPadding(blockHeight: 47, lineHeight: 14.3), 2)
+        XCTAssertEqual(MVCalendarBlockTitle.linesThatFit(blockHeight: 15, lineHeight: 17.9), 0, "nothing cut")
     }
 
     func testTheTodayArrowPointsWhereTodayIs() {

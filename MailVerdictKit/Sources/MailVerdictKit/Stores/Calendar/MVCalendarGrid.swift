@@ -46,17 +46,16 @@ public struct MVCalendarGridGeometry: Equatable, Sendable {
         }
     }
 
-    /// Half the height of an hour label, which is centred on its line.
-    public static let labelHalfHeight = 8.0
-
     /// The offset a grid opens at: `minute` a third of the way down what is visible between the
-    /// insets, kept inside the content, and moved up a little where an hour's label would
-    /// otherwise be cut in half by the top edge.
+    /// insets, kept inside the content, then moved up to the hour that starts there
+    /// (`startingAtAnHour`) unless that takes the minute out of sight.
     public func openingOffset(minute: Int, viewportHeight: Double, topInset: Double, bottomInset: Double) -> Double {
         let visible = max(viewportHeight - topInset - bottomInset, 0)
         let wanted = y(minute: Double(minute)) - visible / 3 - topInset
-        return wholeTopLabel(
-            clamped(wanted, viewportHeight: viewportHeight, topInset: topInset, bottomInset: bottomInset))
+        let kept = clamped(wanted, viewportHeight: viewportHeight, topInset: topInset, bottomInset: bottomInset)
+        let atAnHour = startingAtAnHour(kept)
+        // At the end of the day the move up could take the minute below what shows; it stays put.
+        return y(minute: Double(minute)) <= atAnHour + topInset + visible ? atAnHour : kept
     }
 
     /// Where a page opens: today with the time now a third down what is visible; any other day
@@ -68,7 +67,7 @@ public struct MVCalendarGridGeometry: Equatable, Sendable {
             return openingOffset(minute: now, viewportHeight: viewportHeight, topInset: 0, bottomInset: bottomInset)
         }
         let top = y(minute: Double(Self.topMinute(of: page))) - Self.edgePadding
-        return clamped(top, viewportHeight: viewportHeight, topInset: 0, bottomInset: bottomInset)
+        return startingAtAnHour(clamped(top, viewportHeight: viewportHeight, topInset: 0, bottomInset: bottomInset))
     }
 
     /// The hour at the top of a page that does not show today: the hour before its first timed
@@ -84,16 +83,13 @@ public struct MVCalendarGridGeometry: Equatable, Sendable {
         return min(max(offset, lowest), highest)
     }
 
-    /// An offset that would cut an hour's label at the top edge, moved up until the label is
-    /// whole. Moving up only, it never passes the content's end.
-    func wholeTopLabel(_ offset: Double) -> Double {
-        for hour in 0...24 {
-            let line = y(minute: Double(hour * 60))
-            if offset > line - Self.labelHalfHeight, offset < line + Self.labelHalfHeight {
-                return max(line - Self.edgePadding, 0)
-            }
-        }
-        return offset
+    /// An opening offset moved up so what shows starts at an hour: its line `edgePadding` under
+    /// the edge, its label whole, and every block starting in that hour whole with its title.
+    /// An edge anywhere inside an hour hides the label above it and cuts the blocks that hour
+    /// started through their titles. It moves up by less than an hour and never past the start.
+    func startingAtAnHour(_ offset: Double) -> Double {
+        let hour = max(Int((minute(y: offset + Self.edgePadding + 0.001) / 60).rounded(.down)), 0)
+        return min(max(y(minute: Double(hour * 60)) - Self.edgePadding, 0), offset)
     }
 }
 
