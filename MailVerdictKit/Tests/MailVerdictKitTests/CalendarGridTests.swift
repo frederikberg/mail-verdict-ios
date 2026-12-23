@@ -198,19 +198,109 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(train.map { [$0.startColumn, $0.endColumn] }, [1, 1])
         let conference = three.allDay.first { $0.title == "Conference" }
         XCTAssertEqual(conference.map { [$0.startColumn, $0.endColumn] }, [0, 1])
-        XCTAssertEqual(three.foldedPerColumn, [0, 0, 0])
     }
 
-    func testMoreThanTwoAllDayRowsFoldSoTheRowNeverGrows() async {
-        let events = (0..<3).map { n in
-            CalendarFixture.event(
-                20 + n, "All day \(n)", start: CalendarFixture.instant("2026-12-22T00:00:00Z"),
-                end: CalendarFixture.instant("2026-12-23T00:00:00Z"), allDay: true)
+    // MARK: - The all-day area
+
+    /// Midnight UTC of `day` to midnight UTC `days` later: an all-day event on the wire.
+    private func allDay(
+        _ n: Int, _ title: String, _ day: String, days: Int = 1, calendar: UUID = CalendarFixture.personal,
+        rrule: String? = nil
+    ) -> EventInstance {
+        let start = CalendarFixture.instant("\(day)T00:00:00Z")
+        return CalendarFixture.event(
+            n, title, start: start, end: start.addingTimeInterval(TimeInterval(days) * 86_400), calendar: calendar,
+            allDay: true, rrule: rrule)
+    }
+
+    func testADayFullOfAllDayEventsShowsEveryOneAndTheirOrder() async {
+        // Six on Wednesday the 23rd, entered in no particular order: a birthday, two Work events,
+        // two Personal ones of which one runs three days, and a Work event over two days.
+        let store = await makeStore([
+            allDay(20, "Payday", "2026-12-23", rrule: "FREQ=MONTHLY"),
+            allDay(21, "No meetings", "2026-12-23", calendar: CalendarFixture.work),
+            allDay(22, "Archive day", "2026-12-23", calendar: CalendarFixture.work),
+            allDay(23, "Vacation", "2026-12-23", days: 3),
+            allDay(24, "Stand-in for Mira", "2026-12-23", days: 2, calendar: CalendarFixture.work),
+        ])
+        store.setBirthdays(from: [
+            ContactResponse(
+                id: CalendarFixture.id(90), addressbookId: CalendarFixture.id(500), addressbookName: "Personal",
+                readOnly: false, summary: "Clara Neumann", birthday: "1992-12-23",
+                name: ContactNameIO(given: "Clara", family: "Neumann"))
+        ])
+        let wednesday = CalendarFixture.day("2026-12-23")
+        for columns in [1, 3] {
+            let page = page(store, from: wednesday, columns: columns)
+            // Nothing is folded away: every event has a pill, each in a lane of its own. The
+            // events over several days come first, longest first, then the day's own events by
+            // calendar (Personal before Work, as the calendars are listed) and by title, and the
+            // birthday last.
+            XCTAssertEqual(
+                page.allDay.sorted { $0.lane < $1.lane }.map(\.title),
+                [
+                    "Vacation", "Stand-in for Mira", "Payday", "Archive day", "No meetings",
+                    "Clara Neumann’s birthday",
+                ], "\(columns) columns")
+            XCTAssertEqual(page.allDayLaneCount, 6)
+            XCTAssertEqual(page.allDay.first { $0.title == "Payday" }?.repeats, true)
+            XCTAssertEqual(page.allDay.first { $0.isBirthday }?.title, "Clara Neumann’s birthday")
         }
-        let store = await makeStore(events)
-        let day = page(store, from: CalendarFixture.day("2026-12-22"), columns: 1)
-        XCTAssertEqual(day.allDay.map(\.lane), [0])
-        XCTAssertEqual(day.foldedPerColumn, [2])
+    }
+
+    func testAnEventOverSeveralDaysKeepsOneLaneAcrossThemAboveEachDaysOwn() async {
+        // Tuesday holds two of its own, Wednesday one of its own and a two-day stand-in that
+        // starts there, Thursday the stand-in's second day and one of its own.
+        let store = await makeStore([
+            allDay(20, "Recycling", "2026-12-22"),
+            allDay(21, "School closed", "2026-12-22"),
+            allDay(22, "Payday", "2026-12-23"),
+            allDay(23, "Stand-in for Mira", "2026-12-23", days: 2, calendar: CalendarFixture.work),
+            allDay(24, "Bike service", "2026-12-24"),
+        ])
+        let three = page(store, from: CalendarFixture.day("2026-12-22"), columns: 3)
+        let standIn = three.allDay.filter { $0.title == "Stand-in for Mira" }
+        // One pill across both its days, not one per day, in the lane above Wednesday's and
+        // Thursday's own events.
+        XCTAssertEqual(standIn.map { [$0.startColumn, $0.endColumn] }, [[1, 2]])
+        let lane = try? XCTUnwrap(standIn.first?.lane)
+        for title in ["Payday", "Bike service"] {
+            XCTAssertGreaterThan(three.allDay.first { $0.title == title }?.lane ?? -1, lane ?? .max, title)
+        }
+        // Every pill of a lane is apart from the others in that lane.
+        for item in three.allDay {
+            let overlapping = three.allDay.filter {
+                $0.lane == item.lane && $0.key != item.key && $0.startColumn <= item.endColumn
+                    && item.startColumn <= $0.endColumn
+            }
+            XCTAssertTrue(overlapping.isEmpty, item.title)
+        }
+        XCTAssertEqual(three.allDay.count, 5)
+    }
+
+    func testTheAllDayAreaShowsUpToThreeRowsAndAHalfAndChangesHeightOnlyWhenThePageTurns() {
+        XCTAssertEqual(MVCalendarAllDayArea.rows(lanes: 0), 0)
+        XCTAssertEqual(MVCalendarAllDayArea.rows(lanes: 2), 2)
+        XCTAssertEqual(MVCalendarAllDayArea.rows(lanes: 3), 3)
+        // More than three: three and a half, the cut row telling there is more to scroll to.
+        XCTAssertEqual(MVCalendarAllDayArea.rows(lanes: 4), 3.5)
+        XCTAssertEqual(MVCalendarAllDayArea.rows(lanes: 9), 3.5)
+
+        var area = MVCalendarAllDayArea()
+        XCTAssertTrue(area.pageTurned(lanes: 2))
+        XCTAssertEqual(area.rows, 2)
+        // While the page is read: an event removed leaves the height, one more lane grows it once.
+        XCTAssertFalse(area.contentChanged(lanes: 1))
+        XCTAssertEqual(area.rows, 2)
+        XCTAssertTrue(area.contentChanged(lanes: 3))
+        XCTAssertEqual(area.rows, 3)
+        XCTAssertFalse(area.contentChanged(lanes: 3))
+        // Turning the page takes the new page's height, smaller too, and none for a page without.
+        XCTAssertTrue(area.pageTurned(lanes: 6))
+        XCTAssertEqual(area.rows, 3.5)
+        XCTAssertTrue(area.pageTurned(lanes: 0))
+        XCTAssertEqual(area.rows, 0)
+        XCTAssertFalse(area.pageTurned(lanes: 0))
     }
 
     func testTheLooksOfAnInvitationTentativeFreeAndAnEventWaitingOnThePhone() async {
@@ -313,7 +403,7 @@ final class CalendarGridTests: XCTestCase {
         }
         let day = MVCalendarGridBuilder.page(firstDay: today, columns: 1, input: input)
         XCTAssertEqual(day.allDay.map(\.title), [title])
-        XCTAssertEqual(day.foldedPerColumn, [0])
+        XCTAssertEqual(day.allDayLaneCount, 1)
         XCTAssertEqual(day.columns[0].blocks.first { $0.title == "Dentist" }?.columns, 1)
         let month = MVCalendarMonthBuilder.week(
             index.week(of: today), in: index, focus: CalendarFixture.month(2026, 12), input: input)
@@ -321,7 +411,7 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(month.days[0].accessibilityLabel, "Monday 21 December, today, 4 events")
     }
 
-    func testDayHasOneAllDayLaneThatFoldsAtItsEndAndBarsSayTheyRunOn() async {
+    func testAPillOverDaysBeyondThePageSaysItRunsOn() async {
         let events = [
             CalendarFixture.event(
                 20, "Conference", start: CalendarFixture.instant("2026-12-20T00:00:00Z"),
@@ -332,13 +422,11 @@ final class CalendarGridTests: XCTestCase {
         ]
         let store = await makeStore(events)
         let day = page(store, from: today, columns: 1)
-        XCTAssertEqual(day.allDayLanes, 1)
-        XCTAssertEqual(day.allDay.map(\.title), ["Conference"])
-        XCTAssertEqual(day.foldedPerColumn, [1])
-        XCTAssertEqual(day.allDay.first.map { [$0.continuesBefore, $0.continuesAfter] }, [true, true])
+        XCTAssertEqual(day.allDay.map(\.title), ["Conference", "Holiday"])
+        XCTAssertEqual(
+            day.allDay.first { $0.title == "Conference" }.map { [$0.continuesBefore, $0.continuesAfter] },
+            [true, true])
         let three = page(store, from: today, columns: 3)
-        XCTAssertEqual(three.allDayLanes, 2)
-        XCTAssertEqual(three.foldedPerColumn, [0, 0, 0])
         XCTAssertEqual(
             three.allDay.first { $0.title == "Conference" }.map { [$0.continuesBefore, $0.continuesAfter] },
             [true, false])

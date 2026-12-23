@@ -5,8 +5,9 @@
 
     /// `/calendar/grid/state`: what the time grid and the month view show and where: the view,
     /// the first day of the page on screen and the selected day; per day column whether the day is
-    /// known and its blocks with their minutes and side-by-side columns; the all-day row and its
-    /// folds; the now line's time; the vertical offset, the visible height and the bottom inset;
+    /// known and its blocks with their minutes and side-by-side columns; the all-day items with
+    /// their lanes, the lanes the page needs, the rows the area shows and a row's height; the now
+    /// line's time; the vertical offset, the visible height and the bottom inset;
     /// the header's height; the month view's row height, the month in view and its first and last
     /// visible weeks; and the view menu's entries with the one ticked (a fixture cannot open a
     /// menu, so this is how the menu is read).
@@ -36,7 +37,10 @@
         /// The hour column's red and moving labels: "now 14:02", "moving 16:45".
         let gutter: [String]
         let unknownRuns: [String]
-        let folded: [Int]
+        let allDayLanes: Int
+        /// Rows the all-day area shows at once; past three it scrolls.
+        let allDayRows: Double
+        let allDayRowHeight: Double
         let nowText: String?
         let offsetY: Double
         let viewportHeight: Double

@@ -83,17 +83,40 @@ import Foundation
 
         // MARK: - Building
 
-        public static func make(now: Date = Date(), calendar: Calendar = .current) -> Corpus {
-            let builder = Builder(now: now, calendar: calendar)
+        /// `allDayStack` adds the three days of `allDayStackDay`, which hold many all-day events: on for
+        /// the screens that picture them (`c3-allday…`), off for every other, whose pictures stay as
+        /// they are.
+        public static func make(
+            now: Date = Date(), calendar: Calendar = .current, allDayStack: Bool = showsAllDayStack()
+        ) -> Corpus {
+            let builder = Builder(now: now, calendar: calendar, allDayStack: allDayStack)
             return Corpus(
                 davAccounts: builder.davAccounts, calendars: builder.calendars, events: builder.events,
                 links: builder.links, settings: builder.settings, addressbooks: builder.addressbooks,
                 contacts: builder.contacts, groups: builder.groups)
         }
 
+        /// Whether this launch pictures the days full of all-day events.
+        public static func showsAllDayStack(screen: String? = MVFixtureLaunch.targetScreenId()) -> Bool {
+            screen?.hasPrefix("c3-allday") == true
+        }
+
+        /// How many days after today the first of the three all-day days is: the third day of the
+        /// week after next, so the three share one week whichever day it starts on, and none is a
+        /// Sunday (the free Sunday of c9-5) or near the corpus' other all-day events. The days hold
+        /// 2, 4 and 6 all-day events: a vacation over all three, a stand-in over the last two, an
+        /// invitation not answered, a monthly payday, a holiday of a read-only calendar, a to-do and
+        /// Jonas Albrecht's birthday.
+        public static func allDayStackDay(now: Date, calendar: Calendar = .current) -> Int {
+            let weekday = calendar.component(.weekday, from: now)
+            let toNextWeek = (calendar.firstWeekday - weekday + 7) % 7
+            return (toNextWeek == 0 ? 7 : toNextWeek) + 7 + 2
+        }
+
         private struct Builder {
             let now: Date
             let calendar: Calendar
+            let allDayStack: Bool
 
             private let sam = EventOrganizer(email: "sam@example.com", cn: "Sam Berger")
 
@@ -372,7 +395,43 @@ import Foundation
                         end: at(2, 13),
                         syncError: "Your last change to this event was replaced by the server's own version."))
 
+                if allDayStack { all += allDayStackEvents }
                 return all.sorted { ($0.dtstart, $0.summary) < ($1.dtstart, $1.summary) }
+            }
+
+            private var stackDay: Int { CalendarContactsFixtureCorpus.allDayStackDay(now: now, calendar: calendar) }
+
+            /// The three days full of all-day events (`allDayStackDay`).
+            private var allDayStackEvents: [EventInstance] {
+                let first = stackDay
+                func allDay(_ n: Int, _ summary: String, _ calendarId: UUID, from: Int, days: Int = 1) -> EventInstance
+                {
+                    event(
+                        id(0x120 + n), summary, calendar: calendarId, start: utcDay(first + from),
+                        end: utcDay(first + from + days), allDay: true)
+                }
+                let payday = utcDay(first + 2)
+                return [
+                    allDay(0, "Vacation", personalCalendarId, from: 0, days: 3),
+                    allDay(1, "No meetings", workCalendarId, from: 0),
+                    allDay(2, "Stand-in for Mira", workCalendarId, from: 1, days: 2),
+                    allDay(3, "Recycling pickup", personalCalendarId, from: 1),
+                    event(
+                        id(0x124), "Ada's farewell", calendar: workCalendarId, start: utcDay(first + 1),
+                        end: utcDay(first + 2), allDay: true,
+                        organizer: EventOrganizer(email: "ada@example.org", cn: "Ada Lovelace"),
+                        attendees: [attendee("Sam Berger", "sam@example.com", .needsAction)], partstat: .needsAction),
+                    event(
+                        id(0x125), "Payday", calendar: personalCalendarId, start: payday,
+                        end: payday.addingTimeInterval(86_400), allDay: true, rrule: "FREQ=MONTHLY",
+                        recurrence: recurrenceId(payday, allDay: true)),
+                    event(
+                        id(0x126), "Public holiday", calendar: sharedCalendarId, start: utcDay(first + 2),
+                        end: utcDay(first + 3), allDay: true, readOnly: true),
+                    event(
+                        id(0x127), "✓ Pick up the bike", calendar: todosCalendarId, start: utcDay(first + 2),
+                        end: utcDay(first + 3), allDay: true, transparency: .transparent),
+                ]
             }
 
             // MARK: Contacts
@@ -456,7 +515,8 @@ import Foundation
                         categories: ["Work"], urls: ["mira-klein.example.com/weblog"]),
                     contact(
                         id(0x210), "Jonas Albrecht", organization: "Webwerk GmbH",
-                        emails: [("jonas.albrecht@webwerk.example", "work")]),
+                        emails: [("jonas.albrecht@webwerk.example", "work")],
+                        birthday: allDayStack ? birthday(daysFromToday: stackDay + 2, year: 1988) : nil),
                     contact(id(0x20c), "Opa Heinz", phones: [("+49 2402 555 011", "home")], categories: ["Family"]),
                     contact(
                         id(0x20d), "Rosa Lindqvist", emails: [("rosa@example.com", "private")],

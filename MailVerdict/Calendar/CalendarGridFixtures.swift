@@ -12,6 +12,8 @@
         @MainActor static var question: CalendarDropQuestion?
         /// Set by a screenshot before its grid is made: the minute it opens on, a third down.
         @MainActor static var openingMinute: Int?
+        /// Set by a screenshot before its grid is made: the all-day area opens at its last lane.
+        @MainActor static var allDayScrolledToEnd = false
 
         /// Records, for `/calendar/fixture-clock`, whether the calendar's events stand where the
         /// fixture clock puts them: the Dentist at 58 minutes after the run's 14:02. Events placed

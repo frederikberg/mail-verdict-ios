@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// The time grid of Day, 3 Days and Week: a fixed hour column, the day pages beside it, and above
-/// them the day headers and the all-day row, paging with the pages.
+/// them the day headers and the all-day area, paging with the pages.
 ///
 /// The pages are three, the shown one between its two neighbours; when a swipe settles on a
 /// neighbour, the store's selected day moves by a page and the three are shown again around it,
@@ -11,6 +11,11 @@ import UIKit
 /// position in it is the hour height times the time (`MVCalendarGridGeometry`), so the grid opens
 /// exactly where it should: now, or 08:00 on another day, a third down what is visible. The
 /// grid's bottom inset is what the screen draws over it, so its last hour scrolls clear.
+///
+/// The all-day area is as many lanes high as `MVCalendarAllDayArea` says: it takes the height of
+/// the page on screen when the person turns the page or a day is chosen elsewhere, animated once
+/// the page has settled, and only grows while a page is read. Its lane height is measured from the
+/// pill's font at the text size in use.
 ///
 /// A long press on an event lifts it (or shakes it, with the reason it cannot move); the finger
 /// then moves it in steps of a quarter hour, with a tick per step, across days, scrolling the
@@ -24,8 +29,6 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         var open: (MVEventKey) -> Void
         /// A day header in 3 Days or Week: that day in Day.
         var openDay: (MVCalendarDay) -> Void
-        /// "+3" in the all-day row: that day in the List, where every event is listed.
-        var openList: (MVCalendarDay) -> Void
         var drop: (EventInstance, Date, Date) -> Void
         var refuse: (String) -> Void
         /// Whether the server can be reached now: a move is refused at the lift without it.
@@ -65,7 +68,9 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private var gutterHost: UIHostingController<CalendarGridGutter>?
     private var headerGutterHost: UIHostingController<CalendarGridHeaderGutter>?
     private var headerHeight: CGFloat = 0
-    private var measuredFor: (UIContentSizeCategory, CGFloat)?
+    private var measuredFor: (UIContentSizeCategory, CGFloat, Double)?
+    private var allDayArea = MVCalendarAllDayArea()
+    private var allDayRowHeight: CGFloat = CalendarAllDayPill.rowHeight(for: .large)
     /// The first day of the page on screen.
     private(set) var firstDay: MVCalendarDay
     private var hasOpened = false
@@ -126,6 +131,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         vertical.showsVerticalScrollIndicator = true
         vertical.scrollsToTop = false
         vertical.accessibilityIdentifier = "calendar-grid"
+        allDayRowHeight = CalendarAllDayPill.rowHeight(for: traitCollection.preferredContentSizeCategory)
+        allDayArea.pageTurned(lanes: allDayLanesOnScreen)
 
         view.addSubview(headerPager)
         view.addSubview(vertical)
@@ -134,7 +141,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         let gutter = host(CalendarGridGutter(store: store, drag: drag, showsNow: false, width: Self.gutterWidth))
         vertical.addSubview(gutter.view)
         gutterHost = gutter
-        let headerGutter = host(CalendarGridHeaderGutter(store: store, firstDay: firstDay, view: shownView))
+        let headerGutter = host(headerGutterView())
         view.addSubview(headerGutter.view)
         headerGutterHost = headerGutter
 
@@ -183,19 +190,62 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private func headerView(_ step: Int) -> CalendarGridHeaderPage {
         CalendarGridHeaderPage(
             store: store, firstDay: day(ofPage: step), columns: columns, showsDays: showsDayHeaders,
+            allDayRows: allDayArea.rows, rowHeight: allDayRowHeight, allDayAnchor: allDayAnchor,
             openDay: { [weak self] day in self?.callbacks.openDay(day) },
-            openList: { [weak self] day in self?.callbacks.openList(day) },
             open: { [weak self] key in self?.callbacks.open(key) })
+    }
+
+    private func headerGutterView() -> CalendarGridHeaderGutter {
+        CalendarGridHeaderGutter(
+            store: store, firstDay: firstDay, view: shownView, allDayRows: allDayArea.rows,
+            rowHeight: allDayRowHeight)
+    }
+
+    /// A screenshot of a scrolled area opens it at its last lane.
+    private var allDayAnchor: UnitPoint {
+        #if DEBUG
+            return CalendarGridFixtures.allDayScrolledToEnd ? .bottom : .top
+        #else
+            return .top
+        #endif
+    }
+
+    /// The lanes the all-day items of the page on screen take.
+    private var allDayLanesOnScreen: Int {
+        MVCalendarGridBuilder.page(firstDay: firstDay, columns: columns, input: MVCalendarGridInput(store: store))
+            .allDayLaneCount
+    }
+
+    /// The all-day area follows the page on screen: its height when the person turned to it
+    /// (`turned`), else only more height when it needs more. A change is drawn on every header
+    /// and the grid below moves with it, animated once the grid is open.
+    private func followAllDayLanes(turned: Bool) {
+        let lanes = allDayLanesOnScreen
+        let changed = turned ? allDayArea.pageTurned(lanes: lanes) : allDayArea.contentChanged(lanes: lanes)
+        guard changed else { return }
+        showHeaders()
+        guard hasOpened else {
+            view.setNeedsLayout()
+            return
+        }
+        UIView.animate(withDuration: 0.25) {
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    private func showHeaders() {
+        for (index, host) in headerHosts.enumerated() { host.rootView = headerView(index - 1) }
+        headerGutterHost?.rootView = headerGutterView()
     }
 
     /// Every page and header shown again around `firstDay`, laid out at once so the swap and
     /// the offset written with it land in the same frame.
     private func showPages() {
         for (index, host) in pageHosts.enumerated() { host.rootView = pageView(index - 1) }
-        for (index, host) in headerHosts.enumerated() { host.rootView = headerView(index - 1) }
+        showHeaders()
         gutterHost?.rootView = CalendarGridGutter(
             store: store, drag: drag, showsNow: showsToday, width: Self.gutterWidth)
-        headerGutterHost?.rootView = CalendarGridHeaderGutter(store: store, firstDay: firstDay, view: shownView)
         for host in pageHosts + [gutterHost].compactMap({ $0 }) { host.view.layoutIfNeeded() }
         for host in headerHosts { host.view.layoutIfNeeded() }
         headerGutterHost?.view.layoutIfNeeded()
@@ -246,15 +296,21 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         publishDebugState()
     }
 
-    /// The header's height at this width and text size: the day headers (3 Days, Week) and the
-    /// two lanes of the all-day row, the same on every page.
+    /// The header's height at this width, text size and all-day height: the day headers (3 Days,
+    /// Week) and the all-day area, the same on every page.
     private func measureHeaderIfNeeded() {
         let category = traitCollection.preferredContentSizeCategory
         let width = pageWidth
-        guard width > 1, measuredFor.map({ $0.0 != category || $0.1 != width }) ?? true,
+        let rows = allDayArea.rows
+        guard width > 1, measuredFor.map({ $0.0 != category || $0.1 != width || $0.2 != rows }) ?? true,
             let host = headerHosts.first
         else { return }
-        measuredFor = (category, width)
+        measuredFor = (category, width, rows)
+        let rowHeight = CalendarAllDayPill.rowHeight(for: category)
+        if rowHeight != allDayRowHeight {
+            allDayRowHeight = rowHeight
+            showHeaders()
+        }
         let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         let scale = max(traitCollection.displayScale, 1)
         headerHeight = (size.height * scale).rounded(.up) / scale
@@ -307,11 +363,13 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
             _ = store.selectedDay
             _ = store.today
             _ = store.jump
+            _ = allDayLanesOnScreen
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.followSelectedDay()
                 self.followJumpToToday()
+                self.followAllDayLanes(turned: false)
                 self.observeStore()
             }
         }
@@ -338,6 +396,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
             showPages()
             centre()
         }
+        followAllDayLanes(turned: true)
     }
 
     private func reportToday() {
@@ -385,6 +444,9 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
             showPages()
             centre()
         }
+        // A page turned by holding a moving event at an edge keeps the area's height, so the
+        // grid stays where the finger is.
+        followAllDayLanes(turned: lift == nil && newBlockDay == nil)
     }
 
     private func page(by step: Int) {
@@ -614,7 +676,9 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
                         clock: store.clock, now: store.now, showsNow: showsToday, moving: drag.preview
                     ).filter { $0.kind != .hour }.map { "\($0.kind) \($0.text)" },
                     unknownRuns: page.unknownRuns.map { "\($0.startColumn)-\($0.endColumn) \($0.text)" },
-                    folded: page.foldedPerColumn, nowText: page.nowText, offsetY: Double(vertical.contentOffset.y),
+                    allDayLanes: page.allDayLaneCount, allDayRows: allDayArea.rows,
+                    allDayRowHeight: Double(allDayRowHeight), nowText: page.nowText,
+                    offsetY: Double(vertical.contentOffset.y),
                     viewportHeight: Double(vertical.bounds.height), bottomInset: Double(vertical.contentInset.bottom),
                     headerHeight: Double(headerHeight), pageWidth: Double(pageWidth),
                     pagerOffsetX: Double(pager.contentOffset.x)))
@@ -622,11 +686,14 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     }
 }
 
-/// Left of the header: the week number over Week's day headers, "all-day" beside the all-day row.
+/// Left of the header: the week number over Week's day headers, "all-day" at the top of the
+/// all-day area while there is one.
 struct CalendarGridHeaderGutter: View {
     let store: MVCalendarStore
     let firstDay: MVCalendarDay
     let view: MVCalendarView
+    let allDayRows: Double
+    let rowHeight: CGFloat
 
     var body: some View {
         VStack(spacing: 4) {
@@ -643,22 +710,24 @@ struct CalendarGridHeaderGutter: View {
             } else if view == .threeDays {
                 Color.clear.frame(maxHeight: .infinity)
             }
-            Text("all-day")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(height: CalendarGridHeaderPage.laneHeight)
-                .frame(
-                    maxHeight: CalendarGridHeaderPage.laneHeight
-                        * CGFloat(MVCalendarGridPage.allDayLanes(columns: view.gridColumns ?? 1)),
-                    alignment: .top
-                )
-                .accessibilityHidden(true)
+            if allDayRows > 0 {
+                allDayLabel
+            }
         }
         .padding(.bottom, 4)
         .padding(.horizontal, 2)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var allDayLabel: some View {
+        Text("all-day")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(height: rowHeight - CalendarAllDayPill.gap)
+            .frame(height: rowHeight * CGFloat(allDayRows), alignment: .top)
+            .accessibilityHidden(true)
     }
 
     private var weekNumber: Int {

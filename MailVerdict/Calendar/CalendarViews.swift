@@ -175,7 +175,6 @@ struct CalendarTimeViews<Lines: View>: View {
         CalendarGridController.Callbacks(
             open: { environment.navigationPath.append(store.destination(for: $0)) },
             openDay: { choice.open($0, in: .day, store: store) },
-            openList: { choice.open($0, in: .list, store: store) },
             drop: { event, start, end in drop(event, start: start, end: end) },
             refuse: { reason in environment.toasts.show(MVToast(variant: .info, message: reason, duration: 4)) },
             reachability: { connection.reachability },
