@@ -742,6 +742,39 @@ final class ReminderSchedulerTests: XCTestCase {
             .init(events: [], queue: [], windowIsKnown: true, remindersOn: false, mayNotify: true))
         XCTAssertNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
     }
+
+    func testAQueueNoticePastItsTimeSoundsOnceAndAgainOnlyWithNewWords() async {
+        let center = FakeNotificationCenter(), shown = MemoryShownList()
+        let scheduler = make(center, shown)
+        func queued(_ uid: String, _ summary: String) -> MVQueuedEvent {
+            MVQueuedEvent(
+                uid: uid, calendarId: UUID(), summary: summary, times: wireTimes, allDay: false,
+                start: instant("2026-12-22T11:30:00Z"), end: instant("2026-12-22T12:00:00Z"),
+                createdAt: instant("2026-12-21T07:00:00Z"))
+        }
+        let landlord = queued("u", "Call the landlord")
+        // Five hours after the event was made: the notice is due at once, and shows.
+        await scheduler.rebuild(
+            .init(events: [], queue: [landlord], windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertNotNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
+        center.fire(MVReminderPlan.queueNoticeIdentifier)
+
+        // Rebuilds while it is on screen, and after the person cleared it, sound nothing.
+        await scheduler.rebuild(
+            .init(events: [], queue: [landlord], windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertNil(center.pending[MVReminderPlan.queueNoticeIdentifier], "the same words were handed over again")
+        center.shownOnScreen.removeAll()
+        await scheduler.rebuild(
+            .init(events: [], queue: [landlord], windowIsKnown: true, remindersOn: true, mayNotify: true))
+        XCTAssertNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
+
+        // A second event waiting changes the words: one new notice.
+        await scheduler.rebuild(
+            .init(
+                events: [], queue: [landlord, queued("v", "Book the hall")], windowIsKnown: true, remindersOn: false,
+                mayNotify: true))
+        XCTAssertNotNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
+    }
 }
 
 // MARK: - The device switches

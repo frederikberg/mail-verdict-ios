@@ -33,6 +33,8 @@ public enum MVReminderPlan {
     /// The queue's notice, and when it shows after the oldest waiting event was made.
     public static let queueNoticeIdentifier = "mvq-unsent"
     public static let queueNoticeDelay: TimeInterval = 4 * 3600
+    /// The queue's notice carries its own words, so a notice already on screen is known by them.
+    public static let queueNoticeWordsKey = "mv_queue_words"
 
     /// The own copies wanted now: every reminder of an occurrence the server says reminds, and of
     /// every event waiting in the queue, that fires after `now` and within the window; nearest
@@ -118,15 +120,16 @@ public enum MVReminderPlan {
         let waiting = queue.filter { $0.state == .waiting }.sorted { $0.createdAt < $1.createdAt }
         guard let first = waiting.first else { return nil }
         let day = first.allDay ? MVCalendarDay(utcDayOf: first.start) : MVWallClock(first.start, in: clock.timeZone).day
+        let title = QueueNoticeWords.title(count: waiting.count)
+        let body = QueueNoticeWords.body(count: waiting.count, firstTitle: first.summary)
         return MVLocalReminder(
             identifier: queueNoticeIdentifier,
             deliverAt: max(first.createdAt.addingTimeInterval(queueNoticeDelay), now.addingTimeInterval(1)),
-            title: QueueNoticeWords.title(count: waiting.count),
-            body: QueueNoticeWords.body(count: waiting.count, firstTitle: first.summary), categoryIdentifier: nil,
-            threadIdentifier: thread, interruption: .active,
+            title: title, body: body, categoryIdentifier: nil, threadIdentifier: thread, interruption: .active,
             userInfo: [
                 PushNotificationKeys.kind: PushNotificationKeys.calendarQueueKind,
                 PushNotificationKeys.day: day.description,
+                queueNoticeWordsKey: "\(title)\n\(body)",
             ],
             shownEntry: nil)
     }

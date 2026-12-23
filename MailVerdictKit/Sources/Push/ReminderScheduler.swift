@@ -50,6 +50,10 @@ public final class MVReminderScheduler {
     private let clock: @Sendable () -> PushBannerClock
     private let now: @Sendable () -> Date
     private var running: Task<Void, Never>?
+    /// The words of the queue's notice last handed to the centre. The same words are handed over
+    /// once: past its time a notice is shown at once, and handing it over at every rebuild would
+    /// sound it again each time the calendar changes.
+    private var noticeWords: String?
     private var next: Input??
 
     public init(
@@ -89,6 +93,7 @@ public final class MVReminderScheduler {
         let delivered = await center.delivered()
 
         guard let input, input.mayNotify else {
+            noticeWords = nil
             center.removePending(own + pending.filter { $0 == MVReminderPlan.queueNoticeIdentifier })
             if input == nil {
                 center.removeDelivered(
@@ -124,8 +129,17 @@ public final class MVReminderScheduler {
         // The queue's notice follows the queue, whether or not reminders are on: it is about the
         // person's own events, not a reminder.
         if let notice = MVReminderPlan.queueNotice(queue: input.queue, now: now, clock: clock) {
-            await center.add(notice)
+            let words = notice.userInfo[MVReminderPlan.queueNoticeWordsKey]
+            let onScreen = delivered.contains {
+                $0.identifier == MVReminderPlan.queueNoticeIdentifier
+                    && $0.userInfo[MVReminderPlan.queueNoticeWordsKey] == words
+            }
+            if !onScreen, words != noticeWords {
+                await center.add(notice)
+                noticeWords = words
+            }
         } else {
+            noticeWords = nil
             center.removePending([MVReminderPlan.queueNoticeIdentifier])
             if delivered.contains(where: { $0.identifier == MVReminderPlan.queueNoticeIdentifier }) {
                 center.removeDelivered([MVReminderPlan.queueNoticeIdentifier])
