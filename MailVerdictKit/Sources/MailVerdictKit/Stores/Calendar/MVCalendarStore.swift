@@ -688,6 +688,17 @@ public final class MVCalendarStore {
         if placeBirthdays() { rebuild() }
     }
 
+    /// Draws Birthdays from the address book on the phone, then again once its read from the server
+    /// has ended: `load()` returns with the saved copy, before the server's answer, so a screen
+    /// opened ahead of that read would otherwise keep a book without the birthdays.
+    public func feedBirthdays(from book: MVContactsStore) async {
+        setBirthdays(from: book.contacts)
+        await book.load()
+        setBirthdays(from: book.contacts)
+        await book.settle()
+        setBirthdays(from: book.contacts)
+    }
+
     /// Places the birthdays in the years of the List's span; whether anything changed.
     private func placeBirthdays() -> Bool {
         let entries = MVBirthdayCalendar.entries(birthdayContacts, years: span.first.year...span.last.year)

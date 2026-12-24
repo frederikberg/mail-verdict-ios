@@ -19,6 +19,8 @@ struct CalendarSearchScreen: View {
     @FocusState private var focused: Bool
     /// The date column's width for these hits at the text size in use: the widest of its texts.
     @State private var columnWidth: CGFloat = 0
+    /// The address book Birthdays are drawn from, followed while the screen shows.
+    @State private var contacts: MVContactsStore?
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
@@ -55,6 +57,9 @@ struct CalendarSearchScreen: View {
             // The Birthdays search finds are drawn from the contacts on the phone, wherever search
             // was opened from.
             .task { await feedBirthdays() }
+            .onChange(of: contacts?.contacts) { _, latest in
+                if let latest { calendarStore.setBirthdays(from: latest) }
+            }
             #if DEBUG
                 .screenshotReady(route: .calendarSearch, environment: environment, connection: connection)
             #endif
@@ -62,9 +67,8 @@ struct CalendarSearchScreen: View {
 
     private func feedBirthdays() async {
         let book = ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
-        calendarStore.setBirthdays(from: book.contacts)
-        await book.load()
-        calendarStore.setBirthdays(from: book.contacts)
+        contacts = book
+        await calendarStore.feedBirthdays(from: book)
     }
 
     private var field: some View {
@@ -212,9 +216,7 @@ struct CalendarSearchScreen: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if store.hits.isEmpty, store.birthdays.isEmpty, let searched = store.searchedQuery, !store.isSearching,
-            store.failure == nil, !store.isUnsupported
-        {
+        if store.showsNoHits, let searched = store.searchedQuery {
             if case .phone = store.source {
                 // Not a spelling matter: only the saved months were looked through.
                 ContentUnavailableView(
@@ -331,6 +333,7 @@ struct CalendarSearchRowView: View {
 
     let row: MVEventSearchRow
     let columnWidth: CGFloat
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -346,16 +349,10 @@ struct CalendarSearchRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 titleLine
                 ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
-                    Label {
-                        Text(Self.marked(detail.text)).lineLimit(2)
-                    } icon: {
-                        Image(systemName: detail.symbol)
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    detailLine(detail)
                 }
                 if let hidden = row.hiddenLine {
-                    Label(hidden, systemImage: "eye.slash")
+                    Text("\(Image(systemName: "eye.slash")) \(hidden)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -364,6 +361,15 @@ struct CalendarSearchRowView: View {
         .opacity(row.isPast ? 0.6 : 1)
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+    }
+
+    /// The symbol and the words as one text, so at large sizes the words wrap under the symbol
+    /// across the whole width instead of in a narrow column beside it; more lines there.
+    private func detailLine(_ detail: MVEventSearchRow.Detail) -> some View {
+        Text("\(Image(systemName: detail.symbol)) \(Self.marked(detail.text))")
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
     }
 
     /// The pill beside the title while the title fits on its line whole; under it otherwise, so a

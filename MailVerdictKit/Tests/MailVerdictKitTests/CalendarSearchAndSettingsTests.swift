@@ -158,6 +158,29 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
         XCTAssertEqual(hidden.upcoming[1].hiddenLine, "In Birthdays, a hidden calendar")
     }
 
+    /// The server finds nothing for a name, and the address book on the phone is still being read
+    /// when the words are searched: once the book's read ends, the person's birthday is the list,
+    /// without typing again, and the list is not the "no results" state.
+    func testContactsArrivingAfterTheSearchAddTheBirthdayAndTheListIsNotEmpty() async {
+        let clara = ContactsTestData.contact(70, "Clara Neumann", birthday: "1992-12-24")
+        let book = MVContactsStore(
+            backend: FakeContactsServer([clara]), storage: MVMemoryContactsCopy(), saveDelay: .milliseconds(1))
+        let calendar = await calendarStore()
+        let store = MVEventSearchStore(
+            backend: ScriptedSearchServer(), calendarStore: calendar, recents: MVMemoryEventSearchRecents())
+        await store.submit("clara")
+        XCTAssertTrue(store.hits.isEmpty, "the server has no event with the name")
+        XCTAssertTrue(store.showsNoHits, "nothing is known yet: no results")
+
+        await calendar.feedBirthdays(from: book)
+        XCTAssertEqual(store.birthdays.map(\.title), ["Clara Neumann’s birthday"])
+        XCTAssertFalse(store.showsNoHits, "the birthday is a result")
+        let drawn = MVEventSearchList.sections(
+            store.hits, query: "clara", calendars: CalendarFixture.calendars(), now: now, clock: CalendarFixture.clock,
+            birthdays: store.birthdays)
+        XCTAssertEqual(drawn.upcoming.map(\.title.plain), ["Clara Neumann’s birthday"])
+    }
+
     /// Without a connection the phone searches its own copy and says so; a series is one hit, at its
     /// next occurrence.
     func testOfflineTheCopyIsSearchedAndSaidToBe() async {
