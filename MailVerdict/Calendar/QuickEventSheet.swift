@@ -60,6 +60,8 @@ struct QuickEventSheet: View {
         }
         .sheet(isPresented: questionShown) { questionSheet }
         .task {
+            // What the sheet before this one wrote of its line lands first.
+            await CalendarEditing.shared.quickDraftWrite?.value
             if !store.isOpen { await store.open() }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -278,14 +280,16 @@ struct QuickEventSheet: View {
     /// with the form's message.
     /// Saved: the sheet's work is done. Discarded: the line goes with the form, and so does the
     /// sheet. Closed with nothing changed: back to the sheet as it was.
+    /// The line's write is handed to the next sheet, which reads the stored line only after it.
     private func formFinished(_ outcome: EventFormOutcome) {
+        let store = self.store
         if case .discarded = outcome {
-            Task { await store.formDiscarded() }
+            CalendarEditing.shared.quickDraftWrite = Task { await store.formDiscarded() }
             dismiss()
             return
         }
         guard case .saved(let saved) = outcome else { return }
-        Task { await store.formSaved() }
+        CalendarEditing.shared.quickDraftWrite = Task { await store.formSaved() }
         EventFormToast.show(
             saved, calendarStore: CalendarStoreHolder.shared.store(for: connection, serverURL: serverURL),
             toasts: toasts)
@@ -298,7 +302,11 @@ struct QuickEventSheet: View {
     /// time, counted from the add; past it, nothing is said.
     private func closed() {
         let store = self.store
-        Task { await store.flushDraft() }
+        let before = CalendarEditing.shared.quickDraftWrite
+        CalendarEditing.shared.quickDraftWrite = Task {
+            await before?.value
+            await store.flushDraft()
+        }
         guard let added = store.added, store.canUndo else { return }
         toasts.show(
             MVToast(
