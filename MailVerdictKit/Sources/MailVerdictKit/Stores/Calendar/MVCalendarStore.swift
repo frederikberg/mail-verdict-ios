@@ -55,7 +55,18 @@ public final class MVCalendarStore {
     public private(set) var links: CalendarLinksOut?
     public private(set) var cache = MVCalendarCache()
     public private(set) var queue: [MVQueuedEvent] = []
-    public private(set) var invitationCount: Int?
+    /// What the tab's badge and the menu say; the line above the List is `invitationsLine`.
+    public private(set) var invitationCount: Int? {
+        didSet {
+            // A first count landing after the List drew its rows would push them down by its line,
+            // so the line waits for the List's next jump or opening (`showSelectedDayOnce`).
+            if oldValue == nil, (invitationCount ?? 0) > 0, hasShownSelectedDay, !cache.months.isEmpty {
+                holdsInvitationsLine = true
+            }
+        }
+    }
+    /// The first count came after the rows were drawn: its line is not drawn yet.
+    private var holdsInvitationsLine = false
     /// The person's defaults for new events (length, calendar, reminder), as last read.
     public private(set) var eventSettings: MVCalendarSettings?
     /// The calendar a new event went to last on this phone (`calendarPicked`).
@@ -390,6 +401,9 @@ public final class MVCalendarStore {
     }
 
     private func readCalendars() async {
+        // The count is asked beside the directory, not after it, so on a first start it usually
+        // lands before the months the List draws.
+        async let count = try? backend.openInvitationCount()
         do {
             async let calendars = backend.calendars()
             async let links = backend.calendarLinks()
@@ -399,7 +413,7 @@ public final class MVCalendarStore {
         } catch {
             if !error.mvIsCancellation { lastFailure = Failure(error) }
         }
-        if let count = try? await backend.openInvitationCount() { invitationCount = count }
+        if let count = await count { invitationCount = count }
         if let settings = try? await backend.calendarSettings() { eventSettings = settings }
         rebuild()
         saveSoon()
@@ -435,6 +449,7 @@ public final class MVCalendarStore {
     /// The List opens on the selected day, once per store: coming back to the screen keeps where
     /// the reader was.
     public func showSelectedDayOnce() {
+        holdsInvitationsLine = false
         guard !hasShownSelectedDay else { return }
         hasShownSelectedDay = true
         go(to: selectedDay)
@@ -455,6 +470,8 @@ public final class MVCalendarStore {
         }
         jumpSerial += 1
         jump = Jump(day: day, isNewDay: isNewDay, reveal: reveal, serial: jumpSerial)
+        // The List moves anyway: a line that waited is drawn with it.
+        holdsInvitationsLine = false
         rebuild()
         if let range = span.range(containing: day.calendarMonth), !freshMonths.contains(day.calendarMonth) {
             read(range, force: false)
@@ -579,9 +596,10 @@ public final class MVCalendarStore {
         (clock.monthName(month), month.year == today.year ? nil : String(month.year))
     }
 
-    /// "4 invitations wait for you"; `nil` when nothing waits or the server cannot say.
+    /// "4 invitations wait for you"; `nil` when nothing waits, the server cannot say, or the first
+    /// count came after the List's rows were drawn and waits for the List to move.
     public var invitationsLine: String? {
-        guard let invitationCount, invitationCount > 0 else { return nil }
+        guard !holdsInvitationsLine, let invitationCount, invitationCount > 0 else { return nil }
         return invitationCount == 1 ? "1 invitation waits for you" : "\(invitationCount) invitations wait for you"
     }
 
