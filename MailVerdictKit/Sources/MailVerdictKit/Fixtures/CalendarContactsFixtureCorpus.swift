@@ -382,7 +382,7 @@ import Foundation
                         transparency: .transparent))
                 all.append(
                     event(
-                        id(0x110), "✓ Book train to Utrecht", calendar: todosCalendarId, start: utcDay(3),
+                        id(0x110), "Book train to Utrecht", calendar: todosCalendarId, start: utcDay(3),
                         end: utcDay(4), allDay: true, transparency: .transparent))
 
                 all.append(
@@ -429,7 +429,7 @@ import Foundation
                         id(0x126), "Public holiday", calendar: sharedCalendarId, start: utcDay(first + 2),
                         end: utcDay(first + 3), allDay: true, readOnly: true),
                     event(
-                        id(0x127), "✓ Pick up the bike", calendar: todosCalendarId, start: utcDay(first + 2),
+                        id(0x127), "Pick up the bike", calendar: todosCalendarId, start: utcDay(first + 2),
                         end: utcDay(first + 3), allDay: true, transparency: .transparent),
                 ]
             }
