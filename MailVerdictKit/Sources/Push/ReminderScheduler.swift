@@ -50,10 +50,6 @@ public final class MVReminderScheduler {
     private let clock: @Sendable () -> PushBannerClock
     private let now: @Sendable () -> Date
     private var running: Task<Void, Never>?
-    /// The words of the queue's notice last handed to the centre. The same words are handed over
-    /// once: past its time a notice is shown at once, and handing it over at every rebuild would
-    /// sound it again each time the calendar changes.
-    private var noticeWords: String?
     private var next: Input??
 
     public init(
@@ -91,9 +87,11 @@ public final class MVReminderScheduler {
         let pending = pendingRequests.map(\.identifier)
         let own = pending.filter(ReminderName.isOwn)
         let delivered = await center.delivered()
+        let stored = shown.load()
+        let reminderEntries = stored.filter { !MVReminderPlan.isQueueNoticeEntry($0) }
+        let noticeEntries = stored.filter(MVReminderPlan.isQueueNoticeEntry)
 
         guard let input, input.mayNotify else {
-            noticeWords = nil
             center.removePending(own + pending.filter { $0 == MVReminderPlan.queueNoticeIdentifier })
             if input == nil {
                 center.removeDelivered(
@@ -102,9 +100,12 @@ public final class MVReminderScheduler {
                     })
                 shown.save([])
             } else {
+                // A notice taken back before its time was never heard, so it is handed over again
+                // once the phone may notify; one that sounded stays sounded.
                 shown.save(
                     MVReminderPlan.shownList(
-                        previous: shown.load(), scheduled: [], pending: [], takenBack: Set(own), now: now))
+                        previous: reminderEntries, scheduled: [], pending: [], takenBack: Set(own), now: now)
+                        + noticeEntries.filter { $0.firesAt <= now })
             }
             return
         }
@@ -128,19 +129,23 @@ public final class MVReminderScheduler {
         for reminder in changes.add { await center.add(reminder) }
 
         // The queue's notice follows the queue, whether or not reminders are on: it is about the
-        // person's own events, not a reminder.
+        // person's own events, not a reminder. The same words are handed over once, recorded in the
+        // stored list: past its time a notice shows at once, so handing it over again in a later
+        // rebuild, or in the next process, would sound it again for as long as the event waits.
+        var noticeEntry: ReminderShownEntry?
         if let notice = MVReminderPlan.queueNotice(queue: input.queue, now: now, clock: clock) {
-            let words = notice.userInfo[MVReminderPlan.queueNoticeWordsKey]
-            let onScreen = delivered.contains {
+            let words = notice.userInfo[MVReminderPlan.queueNoticeWordsKey] ?? ""
+            let name = MVReminderPlan.queueNoticeEntryName(words: words)
+            let sameWords: ((identifier: String, userInfo: [String: String])) -> Bool = {
                 $0.identifier == MVReminderPlan.queueNoticeIdentifier
                     && $0.userInfo[MVReminderPlan.queueNoticeWordsKey] == words
             }
-            if !onScreen, words != noticeWords {
+            noticeEntry = noticeEntries.first { $0.name == name }
+            if noticeEntry == nil, !delivered.contains(where: sameWords), !pendingRequests.contains(where: sameWords) {
                 await center.add(notice)
-                noticeWords = words
             }
+            if noticeEntry == nil { noticeEntry = ReminderShownEntry(name: name, firesAt: notice.deliverAt, uid: nil) }
         } else {
-            noticeWords = nil
             center.removePending([MVReminderPlan.queueNoticeIdentifier])
             if delivered.contains(where: { $0.identifier == MVReminderPlan.queueNoticeIdentifier }) {
                 center.removeDelivered([MVReminderPlan.queueNoticeIdentifier])
@@ -155,7 +160,8 @@ public final class MVReminderScheduler {
         let pendingAfter = Set(own).subtracting(takenBack).union(changes.add.map(\.identifier))
         shown.save(
             MVReminderPlan.shownList(
-                previous: shown.load(), scheduled: wanted, pending: pendingAfter, takenBack: takenBack, now: now))
+                previous: reminderEntries, scheduled: wanted, pending: pendingAfter, takenBack: takenBack, now: now)
+                + (noticeEntry.map { [$0] } ?? []))
     }
 
     /// Remind in 10 min, on the reminder a notification carries.

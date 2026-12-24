@@ -798,6 +798,70 @@ final class ReminderSchedulerTests: XCTestCase {
                 mayNotify: true))
         XCTAssertNotNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
     }
+
+    func testAQueueNoticeHeardOnceStaysSilentInEveryLaterProcess() async {
+        let center = FakeNotificationCenter(), shown = MemoryShownList()
+        func queued(_ uid: String, _ summary: String) -> MVQueuedEvent {
+            MVQueuedEvent(
+                uid: uid, calendarId: UUID(), summary: summary, times: wireTimes, allDay: false,
+                start: instant("2026-12-22T11:30:00Z"), end: instant("2026-12-22T12:00:00Z"),
+                createdAt: instant("2026-12-21T07:00:00Z"))
+        }
+        let landlord = queued("u", "Call the landlord")
+        await make(center, shown).rebuild(
+            .init(events: [], queue: [landlord], windowIsKnown: true, remindersOn: false, mayNotify: true))
+        center.fire(MVReminderPlan.queueNoticeIdentifier)
+        center.shownOnScreen.removeAll()
+
+        // A cold start, a background refresh, a silent wake: each a new scheduler over the same
+        // centre and the same stored list.
+        for minutes in [5, 60, 600] {
+            let later = MVReminderScheduler(
+                center: center, shown: shown, clock: { clock24 },
+                now: { instant("2026-12-21T12:00:00Z").addingTimeInterval(Double(minutes) * 60) })
+            await later.rebuild(
+                .init(events: [], queue: [landlord], windowIsKnown: true, remindersOn: true, mayNotify: true))
+            XCTAssertNil(center.pending[MVReminderPlan.queueNoticeIdentifier], "sounded again after \(minutes) min")
+        }
+
+        // New words still sound, once.
+        let fresh = make(center, shown)
+        let both = [landlord, queued("v", "Book the hall")]
+        await fresh.rebuild(
+            .init(events: [], queue: both, windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertNotNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
+        center.fire(MVReminderPlan.queueNoticeIdentifier)
+        center.shownOnScreen.removeAll()
+        await make(center, shown).rebuild(
+            .init(events: [], queue: both, windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
+
+        // Once the queue was sent, the same words later are news again.
+        await make(center, shown).rebuild(
+            .init(events: [], queue: [], windowIsKnown: true, remindersOn: false, mayNotify: true))
+        await make(center, shown).rebuild(
+            .init(events: [], queue: both, windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertNotNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
+    }
+
+    func testAQueueNoticeTakenBackBeforeItSoundedIsHandedOverAgain() async {
+        let center = FakeNotificationCenter(), shown = MemoryShownList()
+        let queued = MVQueuedEvent(
+            uid: "u", calendarId: UUID(), summary: "Call the landlord", times: wireTimes, allDay: false,
+            start: instant("2026-12-22T11:30:00Z"), end: instant("2026-12-22T12:00:00Z"),
+            createdAt: instant("2026-12-21T10:00:00Z"))
+        await make(center, shown).rebuild(
+            .init(events: [], queue: [queued], windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertNotNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
+        // Notifications turned off in Settings before 14:00, and on again.
+        await make(center, shown).rebuild(
+            .init(events: [], queue: [queued], windowIsKnown: true, remindersOn: false, mayNotify: false))
+        XCTAssertNil(center.pending[MVReminderPlan.queueNoticeIdentifier])
+        await make(center, shown).rebuild(
+            .init(events: [], queue: [queued], windowIsKnown: true, remindersOn: false, mayNotify: true))
+        XCTAssertEqual(
+            center.pending[MVReminderPlan.queueNoticeIdentifier]?.deliverAt, instant("2026-12-21T14:00:00Z"))
+    }
 }
 
 // MARK: - The device switches
