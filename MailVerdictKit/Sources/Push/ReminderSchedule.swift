@@ -134,6 +134,15 @@ public enum MVReminderPlan {
             shownEntry: nil)
     }
 
+    /// The shown list's entry for the queue's notice handed over with `words`. It lives beside the
+    /// reminders' entries so a later process knows the notice was already handed over: the same
+    /// words sound once, whichever process asks again. No reminder id has this form.
+    public static func queueNoticeEntryName(words: String) -> String { "\(queueNoticeIdentifier)|\(words)" }
+
+    public static func isQueueNoticeEntry(_ entry: ReminderShownEntry) -> Bool {
+        entry.name.hasPrefix("\(queueNoticeIdentifier)|")
+    }
+
     public struct Changes: Equatable, Sendable {
         public var add: [MVLocalReminder]
         public var remove: [String]
