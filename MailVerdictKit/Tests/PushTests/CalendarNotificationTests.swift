@@ -481,7 +481,7 @@ final class HeldByMailReminderTests: XCTestCase {
         let own = try XCTUnwrap(
             MVReminderPlan.wanted(events: [lunch(.change, reminds: true)], queue: [], now: now, clock: clock24).first)
         XCTAssertEqual(own.deliverAt, instant("2026-12-21T13:45:45Z"))
-        XCTAssertEqual(own.body, "15:00 – 15:45 · Mensa · the organizer changed this, not applied yet")
+        XCTAssertEqual(own.body, "15:00 – 15:45 · Mensa · the organizer sent a change you have not accepted")
 
         let json: [String: Any] = [
             "v": 1, "alert_id": UUID().uuidString, "kind": PushNotificationKeys.reminderKind, "title": "Team lunch",
@@ -494,7 +494,7 @@ final class HeldByMailReminderTests: XCTestCase {
 
         let facts = try XCTUnwrap(ReminderFacts(userInfo: pushed.userInfo))
         let again = MVReminderPlan.snooze(facts, now: instant("2026-12-21T13:46:00Z"), clock: clock24)
-        XCTAssertTrue(again.body.hasSuffix(" · the organizer changed this, not applied yet"), again.body)
+        XCTAssertTrue(again.body.hasSuffix(" · the organizer sent a change you have not accepted"), again.body)
 
         let plain = try XCTUnwrap(
             MVReminderPlan.wanted(events: [lunch(nil, reminds: true)], queue: [], now: now, clock: clock24).first)
@@ -923,8 +923,7 @@ final class CalendarNotificationSettingsTests: XCTestCase {
         backend.updateError = MVError.transport("offline")
         let settings = make(backend)
         await settings.setReminders(true)
-        XCTAssertTrue(settings.remindersOn)
-        XCTAssertNotNil(settings.notice)
+        XCTAssertTrue(settings.remindersOn, "the phone follows the choice at once, saying nothing more")
         backend.updateError = nil
         let sent = await settings.syncServer(calendarShown: true)
         XCTAssertTrue(sent)
@@ -967,6 +966,8 @@ final class CalendarNotificationSettingsTests: XCTestCase {
         XCTAssertFalse(noPush.reminders.lineIsWarning)
         XCTAssertTrue(noPush.invitations.lineIsWarning)
         XCTAssertEqual(noPush.warning?.action, .pushSettings)
+        XCTAssertEqual(noPush.warning?.lead, "Reminders may come late on this phone:")
+        XCTAssertEqual(noPush.invitations.line, "On · cannot arrive until the server reaches this phone")
     }
 }
 

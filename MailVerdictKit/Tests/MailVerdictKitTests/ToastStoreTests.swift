@@ -4,6 +4,18 @@ import XCTest
 @MainActor
 final class ToastStoreTests: XCTestCase {
 
+    /// VoiceOver hears the message and then the button's word, as the Android client reads it.
+    func testWhatVoiceOverSaysIsTheMessageAndThenItsButton() {
+        XCTAssertEqual(MVToast(variant: .success, message: "Event deleted").spoken, "Event deleted")
+        XCTAssertEqual(
+            MVToast(variant: .success, message: "Event deleted", actionTitle: "Undo", action: {}).spoken,
+            "Event deleted. Undo.")
+        XCTAssertEqual(
+            MVToast(variant: .info, message: "Moved. The guests were not mailed.", actionTitle: "Undo", action: {})
+                .spoken,
+            "Moved. The guests were not mailed. Undo.")
+    }
+
     func testShowingAToastSetsCurrent() {
         let store = MVToastStore()
         store.show(MVToast(variant: .info, message: "Hi", duration: 0))
