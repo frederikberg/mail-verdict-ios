@@ -41,7 +41,6 @@ struct CalendarGridPageView: View {
 /// title's line height at the text size in use).
 struct CalendarGridDensity: Equatable {
     let isNarrow: Bool
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The width of an average letter of the title at the text size in use.
     let letterWidth: CGFloat
     /// The height of one line of the title at the text size in use.
