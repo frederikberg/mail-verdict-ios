@@ -190,24 +190,60 @@ struct QuickEventSheet: View {
 
     // MARK: - Chips
 
-    /// The value chips scroll; More, the way to the full form, stands fixed at the row's end, so
-    /// it is never the last of a row that shows three and a half.
+    /// Every chip whole, on as many rows as the width and the text size need, with More (the way
+    /// to the full form) and the keyboard's Hide together at the end (`MVQuickChipRows`). A phone
+    /// on its side has no height for rows: there the value chips scroll in one row, fading out
+    /// before More, so a chip cut by the edge reads as one that goes on.
+    @ViewBuilder
     private var chipsRow: some View {
+        if AppEnvironment.shared.shell.isShortWindow {
+            scrollingChips
+        } else {
+            // Hide keeps its place while a picker stands in for the keyboard, so the rows never
+            // reflow and the sheet never changes height on a chip's tap.
+            QuickChipsFlow(keptTogether: 2) {
+                valueChips
+                moreChip
+                hideKeyboardButton
+                    .opacity(showsHideButton ? 1 : 0)
+                    .disabled(!showsHideButton)
+                    .accessibilityHidden(!showsHideButton)
+            }
+        }
+    }
+
+    private var showsHideButton: Bool { lineFocused && store.activeChip == nil }
+
+    private var scrollingChips: some View {
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(store.chips.filter { $0.chip != .more }) { state in
-                        QuickChipButton(state: state, isActive: store.activeChip == state.chip) { tap(state.chip) }
-                    }
+                HStack(spacing: 8) { valueChips }
+                    .padding(.vertical, 2)
+                    .padding(.trailing, 16)
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 16)
                 }
-                .padding(.vertical, 2)
             }
-            if let more = store.chips.first(where: { $0.chip == .more }) {
-                QuickChipButton(state: more, isActive: false) { tap(.more) }
-            }
-            if lineFocused && store.activeChip == nil {
-                hideKeyboardButton
-            }
+            moreChip
+            if showsHideButton { hideKeyboardButton }
+        }
+    }
+
+    @ViewBuilder
+    private var valueChips: some View {
+        ForEach(store.chips.filter { $0.chip != .more }) { state in
+            QuickChipButton(state: state, isActive: store.activeChip == state.chip) { tap(state.chip) }
+        }
+    }
+
+    @ViewBuilder
+    private var moreChip: some View {
+        if let more = store.chips.first(where: { $0.chip == .more }) {
+            QuickChipButton(state: more, isActive: false) { tap(.more) }
         }
     }
 
@@ -455,6 +491,67 @@ private struct QuickEventPreviewCard: View {
             Spacer(minLength: 4)
             Button("Invite", action: invite).font(.subheadline.weight(.semibold)).buttonStyle(.borderless)
         }
+    }
+}
+
+/// Lays the chips out in rows by `MVQuickChipRows`: each at its own width (never wider than the
+/// row), rows as tall as their tallest chip, the last `keptTogether` at the end of the last row.
+private struct QuickChipsFlow: Layout {
+    let keptTogether: Int
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let placed = arrange(subviews, width: width)
+        return CGSize(width: proposal.width ?? placed.usedWidth, height: placed.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let placed = arrange(subviews, width: bounds.width)
+        for (index, frame) in placed.frames.enumerated() {
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.midY), anchor: .leading,
+                proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        }
+    }
+
+    private struct Arrangement {
+        var frames: [CGRect]
+        var height: CGFloat
+        var usedWidth: CGFloat
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> Arrangement {
+        let sizes = subviews.map { subview -> CGSize in
+            let ideal = subview.sizeThatFits(.unspecified)
+            return CGSize(width: min(ideal.width, width), height: ideal.height)
+        }
+        let rows = MVQuickChipRows.rows(
+            widths: sizes.map { Double($0.width) }, keptTogether: keptTogether, available: Double(width),
+            spacing: Double(spacing))
+        let tailStart = sizes.count - keptTogether
+        var frames = Array(repeating: CGRect.zero, count: sizes.count)
+        var y: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for row in rows {
+            let rowHeight = row.map { sizes[$0].height }.max() ?? 0
+            let rowWidth = row.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(row.count - 1, 0))
+            usedWidth = max(usedWidth, rowWidth)
+            var x: CGFloat = 0
+            for index in row {
+                // More and Hide stand at the row's end, where the chips stop.
+                if index == tailStart, width.isFinite {
+                    let tailWidth =
+                        row.filter { $0 >= tailStart }.map { sizes[$0].width }.reduce(0, +)
+                        + spacing * CGFloat(max(row.filter { $0 >= tailStart }.count - 1, 0))
+                    x = max(x, width - tailWidth)
+                }
+                frames[index] = CGRect(x: x, y: y, width: sizes[index].width, height: rowHeight)
+                x += sizes[index].width + spacing
+            }
+            y += rowHeight + spacing
+        }
+        return Arrangement(frames: frames, height: max(y - spacing, 0), usedWidth: usedWidth)
     }
 }
 
