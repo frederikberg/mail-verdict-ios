@@ -3,6 +3,15 @@ import XCTest
 @testable import MailVerdictKit
 
 final class ConversationDocumentBuilderTests: XCTestCase {
+    /// An invitation's calendar part comes without a file name: its tile says what it is.
+    func testANamelessCalendarPartIsNamedAnInvitation() {
+        let ics = AttachmentSummary(
+            id: UUID(), filename: nil, contentType: "text/calendar; method=REQUEST", sizeBytes: 1)
+        XCTAssertEqual(ConversationDocumentBuilder.displayName(ics), "Invitation.ics")
+        XCTAssertEqual(ConversationDocumentBuilder.fileBadge(ics), "ICS")
+        let other = AttachmentSummary(id: UUID(), filename: nil, contentType: "application/octet-stream", sizeBytes: 1)
+        XCTAssertEqual(ConversationDocumentBuilder.displayName(other), "Attachment")
+    }
 
     private func message(
         _ id: UUID = UUID(), subject: String = "Hello", html: String? = "<p>body</p>", minutesAgo: Double = 5,

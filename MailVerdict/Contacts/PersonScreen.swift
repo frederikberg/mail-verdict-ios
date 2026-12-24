@@ -383,6 +383,8 @@ struct PersonPageView: View {
         } action: { _, hidden in
             headerHidden?(hidden)
         }
+        // What scrolls under the bar is covered there, so the photo never sits under its buttons.
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .background(Color(uiColor: .systemGroupedBackground))
     }
 

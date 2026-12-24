@@ -30,6 +30,7 @@ struct ContactRowView: View {
                         Image(systemName: symbol).font(.caption)
                     }
                     ContactMatchText(segments: data.subtitleSegments, fallback: " ")
+                        .accessibilityHidden(data.subtitleSegments.isEmpty)
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -43,6 +44,7 @@ struct ContactRowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 
     @ViewBuilder

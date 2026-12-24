@@ -244,7 +244,7 @@ public enum ConversationDocumentBuilder {
     static func attachments(_ message: MessageDetail) -> String {
         let count = message.attachments.count
         let tiles = message.attachments.map { attachment in
-            let name = attachment.filename ?? "Attachment"
+            let name = displayName(attachment)
             let size = attachment.sizeBytes.map { #"<span class="mv-file-size">\#(formatSize($0))</span>"# } ?? ""
             return #"<div class="mv-attachment">"#
                 + #"<a class="mv-attachment-open" href="\#(MVReaderLink.attachment(messageId: message.id, attachmentId: attachment.id).url)">"#
@@ -258,9 +258,18 @@ public enum ConversationDocumentBuilder {
             + tiles.joined() + "</div>"
     }
 
+    /// A tile's name: the file's own, else what a nameless part is (an invitation's calendar
+    /// part has none), else "Attachment".
+    static func displayName(_ attachment: AttachmentSummary) -> String {
+        if let name = attachment.filename, !name.isEmpty { return name }
+        let type = attachment.contentType?.lowercased() ?? ""
+        return type.hasPrefix("text/calendar") || type.hasPrefix("application/ics") ? "Invitation.ics" : "Attachment"
+    }
+
     /// A short type label for a tile — the file's extension, else the MIME subtype.
     static func fileBadge(_ attachment: AttachmentSummary) -> String {
-        if let name = attachment.filename, let dot = name.lastIndex(of: "."), name.index(after: dot) < name.endIndex {
+        let name = displayName(attachment)
+        if let dot = name.lastIndex(of: "."), name.index(after: dot) < name.endIndex {
             let ext = name[name.index(after: dot)...]
             if ext.count <= 4 { return ext.uppercased() }
         }

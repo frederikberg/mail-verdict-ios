@@ -154,6 +154,19 @@ final class CalendarEventPageTests: XCTestCase {
         XCTAssertFalse(MVEventPage.zoneNamesAPlace("Etc/GMT"))
     }
 
+    /// The person's own guest row without a name says "You" over the address, never the address
+    /// twice.
+    func testTheOwnGuestRowWithoutANameSaysYouOverTheAddress() {
+        let invited = page(
+            event(
+                organizer: EventOrganizer(email: "dana@example.org", cn: "Dana Whitfield"),
+                attendees: [guest(sam, .accepted)], partstat: .accepted))
+        let own = invited.guests.first { $0.isSelf }
+        XCTAssertEqual(own?.name, "You")
+        XCTAssertEqual(own?.subtitle, sam)
+        XCTAssertEqual(own?.avatarName, sam)
+    }
+
     func testACancelledInvitationInAWritableCalendarCanLaterBeRemoved() {
         let cancelled = page(
             event(

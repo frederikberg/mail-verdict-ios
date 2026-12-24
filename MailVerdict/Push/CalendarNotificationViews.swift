@@ -101,6 +101,10 @@ struct CalendarNotificationsWarning: View {
 struct CalendarReminderQuestion: ViewModifier {
     let environment: AppEnvironment
     @State private var asking = false
+    /// The question's own height with its answers: the sheet opens that tall, so no sentence of
+    /// its reason is cut at the buttons.
+    @State private var questionHeight: CGFloat = 0
+    @State private var detent: PresentationDetent = .medium
 
     /// A swipe down leaves the question for the next launch rather than asking on every visit.
     @MainActor private static var askedThisLaunch = false
@@ -109,13 +113,23 @@ struct CalendarReminderQuestion: ViewModifier {
         content
             .task { decide() }
             .sheet(isPresented: $asking) {
-                ReminderQuestionSheet { remind in
+                ReminderQuestionSheet(height: $questionHeight) { remind in
                     asking = false
                     Task { await CalendarNotifications.shared.settings?.answer(remind: remind) }
                 }
-                .presentationDetents([.medium, .large])
+                .presentationDetents(detents, selection: $detent)
+                .onChange(of: questionHeight) { _, height in
+                    if height > 0 { detent = .height(height + Self.sheetChrome) }
+                }
             }
     }
+
+    private var detents: Set<PresentationDetent> {
+        questionHeight > 0 ? [.height(questionHeight + Self.sheetChrome), .large] : [.medium, .large]
+    }
+
+    /// The sheet's own room beyond its content: the grabber above it.
+    private static let sheetChrome: CGFloat = 24
 
     private func decide() {
         #if DEBUG
@@ -133,7 +147,10 @@ struct CalendarReminderQuestion: ViewModifier {
 /// The question with its two answers pinned under it, so they are on screen at every text size;
 /// what the words do not fit scrolls above them.
 private struct ReminderQuestionSheet: View {
+    @Binding var height: CGFloat
     let answer: (Bool) -> Void
+    @State private var wordsHeight: CGFloat = 0
+    @State private var pinnedHeight: CGFloat = 0
 
     var body: some View {
         ScrollView {
@@ -160,9 +177,22 @@ private struct ReminderQuestionSheet: View {
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                wordsHeight = $0
+                height = wordsHeight + pinnedHeight
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 0) { pinned }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            pinned.onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                pinnedHeight = $0
+                height = wordsHeight + pinnedHeight
+            }
+        }
     }
 
     private var pinned: some View {

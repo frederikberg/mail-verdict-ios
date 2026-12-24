@@ -224,6 +224,8 @@ public struct MVEventPage: Equatable, Sendable {
         public let name: String
         public let subtitle: String?
         public let email: String
+        /// What the avatar's initials come from: the address where the row says "You" for a name.
+        public var avatarName: String { name == "You" && isSelf ? email : name }
         /// `nil` for an organizer the guest list does not name.
         public let answer: Answer?
         /// The person reading the page.
@@ -926,9 +928,13 @@ extension MVEventPage {
         // an invitation is never theirs, and they are not counted among the guests.
         func person(_ email: String, _ cn: String?, isOrganizer: Bool) -> Person {
             let isSelf = email.lowercased() == address
-            let shown = name(cn, email)
+            var shown = name(cn, email)
             var subtitle: [String] = []
-            if isSelf {
+            if isSelf, shown == email {
+                // No name on the invitation: "You" over the address, never the address twice.
+                shown = "You"
+                if !isOrganizer { subtitle.append(email) }
+            } else if isSelf {
                 subtitle.append("You")
                 if !isOrganizer { subtitle.append(email) }
             } else if shown != email {
