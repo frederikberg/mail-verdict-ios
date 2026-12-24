@@ -13,8 +13,6 @@ struct CalendarEventPage: View {
     @State private var page: MVEventPageStore
     @State private var ownSide: MVEventOwnSideStore
     @State private var discarding: String?
-    /// The person's pick of This event or Whole series; `nil` until they pick, when the page's
-    /// default holds.
     @State private var showsReminders = false
     @State private var showsMovePicker = false
     @State private var editing: EventPageEditing?
