@@ -87,6 +87,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private var proposal: MVCalendarDrag.Proposal?
     private var newBlockMinute: Int?
     private var fingerInView: CGPoint = .zero
+    private let nearTap = UITapGestureRecognizer()
     private var autoScroll: CADisplayLink?
     private var edgeTimer: Timer?
     private let selection = UISelectionFeedbackGenerator()
@@ -171,6 +172,13 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         press.minimumPressDuration = 0.4
         press.delegate = self
         pager.addGestureRecognizer(press)
+
+        // A tap on a block is its own button's; this one answers only a near miss of a short block.
+        nearTap.addTarget(self, action: #selector(tappedNear(_:)))
+        nearTap.cancelsTouchesInView = false
+        nearTap.delaysTouchesEnded = false
+        nearTap.delegate = self
+        pager.addGestureRecognizer(nearTap)
 
         #if DEBUG
             drag.preview = CalendarGridFixtures.lifted
@@ -486,6 +494,26 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         !pager.isDecelerating && !vertical.isDecelerating
     }
 
+    /// The near-miss tap runs beside the blocks' own buttons, never instead of them.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === nearTap
+    }
+
+    @objc private func tappedNear(_ tap: UITapGestureRecognizer) {
+        guard tap.state == .ended, lift == nil else { return }
+        let spot = place(tap.location(in: pager))
+        let page = MVCalendarGridBuilder.page(
+            firstDay: spot.day, columns: 1, input: MVCalendarGridInput(store: store, placed: moves.placed))
+        let columnWidth = Double(pageWidth) / Double(columns)
+        guard let column = page.columns.first, column.known == .known,
+            geometry.block(in: column, x: spot.x, minute: spot.minute, columnWidth: columnWidth) == nil,
+            let near = geometry.blockNear(in: column, x: spot.x, minute: spot.minute, columnWidth: columnWidth)
+        else { return }
+        callbacks.open(near.key)
+    }
+
     @objc private func longPress(_ press: UILongPressGestureRecognizer) {
         fingerInView = press.location(in: view)
         switch press.state {
@@ -514,7 +542,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
             firstDay: spot.day, columns: 1, input: MVCalendarGridInput(store: store, placed: moves.placed))
         let columnWidth = Double(pageWidth) / Double(columns)
         guard let column = page.columns.first, column.known == .known else { return }
-        if let block = geometry.block(in: column, x: spot.x, minute: spot.minute, columnWidth: columnWidth) {
+        if let block = geometry.blockNear(in: column, x: spot.x, minute: spot.minute, columnWidth: columnWidth) {
             liftBlock(block, at: spot.day, minute: spot.minute)
         } else if callbacks.create != nil {
             newBlockDay = spot.day

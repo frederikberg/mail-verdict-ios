@@ -239,9 +239,12 @@ public final class MVCalendarMoveStore {
         var form = base
         let wall = MVWallClock(start, in: clock.timeZone)
         form.setStart(day: wall.day, minute: wall.minuteOfDay)
+        // A drop changes only the times, so its question is never the whole series' by force:
+        // "Move Design review?" over the line saying where to.
         let asked = MVEventQuestion.forChange(
             event: event, form: form, base: base, organizedBySelf: rules.organizedBySelf(event), from: own,
-            clock: clock, now: store.now)
+            clock: clock, now: store.now
+        )?.titled("Move \(MVCalendarListBuilder.title(event.summary))?")
         if asked != nil {
             placed[event.id] = MVCalendarOccurrence(key: event.id, start: start, end: end, allDay: false)
         }
