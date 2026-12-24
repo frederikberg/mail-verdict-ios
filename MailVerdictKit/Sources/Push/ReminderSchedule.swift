@@ -219,6 +219,21 @@ public enum MVReminderPlan {
         }
     }
 
+    /// The own copies on screen whose event a read of the whole window no longer holds: deleted or
+    /// declined elsewhere, which only a push would otherwise take back. A copy whose event moved
+    /// keeps its key (the part before its firing) and stays; one the phone named itself for an
+    /// event still waiting to be sent is left to the server's names.
+    public static func gone(
+        delivered: [(identifier: String, userInfo: [String: String])], known: Set<String>, windowIsKnown: Bool
+    ) -> [String] {
+        guard windowIsKnown else { return [] }
+        let keys = Set(known.compactMap(ReminderName.key))
+        return delivered.map(\.identifier).filter { name in
+            ReminderName.isOwn(name) && ReminderName.localUid(of: name) == nil && !known.contains(name)
+                && !(ReminderName.key(of: name).map(keys.contains) ?? false)
+        }
+    }
+
     /// The shown list after a rebuild: what was scheduled now, plus every earlier entry whose copy
     /// may have shown, until a day after its time: one still pending, or one whose time has passed
     /// and that this rebuild did not take back. A copy taken back before it could fire leaves the

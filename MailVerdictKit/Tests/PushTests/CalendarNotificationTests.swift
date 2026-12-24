@@ -725,6 +725,29 @@ final class ReminderSchedulerTests: XCTestCase {
         XCTAssertEqual(Array(center.pending.keys), [rid("b", "2026-12-21T16:45:00Z")])
     }
 
+    func testAShownReminderOfAnEventDeletedElsewhereGoesAtTheNextReadThatHoldsTheWindow() async {
+        let name = rid("a", "2026-12-21T13:45:00Z")
+        let center = FakeNotificationCenter(), shown = MemoryShownList()
+        center.shownOnScreen = [(name, [:])]
+        let later = MVReminderScheduler(
+            center: center, shown: shown, clock: { clock24 }, now: { instant("2026-12-21T13:50:00Z") })
+        await later.rebuild(.init(events: events, queue: [], windowIsKnown: true, remindersOn: true, mayNotify: true))
+        XCTAssertEqual(center.shownOnScreen.map(\.identifier), [name], "still in the calendar: it stays")
+
+        // Moved later on the web: the same reminder at another time, still the event's.
+        let moved = event(
+            start: "2026-12-21T15:00:00Z", end: "2026-12-21T16:00:00Z",
+            reminders: [reminder(rid("a", "2026-12-21T14:45:00Z"), firesAt: "2026-12-21T14:45:00Z")])
+        await later.rebuild(.init(events: [moved], queue: [], windowIsKnown: true, remindersOn: true, mayNotify: true))
+        XCTAssertEqual(center.shownOnScreen.map(\.identifier), [name], "a moved event's reminder stays")
+
+        await later.rebuild(.init(events: [], queue: [], windowIsKnown: false, remindersOn: true, mayNotify: true))
+        XCTAssertEqual(center.shownOnScreen.count, 1, "a read that does not hold the window decides nothing")
+
+        await later.rebuild(.init(events: [], queue: [], windowIsKnown: true, remindersOn: true, mayNotify: true))
+        XCTAssertTrue(center.shownOnScreen.isEmpty, "gone from the calendar: taken back")
+    }
+
     func testTheQueuesNoticeFollowsTheQueue() async {
         let center = FakeNotificationCenter(), shown = MemoryShownList()
         let scheduler = make(center, shown)
