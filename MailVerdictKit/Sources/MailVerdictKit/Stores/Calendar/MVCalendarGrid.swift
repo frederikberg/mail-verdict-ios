@@ -367,6 +367,9 @@ public struct MVCalendarGridInput: Sendable {
     /// The calendars in the server's order, the order of the calendars sheet: a day's all-day
     /// events stand in it.
     public var calendarOrder: [UUID]
+    /// The birthdays stand beside their day's number above the grid
+    /// (`MVCalendarChrome.birthdaysInDayHeaders`), so the all-day area leaves them out.
+    public var birthdaysInHeaders: Bool
 
     public init(
         days: [MVCalendarDay: [MVCalendarDayEntry]], events: [MVEventKey: EventInstance],
@@ -374,9 +377,10 @@ public struct MVCalendarGridInput: Sendable {
         loadingMonths: Set<MVCalendarMonth>, failedMonths: [MVCalendarMonth: MVCalendarStore.Failure],
         selectedDay: MVCalendarDay, now: Date, clock: MVCalendarClock, placed: [MVEventKey: MVCalendarOccurrence] = [:],
         drag: MVCalendarDragPreview? = nil, birthdays: [MVEventKey: MVBirthdayEntry] = [:],
-        calendarOrder: [UUID] = []
+        calendarOrder: [UUID] = [], birthdaysInHeaders: Bool = false
     ) {
         self.birthdays = birthdays
+        self.birthdaysInHeaders = birthdaysInHeaders
         self.calendarOrder = calendarOrder
         self.days = days
         self.events = events
@@ -395,7 +399,8 @@ public struct MVCalendarGridInput: Sendable {
     /// The calendar store as it is now, with the moves under way.
     @MainActor
     public init(
-        store: MVCalendarStore, placed: [MVEventKey: MVCalendarOccurrence] = [:], drag: MVCalendarDragPreview? = nil
+        store: MVCalendarStore, placed: [MVEventKey: MVCalendarOccurrence] = [:], drag: MVCalendarDragPreview? = nil,
+        birthdaysInHeaders: Bool = false
     ) {
         self.init(
             days: store.days, events: store.cache.events,
@@ -403,7 +408,8 @@ public struct MVCalendarGridInput: Sendable {
             calendars: Dictionary(store.calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
             knownMonths: Set(store.cache.months.keys), loadingMonths: store.loadingMonths,
             failedMonths: store.failedMonths, selectedDay: store.selectedDay, now: store.now, clock: store.clock,
-            placed: placed, drag: drag, birthdays: store.shownBirthdays, calendarOrder: store.calendars.map(\.id))
+            placed: placed, drag: drag, birthdays: store.shownBirthdays, calendarOrder: store.calendars.map(\.id),
+            birthdaysInHeaders: birthdaysInHeaders)
     }
 
     public var today: MVCalendarDay { MVWallClock(now, in: clock.timeZone).day }
@@ -607,7 +613,8 @@ public enum MVCalendarGridBuilder {
             .compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// The all-day area: every all-day item of the page in a lane, none folded away. An item over
+    /// The all-day area: every all-day item of the page in a lane, none folded away, birthdays
+    /// left to the day headers where they stand there (`birthdaysInHeaders`). An item over
     /// several days is one pill across them and takes its lane before the single days it starts
     /// with, so its lane lines up across the days it covers; items starting on the same day with
     /// the same length stand by `allDayRank`.
@@ -619,7 +626,7 @@ public enum MVCalendarGridBuilder {
         for day in pageDays {
             for entry in days[day] ?? [] where entry.segment.isAllDayRow && input.draws(entry.occurrence.key) {
                 let key = entry.occurrence.key
-                guard spans[key] == nil else { continue }
+                guard spans[key] == nil, !(input.birthdaysInHeaders && input.birthdays[key] != nil) else { continue }
                 // A timed event's all-day part covers only its whole days in between.
                 let firstDay = entry.occurrence.allDay ? entry.firstDay : entry.firstDay.adding(days: 1)
                 let lastDay = entry.occurrence.allDay ? entry.lastDay : entry.lastDay.adding(days: -1)

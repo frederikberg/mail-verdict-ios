@@ -76,6 +76,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     var compactHeaders = false {
         didSet {
             guard compactHeaders != oldValue, isViewLoaded else { return }
+            // Day's birthdays move between the header and the all-day area with the window's shape.
+            followAllDayLanes(turned: true)
             showHeaders()
             view.setNeedsLayout()
         }
@@ -127,6 +129,10 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private var columns: Int { shownView.gridColumns ?? 1 }
     private var stepDays: Int { columns }
     private var showsDayHeaders: Bool { shownView != .day }
+    /// Birthdays stand beside their day's number above the grid instead of in the all-day area.
+    private var birthdaysInHeaders: Bool {
+        MVCalendarChrome(view: shownView, isShort: compactHeaders).birthdaysInDayHeaders
+    }
 
     // MARK: - Building
 
@@ -219,8 +225,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private func headerView(_ step: Int) -> CalendarGridHeaderPage {
         CalendarGridHeaderPage(
             store: store, drag: drag, firstDay: day(ofPage: step), columns: columns, showsDays: showsDayHeaders,
-            compactDays: compactHeaders, allDayRows: allDayArea.rows, rowHeight: allDayRowHeight,
-            allDayAnchor: allDayAnchor,
+            compactDays: compactHeaders, birthdaysInHeaders: birthdaysInHeaders, allDayRows: allDayArea.rows,
+            rowHeight: allDayRowHeight, allDayAnchor: allDayAnchor,
             openDay: { [weak self] day in self?.callbacks.openDay(day) },
             open: { [weak self] key in self?.callbacks.open(key) },
             refuseLift: { [weak self] key in self?.refuse(key, reason: MVCalendarLift.allDay) })
@@ -243,8 +249,11 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
 
     /// The lanes the all-day items of the page on screen take.
     private var allDayLanesOnScreen: Int {
-        MVCalendarGridBuilder.page(firstDay: firstDay, columns: columns, input: MVCalendarGridInput(store: store))
-            .allDayLaneCount
+        MVCalendarGridBuilder.page(
+            firstDay: firstDay, columns: columns,
+            input: MVCalendarGridInput(store: store, birthdaysInHeaders: birthdaysInHeaders)
+        )
+        .allDayLaneCount
     }
 
     /// The all-day area follows the page on screen: its height when the person turned to it
@@ -386,7 +395,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     /// event an hour below the top.
     private func openPageOnScreen() {
         let page = MVCalendarGridBuilder.page(
-            firstDay: firstDay, columns: columns, input: MVCalendarGridInput(store: store, placed: moves.placed))
+            firstDay: firstDay, columns: columns,
+            input: MVCalendarGridInput(store: store, placed: moves.placed, birthdaysInHeaders: birthdaysInHeaders))
         let offset = geometry.openingOffset(
             for: page, viewportHeight: Double(vertical.bounds.height), bottomInset: Double(vertical.contentInset.bottom)
         )
@@ -438,7 +448,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         guard let jump = store.jump, let key = jump.reveal, hasOpened, lift == nil else { return }
         guard !pager.isDragging, !pager.isDecelerating, !vertical.isDragging else { return }
         let page = MVCalendarGridBuilder.page(
-            firstDay: firstDay, columns: columns, input: MVCalendarGridInput(store: store, placed: moves.placed))
+            firstDay: firstDay, columns: columns,
+            input: MVCalendarGridInput(store: store, placed: moves.placed, birthdaysInHeaders: birthdaysInHeaders))
         guard page.days.contains(jump.day) else { return }
         let outcome = geometry.reveal(
             key, on: page, from: Double(vertical.contentOffset.y), viewportHeight: Double(vertical.bounds.height),
@@ -545,7 +556,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         guard tap.state == .ended, lift == nil else { return }
         let spot = place(tap.location(in: pager))
         let page = MVCalendarGridBuilder.page(
-            firstDay: spot.day, columns: 1, input: MVCalendarGridInput(store: store, placed: moves.placed))
+            firstDay: spot.day, columns: 1,
+            input: MVCalendarGridInput(store: store, placed: moves.placed, birthdaysInHeaders: birthdaysInHeaders))
         let columnWidth = Double(pageWidth) / Double(columns)
         guard let column = page.columns.first, column.known == .known,
             geometry.block(in: column, x: spot.x, minute: spot.minute, columnWidth: columnWidth) == nil,
@@ -579,7 +591,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private func begin(at point: CGPoint) {
         let spot = place(point)
         let page = MVCalendarGridBuilder.page(
-            firstDay: spot.day, columns: 1, input: MVCalendarGridInput(store: store, placed: moves.placed))
+            firstDay: spot.day, columns: 1,
+            input: MVCalendarGridInput(store: store, placed: moves.placed, birthdaysInHeaders: birthdaysInHeaders))
         let columnWidth = Double(pageWidth) / Double(columns)
         guard let column = page.columns.first, column.known == .known else { return }
         if let block = geometry.blockNear(in: column, x: spot.x, minute: spot.minute, columnWidth: columnWidth) {
@@ -758,7 +771,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private func publishDebugState() {
         #if DEBUG
             let page = MVCalendarGridBuilder.page(
-                firstDay: firstDay, columns: columns, input: MVCalendarGridInput(store: store, placed: moves.placed))
+                firstDay: firstDay, columns: columns,
+                input: MVCalendarGridInput(store: store, placed: moves.placed, birthdaysInHeaders: birthdaysInHeaders))
             CalendarGridDebugState.shared.record(
                 CalendarGridDebugSnapshot(
                     view: shownView.rawValue, firstDay: "\(firstDay)", selectedDay: "\(store.selectedDay)",

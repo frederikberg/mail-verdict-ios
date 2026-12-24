@@ -12,6 +12,8 @@ import SwiftUI
 struct CalendarStripView: View {
     let store: MVCalendarStore
     @Binding var showsMonth: Bool
+    /// A tap on a day's cake: the person whose birthday it is.
+    let openBirthday: (MVEventKey) -> Void
 
     /// How far the finger has pulled the pages sideways.
     @State private var dragX: CGFloat = 0
@@ -57,7 +59,7 @@ struct CalendarStripView: View {
 
     /// The week (or month) `step` pages away from the selected day's.
     private func page(_ step: Int) -> some View {
-        CalendarStripPage(store: store, showsMonth: showsMonth, step: step)
+        CalendarStripPage(store: store, showsMonth: showsMonth, step: step, openBirthday: openBirthday)
     }
 
     private var drag: some Gesture {
@@ -113,6 +115,7 @@ struct CalendarStripPage: View {
     let store: MVCalendarStore
     let showsMonth: Bool
     let step: Int
+    let openBirthday: (MVEventKey) -> Void
 
     var body: some View {
         let builder = store.strip
@@ -122,13 +125,14 @@ struct CalendarStripPage: View {
                 let weeks = builder.month(day.calendarMonth.adding(months: step))
                 ForEach(weeks) { week in
                     CalendarStripWeekRow(
-                        week: week, showsLetters: week.id == weeks.first?.id, showsNumber: store.showsWeekNumbers
+                        week: week, showsLetters: week.id == weeks.first?.id, showsNumber: store.showsWeekNumbers,
+                        openBirthday: openBirthday
                     ) { store.open($0) }
                 }
             } else {
                 CalendarStripWeekRow(
                     week: builder.week(containing: day.adding(days: 7 * step)), showsLetters: true,
-                    showsNumber: store.showsWeekNumbers
+                    showsNumber: store.showsWeekNumbers, openBirthday: openBirthday
                 ) {
                     store.open($0)
                 }
@@ -142,6 +146,7 @@ struct CalendarStripWeekRow: View {
     let showsLetters: Bool
     /// Off: the column keeps its width, so the days stand where they always do.
     let showsNumber: Bool
+    let openBirthday: (MVEventKey) -> Void
     let open: (MVCalendarDay) -> Void
 
     var body: some View {
@@ -157,29 +162,51 @@ struct CalendarStripWeekRow: View {
                 .accessibilityLabel("Week \(week.number)")
                 .accessibilityHidden(!showsNumber)
             ForEach(week.days) { day in
-                Button {
+                // The whole column answers a tap, not only the number's circle; the cake inside it
+                // is a button of its own and takes the taps that land on it.
+                CalendarStripDayCell(day: day, showsLetter: showsLetters, openBirthday: openBirthday) {
                     open(day.day)
-                } label: {
-                    // The whole column answers a tap, not only the number's circle.
-                    CalendarStripDayCell(day: day, showsLetter: showsLetters)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
             }
         }
     }
 }
 
+/// A day in a strip or above a grid's column: its letter, its number, its calendars' dots, and on
+/// someone's birthday a cake beside the number. A tap on the cell opens the day; a tap on the cake
+/// opens the person (a menu of names when it is several people's).
 struct CalendarStripDayCell: View {
     let day: MVCalendarStripDay
     let showsLetter: Bool
     /// One line, the letter beside a smaller number and no dots: a day column's header on a short
     /// window, where the grid under it shows the day's events anyway.
     var compact = false
+    let openBirthday: (MVEventKey) -> Void
+    let open: () -> Void
 
     var body: some View {
-        if compact { compactCell } else { fullCell }
+        Group {
+            if compact { compactCell } else { fullCell }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(day.isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, open)
+        .accessibilityActions {
+            ForEach(day.birthdays, id: \.key) { birthday in
+                Button(birthday.title) { openBirthday(birthday.key) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var cake: some View {
+        if !day.birthdays.isEmpty {
+            CalendarBirthdayCake(birthdays: day.birthdays, open: openBirthday)
+        }
     }
 
     private var compactCell: some View {
@@ -196,12 +223,9 @@ struct CalendarStripDayCell: View {
                         Circle().fill(day.isToday ? MVPalette.calendarNow : Color.primary)
                     }
                 }
+                .overlay(alignment: .topTrailing) { cake.offset(x: 9, y: -6) }
         }
         .padding(.vertical, 2)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
-        .accessibilityAddTraits(day.isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     private var fullCell: some View {
@@ -220,6 +244,7 @@ struct CalendarStripDayCell: View {
                         Circle().fill(day.isToday ? MVPalette.calendarNow : Color.primary)
                     }
                 }
+                .overlay(alignment: .topTrailing) { cake.offset(x: 7, y: -5) }
             HStack(spacing: 3) {
                 if day.isNotKnown {
                     Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 6, height: 6)
@@ -231,10 +256,6 @@ struct CalendarStripDayCell: View {
             }
             .frame(height: 6)
         }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
-        .accessibilityAddTraits(day.isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     private var numberStyle: AnyShapeStyle {
@@ -249,7 +270,45 @@ struct CalendarStripDayCell: View {
     private var accessibilityText: String {
         let base = "\(day.day.weekday.name) \(day.day.day)"
         let state =
-            day.isNotKnown ? "not loaded yet" : day.dots.isEmpty ? "nothing planned" : "has events"
-        return [base, day.isToday ? "today" : nil, state].compactMap { $0 }.joined(separator: ", ")
+            day.isNotKnown
+            ? "not loaded yet" : day.dots.isEmpty && day.birthdays.isEmpty ? "nothing planned" : "has events"
+        let birthdays = day.birthdays.map(\.title)
+        return ([base, day.isToday ? "today" : nil, state] + birthdays).compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// The cake beside a day's number on someone's birthday, in the Birthdays colour: a tap opens the
+/// person, or with several birthdays that day a menu naming each. It stands for the day's
+/// birthdays where a strip or a grid's day header shows the day, so a full day never hides one.
+struct CalendarBirthdayCake: View {
+    let birthdays: [MVBirthdayEntry]
+    let open: (MVEventKey) -> Void
+
+    var body: some View {
+        if birthdays.count == 1, let birthday = birthdays.first {
+            Button {
+                open(birthday.key)
+            } label: {
+                mark
+            }
+            .buttonStyle(.plain)
+        } else {
+            Menu {
+                ForEach(birthdays, id: \.key) { birthday in
+                    Button(birthday.title) { open(birthday.key) }
+                }
+            } label: {
+                mark
+            }
+        }
+    }
+
+    /// Small, with a finger-sized target around it.
+    private var mark: some View {
+        Image(systemName: "birthday.cake.fill")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(MVPalette.calendarColor(hex: MVBirthdayCalendar.colorHex))
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
     }
 }

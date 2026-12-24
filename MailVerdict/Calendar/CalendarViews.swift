@@ -122,7 +122,9 @@ struct CalendarTimeViews<Lines: View>: View {
                 header
             }
             if chrome.showsStrip(monthOpen: showsMonth) {
-                CalendarStripView(store: store, showsMonth: $showsMonth)
+                CalendarStripView(store: store, showsMonth: $showsMonth) {
+                    environment.navigationPath.append(store.destination(for: $0))
+                }
             }
             lines
             if choice.current == .month {

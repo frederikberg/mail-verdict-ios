@@ -487,7 +487,8 @@ struct CalendarGridGutter: View {
 }
 
 /// Above the grid, paging with it: the day columns' headers in 3 Days and Week (each opens that
-/// day in Day), and under them the all-day area: every all-day event of the page as a pill in its
+/// day in Day; a birthday's cake opens the person), and under them the all-day area: every all-day
+/// event of the page as a pill in its
 /// lane, `allDayRows` rows of `rowHeight` high (`MVCalendarAllDayArea`, which the controller keeps
 /// for every page), scrolling the lanes that do not fit. A page without any has no area. The
 /// area's scroll position belongs to its page: a new page opens at its first lane.
@@ -500,6 +501,8 @@ struct CalendarGridHeaderPage: View {
     let showsDays: Bool
     /// The day headers on one line (a short window).
     let compactDays: Bool
+    /// Birthdays stand as the cake in the day headers (or the strip above Day), not in the area.
+    let birthdaysInHeaders: Bool
     let allDayRows: Double
     let rowHeight: CGFloat
     /// Where the area's lanes open: the first, or for a screenshot of a scrolled area the last.
@@ -510,7 +513,8 @@ struct CalendarGridHeaderPage: View {
 
     var body: some View {
         let page = MVCalendarGridBuilder.page(
-            firstDay: firstDay, columns: columns, input: MVCalendarGridInput(store: store))
+            firstDay: firstDay, columns: columns,
+            input: MVCalendarGridInput(store: store, birthdaysInHeaders: birthdaysInHeaders))
         VStack(spacing: 4) {
             if showsDays {
                 days(page)
@@ -539,14 +543,12 @@ struct CalendarGridHeaderPage: View {
         let strip = store.strip
         return HStack(spacing: 0) {
             ForEach(page.days, id: \.self) { day in
-                Button {
+                CalendarStripDayCell(
+                    day: stripDay(day, strip: strip), showsLetter: true, compact: compactDays, openBirthday: open
+                ) {
                     openDay(day)
-                } label: {
-                    CalendarStripDayCell(day: stripDay(day, strip: strip), showsLetter: true, compact: compactDays)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
                 .accessibilityHint("Opens the day")
             }
         }

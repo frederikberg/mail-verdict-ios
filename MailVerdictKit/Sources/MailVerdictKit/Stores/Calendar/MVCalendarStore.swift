@@ -94,8 +94,11 @@ public final class MVCalendarStore {
     /// Every drawn and queued event's part on each day it touches, in List order: what the time
     /// grids and the month view draw, from the same bucketing as the List's rows.
     public private(set) var days: [MVCalendarDay: [MVCalendarDayEntry]] = [:]
-    /// The colours of the calendars with an event on each day, for the strips.
+    /// The colours of the calendars with an event on each day, for the strips' dots.
     public private(set) var colorsByDay: [MVCalendarDay: [String]] = [:]
+    /// The shown Birthdays on each day, by title: the cake beside a day's number in the strips and
+    /// the grids' day headers, which stands for them instead of a dot.
+    public private(set) var birthdaysByDay: [MVCalendarDay: [MVBirthdayEntry]] = [:]
     public var showsDeclined = false {
         didSet {
             guard showsDeclined != oldValue else { return }
@@ -556,23 +559,24 @@ public final class MVCalendarStore {
             }
             .sorted { (position[$0] ?? .max) < (position[$1] ?? .max) }
             .compactMap { calendarsById[$0].map(CalendarColor.resolve) }
-                // Birthdays is a calendar of its own, after the server's.
-                + (entries.contains { shownBirthdays[$0.occurrence.key] != nil } ? [MVBirthdayCalendar.colorHex] : [])
         }
         if colors != colorsByDay { colorsByDay = colors }
+        let birthdays = Dictionary(grouping: shownBirthdays.values, by: \.day)
+            .mapValues { $0.sorted { ($0.title, $0.key) < ($1.title, $1.key) } }
+        if birthdays != birthdaysByDay { birthdaysByDay = birthdays }
     }
 
     /// Known with events, known and free, or not known: the one answer the List and the strips
     /// draw a day by.
     public func dayState(_ day: MVCalendarDay) -> MVCalendarDayState {
         guard cache.isKnown(day.calendarMonth) else { return .notKnown }
-        return (colorsByDay[day] ?? []).isEmpty ? .free : .events
+        return (colorsByDay[day] ?? []).isEmpty && birthdaysByDay[day] == nil ? .free : .events
     }
 
     public var strip: MVCalendarStripBuilder {
         MVCalendarStripBuilder(
             today: today, selectedDay: selectedDay, firstWeekday: clock.firstWeekday,
-            knownMonths: Set(cache.months.keys), colorsByDay: colorsByDay)
+            knownMonths: Set(cache.months.keys), colorsByDay: colorsByDay, birthdaysByDay: birthdaysByDay)
     }
 
     /// "December", or "January 2027" away from the current year: the month the strip shows.
