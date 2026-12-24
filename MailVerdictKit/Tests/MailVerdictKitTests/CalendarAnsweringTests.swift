@@ -764,6 +764,44 @@ final class CalendarAnsweringTests: XCTestCase {
         XCTAssertEqual(store.invitationsLine, "7 invitations wait for you")
     }
 
+    /// On a first start without a copy the count can land after the List drew its first rows: its
+    /// line would push them down, so it waits for the List's next jump; the badge has the number.
+    func testAFirstCountLandingAfterTheRowsWaitsForTheListToMove() async {
+        let server = LateCountServer(
+            FakeCalendarServer(events: [], calendars: CalendarFixture.calendars(), timeZone: CalendarFixture.berlin))
+        let store = MVCalendarStore(
+            backend: server, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        await store.load()
+        store.showSelectedDayOnce()
+        for _ in 0..<400 where store.cache.months.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(store.cache.months.isEmpty, "the List has its rows")
+
+        await server.answer(3)
+        for _ in 0..<400 where store.invitationCount == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(store.invitationCount, 3, "the badge and the menu have it")
+        XCTAssertNil(store.invitationsLine, "no line drawn over rows already on screen")
+
+        store.goToToday()
+        XCTAssertEqual(store.invitationsLine, "3 invitations wait for you", "drawn with the List's next move")
+    }
+
+    /// A count the copy brought lands with the copy's rows: its line is there from the start.
+    func testACountThatCameWithTheRowsIsDrawnAtOnce() async {
+        let now = Date()
+        let calendar = Calendar.current
+        let store = MVCalendarStore(
+            backend: MVCalendarFixtureBackend(behaviour: .unreachable, now: now, calendar: calendar),
+            storage: MVMemoryCalendarStorage(
+                copy: MVCalendarFixtureBackend.savedCopy(now: now, calendar: calendar, savedAgo: 900)),
+            clock: MVCalendarClock(timeZone: calendar.timeZone, uses24Hour: true, firstWeekday: .monday),
+            now: { now }, saveDelay: .milliseconds(1))
+        await store.load()
+        store.showSelectedDayOnce()
+        await store.settle()
+        XCTAssertEqual(store.invitationsLine, "4 invitations wait for you")
+    }
+
     /// The Calendar tab's badge reads the count while the List has never been opened, and the
     /// saved months are not overwritten by the empty store meanwhile.
     func testTheCountFollowsTheServerBeforeTheListOpensAndLeavesTheCopyAlone() async {
@@ -793,4 +831,45 @@ final class CalendarAnsweringTests: XCTestCase {
         let saves = await storage.copySaves
         XCTAssertEqual(saves, 0, "no copy is written before the saved one was read")
     }
+}
+
+/// A server whose invitation count is answered only when the test says so.
+actor LateCountServer: MVCalendarBackend {
+    let inner: FakeCalendarServer
+    private var waiting: [CheckedContinuation<Int, Never>] = []
+    private var count: Int?
+
+    init(_ inner: FakeCalendarServer) { self.inner = inner }
+
+    func answer(_ count: Int) {
+        self.count = count
+        for continuation in waiting { continuation.resume(returning: count) }
+        waiting = []
+    }
+
+    func openInvitationCount() async throws -> Int? {
+        if let count { return count }
+        return await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func calendars() async throws -> [MVCalendar] { try await inner.calendars() }
+    func calendarLinks() async throws -> CalendarLinksOut { try await inner.calendarLinks() }
+    func events(from: MVCalendarMonth, through: MVCalendarMonth, timeZone: TimeZone) async throws
+        -> MVCalendarRangeAnswer
+    {
+        try await inner.events(from: from, through: through, timeZone: timeZone)
+    }
+    func event(objectId: UUID, recurrenceId: String?, timeZone: TimeZone) async throws -> EventInstance {
+        try await inner.event(objectId: objectId, recurrenceId: recurrenceId, timeZone: timeZone)
+    }
+    func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {
+        try await inner.createEvent(request)
+    }
+    func updateEvent(objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
+        try await inner.updateEvent(objectId: objectId, request)
+    }
+    func deleteEvent(objectId: UUID, _ request: EventDeleteRequest?) async throws -> EventMailOut? {
+        try await inner.deleteEvent(objectId: objectId, request)
+    }
+    func calendarSettings() async throws -> MVCalendarSettings { try await inner.calendarSettings() }
 }
