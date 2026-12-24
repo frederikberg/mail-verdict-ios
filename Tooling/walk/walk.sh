@@ -20,20 +20,6 @@ check() { # check NN "what" <command...>
   shift 2
   if "$@"; then note "$n" ok "$what"; else note "$n" FAIL "$what"; fail=1; fi
 }
-# known_open NN "what" "known fault" <command...>: a check of a fault already known in the app. It runs
-# and reports every time, as OPEN while it fails and as FIXED once it passes, and never fails the
-# walk, so the known fault neither hides nor buries what else the walk finds.
-known_open() {
-  local n=$1 what=$2 known=$3
-  shift 3
-  if "$@"; then
-    note "$n" FIXED "$what (was: $known)"
-  else
-    note "$n" OPEN "$what (known: $known)"
-    echo "::warning::step $n: $what (known: $known)"
-  fi
-}
-
 # Step 0: connected, signed in through the app's own sign-in, and still signed in after a cold
 # start; idb drives the app. Answers whether this lane works at all.
 step_0() {
@@ -206,8 +192,7 @@ step_15() {
   check 15 "what reached the field finds Quarterly planning" wait_for "$(has_label 'Quarterly planning')" 10
   local typed
   typed=$(value_of "$SEARCH_FIELD")
-  known_open 15 "calendar search, typed at once: the field holds planning (it holds '$typed')" \
-    "calendar search loses typing when the list under the field is replaced" test "$typed" = planning
+  check 15 "calendar search, typed at once: the field holds planning (it holds '$typed')" test "$typed" = planning
   # The same word a key at a time, at a person's pace: tells a field that loses fast typing
   # from one that loses typing at all.
   clear_field "$SEARCH_FIELD"
@@ -215,13 +200,13 @@ step_15() {
   sleep 3
   shot 15 calendar-search-slow
   typed=$(value_of "$SEARCH_FIELD")
-  known_open 15 "calendar search, typed a key at a time: the field holds planning (it holds '$typed')" \
-    "calendar search loses typing when the list under the field is replaced" test "$typed" = planning
+  check 15 "calendar search, typed a key at a time: the field holds planning (it holds '$typed')" test "$typed" = planning
   fresh
   tap_on "$(is_id shell-tab-contacts)"
   sleep 2
-  tap_on "$SEARCH_FIELD"
-  sleep 1
+  check 15 "the bar offers Search contacts" tap 'Search contacts'
+  sleep 2
+  check 15 "the search opens with its field" wait_for "$SEARCH_FIELD" 5
   type_text whitfield
   sleep 3
   shot 15 contacts-search
@@ -321,30 +306,37 @@ step_18() {
   check 18 "its start moved ($before before, $after after)" test -n "$after" -a "$after" != "$before"
 }
 
-# An event deleted from its page. The question says it cannot be undone (the web says the same),
-# so no Undo is expected: the step checks the words, the confirmation and the server.
+# An event deleted from its page. One with no guests and no series goes without a question and
+# offers Undo; the delete reaches the server when that time is over (about 10 seconds). Undo once,
+# the server still holds it; delete again and let the time pass, the server no longer does.
 step_19() {
   local from to
   from=$(date +%F)
   to=$(date -v+3d +%F)
   lunches() { events_between "$from" "$to" | jq '[.events[] | select(.summary == "Lunch")] | length'; }
+  delete_lunch() { # opens Lunch from the List and deletes it from its page's More menu
+    check 19 "Lunch is in the List" wait_for "$(has_label ', Lunch,')" 15
+    tap_on "$(has_label ', Lunch,')"
+    sleep 3
+    tap_bar More "$BAR_TRAILING"
+    check 19 "the page's More menu offers Delete event" wait_for "$(is_label 'Delete event')" 5
+    tap 'Delete event'
+    sleep 2
+  }
   check 19 "the server holds Lunch before ($(lunches))" test "$(lunches)" = 1
   fresh
   tap_on "$(is_id shell-tab-calendar)"
-  check 19 "Lunch is in the List" wait_for "$(has_label ', Lunch,')" 15
-  tap_on "$(has_label ', Lunch,')"
-  sleep 3
-  tap_bar More "$BAR_TRAILING"
-  check 19 "the page's More menu offers Delete event" wait_for "$(is_label 'Delete event')" 5
-  tap 'Delete event'
-  sleep 2
-  shot 19 delete-question
-  check 19 "the question says the delete cannot be undone" wait_for "$(has_label 'cannot be undone')" 5
-  tap 'Delete event'
-  sleep 2
+  delete_lunch
   shot 19 after-delete
-  check 19 "the app confirms Event deleted" wait_for "$(has_label 'Event deleted')" 5
-  sleep 5
+  check 19 "the app says Event deleted" wait_for "$(has_label 'Event deleted')" 5
+  check 19 "the toast offers Undo" wait_for "$(is_label Undo)" 5
+  tap Undo
+  sleep 15
+  shot 19 after-undo
+  check 19 "the server still holds Lunch after Undo ($(lunches))" test "$(lunches)" = 1
+  delete_lunch
+  sleep 15
+  shot 19 after-second-delete
   check 19 "the server no longer holds Lunch ($(lunches) left)" test "$(lunches)" = 0
 }
 
@@ -371,7 +363,8 @@ step_21() {
   sleep 2
   local field
   for field in 'First name:Walk' 'Last name:Tester' 'Company:Walk Co'; do
-    tap_field_under "${field%%:*}" || { note 21 FAIL "no field under ${field%%:*}"; fail=1; }
+    check 21 "the form has a field labelled ${field%%:*}" tap "${field%%:*}"
+    sleep 1
     type_text "${field#*:}"
   done
   shot 21 new-contact-form
@@ -388,7 +381,7 @@ step_21() {
   tap_bar Edit "$BAR_SECOND"
   sleep 2
   shot 21 edit-form
-  clear_field '(.AXValue // "") == "Walk Co"'
+  clear_field "$(is_label Company)"
   type_text 'Walk Ltd'
   tap_bar Save "$SHEET_TRAILING"
   sleep 4
