@@ -114,6 +114,9 @@ public enum Route: Hashable, Codable, Sendable {
     /// What a person sees before any calendar server is connected.
     case calendarSetup
     case contacts
+    /// The contacts list with its search field open: what the bar's search opens on Contacts, so
+    /// the bar never shares the screen's bottom with a standing field.
+    case contactsSearch
     case person(MVPersonRef)
     /// The contacts of one group, opened from a group on a person's page.
     case contactGroup(String)
@@ -129,7 +132,8 @@ extension Route {
     public var isCalendarOrContacts: Bool {
         switch self {
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
-            .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks, .calendarServers:
+            .calendarPage, .calendarSetup, .contacts, .contactsSearch, .person, .contactGroup, .addressBooks,
+            .calendarServers:
             return true
         case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
             .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,

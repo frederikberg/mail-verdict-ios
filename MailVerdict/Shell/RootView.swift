@@ -201,6 +201,8 @@ private struct ConnectedShell: View {
             AssistantSettingsScreen(environment: environment, connection: connection)
         case .contacts where allows(route):
             ContactsScreen(environment: environment, connection: connection)
+        case .contactsSearch where allows(route):
+            ContactsScreen(environment: environment, connection: connection, placement: .search)
         case .person(let ref) where allows(route):
             PersonScreen(ref: ref, environment: environment, connection: connection)
         case .contactGroup(let name) where allows(route):
@@ -222,7 +224,8 @@ private struct ConnectedShell: View {
         case .calendarPage(let id) where allows(route):
             CalendarPageScreen(calendarId: id, environment: environment, connection: connection)
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
-            .calendarPage, .calendarSetup, .contacts, .person, .contactGroup, .addressBooks, .calendarServers:
+            .calendarPage, .calendarSetup, .contacts, .contactsSearch, .person, .contactGroup, .addressBooks,
+            .calendarServers:
             // A destination of the two areas the gate refuses here (no longer offered, the last
             // calendar server gone) draws nothing; the shell takes it off the path.
             EmptyView()

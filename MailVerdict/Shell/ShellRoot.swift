@@ -67,7 +67,7 @@ struct ShellRoot: View {
         case .calendar:
             CalendarScreen(environment: environment, connection: connection)
         case .contacts:
-            ContactsScreen(environment: environment, connection: connection)
+            ContactsScreen(environment: environment, connection: connection, placement: .root)
         }
     }
 

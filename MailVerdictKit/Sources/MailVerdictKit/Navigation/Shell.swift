@@ -40,7 +40,7 @@ extension Route {
         case .calendar, .calendarEvent, .calendarInvitations, .calendarSearch, .calendarSettings,
             .calendarPage, .calendarServers:
             return .calendar
-        case .contacts, .person, .contactGroup, .addressBooks:
+        case .contacts, .contactsSearch, .person, .contactGroup, .addressBooks:
             return .contacts
         case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
             .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,

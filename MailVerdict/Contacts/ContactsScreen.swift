@@ -10,8 +10,13 @@ import SwiftUI
 /// never on the chips or rows. The book's size is on the All chip, not under the title: a large
 /// title with a line under it is cut at its top wherever the bar has no scroll view to grow with.
 struct ContactsScreen: View {
+    /// Where the list stands: under the shell's bar as an area's root, pushed (from Settings), or
+    /// pushed with its search open by the bar's search.
+    enum Placement { case root, pushed, search }
+
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
+    let placement: Placement
 
     @State private var store: MVContactsStore
     @State private var selection: MVContactsSelection
@@ -28,9 +33,11 @@ struct ContactsScreen: View {
     @State private var topRequest = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
+    init(environment: AppEnvironment, connection: AppEnvironment.Connection, placement: Placement = .pushed) {
         self.environment = environment
         self.connection = connection
+        self.placement = placement
+        _searchPresented = State(initialValue: placement == .search)
         let store = ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
         _store = State(initialValue: store)
         _selection = State(initialValue: MVContactsSelection(contacts: store))
@@ -47,10 +54,9 @@ struct ContactsScreen: View {
                     bottomSlotHeight = $0
                 }
             }
-            .searchable(
-                text: $searchText, isPresented: $searchPresented,
-                placement: .navigationBarDrawer(displayMode: searchMode),
-                prompt: "Name, mail, phone, company, notes"
+            .modifier(
+                ContactsSearchField(
+                    text: $searchText, isPresented: $searchPresented, shows: showsSearchField, displayMode: searchMode)
             )
             .onChange(of: searchText) { _, text in store.setQuery(text) }
             .onChange(of: store.query, initial: true) { _, query in
@@ -74,7 +80,10 @@ struct ContactsScreen: View {
                 .onReceive(NotificationCenter.default.publisher(for: ContactsDebugState.openForm)) { note in
                     formRequest = note.object as? ContactFormRequest
                 }
-                .screenshotReady(route: .contacts, environment: environment, connection: connection)
+                .screenshotReady(
+                    route: placement == .search ? .contactsSearch : .contacts, environment: environment,
+                    connection: connection
+                )
                 .onChange(of: debugSummary, initial: true) {
                     ContactsDebugState.shared.recordBook(
                         count: store.contacts.count, isReading: store.isReading, progress: store.progressLine,
@@ -94,20 +103,28 @@ struct ContactsScreen: View {
             .onDisappear { environment.shell.rootSelectionActive = false }
             // Initial too: a shortcut asks for the new-contact form before this root first shows.
             .onChange(of: environment.shell.request, initial: true) { _, request in take(request) }
+            // Back from the search the root lists the whole book again.
+            .onChange(of: environment.navigationPath) { _, path in
+                if placement == .root, !path.contains(.contactsSearch), !store.query.isEmpty { store.setQuery("") }
+            }
     }
 
-    /// Under the shell's bar its round search button opens the field, so the field may scroll away;
-    /// without the bar the field is the only way to search and always shows.
-    private var searchMode: SearchFieldPlacement.NavigationBarDrawerDisplayMode {
-        environment.shell.areasAreReachable ? .automatic : .always
+    /// Under the shell's bar the list has no field of its own: the system would stand it at the
+    /// screen's bottom and lift the bar above it, so the bar would not stand where it does on the
+    /// other roots. The bar's search opens the list with its field (`Route.contactsSearch`), as
+    /// Calendar's opens event search.
+    private var showsSearchField: Bool {
+        placement != .root || !environment.shell.areasAreReachable
     }
+
+    private var searchMode: SearchFieldPlacement.NavigationBarDrawerDisplayMode { .always }
 
     /// The bar's search, create and back-to-the-top, while Contacts is the root on show.
     private func take(_ request: MVShellRequest?) {
-        guard let request, request.area == .contacts else { return }
+        guard placement == .root, let request, request.area == .contacts else { return }
         environment.shell.finish(request)
         switch request.kind {
-        case .search: searchPresented = true
+        case .search: environment.navigationPath.append(.contactsSearch)
         case .create: formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
         case .returnToTop: topRequest += 1
         }
@@ -417,6 +434,25 @@ struct ContactsChipsBar: View {
     }
 }
 
+/// The list's search field where the list has one: always standing, its keyboard up when the bar's
+/// search opened it.
+private struct ContactsSearchField: ViewModifier {
+    @Binding var text: String
+    @Binding var isPresented: Bool
+    let shows: Bool
+    let displayMode: SearchFieldPlacement.NavigationBarDrawerDisplayMode
+
+    func body(content: Content) -> some View {
+        if shows {
+            content.searchable(
+                text: $text, isPresented: $isPresented, placement: .navigationBarDrawer(displayMode: displayMode),
+                prompt: "Name, mail, phone, company, notes")
+        } else {
+            content
+        }
+    }
+}
+
 /// The offline capsule over the list: the app's offline look, with the time by the phone's clock.
 /// VoiceOver reads the whole sentence also where the capsule shows its short form.
 private struct ContactsOfflineCapsule: View {
@@ -424,12 +460,14 @@ private struct ContactsOfflineCapsule: View {
     let spoken: String
 
     var body: some View {
+        // The calendar's capsule: opaque, so no row reads through it.
         Label(text, systemImage: MVSymbols.offline)
             .font(.subheadline.weight(.semibold))
             .lineLimit(2)
+            .foregroundStyle(Color(uiColor: .systemBackground))
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.regularMaterial, in: Capsule())
+            .padding(.vertical, 10)
+            .background(Color(uiColor: .label), in: Capsule())
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken)
