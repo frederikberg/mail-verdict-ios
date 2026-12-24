@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.3] - 2026-12-24
+
+### Changed
+
+- Calendar settings, the calendars sheet's "New events go here" and the quick sheet always name
+  the same calendar for new events. While the calendar used last on this phone outranks your
+  default, the settings row says so, and picking the default takes the phone back to it. The two
+  notification switches stand under their own header, and lengths read "30 min" and "1 h".
+- In the calendars sheet a tap shows or hides a calendar at once, and the other changes of a
+  calendar's page move on the tap too. A change the server refuses goes back, with a sentence in
+  the sheet naming what stays. The sentence about what a tap does comes first; a calendar following
+  the general reminder reads "General (15 min)"; task lists say why they are not shown.
+- Event search shows a thin line and fades the old hits while new words are searched, finds a
+  person's next birthday among the upcoming hits (it opens the person), names the weekday of every
+  date ("Thu 17 Jun") and the hidden calendar a hit is in. Recent searches can be cleared.
+- In the invitations list a set-aside row's button reads "Bring back". The answer pressed shows that
+  it is being prepared, and the other rows' answers wait for it.
+- A day header far ahead counts weeks up to nine before months, so 57 days is "in 8 weeks", never
+  "in 1 month". A weekday typed on that weekday with a time still ahead today is today: "Zahnarzt Mi
+  15 Uhr" on a Wednesday before three is this afternoon.
+- A tap or long press just beside a short event in Day, 3 Days and Week takes that event. A drop
+  asks "Move <event>?". More in the quick sheet keeps the mail the sheet was opened from.
+
+### Fixed
+
+- An invitation a notification pointed at that was answered elsewhere before the list read it no
+  longer makes a later visit of the list jump.
+
 ## [0.29.2] - 2026-12-23
 
 ### Changed
