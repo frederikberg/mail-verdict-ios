@@ -663,6 +663,20 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertEqual(scoped?.notify, false, "a question without a mail switch mails nobody")
     }
 
+    /// A sheet opened from a mail and carried on into the full form by More still links the event
+    /// to that mail.
+    func testMoreKeepsTheMailTheSheetCameFrom() async {
+        let server = server()
+        let store = await calendarStore(server)
+        let mail = CalendarFixture.id(90)
+        let sheet = await quick(store, context: .init(title: "Dentist", sourceMessageId: mail))
+        sheet.setLine("Dentist tomorrow 15:00")
+        let editor = await form(store, .new(prefill: sheet.prefill))
+        _ = await editor.save()
+        let create = await server.creates.first
+        XCTAssertEqual(create?.sourceMessageId, mail)
+    }
+
     func testMailChosenAndNobodyMailedIsSaidSo() async {
         let event = Self.review(attendees: Self.threeGuests, recurring: false)
         let server = server([event])

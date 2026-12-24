@@ -587,8 +587,13 @@ public final class MVQuickEventStore {
             guests: form.guests.isEmpty ? nil : "Invites \(MVEventQuestion.list(form.guests.map(\.shown)))")
     }
 
-    /// Everything so far, for "More": the full form opens with it.
-    public var prefill: MVEventForm { form }
+    /// Everything so far, for "More": the full form opens with it, and with the mail the sheet
+    /// was opened from.
+    public var prefill: MVEventForm {
+        var carried = form
+        carried.sourceMessageId = context.sourceMessageId
+        return carried
+    }
 
     /// The Add button beside the line: off while there is no title or an add is on its way.
     public var canAdd: Bool { !isAdding && question == nil && !form.trimmedTitle.isEmpty }
