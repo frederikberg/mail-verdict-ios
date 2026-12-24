@@ -715,6 +715,19 @@ public final class MVQuickEventStore {
         await writeDraft()
     }
 
+    /// The full form opened by "More" was discarded: the line it carried is thrown away with it,
+    /// its draft too, as the form's question said (`formDiscardText`). An earlier add keeps its Undo.
+    public func formDiscarded() async {
+        clearLine()
+        await writeDraft()
+    }
+
+    /// What the full form's discard question says when "More" opened it.
+    public nonisolated static let formDiscardText =
+        "What you typed here and the line in the quick sheet are thrown away."
+    /// What it says otherwise.
+    public nonisolated static let discardText = "What you typed here is not saved."
+
     /// Whether the confirmation in the sheet offers Undo: as long as it stands, unless the add
     /// mailed someone.
     public var canUndo: Bool { added?.canUndo ?? false }

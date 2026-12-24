@@ -404,6 +404,20 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertNil(plus.earlierDraft)
     }
 
+    func testDiscardingTheFormMoreOpenedThrowsTheSheetsLineAwayFromStorageToo() async {
+        let store = await calendarStore(server())
+        let drafts = MVMemoryEventDrafts()
+        let day = CalendarFixture.day("2026-12-22")
+        let sheet = await quick(store, drafts: drafts, context: .init(day: day))
+        sheet.setLine("Pottery class")
+        await sheet.flushDraft()
+        await sheet.formDiscarded()
+        XCTAssertEqual(sheet.line, "")
+        let next = await quick(store, drafts: drafts, context: .init(day: day))
+        XCTAssertEqual(next.line, "", "the next sheet opens empty")
+        XCTAssertNil(next.earlierDraft)
+    }
+
     // MARK: - The full form
 
     private static func dentist(reminders: [EventReminder] = [EventReminder(offsetMinutes: -30)]) -> EventInstance {
@@ -498,6 +512,21 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertNil(outcome)
         XCTAssertEqual(editor.saveFailure, "Not saved: This calendar is read-only. Pick another calendar.")
         XCTAssertEqual(editor.form.title, "Dentist!")
+    }
+
+    func testAnEditOfAnEventDeletedElsewhereSaysSoKeepsTheTypingAndLeavesTheList() async {
+        let server = server([Self.dentist()])
+        let store = await calendarStore(server)
+        await server.setWriteFailure(MVError.detail("Event not found", statusCode: 404))
+        let editor = await form(store, .edit(Self.dentist().id))
+        editor.update { $0.title = "Dentist, moved" }
+        let outcome = await editor.save()
+        XCTAssertNil(outcome)
+        XCTAssertEqual(
+            editor.saveFailure,
+            "Not saved: this event is no longer on the server. What you typed stays in the form until you close it.")
+        XCTAssertEqual(editor.form.title, "Dentist, moved")
+        XCTAssertNil(store.event(Self.dentist().id), "the event leaves the List")
     }
 
     func testANewEventsDraftIsTheWholeFormAndComesBack() async {
@@ -889,18 +918,27 @@ final class CalendarEditingTests: XCTestCase {
         let aside = await drafts.loadSetAside()
         XCTAssertEqual(aside.count, 1, "the older draft is not overwritten by the new form's")
 
-        await more.useEarlierDraft()
-        XCTAssertEqual(more.form.title, "Book club")
-        XCTAssertEqual(more.earlierDraftTitle, "Lunch with Lena", "what the form held is kept in turn")
-
         // Its x puts the earlier draft away, and Undo brings it back.
         await more.dismissEarlierDraft()
         XCTAssertNil(more.earlierDraftTitle)
         let afterDismiss = await drafts.loadSetAside()
         XCTAssertTrue(afterDismiss.isEmpty)
         await more.undoDismissEarlier()
-        XCTAssertEqual(more.earlierDraftTitle, "Lunch with Lena")
+        XCTAssertEqual(more.earlierDraftTitle, "Book club")
         XCTAssertNil(more.dismissedEarlier)
+
+        // Used, it is not offered again: the line the form was opened with is still where it came
+        // from, so it is no draft of its own.
+        await more.useEarlierDraft()
+        XCTAssertEqual(more.form.title, "Book club")
+        XCTAssertNil(more.earlierDraftTitle)
+
+        // What the person typed in this form is kept in turn, never dropped.
+        let typed = await form(store, .new(prefill: prefill), drafts: drafts)
+        await typed.flushDraft()
+        typed.update { $0.place = "Pizzeria Roma" }
+        await typed.useEarlierDraft()
+        XCTAssertEqual(typed.earlierDraftTitle, "Lunch with Lena")
     }
 
     func testUndoAfterAnAddBringsBackTheChoicesAndNeverOverwritesANewLine() async {

@@ -33,18 +33,7 @@ struct SignInView: View {
                 if case .rejected(let detail) = reason {
                     Section {
                         Label {
-                            VStack(alignment: .leading, spacing: 4) {
-                                if detail == MVError.deviceRevokedMessage {
-                                    Text(MVError.deviceRevokedMessage)
-                                } else {
-                                    Text("You were signed out.")
-                                    if let detail, !detail.isEmpty {
-                                        Text(detail)
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
+                            Text(MVSignInRejection.sentence(detail))
                         } icon: {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
