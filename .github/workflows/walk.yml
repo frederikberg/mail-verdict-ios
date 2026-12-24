@@ -184,6 +184,10 @@ jobs:
           strings "$app/MailVerdict" 2>/dev/null | grep -A1 -E 'keychain-access-groups' | head -6 || true
           strings "$app/MailVerdict" 2>/dev/null | grep -oE '[A-Z0-9]{10}\.com\.frederikberg\.mailverdict[a-z.]*' | sort -u || true
 
+      # The control for the release workflow's check that the shipped archive has none of these.
+      - name: The debug build carries the debug-only hooks
+        run: Tooling/debug-hooks.sh present "$(find build/dd/Build/Products -name '*.app' -maxdepth 3 | head -1)"
+
       - uses: actions/cache/save@v6
         with:
           path: |

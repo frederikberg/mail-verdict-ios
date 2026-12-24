@@ -98,6 +98,12 @@ jobs:
           MARKETING_VERSION: ${{ steps.version.outputs.marketing }}
           CURRENT_PROJECT_VERSION: ${{ steps.version.outputs.build }}
 
+      # The debug bridge, fixture mode and the walk's sign-in are `#if DEBUG`; this proves the archive
+      # about to ship has none of them. The Walk workflow runs the same check the other way on a
+      # debug build, which shows it finds them when they are there.
+      - name: The archive carries no debug-only hooks
+        run: Tooling/debug-hooks.sh absent "$(find build -maxdepth 1 -name '*.ipa' | head -1)"
+
       # 🚨 UPLOADING IS NOT DISTRIBUTING. The lane sets `skip_waiting_for_build_processing`
       # deliberately — waiting would hold the Mac runner for 10-30 idle minutes — which also means
       # fastlane cannot attach the build to a beta group, because Apple has not finished
