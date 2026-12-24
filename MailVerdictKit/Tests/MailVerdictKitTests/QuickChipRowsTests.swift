@@ -35,4 +35,16 @@ final class QuickChipRowsTests: XCTestCase {
             MVQuickChipRows.rows(widths: [100, 88], keptTogether: 1, available: 370, spacing: 8), [[0, 1]],
             "without Hide, More alone is kept at the end")
     }
+
+    /// The preview wins over the rows: at an accessibility size, on a phone on its side, or where
+    /// the rows left the preview cut, the chips scroll in one row.
+    func testThePreviewKeepsItsRoomAndTheChipsGiveWay() {
+        XCTAssertTrue(MVQuickChipRows.wraps(shortWindow: false, accessibilityText: false, crowdsPreview: false))
+        XCTAssertFalse(MVQuickChipRows.wraps(shortWindow: false, accessibilityText: true, crowdsPreview: false))
+        XCTAssertFalse(MVQuickChipRows.wraps(shortWindow: true, accessibilityText: false, crowdsPreview: false))
+        XCTAssertFalse(MVQuickChipRows.wraps(shortWindow: false, accessibilityText: false, crowdsPreview: true))
+        XCTAssertTrue(MVQuickChipRows.crowdsPreview(previewBottom: 790, chipsTop: 640))
+        XCTAssertFalse(MVQuickChipRows.crowdsPreview(previewBottom: 600, chipsTop: 600.5))
+        XCTAssertFalse(MVQuickChipRows.crowdsPreview(previewBottom: 790, chipsTop: 0), "nothing measured yet")
+    }
 }
