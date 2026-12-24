@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One week of the month view: the week number at the left edge, each day's number (today red,
 /// the selected day in a filled circle, days of other months grey), up to `lanes` titles a day as
-/// tinted chips (an all-day event, or one over several days, a filled bar across its days) and
+/// tinted chips (an event over several days a filled bar across its days) and
 /// "+3" for what does not fit. A day not known yet shows a hollow dot instead of looking free.
 /// The whole day is one target: a tap opens it in List or Day. Text stops growing at the default
 /// size: seven columns of titles have to fit a phone, and the List is the view for large text.
@@ -154,8 +154,9 @@ struct CalendarMonthDayCell: View {
     }
 }
 
-/// An event in a week row: a filled bar for an all-day event or one over several days, else a
-/// chip tinted in the calendar's colour with its title, cut at the chip's edge without an "…",
+/// An event in a week row: a filled bar for one over several days, else a chip tinted in the
+/// calendar's colour with its title (an all-day event of one day too), cut at the chip's edge
+/// without an "…",
 /// which in a chip this narrow would cost a letter and say nothing.
 struct CalendarMonthChip: View {
     let item: MVCalendarMonthItem

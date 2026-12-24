@@ -434,7 +434,7 @@ final class CalendarGridTests: XCTestCase {
         let week = MVCalendarMonthBuilder.week(
             index.week(of: today), in: index, focus: CalendarFixture.month(2026, 12),
             input: MVCalendarGridInput(store: store))
-        XCTAssertEqual(week.items.first { $0.title == title }?.isFilled, true)
+        XCTAssertEqual(week.items.first { $0.title == title }?.isFilled, false, "one day: a chip")
         XCTAssertEqual(week.items.first { $0.title == title }?.style, .free)
         // A tap on it opens the person, not an event.
         let key = try? XCTUnwrap(page(store, from: today, columns: 1).allDay.first?.key)
@@ -1061,22 +1061,43 @@ final class CalendarGridTests: XCTestCase {
     // MARK: - Titles in Week's narrow columns
 
     func testANarrowBlockBreaksAtSpacesAndCutsAWordLongerThanALineWithNothingAfterIt() {
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Team lunch", lettersPerLine: 6), ["Team", "lunch"])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("1:1 with Mira", lettersPerLine: 6), ["1:1", "with", "Mira"])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Go to the gym", lettersPerLine: 6), ["Go to", "the", "gym"])
-        // A word longer than a line is cut at the line's end, and nothing of it, or after it, goes
-        // on: no line starts with a stub.
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Haircut", lettersPerLine: 6), ["Haircu"])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Parents' visit", lettersPerLine: 6), ["Parent"])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Go bouldering", lettersPerLine: 6), ["Go", "boulde"])
-        XCTAssertEqual(
-            MVCalendarBlockTitle.lines("Design review: navigation", lettersPerLine: 6), ["Design", "review"])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Haircut", lettersPerLine: 7), ["Haircut"])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Tea", lettersPerLine: 3), ["Tea"])
-        XCTAssertEqual(
-            MVCalendarBlockTitle.lines("Quarterly planning", lettersPerLine: 2), [], "too narrow: no title")
+        func lines(_ title: String, _ letters: Int, _ maxLines: Int = 1) -> [String] {
+            MVCalendarBlockTitle.lines(title, lettersPerLine: letters, maxLines: maxLines)
+        }
+        XCTAssertEqual(lines("Team lunch", 6, 3), ["Team", "lunch"])
+        XCTAssertEqual(lines("1:1 with Mira", 6, 3), ["1:1", "with", "Mira"])
+        XCTAssertEqual(lines("Go to the gym", 6, 3), ["Go to", "the", "gym"])
+        XCTAssertEqual(lines("Go to the gym", 6, 2), ["Go to", "the"], "never more lines than the block holds")
+        // Where the block has no line for the rest of a word longer than a line, the word is cut at
+        // the line's end, and nothing of it, or after it, goes on: no line starts with a stub.
+        XCTAssertEqual(lines("Haircut", 6), ["Haircu"])
+        XCTAssertEqual(lines("Parents' visit", 6), ["Parent"])
+        XCTAssertEqual(lines("Go bouldering", 6, 2), ["Go", "boulde"])
+        XCTAssertEqual(lines("Design review: navigation", 6, 2), ["Design", "review"])
+        XCTAssertEqual(lines("Haircut", 7), ["Haircut"])
+        XCTAssertEqual(lines("Tea", 3), ["Tea"])
+        XCTAssertEqual(lines("Team lunch", 6, 0), [])
         XCTAssertEqual(MVCalendarBlockTitle.lettersPerLine(width: 38, letterWidth: 6.2), 6)
         XCTAssertEqual(MVCalendarBlockTitle.lettersPerLine(width: 0, letterWidth: 6.2), 0)
+    }
+
+    func testAWordLongerThanALineRunsOnEvenlyWhereTheBlockHasTheLines() {
+        func lines(_ title: String, _ letters: Int, _ maxLines: Int) -> [String] {
+            MVCalendarBlockTitle.lines(title, lettersPerLine: letters, maxLines: maxLines)
+        }
+        XCTAssertEqual(lines("Bouldering", 5, 5), ["Bould", "ering"])
+        XCTAssertEqual(lines("Haircut", 6, 2), ["Hair", "cut"], "never a one-letter remainder")
+        XCTAssertEqual(lines("Parents' visit", 6, 4), ["Pare", "nts'", "visit"], "the title goes on after it")
+        XCTAssertEqual(lines("Go bouldering", 6, 3), ["Go", "bould", "ering"])
+        XCTAssertEqual(lines("Go bouldering", 6, 2), ["Go", "boulde"], "the whole word or nothing of its rest")
+        XCTAssertEqual(lines("Physiotherapy", 4, 4), ["Phys", "iot", "her", "apy"], "the longer pieces first")
+    }
+
+    func testABlockTooNarrowForThreeLettersShowsTheTitlesFirstLetter() {
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Quarterly planning", lettersPerLine: 2, maxLines: 3), ["Q"])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("  zoom call", lettersPerLine: 1, maxLines: 1), ["z"])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Quarterly planning", lettersPerLine: 0, maxLines: 3), [])
+        XCTAssertEqual(MVCalendarBlockTitle.lines("Quarterly planning", lettersPerLine: 2, maxLines: 0), [])
     }
 
     // MARK: - Opening a day from another view
@@ -1140,6 +1161,29 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(
             MVCalendarMonthBuilder.monthInView(firstVisibleWeek: todaysWeek, visibleRows: 5, held: nil, in: index),
             december)
+    }
+
+    func testInMonthOnlyWhatSpansSeveralDaysIsASolidBarAndAnAllDayEventOfOneDayIsTinted() async {
+        let payday = CalendarFixture.event(
+            61, "Payday", start: CalendarFixture.instant("2026-12-23T00:00:00Z"),
+            end: CalendarFixture.instant("2026-12-24T00:00:00Z"), allDay: true)
+        // Sunday 27 December to Monday 28: in the next week's row only its Monday is left.
+        let trip = CalendarFixture.event(
+            62, "Ski trip", start: CalendarFixture.instant("2026-12-27T00:00:00Z"),
+            end: CalendarFixture.instant("2026-12-29T00:00:00Z"), allDay: true)
+        let store = await makeStore([payday, trip])
+        let index = MVCalendarMonthIndex(around: today, firstWeekday: .monday)
+        let input = MVCalendarGridInput(store: store)
+        let row = index.week(of: today)
+        let week = MVCalendarMonthBuilder.week(row, in: index, focus: CalendarFixture.month(2026, 12), input: input)
+        XCTAssertEqual(week.items.first { $0.title == "Payday" }?.isFilled, false)
+        XCTAssertEqual(week.items.first { $0.title == "Payday" }?.style, .solid, "tinted with its edge, as the grids")
+        XCTAssertEqual(week.items.first { $0.title == "Ski trip" }?.isFilled, true)
+        let next = MVCalendarMonthBuilder.week(
+            row + 1, in: index, focus: CalendarFixture.month(2026, 12), input: input)
+        let rest = next.items.first { $0.title == "Ski trip" }
+        XCTAssertEqual(rest.map { [$0.startColumn, $0.endColumn] }, [0, 0])
+        XCTAssertEqual(rest?.isFilled, true, "a bar across days stays one even where a week cuts it to one")
     }
 
     func testAWeekRowHoldsFourTitlesADayThenSaysHowManyMore() async {

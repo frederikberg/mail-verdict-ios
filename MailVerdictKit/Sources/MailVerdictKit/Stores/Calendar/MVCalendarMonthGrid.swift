@@ -49,8 +49,9 @@ public struct MVCalendarMonthDay: Equatable, Sendable, Identifiable {
     public var numberText: String = ""
 }
 
-/// An event in a week row: a filled bar across its days for an all-day event or one that runs
-/// over several days; a tinted chip with its title for a timed event of one day.
+/// An event in a week row: a filled bar across its days for one that runs over several days; a
+/// chip with its title, tinted the way the grids draw it, for an event of one day, all-day or
+/// timed. Solid is kept for what spans days, so it means one thing.
 public struct MVCalendarMonthItem: Equatable, Sendable, Identifiable {
     public var id: MVEventKey { key }
     public let key: MVEventKey
@@ -139,14 +140,14 @@ public enum MVCalendarMonthBuilder {
         let weekEnd = weekStart.adding(days: 6)
         let startColumn = max(span.firstDay, weekStart).days(since: weekStart)
         let endColumn = min(span.lastDay, weekEnd).days(since: weekStart)
-        let filled = span.allDay || span.firstDay != span.lastDay
+        let filled = span.firstDay != span.lastDay
         let before = span.firstDay < weekStart
         let after = span.lastDay > weekEnd
         if let birthday = input.birthdays[span.key] {
             return MVCalendarMonthItem(
                 key: span.key, startColumn: startColumn, endColumn: endColumn, lane: lane, title: birthday.title,
                 // Free, as in the List: a birthday takes no time of the day.
-                colorHex: MVBirthdayCalendar.colorHex, isFilled: true, style: .free, isStruck: false,
+                colorHex: MVBirthdayCalendar.colorHex, isFilled: filled, style: .free, isStruck: false,
                 continuesBefore: before, continuesAfter: after)
         }
         if let queued = input.queued[span.key] {

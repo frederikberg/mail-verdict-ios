@@ -1,14 +1,16 @@
 import Foundation
 
 /// How a title is set in a block too narrow for more than a few letters a line (Week's seven
-/// columns), line by line from its words. A line holds as many whole words as fit, separated by
-/// spaces ("Team / lunch", never "Team l / unch"). A word longer than a whole line starts its own
-/// line, is cut at that line's end with no mark, and the title ends there: nothing of that word
-/// and nothing after it goes on the next line, so no line ever starts with a word's remainder
-/// ("Parent", never "Parent / s' visit"). A block whose line holds fewer than three letters shows
-/// no title at all: its colour and its place say what there is, and a lone "…" says nothing.
-/// A line is drawn only when its whole height is inside the block (`linesThatFit`), so no line is
-/// ever cut through its letters by the block's bottom.
+/// columns), line by line from its words, in at most the lines the block holds whole. A line
+/// holds as many whole words as fit, separated by spaces ("Team / lunch", never "Team l / unch").
+/// A word longer than a whole line starts its own line. When the block has lines enough for all
+/// of it, the word runs on over them in pieces as even as they can be ("Bould / ering",
+/// "Hair / cut", never "Haircu / t"), and the title goes on after it. When it has not, the word
+/// is cut at its first line's end with no mark and the title ends there, so no line ever starts
+/// with a word's remainder ("Parent", never "Parent / s' visit"). A block whose line holds fewer
+/// than three letters shows the title's first letter alone: a nameless box says nothing, a
+/// letter tells two events apart. A line is drawn only when its whole height is inside the block
+/// (`linesThatFit`), so no line is ever cut through its letters by the block's bottom.
 public enum MVCalendarBlockTitle {
     /// The fewest letters a line must hold for a title to be shown.
     public static let fewestLetters = 3
@@ -35,17 +37,26 @@ public enum MVCalendarBlockTitle {
         return Int((width / letterWidth).rounded(.down))
     }
 
-    /// The title's lines, each drawn on one line and cut at the block's edge; none when the block
-    /// is too narrow to show a title.
-    public static func lines(_ title: String, lettersPerLine: Int) -> [String] {
-        guard lettersPerLine >= fewestLetters else { return [] }
+    /// The title's lines, at most `maxLines`, each drawn on one line and cut at the block's edge;
+    /// the first letter alone in a block narrower than `fewestLetters`.
+    public static func lines(_ title: String, lettersPerLine: Int, maxLines: Int) -> [String] {
+        guard lettersPerLine > 0, maxLines > 0 else { return [] }
+        guard lettersPerLine >= fewestLetters else {
+            return title.first { !$0.isWhitespace }.map { [String($0)] } ?? []
+        }
         var lines: [String] = []
         var line = ""
         for word in title.split(separator: " ") {
             if word.count > lettersPerLine {
                 if !line.isEmpty { lines.append(line) }
-                lines.append(String(word.prefix(lettersPerLine)))
-                return lines
+                line = ""
+                let pieces = (word.count + lettersPerLine - 1) / lettersPerLine
+                guard lines.count + pieces <= maxLines else {
+                    lines.append(String(word.prefix(lettersPerLine)))
+                    break
+                }
+                lines.append(contentsOf: evenPieces(word, count: pieces))
+                continue
             }
             if line.isEmpty {
                 line = String(word)
@@ -57,6 +68,21 @@ public enum MVCalendarBlockTitle {
             }
         }
         if !line.isEmpty { lines.append(line) }
-        return lines
+        return Array(lines.prefix(maxLines))
+    }
+
+    /// `word` in `count` pieces whose lengths differ by one at most, the longer ones first.
+    static func evenPieces(_ word: Substring, count: Int) -> [String] {
+        let letters = Array(word)
+        let base = letters.count / count
+        let longer = letters.count % count
+        var pieces: [String] = []
+        var start = 0
+        for index in 0..<count {
+            let length = base + (index < longer ? 1 : 0)
+            pieces.append(String(letters[start..<start + length]))
+            start += length
+        }
+        return pieces
     }
 }
