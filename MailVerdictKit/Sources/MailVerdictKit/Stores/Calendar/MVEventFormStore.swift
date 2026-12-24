@@ -617,7 +617,11 @@ public final class MVEventFormStore {
                             end: times.end, location: request.location, notes: request.description,
                             rrule: request.rrule, reminderOffsets: form.reminders.compactMap(\.offsetMinutes),
                             free: form.free, createdAt: now()))
-                    outcome = .queued(uid: uid, message: MVEventWriteMessage.queued)
+                    let clock = calendarStore.clock
+                    outcome = .queued(
+                        uid: uid,
+                        message: MVEventWriteMessage.queued(
+                            form, clock: clock, today: MVWallClock(now(), in: clock.timeZone).day))
                     if let queued = calendarStore.queued(uid: uid) {
                         calendarStore.reveal(queued.key, on: form.startDay)
                     }

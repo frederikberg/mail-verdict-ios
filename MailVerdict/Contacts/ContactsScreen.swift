@@ -329,10 +329,11 @@ struct ContactsScreen: View {
     @ViewBuilder
     private var emptyBook: some View {
         if store.writableAddressbooks.isEmpty {
-            ContentUnavailableView("No contacts yet", systemImage: "person.2", description: Text(store.emptyBookText))
+            ContentUnavailableView(
+                store.emptyBookTitle, systemImage: "person.2", description: Text(store.emptyBookText))
         } else {
             ContentUnavailableView {
-                Label("No contacts yet", systemImage: "person.2")
+                Label(store.emptyBookTitle, systemImage: "person.2")
             } description: {
                 Text(store.emptyBookText)
             } actions: {

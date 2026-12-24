@@ -115,6 +115,19 @@ final class CalendarServersStoreTests: XCTestCase {
         XCTAssertEqual(rows[7].detail, "Reconnecting after: 500 Internal Server Error", "the server's own words")
     }
 
+    /// A server that synced and lists nothing is not shown as all fine: that is also how one reads
+    /// that stopped letting MailVerdict in while still reporting itself active.
+    func testASyncedServerListingNothingSaysSoAndIsNotHealthy() async {
+        let now = Date()
+        let empty = MVCalendarServerRow(account("Home", kinds: [], polled: now.addingTimeInterval(-60)), now: now)
+        XCTAssertNotEqual(empty.status, .healthy)
+        XCTAssertTrue(empty.detail.hasPrefix("No calendars or address books found"), empty.detail)
+        XCTAssertEqual(empty.actions, [.syncNow])
+
+        let neverPolled = MVCalendarServerRow(account("New", kinds: []), now: now)
+        XCTAssertTrue(neverPolled.detail.hasPrefix("Nothing to show yet"), "before its first sync it may still come")
+    }
+
     /// The same cases the Android kit reads its servers' errors by.
     func testOnlyAnErrorThatSaysTheSignInWasRefusedOrTheAccountWasNotShownIsAPasswordProblem() async {
         let cases: [(String, MVCalendarServerError)] = [

@@ -88,6 +88,8 @@ private struct ConnectedShell: View {
             ReaderWebKit.prewarm(
                 resources: MVReaderResourceLoader(api: connection.apiClient, offlineCache: connection.offlineCache))
         }
+        // A cold start: deletes held when the app was last closed are sent.
+        .task { await environment.sendLeftoverDeletes() }
         #if DEBUG
             .task {
                 navigateToFixtureScreenshotTargetIfNeeded()

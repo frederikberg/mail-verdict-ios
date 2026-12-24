@@ -207,8 +207,10 @@ struct CalendarScreen: View {
     @ViewBuilder
     private var lines: some View {
         // Above "The calendar could not be loaded" a count of invitations reads as if something
-        // had loaded.
-        if chrome.showsInvitationsLine, store.blockingFailure == nil, let invitations = store.invitationsLine {
+        // had loaded. Drawn with the List's first rows, never above a List still to come.
+        if chrome.showsInvitationsLine, store.hasLoadedCopy, store.blockingFailure == nil,
+            let invitations = store.invitationsLine
+        {
             CalendarInvitationsLine(text: invitations) { environment.navigationPath.append(.calendarInvitations) }
         }
         if store.isFirstSyncRunning {
@@ -234,6 +236,11 @@ struct CalendarScreen: View {
     private var content: some View {
         if let failure = store.blockingFailure {
             CalendarBlockingFailureView(failure: failure) { Task { await store.refresh() } }
+        } else if !store.hasLoadedCopy {
+            // The copy on the phone is read in a moment: until then an empty page, so the List's
+            // first frame is the saved List, not months still to load that the copy then replaces
+            // under the reader.
+            Color(uiColor: .systemBackground)
         } else {
             // The List runs to the screen's bottom edge, under the home indicator and the bar; its
             // last row scrolls clear of both and of the slot drawn over it. The rows themselves

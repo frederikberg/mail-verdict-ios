@@ -125,6 +125,8 @@ private struct CalendarServerRowView: View {
     private var symbol: String {
         switch row.status {
         case .healthy: return "checkmark"
+        // Synced and listing nothing reads as a server that let nobody in, never as all fine.
+        case .listsNothing: return "exclamationmark.circle"
         case .syncing: return "arrow.triangle.2.circlepath"
         case .retrying: return "exclamationmark.arrow.triangle.2.circlepath"
         case .failing: return "exclamationmark.triangle"
@@ -136,7 +138,7 @@ private struct CalendarServerRowView: View {
         switch row.status {
         case .healthy: return .green
         case .syncing, .paused: return .secondary
-        case .retrying: return MVPalette.calendarWaits
+        case .retrying, .listsNothing: return MVPalette.calendarWaits
         case .failing: return MVPalette.destructive
         }
     }
@@ -145,7 +147,7 @@ private struct CalendarServerRowView: View {
         switch row.status {
         case .failing: return MVPalette.destructive
         case .retrying: return MVPalette.calendarWaits
-        case .healthy, .syncing, .paused: return .secondary
+        case .healthy, .listsNothing, .syncing, .paused: return .secondary
         }
     }
 }

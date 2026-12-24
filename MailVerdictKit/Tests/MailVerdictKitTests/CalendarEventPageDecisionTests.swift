@@ -303,5 +303,7 @@ final class ProbingCalendarStorage: MVCalendarStorage {
         if let probe { phases.append(probe()) }
         self.queue = queue
     }
+    func loadHeldDeletes() async -> [MVHeldDelete] { [] }
+    func saveHeldDeletes(_ deletes: [MVHeldDelete]) async {}
     func discard() async {}
 }

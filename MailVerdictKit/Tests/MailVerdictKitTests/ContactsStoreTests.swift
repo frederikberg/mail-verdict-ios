@@ -285,6 +285,48 @@ final class ContactsStoreTests: XCTestCase {
             capsule.hasPrefix("Server unreachable · list from "), "the path is up, the server is not: \(capsule)")
     }
 
+    /// A book the phone holds empty, while the server's changes feed names none of the contacts
+    /// (as after a server that stopped letting MailVerdict in emptied it and let it in again): a
+    /// refresh reads the book whole instead of trusting that feed, so the contacts return without
+    /// signing out.
+    func testAnEmptiedBookComesBackWholeWhateverTheChangesFeedSays() async {
+        let book = ContactsTestData.numbered(3)
+        let server = FakeContactsServer(book)
+        await server.setBooks([Self.personal])
+        await server.setChangesAnswer(ContactChangesResponse(changed: [], removed: [], syncToken: "t2"))
+        let storage = MVMemoryContactsCopy(
+            MVContactsCopy(contacts: [], addressbooks: [Self.personal], completedAt: Date(), syncToken: "t1"))
+        let store = makeStore(server, storage: storage)
+
+        await store.refresh()
+
+        XCTAssertEqual(store.contacts.count, 3)
+    }
+
+    /// The address books changed since the last refresh (one went, another came): what the book
+    /// holds is read whole, never patched by a feed that knows only the old set.
+    func testAChangedSetOfAddressBooksReadsTheBookWhole() async {
+        let kept = ContactsTestData.numbered(2)
+        let server = FakeContactsServer(kept)
+        await server.setBooks([Self.personal])
+        await server.setChangesAnswer(ContactChangesResponse(changed: [], removed: [], syncToken: "t2"))
+        let gone = AddressbookSummaryResponse(
+            id: UUID(), davAccountId: UUID(), davAccountName: "Old", displayName: "Old", readOnly: false, totalCount: 1)
+        let storage = MVMemoryContactsCopy(
+            MVContactsCopy(
+                contacts: kept + [ContactsTestData.contact(9, "In the old book")], addressbooks: [gone],
+                completedAt: Date(), syncToken: "t1"))
+        let store = makeStore(server, storage: storage)
+
+        await store.refresh()
+
+        XCTAssertEqual(Set(store.contacts.map(\.id)), Set(kept.map(\.id)))
+    }
+
+    private static let personal = AddressbookSummaryResponse(
+        id: ContactsTestData.bookId, davAccountId: UUID(), davAccountName: "Home", displayName: "Personal",
+        readOnly: false, totalCount: 3)
+
     // MARK: Live changes
 
     func testAChangedContactIsReadAgainAndADeletedOneLeaves() async {

@@ -141,6 +141,7 @@ final class CalendarNotifications {
         withObservationTracking {
             _ = store.cache
             _ = store.queue
+            _ = store.heldDeletes
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.watchedStore === store else { return }
@@ -163,7 +164,7 @@ final class CalendarNotifications {
         guard let settings, calendarShown else { return }
         let now = Date()
         let input = MVReminderScheduler.Input(
-            events: Array(store.cache.events.values), queue: store.queue,
+            events: store.remindableEvents, queue: store.queue,
             windowIsKnown: store.hasLoadedCopy && Self.windowIsKnown(store.cache, now: now),
             remindersOn: settings.remindersOn, mayNotify: settings.authorization == .authorized)
         await scheduler.rebuild(input)

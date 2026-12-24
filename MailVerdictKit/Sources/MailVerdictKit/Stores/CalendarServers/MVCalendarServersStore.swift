@@ -14,7 +14,9 @@ extension MVApiClient: MVCalendarServersBackend {}
 /// thing the phone can do about it.
 public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
     public enum Status: Equatable, Sendable {
-        case healthy, syncing, retrying, failing, paused
+        /// `listsNothing`: synced, and the server lists no calendar and no address book, which is
+        /// also how a server that stopped letting MailVerdict in reads.
+        case healthy, listsNothing, syncing, retrying, failing, paused
     }
 
     public enum Action: Equatable, Sendable {
@@ -72,20 +74,26 @@ public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
             detail = syncedBefore ? Self.contents(account, now: now) : "Fetching calendars and contacts…"
             actions = [.syncNow]
         default:
-            status = .healthy
+            status = Self.listsNothing(account) ? .listsNothing : .healthy
             detail = Self.contents(account, now: now)
             actions = [.syncNow]
         }
     }
 
-    /// "7 calendars, 2 address books · synced 2m ago".
+    static func listsNothing(_ account: DavAccountResponse) -> Bool {
+        account.lastPolledAt != nil && !account.collections.contains { ["calendar", "addressbook"].contains($0.kind) }
+    }
+
+    /// "7 calendars, 2 address books · synced 2m ago". A server synced that lists nothing says so:
+    /// "yet" would promise something is coming.
     static func contents(_ account: DavAccountResponse, now: Date) -> String {
         let calendars = account.collections.filter { $0.kind == "calendar" }.count
         let books = account.collections.filter { $0.kind == "addressbook" }.count
         var parts: [String] = []
         if calendars > 0 { parts.append(calendars == 1 ? "1 calendar" : "\(calendars) calendars") }
         if books > 0 { parts.append(books == 1 ? "1 address book" : "\(books) address books") }
-        let what = parts.isEmpty ? "Nothing to show yet" : parts.joined(separator: ", ")
+        let nothing = listsNothing(account) ? "No calendars or address books found" : "Nothing to show yet"
+        let what = parts.isEmpty ? nothing : parts.joined(separator: ", ")
         let when = account.lastPolledAt.map { "synced \(MVDateFormat.relativeAgo($0, now: now))" } ?? "not synced yet"
         return "\(what) · \(when)"
     }

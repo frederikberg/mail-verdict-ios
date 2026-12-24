@@ -54,6 +54,25 @@ final class CalendarStoreHolder {
         return made
     }
 
+    /// Whether a delete waits for its Undo's time, or for its answer.
+    var holdsDeletes: Bool { store?.heldDeletes.isEmpty == false }
+
+    /// Leaving the screen: every held delete is sent now (`MVCalendarStore.sendHeldDeletes`).
+    func sendHeldDeletes() async -> [String] {
+        guard let store else { return [] }
+        return await store.sendHeldDeletes()
+    }
+
+    /// The deletes held when the app last ended, sent on its start and on each return to the
+    /// screen. Nothing is read, and no store made, unless the phone holds some.
+    func sendLeftoverDeletes(for connection: AppEnvironment.Connection, serverURL: String) async -> [String] {
+        guard !Self.isFixtureRun,
+            MVCalendarDiskStorage(directory: MVCalendarDiskStorage.directory(base: Self.base, serverURL: serverURL))
+                .holdsDeletes
+        else { return [] }
+        return await store(for: connection, serverURL: serverURL).sendLeftoverDeletes()
+    }
+
     /// A fixture run draws every screen from the same choices, never from what an earlier run left.
     private static var isFixtureRun: Bool {
         #if DEBUG

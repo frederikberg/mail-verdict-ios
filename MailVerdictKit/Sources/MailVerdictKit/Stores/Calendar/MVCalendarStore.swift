@@ -126,9 +126,16 @@ public final class MVCalendarStore {
     /// Events the person declined while the calendar was open: drawn, struck through, until they
     /// leave the calendar, so a row does not vanish under the answer that hid it.
     public private(set) var keptDeclined: Set<String> = []
-    /// Events deleted while their Undo is still offered: drawn nowhere, sent to the server once
-    /// the Undo's time is over (`MVHeldEventDelete`).
+    /// Events deleted while their Undo is still offered, or whose delete is on its way: drawn
+    /// nowhere, sent to the server once the Undo's time is over (`holdDelete`).
     public private(set) var heldDeletes: Set<MVEventKey> = []
+    /// The held deletes as written to the phone, oldest first.
+    @ObservationIgnored private var heldRecords: [MVHeldDelete] = []
+    /// The held deletes made in this run whose Undo still stands.
+    @ObservationIgnored private var heldUndoable: [MVEventKey: MVHeldEventDelete] = [:]
+    @ObservationIgnored private var heldSending: Set<MVEventKey> = []
+    @ObservationIgnored private var heldLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var heldSaveTask: Task<Void, Never>?
     /// The phone's own Birthdays calendar, drawn from the contacts on the phone.
     public private(set) var birthdays: [MVEventKey: MVBirthdayEntry] = [:]
     /// The birthdays drawn: none while Birthdays is hidden.
@@ -168,6 +175,8 @@ public final class MVCalendarStore {
     private var liveToken: MVSubscriptionToken?
     private var wasConnected: Bool?
     private var jumpSerial = 0
+    /// The last rebuild drew no event, queued event or birthday at all.
+    @ObservationIgnored private var listHeldNothing = true
     private var hasShownSelectedDay = false
     /// Objects a live delete removed, each with the number of changes made here up to it: a read
     /// that left before a removal never brings the removed object back (`readOnce`).
@@ -219,6 +228,8 @@ public final class MVCalendarStore {
                 self.lastCalendar = self.lastCalendar ?? copy.lastCalendar
             }
             self.queue = await self.storage.loadQueue()
+            // Before the copy is drawn: an event deleted before the app last ended never shows.
+            await self.loadHeldDeletes()
             self.hasLoadedCopy = true
             self.rebuild()
             self.refreshCalendars()
@@ -543,6 +554,15 @@ public final class MVCalendarStore {
             drawn.map(MVCalendarOccurrence.init) + queue.map(\.occurrence) + shownBirthdays.values.map(\.occurrence)
         let days = MVCalendarDays.bucket(occurrences, timeZone: clock.timeZone)
         if days != self.days { self.days = days }
+        // A List holding nothing keeps no row to stand by. Filled again (a server letting
+        // MailVerdict in again, a calendar shown again) it goes back to the selected day, never to
+        // wherever its offset lands in the new rows, 24 months back at worst.
+        let holdsNothing = occurrences.isEmpty
+        if listHeldNothing, !holdsNothing, hasShownSelectedDay, jump == nil {
+            jumpSerial += 1
+            jump = Jump(day: selectedDay, isNewDay: false, serial: jumpSerial)
+        }
+        listHeldNothing = holdsNothing
         let calendarsById = Dictionary(calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let built = MVCalendarListBuilder.rows(
             MVCalendarListInput(
@@ -724,17 +744,137 @@ public final class MVCalendarStore {
         saveSoon()
     }
 
-    /// Takes an event off every view while its delete waits for the Undo's time to pass.
-    public func holdDelete(_ key: MVEventKey) {
-        guard heldDeletes.insert(key).inserted else { return }
-        rebuild()
+    // MARK: - Deletes held for their Undo
+
+    /// Takes a single event without guests off every view at once and keeps its delete on the
+    /// phone. The delete is sent once `window` has passed, unless the answer's `undo()` comes
+    /// first; at once when the app leaves the screen (`sendHeldDeletes`), where Undo ends; and on
+    /// the next start when the app was closed before either (`sendLeftoverDeletes`), so what the
+    /// person deleted is deleted. `undoEnds` runs when the delete goes before its time; a delete
+    /// the server refuses brings the event back and is said through `failed`.
+    public func holdDelete(
+        _ event: EventInstance, after window: Duration, failed: @escaping @MainActor (String) -> Void,
+        undoEnds: @escaping @MainActor () -> Void = {}
+    ) -> MVHeldEventDelete {
+        let record = MVHeldDelete(
+            key: event.id, objectId: event.objectId, title: MVCalendarListBuilder.title(event.summary))
+        let held = MVHeldEventDelete(record: record, calendarStore: self, failed: failed, undoEnds: undoEnds)
+        heldRecords.removeAll { $0.key == record.key }
+        heldRecords.append(record)
+        heldUndoable[record.key] = held
+        if heldDeletes.insert(record.key).inserted { rebuild() }
+        saveHeldDeletes()
+        held.sending = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: window)
+            guard !Task.isCancelled, let self else { return }
+            _ = await self.sendHeld(record.key)
+        }
+        return held
     }
 
-    /// Undo, or the delete was sent: the event is drawn from the copy again (a sent delete has
-    /// taken it out of the copy by then).
-    public func releaseDelete(_ key: MVEventKey) {
-        guard heldDeletes.remove(key) != nil else { return }
-        rebuild()
+    /// Undo before the delete was sent: nothing is sent and the event is drawn again. Whether it
+    /// was in time.
+    func undoHeld(_ held: MVHeldEventDelete) -> Bool {
+        guard heldUndoable[held.key] === held else { return false }
+        heldUndoable[held.key] = nil
+        held.sending?.cancel()
+        heldRecords.removeAll { $0.key == held.key }
+        saveHeldDeletes()
+        if heldDeletes.remove(held.key) != nil { rebuild() }
+        return true
+    }
+
+    /// The app leaves the screen: Undo ends, and every held delete is sent now. Waits for the
+    /// answers and for the phone's record of them. A refusal of a delete made in this run is said
+    /// where it was made; the others' refusals are the answer, for the app to say.
+    public func sendHeldDeletes() async -> [String] {
+        await sendHeld(where: { _ in true })
+    }
+
+    /// The app starts, or comes back to the screen: the deletes held when it last ended are sent;
+    /// one whose Undo still stands in this run keeps it.
+    public func sendLeftoverDeletes() async -> [String] {
+        await sendHeld(where: { [heldUndoable] in heldUndoable[$0] == nil })
+    }
+
+    private func sendHeld(where chosen: (MVEventKey) -> Bool) async -> [String] {
+        // The copy first: a delete changes it, and a copy written before the saved one was read
+        // would replace the saved months with nothing.
+        await load()
+        var failures: [String] = []
+        for record in heldRecords where chosen(record.key) {
+            if let failure = await sendHeld(record.key) { failures.append(failure) }
+        }
+        await heldSaveTask?.value
+        return failures
+    }
+
+    /// Sends one held delete and waits for the server's answer; one already gone from the server
+    /// counts as deleted. A refusal, or no answer at all, draws the event again and names it: the
+    /// answer is that sentence when no one in this run is there to say it.
+    private func sendHeld(_ key: MVEventKey) async -> String? {
+        guard let record = heldRecords.first(where: { $0.key == key }), heldSending.insert(key).inserted else {
+            return nil
+        }
+        let undoable = heldUndoable.removeValue(forKey: key)
+        undoable?.undoEnds()
+        var failure: String?
+        do {
+            try await delete(key, objectId: record.objectId, EventDeleteRequest(notify: false))
+        } catch  where (error as? MVError)?.statusCode == 404 {
+            forget(key)
+        } catch {
+            let why =
+                error.mvIsServerUnreachable
+                ? "The server cannot be reached. Delete it again when you are online." : error.mvUserMessage
+            failure = "Not deleted: \(record.title). \(why)"
+        }
+        heldSending.remove(key)
+        heldRecords.removeAll { $0.key == key }
+        saveHeldDeletes()
+        if heldDeletes.remove(key) != nil { rebuild() }
+        guard let failure else { return nil }
+        if let undoable {
+            undoable.failed(failure)
+            return nil
+        }
+        return failure
+    }
+
+    /// Reads the deletes held when the app last ended, once, and hides their events.
+    private func loadHeldDeletes() async {
+        if let heldLoadTask { return await heldLoadTask.value }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let saved = await self.storage.loadHeldDeletes()
+            let made = Set(self.heldRecords.map(\.key))
+            self.heldRecords = saved.filter { !made.contains($0.key) } + self.heldRecords
+            let hidden = self.heldDeletes.union(saved.map(\.key))
+            if hidden != self.heldDeletes {
+                self.heldDeletes = hidden
+                self.rebuild()
+            }
+        }
+        heldLoadTask = task
+        await task.value
+    }
+
+    /// One write at a time, each of the deletes held when it runs, after the saved ones were read
+    /// so a new hold never writes over them.
+    private func saveHeldDeletes() {
+        let previous = heldSaveTask
+        heldSaveTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            await self.loadHeldDeletes()
+            await self.storage.saveHeldDeletes(self.heldRecords)
+        }
+    }
+
+    /// What the phone's own reminders are made from: an event whose delete is held reminds of
+    /// nothing.
+    public var remindableEvents: [EventInstance] {
+        cache.events.values.filter { !heldDeletes.contains($0.id) }
     }
 
     /// The person declined this event here: it stays drawn, struck through, until they leave the
@@ -1008,10 +1148,14 @@ public final class MVCalendarStore {
         }
     }
 
-    /// Signing out: deletes the copy and the queue, and every save still on its way is ignored.
+    /// Signing out: deletes the copy, the queue and the held deletes, and every save still on its
+    /// way is ignored.
     public func discardCopy() async {
         saveTask?.cancel()
         saveTask = nil
+        for held in heldUndoable.values { held.sending?.cancel() }
+        heldUndoable = [:]
+        heldRecords = []
         await storage.discard()
     }
 }
