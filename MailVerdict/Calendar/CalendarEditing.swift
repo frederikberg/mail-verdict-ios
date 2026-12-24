@@ -26,6 +26,9 @@ final class CalendarEditing {
     static let shared = CalendarEditing()
 
     var quickSheet: QuickEventRequest?
+    /// The last closed sheet's write of its line. The next sheet reads the stored line only after
+    /// it, so a + tapped right after a Discard never brings the discarded line back.
+    @ObservationIgnored var quickDraftWrite: Task<Void, Never>?
 
     /// Opens the quick sheet for `context`: the day and, from a grid, the time pressed; or a
     /// person to start the title with.
