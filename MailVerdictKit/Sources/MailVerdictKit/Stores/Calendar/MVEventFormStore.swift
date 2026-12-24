@@ -157,8 +157,10 @@ public final class MVEventFormStore {
                 if calendar(saved.calendarId) == nil { saved.calendarId = form.calendarId }
                 if !saved.differs(from: form) {
                     // Already what the form shows.
-                } else if form.trimmedTitle.isEmpty {
-                    // Nothing new to show: what the person typed last time comes back.
+                } else if form.trimmedTitle.isEmpty || saved.trimmedTitle == form.trimmedTitle {
+                    // Nothing new to show, or the same line carried over again (the quick sheet's
+                    // More after the app was ended under the form): what the person typed last
+                    // time comes back whole, with the same notice as the contact form.
                     form = saved
                     uid = savedUid
                     restoredLine = Self.restoredText(

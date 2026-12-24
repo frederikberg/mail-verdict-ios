@@ -367,3 +367,65 @@ public final class MVCalendarMoveStore {
         return message.hasSuffix(".") ? message : message + "."
     }
 }
+
+/// When the hours scroll under a lifted event held near the top or bottom of the grid: only once
+/// the finger has rested in that edge `zone` for `dwell`, moving no further than `slop` from where
+/// it came to rest, so a finger that passes through the zone or aims a drop there moves nothing;
+/// then each frame by up to `most`, more the deeper the finger is in the zone (at least a quarter
+/// of it). Once the hours scroll they go on while the finger stays in the zone; leaving it, or a
+/// new lift, starts the rest again. Lengths are in points; `step` is asked once per frame.
+public struct MVCalendarAutoScroll: Sendable {
+    public let zone: Double
+    public let most: Double
+    public let slop: Double
+    public let dwell: TimeInterval
+
+    private var restY: Double?
+    private var restSince: TimeInterval = 0
+    private var scrolling = false
+
+    /// The least speed in the zone, a quarter of the most, so a finger at its inner edge still sees
+    /// it move.
+    static let minimumStrength = 0.25
+
+    public init(zone: Double, most: Double, slop: Double, dwell: TimeInterval) {
+        self.zone = zone
+        self.most = most
+        self.slop = slop
+        self.dwell = dwell
+    }
+
+    /// The scroll for the frame at `now` (seconds, any steady clock) with the finger at `y` of a
+    /// grid `height` high: negative up, `0` for none.
+    public mutating func step(y: Double, height: Double, now: TimeInterval) -> Double {
+        let depth: Double
+        if y < zone {
+            depth = -(zone - y) / zone
+        } else if y > height - zone {
+            depth = (y - height + zone) / zone
+        } else {
+            depth = 0
+        }
+        guard depth != 0 else {
+            reset()
+            return 0
+        }
+        if !scrolling {
+            if restY.map({ abs(y - $0) > slop }) ?? true {
+                restY = y
+                restSince = now
+            }
+            // A hair under the dwell counts as the dwell: frame times are not exact.
+            guard now - restSince >= dwell - 0.000_5 else { return 0 }
+            scrolling = true
+        }
+        let strength = min(max(abs(depth), Self.minimumStrength), 1)
+        return depth < 0 ? -most * strength : most * strength
+    }
+
+    /// The finger left the zone or let go.
+    public mutating func reset() {
+        restY = nil
+        scrolling = false
+    }
+}

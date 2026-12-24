@@ -565,11 +565,12 @@ public final class MVCalendarStore {
     /// a jump is owed (the List is about to go to the selected day) or while the selected day's
     /// month is not known (being read, or not saved offline). The List cannot bring such a day to
     /// its top, since nothing of its month is listed, so the title names the month the strip shows
-    /// instead of the last month above it.
-    public func listMonthInView(top: MVCalendarMonth?) -> MVCalendarMonth {
+    /// instead of the last month above it. So does a List at its end with the selected day's row in
+    /// view (`selectedShownAtEnd`): a day in the last screenful can never reach the top.
+    public func listMonthInView(top: MVCalendarMonth?, selectedShownAtEnd: Bool = false) -> MVCalendarMonth {
         let selected = selectedDay.calendarMonth
         // A jump still owed: the List has not moved yet, and its top row is the old place's.
-        guard let top, jump == nil, cache.isKnown(selected) else { return selected }
+        guard let top, jump == nil, cache.isKnown(selected), !selectedShownAtEnd else { return selected }
         return top
     }
 
