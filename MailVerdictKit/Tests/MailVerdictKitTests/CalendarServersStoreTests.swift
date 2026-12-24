@@ -72,7 +72,7 @@ final class CalendarServersStoreTests: XCTestCase {
         XCTAssertEqual(store.hasCalendarServer, true, "a server added elsewhere is announced and read again")
     }
 
-    func testEachServerSaysHowItIsAndOffersWhatThePhoneCanDo() async {
+    func testEachServerSaysHowItIsAndOffersTheOneRepairThePhoneCanMake() async {
         let now = Date()
         let rows = [
             account("Home", polled: now.addingTimeInterval(-120)),
@@ -80,6 +80,9 @@ final class CalendarServersStoreTests: XCTestCase {
             account("Office", state: "error", error: " ", synced: false, kinds: []),
             account("Old", active: false),
             account("New", state: "created", synced: false),
+            account("Attic", state: "error", error: "fetch failed"),
+            account("Lab", state: "error", error: "Could not discover current-user-principal"),
+            account("Cellar", state: "error", error: "500 Internal Server Error"),
         ].map { MVCalendarServerRow($0, now: now) }
 
         XCTAssertEqual(rows[0].status, .healthy)
@@ -88,27 +91,50 @@ final class CalendarServersStoreTests: XCTestCase {
         XCTAssertTrue(rows[0].detail.contains("2m ago"), rows[0].detail)
 
         XCTAssertEqual(rows[1].status, .retrying)
-        XCTAssertEqual(rows[1].actions.first, .changePassword, "a refused sign-in is repaired by a password")
-        XCTAssertTrue(rows[1].detail.contains("401 Unauthorized"), "the server's own words are kept")
+        XCTAssertEqual(rows[1].actions, [.changePassword], "a refused sign-in is repaired by a password")
+        XCTAssertEqual(rows[1].detail, "The server refused the sign-in: 401 Unauthorized")
 
         XCTAssertEqual(rows[2].status, .failing)
-        XCTAssertEqual(
-            rows[2].actions.first, .tryAgain, "words that say nothing never send the person to a password first")
-        XCTAssertFalse(rows[2].detail.trimmingCharacters(in: .whitespaces).isEmpty, "never a blank line")
+        XCTAssertEqual(rows[2].actions, [.syncNow], "an unexplained error is no password problem")
+        XCTAssertEqual(rows[2].detail, "Could not connect.")
 
         XCTAssertEqual(rows[3].status, .paused)
         XCTAssertEqual(rows[3].actions, [])
 
         XCTAssertEqual(rows[4].status, .syncing)
+
+        XCTAssertEqual(rows[5].status, .retrying)
+        XCTAssertEqual(rows[5].actions, [.syncNow], "a server that is down never asks for a password")
+        XCTAssertEqual(rows[5].detail, "The server cannot be reached. It is tried again by itself.")
+
+        XCTAssertEqual(rows[6].actions, [.changePassword])
+        XCTAssertEqual(
+            rows[6].detail, "The server did not show this account. A changed password is the usual reason.")
+
+        XCTAssertEqual(rows[7].actions, [.syncNow])
+        XCTAssertEqual(rows[7].detail, "Reconnecting after: 500 Internal Server Error", "the server's own words")
     }
 
-    func testAServerThatCannotBeReachedIsNeverOfferedAPasswordChange() async {
-        let row = MVCalendarServerRow(
-            account("Office", state: "error", error: "getaddrinfo ENOTFOUND dav.office.example.net", synced: false),
-            now: Date())
-        XCTAssertEqual(row.actions, [.tryAgain])
-        XCTAssertTrue(row.detail.hasPrefix("Cannot reach the server"), row.detail)
-        XCTAssertTrue(row.detail.contains("dav.office.example.net"), "the server's own words follow")
+    /// The same cases the Android kit reads its servers' errors by.
+    func testOnlyAnErrorThatSaysTheSignInWasRefusedOrTheAccountWasNotShownIsAPasswordProblem() async {
+        let cases: [(String, MVCalendarServerError)] = [
+            ("401 Unauthorized", .signInRefused),
+            ("PROPFIND returned 403", .signInRefused),
+            ("Forbidden", .signInRefused),
+            ("Authentication failed for alex", .signInRefused),
+            ("fetch failed", .unreachable),
+            ("connect ECONNREFUSED 10.0.0.4:443", .unreachable),
+            ("getaddrinfo ENOTFOUND dav.example.org", .unreachable),
+            ("The operation timed out", .unreachable),
+            // What a refused sign-in reads as when the server's text carries no status.
+            ("Could not discover current-user-principal", .accountNotFound),
+            ("Request failed with 4011 items pending", .unknown),
+            ("500 Internal Server Error", .unknown),
+        ]
+        for (error, expected) in cases {
+            XCTAssertEqual(MVCalendarServerError.kind(error), expected, error)
+        }
+        XCTAssertEqual(MVCalendarServerError.kind(nil), .unknown)
     }
 
     func testChangePasswordSendsThePasswordAloneAndSaysWhyWhenRefused() async {
