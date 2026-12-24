@@ -258,7 +258,7 @@ struct CalendarInvitationsScreen: View {
         Task {
             if let reason = await made.start(reply) {
                 answering = nil
-                environment.toasts.show(MVToast(variant: .warning, message: reason))
+                environment.toasts.show(MVToast(variant: .warning, message: reason, duration: 0))
             } else if made.ownSide.asking == nil {
                 // Answered at once: nobody organizes the event, so there was nobody to ask about.
                 answered()
@@ -300,7 +300,10 @@ struct CalendarInvitationsScreen: View {
     /// The change's own words; Undo where it can be taken back.
     private func show(_ change: MVInvitationsChange) {
         guard change.undo != nil else {
-            environment.toasts.show(MVToast(variant: change.failed ? .warning : .success, message: change.message))
+            environment.toasts.show(
+                MVToast(
+                    variant: change.failed ? .warning : .success, message: change.message,
+                    duration: change.failed ? 0 : 5))
             return
         }
         let store = self.store
@@ -311,7 +314,10 @@ struct CalendarInvitationsScreen: View {
                 action: {
                     Task { @MainActor in
                         if let undone = await store.undo(change) {
-                            toasts.show(MVToast(variant: undone.failed ? .warning : .info, message: undone.message))
+                            toasts.show(
+                                MVToast(
+                                    variant: undone.failed ? .warning : .info, message: undone.message,
+                                    duration: undone.failed ? 0 : 5))
                         }
                     }
                 }))

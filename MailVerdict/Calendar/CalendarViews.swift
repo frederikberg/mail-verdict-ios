@@ -258,14 +258,18 @@ enum CalendarMoveToast {
             undo = {
                 Task { @MainActor in
                     let back = await moves.undo(record)
-                    toasts.show(MVToast(variant: back.failed ? .error : .info, message: back.message, duration: 4))
+                    toasts.show(
+                        MVToast(
+                            variant: back.failed ? .error : .info, message: back.message,
+                            duration: back.failed ? 0 : 4))
                 }
             }
         }
+        // A refused move stays until it is closed; a move done offers its Undo for six seconds.
         toasts.show(
             MVToast(
-                variant: outcome.failed ? .error : .info, message: outcome.message, duration: 6,
-                actionTitle: undo == nil ? nil : "Undo", action: undo))
+                variant: outcome.failed ? .error : .info, message: outcome.message,
+                duration: outcome.failed ? 0 : 6, actionTitle: undo == nil ? nil : "Undo", action: undo))
     }
 }
 

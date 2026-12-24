@@ -216,11 +216,11 @@ struct NotificationAnswerOpener: ViewModifier {
             try? await Task.sleep(for: .milliseconds(50))
         }
         if let reason = ownSide.whyNotAnswerable {
-            environment.toasts.show(MVToast(variant: .warning, message: reason))
+            environment.toasts.show(MVToast(variant: .warning, message: reason, duration: 0))
             return
         }
         if let reason = await ownSide.answer(pending.accept ? .accepted : .declined, wholeSeries: true) {
-            environment.toasts.show(MVToast(variant: .warning, message: reason))
+            environment.toasts.show(MVToast(variant: .warning, message: reason, duration: 0))
         }
     }
 }
