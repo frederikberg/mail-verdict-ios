@@ -108,7 +108,7 @@ struct CalendarSettingsScreen: View {
             Button {
                 environment.navigationPath.append(.calendarSetup)
             } label: {
-                CalendarSettingsLink(title: "Connect another calendar server", detail: nil)
+                CalendarSettingsLink(title: "How to connect another server", detail: nil)
             }
             .buttonStyle(.plain)
         }
@@ -222,7 +222,9 @@ struct CalendarSettingsCalendarLabel: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("Calendar").foregroundStyle(.primary)
+            // The label's own colour, not the hierarchical `.primary`, which a menu's label resolves
+            // to the tint: it reads as the Length and Reminder labels under it.
+            Text("Calendar").foregroundStyle(Color(uiColor: .label))
             Spacer(minLength: 8)
             if let calendar {
                 Circle()

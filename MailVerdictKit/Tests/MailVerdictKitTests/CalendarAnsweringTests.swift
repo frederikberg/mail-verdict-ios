@@ -620,6 +620,23 @@ final class CalendarAnsweringTests: XCTestCase {
         let group = sheet.groups.first
         XCTAssertEqual(group?.answersLine, "Personal and Work answer invitations as sam@example.com.")
         XCTAssertEqual(group?.rows.map(\.detail), ["New events go here", nil, nil])
+
+        // One answering calendar is said once too, and a server whose account is its own name is
+        // headed by the name alone.
+        let one = CalendarLinksOut(
+            baseRevision: 1,
+            rows: [
+                CalendarLinkRowOut(
+                    identityId: CalendarFixture.identity, identityAddress: "alice@test.local",
+                    accountId: CalendarFixture.identity, calendarIds: [CalendarFixture.personal],
+                    receivesInvitationsCalendarId: CalendarFixture.personal)
+            ])
+        let alone = MVCalendarsSheet(
+            calendars: calendars, links: one, newEventsGoTo: CalendarFixture.personal, servers: [],
+            birthdaysShown: true
+        ).groups.first
+        XCTAssertEqual(alone?.answersLine, "Personal answers invitations as alice@test.local.")
+        XCTAssertEqual(alone?.rows.first?.detail, "New events go here")
     }
 
     /// A colour picked over the server's can be taken back: the server's own swatch is ticked

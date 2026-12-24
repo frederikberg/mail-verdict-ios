@@ -78,13 +78,16 @@ public struct MVCalendarsSheet: Equatable, Sendable {
             let members = byServer[id] ?? []
             let answering = members.filter { addresses[$0.id] != nil }
             let shared = Set(answering.compactMap { addresses[$0.id] })
-            // Two or more calendars answering as one address: one sentence under the group.
-            let sharedAddress = answering.count > 1 && shared.count == 1 ? shared.first : nil
+            // The calendars answering as one address: one sentence under the group, never the
+            // address on every row.
+            let sharedAddress = shared.count == 1 ? shared.first : nil
             let answersLine = sharedAddress.map { address in
-                "\(Self.listed(answering.map(\.displayName))) answer invitations as \(address)."
+                "\(Self.listed(answering.map(\.displayName))) \(answering.count == 1 ? "answers" : "answer") invitations as \(address)."
             }
+            // The server's name and the account on it, said once where they are the same word.
+            let sameWord = user.isEmpty || user.caseInsensitiveCompare(name) == .orderedSame
             return Group(
-                id: id, title: user.isEmpty ? name : "\(name) · \(user)",
+                id: id, title: sameWord ? name : "\(name) · \(user)",
                 rows: members.map { row($0, sharedAddress: sharedAddress) }, answersLine: answersLine)
         }
         serverErrors = servers.filter { $0.state == "error" }.map { server in

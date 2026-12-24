@@ -88,8 +88,11 @@ struct CalendarMonthWeekBody: View {
     private func chip(_ item: MVCalendarMonthItem, columnWidth: CGFloat) -> some View {
         let span = CGFloat(item.endColumn - item.startColumn + 1)
         let top = CalendarMonthWeekRow.dayHeight + CalendarMonthWeekRow.laneHeight * CGFloat(item.lane)
+        // A chip in the week's last column keeps a margin from the screen's edge, as the first
+        // column's keeps the week number's.
+        let edgeMargin: CGFloat = item.endColumn == 6 && !item.continuesAfter ? 6 : 0
         return CalendarMonthChip(item: item)
-            .frame(width: columnWidth * span - 2, height: CalendarMonthWeekRow.laneHeight - 2)
+            .frame(width: columnWidth * span - 2 - edgeMargin, height: CalendarMonthWeekRow.laneHeight - 2)
             .offset(x: columnWidth * CGFloat(item.startColumn) + 1, y: top)
             .allowsHitTesting(false)
             .accessibilityHidden(true)

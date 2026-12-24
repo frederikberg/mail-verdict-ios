@@ -359,9 +359,19 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         reportPosition()
     }
 
+    /// A row scrolled under the strip and the invitations line above the List is out of sight, so
+    /// VoiceOver does not read it either.
+    private func hideCoveredRows() {
+        let visibleTop = tableView.contentOffset.y + tableView.adjustedContentInset.top
+        for cell in tableView.visibleCells {
+            cell.accessibilityElementsHidden = cell.frame.maxY <= visibleTop + 1
+        }
+    }
+
     /// Tells the store which months lie within two screens of the viewport either way, so their
     /// ranges are read before the reader arrives; and tells the screen whether today is in view.
     private func reportPosition() {
+        hideCoveredRows()
         guard !appliedRows.isEmpty else { return }
         let geometry = geometry()
         let tops = geometry.tops(appliedRows)

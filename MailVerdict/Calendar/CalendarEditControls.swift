@@ -86,6 +86,8 @@ struct EventQuestionSheet: View {
             questionBody
                 .padding(.horizontal, 20)
                 .padding(.top, 20)
+                // The last line keeps room above the buttons' panel.
+                .padding(.bottom, 12)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
                 } action: { value in

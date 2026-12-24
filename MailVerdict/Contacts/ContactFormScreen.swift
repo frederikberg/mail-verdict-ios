@@ -501,6 +501,7 @@ struct ContactFormScreen: View {
             })
         let id = field(list, entry.id)
         return TextField(placeholder(list), text: text)
+            .accessibilityLabel(placeholder(list))
             .keyboardType(keyboard(list))
             .textContentType(contentType(list))
             .textInputAutocapitalization(.never)
@@ -768,6 +769,7 @@ struct ContactFormScreen: View {
     private var notesSection: some View {
         Section("Notes") {
             TextField("Notes", text: binding(\.notes), axis: .vertical)
+                .accessibilityLabel("Notes")
                 .lineLimit(3...12)
                 .focused($focus, equals: .notes)
         }
@@ -934,8 +936,11 @@ struct LabelledField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            // No placeholder repeating the label above it; a hint only where one helps.
+                .accessibilityHidden(true)
+            // No placeholder repeating the label above it; a hint only where one helps. VoiceOver
+            // hears the label as the field's own.
             TextField(placeholder ?? "", text: $text)
+                .accessibilityLabel(label)
                 .textContentType(contentType)
                 .focused(focus, equals: field)
                 .modifier(NextField(focus: focus, field: field, order: order))

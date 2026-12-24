@@ -283,6 +283,8 @@ struct CalendarEventRowView: View {
             Text(row.timeBottom ?? " ")
                 .font(CalendarRowMetrics.timeBottomFont)
                 .foregroundStyle(.secondary)
+                // A space holding the line's height says nothing aloud.
+                .accessibilityHidden(row.timeBottom == nil)
         }
         .lineLimit(1)
         .frame(width: timeColumnWidth, alignment: .trailing)
@@ -309,6 +311,7 @@ struct CalendarEventRowView: View {
                 Image(systemName: symbol).imageScale(.small)
             }
             Text(showsDetail ? (row.detail ?? " ") : " ")
+                .accessibilityHidden(!showsDetail || row.detail == nil)
         }
         .font(.subheadline)
         .foregroundStyle(detailStyle)

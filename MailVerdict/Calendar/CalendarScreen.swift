@@ -268,7 +268,10 @@ struct CalendarScreen: View {
         ZStack {
             CalendarTodayPill(symbol: nil) {}.hidden()
             ShellSlot(toasts: environment.toasts, todayWanted: showsToday) { besideToday in
-                if let capsule = capsuleText(besideToday: besideToday) { CalendarCapsule(text: capsule) }
+                // Under the quick sheet it would show only as a smear behind the sheet's field.
+                if editing.quickSheet == nil, let capsule = capsuleText(besideToday: besideToday) {
+                    CalendarCapsule(text: capsule)
+                }
             } today: {
                 CalendarTodayPill(symbol: today.symbol(in: views.current)) { store.goToToday() }
             }
@@ -378,7 +381,8 @@ struct CalendarTodayPill: View {
     }
 }
 
-/// The offline capsule: dark and as wide as its words, so it reads as a state, not as a button.
+/// The offline capsule: dark, opaque and as wide as its words, so it reads as a state, not as a
+/// button, and no List text shows through it.
 struct CalendarCapsule: View {
     let text: String
 
@@ -389,7 +393,7 @@ struct CalendarCapsule: View {
             .foregroundStyle(Color(uiColor: .systemBackground))
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(Color(uiColor: .label).opacity(0.85), in: Capsule())
+            .background(Color(uiColor: .label), in: Capsule())
             .allowsHitTesting(false)
     }
 }

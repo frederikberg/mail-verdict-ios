@@ -687,7 +687,7 @@ private struct EventPersonRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(identity: person.email, displayName: person.name, diameter: 36)
+            AvatarView(identity: person.email, displayName: person.avatarName, diameter: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(person.name).lineLimit(1)
                 if let subtitle = person.subtitle {

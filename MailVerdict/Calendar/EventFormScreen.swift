@@ -216,6 +216,7 @@ struct EventFormScreen: View {
                     .font(.title3.weight(.semibold))
                     .focused($titleFocused)
                     .submitLabel(.done)
+                    .accessibilityLabel("Title")
             }
             whenSection
             whereSection
@@ -231,6 +232,7 @@ struct EventFormScreen: View {
             Section {
                 TextField("Notes", text: notesBinding, axis: .vertical)
                     .lineLimit(3...)
+                    .accessibilityLabel("Notes")
             } header: {
                 Text("Notes")
             }
@@ -460,6 +462,12 @@ struct EventFormScreen: View {
     private func whenChip(_ text: String, picker: WhenPicker) -> some View {
         let isOpen = openPicker == picker
         return Button {
+            // A wheel never opens under the keyboard: whichever field was typing in lets go first.
+            if !isOpen {
+                titleFocused = false
+                UIApplication.shared.sendAction(
+                    #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
             withAnimation(.snappy) { openPicker = isOpen ? nil : picker }
         } label: {
             Text(text)
@@ -516,6 +524,7 @@ struct EventFormScreen: View {
             Label {
                 TextField("Place", text: placeBinding, axis: .vertical)
                     .submitLabel(.done)
+                    .accessibilityLabel("Place")
             } icon: {
                 Image(systemName: "mappin").foregroundStyle(.secondary)
             }

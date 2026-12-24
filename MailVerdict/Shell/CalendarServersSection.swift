@@ -34,7 +34,9 @@ struct CalendarServersSection: View {
                 }
             }
         } header: {
-            Text("Calendar servers · added and removed on the web")
+            Text("Calendar servers")
+        } footer: {
+            Text("Servers are added and removed on the web.")
         }
     }
 }
