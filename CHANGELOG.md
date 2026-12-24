@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.7] - 2026-12-24
+
 ### Added
 
 - The Mail tab at the bottom carries a small dot while something waits behind the bell on
