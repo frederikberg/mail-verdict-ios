@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.8] - 2026-12-24
+
+### Changed
+
+- A birthday is a small cake beside its day's number in the week strip and in the day headers of
+  3 Days and Week; tap it to open the person (with several birthdays that day, a menu names
+  them). Above a time grid it leaves the all-day area, where on a full day it was the last item
+  and the first to be hidden. Day on a phone turned on its side has no header and keeps it there;
+  the List and Month keep their rows.
+- The quick sheet shows every chip whole, on as many rows as the width and the text size need,
+  with More and the keyboard button at the end of the last row. A chip's picker no longer moves
+  the chips. Where rows would leave too little room for the preview of what you typed (the
+  largest accessibility text sizes, a phone turned on its side, a small screen), the chips scroll
+  in one row instead, fading out before More.
+- In Week a word too long for a narrow block runs on over the block's free lines ("Bould /
+  ering") instead of being cut, and a block too narrow for three letters shows the title's first
+  letter instead of nothing.
+- In Month an all-day event of one day is a tinted chip like the grids draw it; a solid bar now
+  always means an event over several days.
+- A repeating event in search results says "repeats monthly" (or "repeats every 2 weeks") instead
+  of the whole rule, which its page still shows.
+
 ## [0.29.7] - 2026-12-24
 
 ### Added
