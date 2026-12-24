@@ -160,9 +160,8 @@ public enum MVEventSearchList {
         let dayText = dayText(day, today: today, clock: clock)
         let time = hit.allDay ? "all-day" : clock.time(hit.dtstart)
         var details: [MVEventSearchRow.Detail] = []
-        if hit.isRecurring,
-            let rule = RecurrenceSentence.describe(rrule: hit.rrule, start: hit.dtstart, timeZone: clock.timeZone)
-        {
+        // The short form: a hit answers "when was it", and the page has the whole rule.
+        if hit.isRecurring, let rule = RecurrenceSentence.short(rrule: hit.rrule) {
             details.append(MVEventSearchRow.Detail(symbol: "repeat", text: MVMarkedText.marking("", in: rule)))
         }
         switch hit.match.field {

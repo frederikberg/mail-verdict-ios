@@ -120,6 +120,26 @@ final class CalendarSearchAndSettingsTests: XCTestCase {
         XCTAssertTrue(drawn.past.allSatisfy(\.isPast))
     }
 
+    /// A series' hit says it repeats in the short form, the time of another year after it, and
+    /// leaves the rule's days and end to the page: three lines where the whole sentence took five.
+    func testASeriesHitSaysItRepeatsInTheShortForm() {
+        let start = now.addingTimeInterval(-420 * 86400)
+        let breakfast = EventSearchHit(
+            objectId: CalendarFixture.id(70), recurrenceId: nil, calendarId: CalendarFixture.personal, uid: "70",
+            summary: "Team breakfast", dtstart: start, dtend: start.addingTimeInterval(3600), tz: "Europe/Berlin",
+            allDay: false, location: nil, status: .confirmed, rrule: "FREQ=MONTHLY;BYMONTHDAY=4;COUNT=6",
+            isRecurring: true, organizer: nil, partstat: nil, upcoming: false, calendarHidden: false,
+            match: EventSearchMatch(field: "guest", text: "A. Dentist"))
+        let row = MVEventSearchList.row(breakfast, query: "dentist", color: nil, now: now, clock: CalendarFixture.clock)
+        let time = CalendarFixture.clock.time(start)
+        XCTAssertEqual(row.details.map(\.symbol), ["repeat", "person"])
+        XCTAssertEqual(row.details.first?.text.plain, "repeats monthly · \(time)")
+        XCTAssertEqual(RecurrenceSentence.short(rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"), "repeats every 2 weeks")
+        XCTAssertEqual(RecurrenceSentence.short(rrule: "RRULE:FREQ=YEARLY"), "repeats yearly")
+        XCTAssertEqual(RecurrenceSentence.short(rrule: "FREQ=HOURLY"), "repeats", "a rule it cannot read still says so")
+        XCTAssertNil(RecurrenceSentence.short(rrule: nil))
+    }
+
     /// A person's next birthday is found by their name among the upcoming hits, once, in its place
     /// by day, and opens the person; with Birthdays hidden on this phone it says so.
     func testAPersonsNextBirthdayIsFoundAmongTheUpcomingHitsAndOpensThePerson() async {
