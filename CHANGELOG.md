@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.6] - 2026-12-24
+
+### Changed
+
+- The line that says this phone will not remind you (notifications off, reminders off on this
+  phone, or the calendar's reminders off) stands wherever a reminder is set: in the full form,
+  in the quick sheet and in the reply confirmation, from an event or from the invitations list,
+  not only on the event's page.
+- Whether a calendar server needs a new password or is only out of reach is the server's own
+  answer from MailVerdict 10.8.5 on, so both apps and the web say the same; an older server's
+  error text is read as before.
+
+### Fixed
+
+- "N events are not saved yet" sounds once for the same events, not again each time the app
+  starts or wakes in the background.
+- On a first start the invitations line no longer pushes the List's rows down when it arrives
+  after them; the Calendar tab and the menu show the count at once, the line comes with the
+  List's next move.
+- After dragging an event, the hours scroll only once the move is made, never when the question
+  about a series is cancelled, and on a phone on its side the moved event's start stays in sight.
+- A quick sheet opened right after Discard in the full form can no longer bring the discarded
+  line back.
+
 ## [0.29.5] - 2026-12-24
 
 ### Changed
