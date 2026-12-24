@@ -28,7 +28,12 @@ public enum MVDateFormat {
     /// clock moves on without the row re-rendering. A date after today (spam routinely dates
     /// itself ahead to sit at the top of a list) is always the plain date, never a bare weekday
     /// that would pass for one in the past week.
-    public static func relativeDate(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
+    ///
+    /// `time` names today's time in another convention: the calendar and contacts screens follow
+    /// the phone's 12- or 24-hour clock, as their own times do.
+    public static func relativeDate(
+        _ date: Date?, now: Date = Date(), calendar: Calendar = .current, time: ((Date) -> String)? = nil
+    ) -> String {
         guard let date else { return "" }
         // `Calendar.isDateInToday`/`isDateInYesterday` compare against the real wall-clock date,
         // never an injected `now` — exactly the one thing a test needs to control, so "today" and
@@ -37,7 +42,7 @@ public enum MVDateFormat {
             calendar.dateComponents(
                 [.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)
             ).day ?? 0
-        if daysAgo == 0 { return timeFormatter.string(from: date) }
+        if daysAgo == 0 { return time?(date) ?? timeFormatter.string(from: date) }
         if daysAgo == 1 { return "Yesterday" }
         if daysAgo > 0, daysAgo < 7 {
             return weekdayFormatter.string(from: date)
