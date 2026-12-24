@@ -176,7 +176,7 @@ final class CalendarEditingTests: XCTestCase {
             store.listMonthInView(top: CalendarFixture.month(2026, 11)), CalendarFixture.month(2026, 12),
             "until the List has moved, the title names the selected day's month, not the old top row's")
         sheet.setLine("Dentist")
-        XCTAssertEqual(sheet.form.startDay, CalendarFixture.day("2026-12-21"), "the open sheet keeps its own day")
+        XCTAssertEqual(sheet.form.startDay, CalendarFixture.day("2026-12-22"), "the next line starts on the day used")
 
         // The day's heading comes to the top with the row under it, from above and from below
         // alike; once there nothing moves. A keyboard inset larger than the List itself (the
@@ -312,6 +312,41 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertEqual(store.queue.count, 1, "an invitation is never queued to go out hours later")
         XCTAssertEqual(sheet.notice, "Invitations can only be sent with a connection. Your event is kept as a draft.")
         XCTAssertEqual(sheet.line, "Workshop 10:00 /work")
+    }
+
+    /// Three things for tomorrow name the day once: after an add the next line starts on its day.
+    func testTheNextLineStartsOnTheDayJustUsed() async {
+        let sheet = await quick(await calendarStore(server()))
+        let today = sheet.form.startDay
+        sheet.setLine("Lunch tomorrow 12:30")
+        let tomorrow = sheet.form.startDay
+        XCTAssertNotEqual(tomorrow, today)
+        await sheet.add()
+        sheet.setLine("Call the landlord 15:00")
+        XCTAssertEqual(sheet.form.startDay, tomorrow)
+    }
+
+    /// An add kept on this phone says so only while it waits: once the queue has sent it, the line
+    /// says it was added, and Undo takes back the server's copy.
+    func testAQueuedAddSaysAddedOnceSentAndUndoTakesBackTheServersCopy() async {
+        let server = server()
+        let store = await calendarStore(server)
+        await server.setDown(true)
+        let sheet = await quick(store)
+        sheet.setLine("Collect parcel 18:00")
+        await sheet.add()
+        XCTAssertEqual(sheet.addedMessage, "Saved on this phone, waiting for a connection")
+
+        await server.setDown(false)
+        await store.flushQueue().value
+        XCTAssertTrue(store.queue.isEmpty)
+        XCTAssertEqual(sheet.addedMessage?.hasPrefix("Added: Collect parcel, "), true, sheet.addedMessage ?? "nil")
+        XCTAssertTrue(sheet.canUndo)
+
+        await sheet.undo()
+        let deletes = await server.deletes
+        XCTAssertEqual(deletes.count, 1, "the delivered event is deleted, not a queue entry that is gone")
+        XCTAssertEqual(sheet.line, "Collect parcel 18:00")
     }
 
     func testGuestsTurnReturnIntoTheQuestionAndSaveWithoutSendingMailsNobody() async {
@@ -747,13 +782,59 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertNil(store.event(event.id), "it leaves the List at once")
     }
 
-    func testASingleEventWithoutGuestsStillAsksBeforeDeleting() async {
+    func testDeleteAsksOnlyWhereItHasSomethingToAsk() async {
+        let series = Self.review(attendees: [], recurring: true)
+        let invited = Self.review(attendees: Self.threeGuests, recurring: false)
+        let single = Self.review(attendees: [], recurring: false)
+        for (event, asks) in [(series, true), (invited, true), (single, false)] {
+            let store = await calendarStore(server([event]))
+            let page = MVEventPageStore(
+                key: event.id, calendarStore: store, backend: server(), now: { CalendarFixture.now })
+            XCTAssertEqual(page.deletesWithUndo, !asks, event.summary + (event.isRecurring ? " series" : ""))
+        }
+    }
+
+    /// A single event without guests leaves every view at once; the delete goes to the server only
+    /// once Undo's time is over, and Undo before that sends nothing and draws it again.
+    func testADeleteWithUndoIsSentOnlyAfterItsTimeAndUndoSendsNothing() async {
         let event = Self.review(attendees: [], recurring: false)
-        let store = await calendarStore(server([event]))
-        let page = MVEventPageStore(
-            key: event.id, calendarStore: store, backend: server(), now: { CalendarFixture.now })
-        XCTAssertEqual(page.deleteQuestion?.title, "Delete this event?")
-        XCTAssertEqual(page.deleteQuestion?.confirmTitle(mail: false, wholeSeries: false), "Delete event")
+        let server = server([event])
+        let store = await calendarStore(server)
+        let page = MVEventPageStore(key: event.id, calendarStore: store, backend: server, now: { CalendarFixture.now })
+        let day = MVWallClock(event.dtstart, in: store.clock.timeZone).day
+        func drawn() -> Bool { store.days[day]?.contains { $0.occurrence.key == event.id } == true }
+        XCTAssertTrue(drawn())
+
+        let undone = page.deleteWithUndo(after: .seconds(30)) { _ in XCTFail("nothing was refused") }
+        XCTAssertFalse(drawn(), "it leaves the views at once")
+        undone?.undo()
+        XCTAssertTrue(drawn(), "Undo draws it again")
+        let afterUndo = await server.deletes
+        XCTAssertTrue(afterUndo.isEmpty, "Undo sends nothing")
+
+        let kept = page.deleteWithUndo(after: .milliseconds(20)) { _ in XCTFail("nothing was refused") }
+        await kept?.sent?.value
+        let sent = await server.deletes
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.1?.notify, false)
+        XCTAssertNil(store.event(event.id))
+        XCTAssertFalse(drawn())
+        XCTAssertTrue(store.heldDeletes.isEmpty)
+    }
+
+    /// A delete the server refuses after its Undo's time brings the event back and says why.
+    func testARefusedDeleteWithUndoBringsTheEventBack() async {
+        let event = Self.review(attendees: [], recurring: false)
+        let server = server([event])
+        let store = await calendarStore(server)
+        let page = MVEventPageStore(key: event.id, calendarStore: store, backend: server, now: { CalendarFixture.now })
+        await server.setDown(true)
+        var said: String?
+        let held = page.deleteWithUndo(after: .milliseconds(10)) { said = $0 }
+        await held?.sent?.value
+        XCTAssertNotNil(store.event(event.id))
+        XCTAssertTrue(store.heldDeletes.isEmpty)
+        XCTAssertEqual(said, "Not deleted: the server cannot be reached. Delete again when you are online.")
     }
 
     // MARK: - Nobody else's calendar or inbox is touched unasked

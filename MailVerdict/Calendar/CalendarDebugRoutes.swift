@@ -184,7 +184,7 @@
                 chips: store.chips.map {
                     .init(chip: $0.chip.rawValue, text: $0.text, set: $0.isSet, amber: $0.isAmber, dimmed: $0.isDimmed)
                 },
-                preview: preview ?? [], added: store.added?.message, notice: store.notice,
+                preview: preview ?? [], added: store.addedMessage, notice: store.notice,
                 earlierDraft: store.earlierDraft?.line, question: store.question?.title,
                 formTitle: form?.form.title, formSaveBlock: form?.saveBlockReason, formFailure: form?.saveFailure,
                 formQuestion: form?.question.map {

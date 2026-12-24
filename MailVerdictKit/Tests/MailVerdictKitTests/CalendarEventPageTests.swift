@@ -143,6 +143,17 @@ final class CalendarEventPageTests: XCTestCase {
         XCTAssertEqual(cancelled.menu.map(\.kind), [.showInCalendar, .shareAsText])
     }
 
+    /// A time stored in UTC is how the server or another client keeps it, not a place: the page
+    /// draws no second line for it, whatever the phone's zone.
+    func testAnEventStoredInUTCHasNoSecondTimeLine() {
+        for zone in ["UTC", "Etc/UTC", "GMT", "Z"] {
+            let stored = page(event(start: "2026-12-24T16:00", end: "2026-12-24T16:30", tz: zone))
+            XCTAssertNil(stored.otherZone, zone)
+        }
+        XCTAssertTrue(MVEventPage.zoneNamesAPlace("Europe/Lisbon"))
+        XCTAssertFalse(MVEventPage.zoneNamesAPlace("Etc/GMT"))
+    }
+
     func testACancelledInvitationInAWritableCalendarCanLaterBeRemoved() {
         let cancelled = page(
             event(
@@ -308,7 +319,15 @@ final class CalendarEventPageTests: XCTestCase {
         let offHere = page(reminded, calendar: calendar(notifyReminders: false), obstacle: .offOnThisPhone)
         XCTAssertEqual(offHere.reminders?.obstacle?.turnOn, .thisPhone)
         XCTAssertEqual(calendarOff?.turnOn, .calendar(calendar(notifyReminders: false).id))
-        XCTAssertNil(page(reminded, obstacle: .noPush).reminders?.obstacle?.turnOn)
+        // Without push the page says reminders may come late and why, with the phone's settings.
+        let late = page(reminded, obstacle: .noPush).reminders?.obstacle
+        XCTAssertEqual(late?.lead, "Reminders may come late on this phone:")
+        XCTAssertEqual(late?.text, "the server cannot reach it.")
+        XCTAssertEqual(late?.turnOn, .pushSettings)
+        XCTAssertEqual(late?.turnOn?.title, "Details")
+        // The quick sheet and the reply confirmation leave that line out: nothing can be done there.
+        XCTAssertNil(MVEventPage.reminderLine(.noPush, calendar: nil, count: 1, inSheet: true))
+        XCTAssertNotNil(MVEventPage.reminderLine(.notificationsOff, calendar: nil, count: 1, inSheet: true))
 
         // A declined event reminds of nothing, so nothing is said about it.
         let declined = event(

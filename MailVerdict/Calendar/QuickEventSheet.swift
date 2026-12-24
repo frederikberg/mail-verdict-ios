@@ -148,7 +148,7 @@ struct QuickEventSheet: View {
         /// What `/calendar/edit/state` reports, joined so one change records it.
         private var debugKey: String {
             [
-                store.line, String(store.isOpen), store.notice ?? "", store.added?.message ?? "",
+                store.line, String(store.isOpen), store.notice ?? "", store.addedMessage ?? "",
                 store.question?.title ?? "", store.activeChip?.rawValue ?? "", String(store.chips.count),
                 store.earlierDraft?.line ?? "",
             ].joined(separator: "|")
@@ -168,8 +168,8 @@ struct QuickEventSheet: View {
                 symbol: "trash", text: "Earlier draft removed", tint: .secondary, actionTitle: "Undo",
                 action: { store.undoDismissEarlier() })
         }
-        if let added = store.added {
-            addedLine(added)
+        if let message = store.addedMessage {
+            addedLine(message)
         }
         if let notice = store.notice {
             QuickSheetLine(symbol: "exclamationmark.triangle", text: notice, tint: MVPalette.calendarWaits)
@@ -178,13 +178,13 @@ struct QuickEventSheet: View {
 
     /// "Added: …" with Undo for as long as the line stands, unless the add mailed someone.
     @ViewBuilder
-    private func addedLine(_ added: MVQuickEventStore.Added) -> some View {
+    private func addedLine(_ message: String) -> some View {
         if store.canUndo {
             QuickSheetLine(
-                symbol: "checkmark", text: added.message, tint: MVPalette.calendarAccepted, actionTitle: "Undo",
+                symbol: "checkmark", text: message, tint: MVPalette.calendarAccepted, actionTitle: "Undo",
                 action: { Task { await store.undo() } })
         } else {
-            QuickSheetLine(symbol: "checkmark", text: added.message, tint: MVPalette.calendarAccepted)
+            QuickSheetLine(symbol: "checkmark", text: message, tint: MVPalette.calendarAccepted)
         }
     }
 
@@ -380,10 +380,10 @@ struct QuickEventSheet: View {
             await before?.value
             await store.flushDraft()
         }
-        guard let added = store.added, store.canUndo else { return }
+        guard let added = store.added, let message = store.addedMessage, store.canUndo else { return }
         toasts.show(
             MVToast(
-                variant: .success, message: added.message, duration: MVToast.undoSeconds,
+                variant: .success, message: message, duration: MVToast.undoSeconds,
                 actionTitle: "Undo", action: { Task { @MainActor in await store.undo() } }, at: added.at))
     }
 }

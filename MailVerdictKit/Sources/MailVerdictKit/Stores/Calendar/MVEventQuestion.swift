@@ -63,6 +63,10 @@ public struct MVEventQuestion: Equatable, Sendable {
 
     public var isDestructive: Bool { kind == .delete }
 
+    /// Nothing to choose and nobody to tell: a delete like this goes at once, with Undo instead of
+    /// a question.
+    public var asksNothing: Bool { scope == nil && seriesNote == nil && mail == nil && mailNote == nil }
+
     /// The same question under another title: a drop says what the hand just did.
     func titled(_ title: String) -> MVEventQuestion {
         MVEventQuestion(
@@ -194,7 +198,9 @@ public struct MVEventQuestion: Equatable, Sendable {
         return "Moves to \(day), \(range)"
     }
 
-    /// The question before deleting `event`: always asked, since nothing brings it back.
+    /// The question before deleting `event`. Asked only where it has something to ask (which
+    /// events of a series, whether the guests are told); otherwise `asksNothing` and the delete
+    /// waits out its Undo instead.
     public static func forDelete(
         event: EventInstance, guests: [MVEventForm.Guest], organizedBySelf: Bool, from address: String?,
         clock: MVCalendarClock, now: Date

@@ -172,6 +172,11 @@ public struct MVEventPage: Equatable, Sendable {
             case thisPhone
             /// Turns "Reminders from this calendar" on, for the person on every device.
             case calendar(UUID)
+            /// Opens this phone's notification settings, which say why the server cannot reach it.
+            case pushSettings
+
+            /// The words of the link at the line's end.
+            public var title: String { self == .pushSettings ? "Details" : "Turn on" }
         }
 
         public let lead: String
@@ -730,8 +735,16 @@ extension MVEventPage {
         return Pill(text: MVCalendarRelativeText.dayHeader(fromToday: first.days(since: today)), tone: .plain)
     }
 
+    /// Whether an event's zone names a place someone is in. UTC (and its aliases) is how many
+    /// calendar clients store a time, not where the event happens, so it is never said as one.
+    public static func zoneNamesAPlace(_ identifier: String) -> Bool {
+        let name = identifier.uppercased().replacingOccurrences(of: "ETC/", with: "")
+        return !["UTC", "UCT", "GMT", "GMT0", "GMT+0", "GMT-0", "Z", "ZULU", "UNIVERSAL", "GREENWICH"].contains(name)
+    }
+
     private static func otherZone(_ event: EventInstance, clock: MVCalendarClock) -> String? {
-        guard !event.allDay, let identifier = event.tz, let zone = TimeZone(identifier: identifier),
+        guard !event.allDay, let identifier = event.tz, zoneNamesAPlace(identifier),
+            let zone = TimeZone(identifier: identifier),
             zone.secondsFromGMT(for: event.dtstart) != clock.timeZone.secondsFromGMT(for: event.dtstart)
                 || zone.secondsFromGMT(for: event.dtend) != clock.timeZone.secondsFromGMT(for: event.dtend)
         else { return nil }
@@ -858,11 +871,13 @@ extension MVEventPage {
     /// The line under reminders being set (the event's page, the form, the quick sheet, the reply
     /// confirmation): what keeps `count` reminders in `calendar` from showing on this phone, the
     /// phone's own check first, else the calendar's switch; `nil` when they will show or nothing
-    /// is set.
-    public static func reminderLine(_ obstacle: MVReminderObstacle?, calendar: MVCalendar?, count: Int)
-        -> ObstacleLine?
-    {
+    /// is set. `inSheet`: the quick sheet and the reply confirmation, where a late reminder can be
+    /// done nothing about and the line would take the room of what is being entered, leave it out.
+    public static func reminderLine(
+        _ obstacle: MVReminderObstacle?, calendar: MVCalendar?, count: Int, inSheet: Bool = false
+    ) -> ObstacleLine? {
         guard count > 0 else { return nil }
+        if inSheet, obstacle == .noPush { return nil }
         let them = count == 1 ? "the reminder" : "these reminders"
         switch obstacle {
         case .notificationsOff:
@@ -875,8 +890,8 @@ extension MVEventPage {
                 lead: "Reminders are off on this phone.", text: nil, isWarning: false, turnOn: .thisPhone)
         case .noPush:
             return ObstacleLine(
-                lead: "Only reminders this phone already knows will show;",
-                text: "changes made elsewhere may arrive late.", isWarning: true, turnOn: nil)
+                lead: "Reminders may come late on this phone:", text: "the server cannot reach it.",
+                isWarning: true, turnOn: .pushSettings)
         case nil:
             guard let calendar, calendar.notifyReminders == false else { return nil }
             return ObstacleLine(

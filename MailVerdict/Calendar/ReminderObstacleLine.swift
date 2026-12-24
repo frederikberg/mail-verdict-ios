@@ -38,8 +38,8 @@ struct ReminderObstacleLine: View {
         paragraph.font = .subheadline.weight(.semibold)
         if line.isWarning { paragraph.foregroundColor = tint }
         if let text = line.text { paragraph += AttributedString(" \(text)") }
-        if line.turnOn != nil, turnOn != nil {
-            paragraph += EventParagraphCard.link("Turn on", url: EventParagraphCard.firstLink)
+        if let target = line.turnOn, turnOn != nil {
+            paragraph += EventParagraphCard.link(target.title, url: EventParagraphCard.firstLink)
         }
         return paragraph
     }

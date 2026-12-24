@@ -125,6 +125,9 @@ public final class MVQuickEventStore {
         public let key: MVEventKey?
         public let objectId: UUID?
         public let queuedUid: String?
+        /// What an add kept on this phone says once the server has it: "Added: Lunch, Fri 25 Dec,
+        /// 12:30 PM".
+        let deliveredMessage: String?
         /// Nothing that mailed someone can be undone.
         public let canUndo: Bool
         /// When the add happened: the toast after the sheet closes counts its Undo from here.
@@ -399,7 +402,7 @@ public final class MVQuickEventStore {
     /// Under the preview: what keeps the reminders the event will get from showing on this phone.
     public func reminderLine(_ obstacle: MVReminderObstacle?) -> MVEventPage.ObstacleLine? {
         let form = self.form
-        return MVEventPage.reminderLine(obstacle, calendar: calendar, count: form.reminders.count)
+        return MVEventPage.reminderLine(obstacle, calendar: calendar, count: form.reminders.count, inSheet: true)
     }
 
     /// Everything merged: the line's readings, the chips' choices, the context and the defaults.
@@ -662,7 +665,7 @@ public final class MVQuickEventStore {
             let message = MVEventWriteMessage.added(
                 form, answer: created, mailChosen: notify, clock: clock, today: today)
             added = Added(
-                message: message, key: created.id, objectId: created.objectId, queuedUid: nil,
+                message: message, key: created.id, objectId: created.objectId, queuedUid: nil, deliveredMessage: nil,
                 canUndo: MVEventWriteMessage.addedCanUndo(created), at: now, draft: sent)
             calendarStore.reveal(created.id, on: form.startDay)
         } catch let error where error.mvIsServerUnreachable {
@@ -679,8 +682,10 @@ public final class MVQuickEventStore {
                     end: times.end, location: request.location, rrule: request.rrule,
                     reminderOffsets: form.reminders.compactMap(\.offsetMinutes), createdAt: now))
             added = Added(
-                message: MVEventWriteMessage.queued, key: nil, objectId: nil, queuedUid: uid, canUndo: true, at: now,
-                draft: sent)
+                message: MVEventWriteMessage.queued, key: nil, objectId: nil, queuedUid: uid,
+                deliveredMessage:
+                    "Added: \(form.trimmedTitle), \(MVEventWriteMessage.addedWhen(form, clock: clock, today: today))",
+                canUndo: true, at: now, draft: sent)
             if let queued = calendarStore.queued(uid: uid) { calendarStore.reveal(queued.key, on: form.startDay) }
         } catch {
             notice = "Not added: \(error.mvUserMessage). What you typed is kept."
@@ -688,11 +693,13 @@ public final class MVQuickEventStore {
             return
         }
         if let calendarId = form.calendarId { calendarStore.calendarPicked(calendarId) }
+        // The next line starts on the day just used: three things for tomorrow name the day once.
+        context.day = form.startDay
         clearLine(sent: typed, choices: typedChoices)
         await writeDraft()
     }
 
-    /// The line empties for the next event; the day the sheet opened with stays its default.
+    /// The line empties for the next event; the day of the last add is its default.
     /// Anything typed after `sent` was taken (while the add was on its way) stays in the line:
     /// what followed the sent words when they still begin the line, else the whole line.
     private func clearLine(sent: String? = nil, choices sentChoices: MVQuickEventChoices? = nil) {
@@ -734,6 +741,20 @@ public final class MVQuickEventStore {
     /// What it says otherwise.
     public nonisolated static let discardText = "What you typed here is not saved."
 
+    /// The confirmation's words. An add kept on this phone says so only while it waits: once the
+    /// queue has sent it, the line says it was added, as an add online does.
+    public var addedMessage: String? {
+        guard let added else { return nil }
+        if let delivered = added.deliveredMessage, deliveredEvent(added) != nil { return delivered }
+        return added.message
+    }
+
+    /// The server's copy of an add that waited on this phone, once the queue has sent it.
+    private func deliveredEvent(_ added: Added) -> EventInstance? {
+        guard let uid = added.queuedUid, calendarStore.queued(uid: uid) == nil else { return nil }
+        return calendarStore.event(uid: uid)
+    }
+
     /// Whether the confirmation in the sheet offers Undo: as long as it stands, unless the add
     /// mailed someone.
     public var canUndo: Bool { added?.canUndo ?? false }
@@ -745,7 +766,11 @@ public final class MVQuickEventStore {
         guard let added, added.canUndo else { return }
         self.added = nil
         do {
-            if let uid = added.queuedUid {
+            if let delivered = deliveredEvent(added) {
+                // Sent by the queue meanwhile: the server's copy is what Undo takes back.
+                try await calendarStore.delete(
+                    delivered.id, objectId: delivered.objectId, EventDeleteRequest(notify: false))
+            } else if let uid = added.queuedUid {
                 await calendarStore.discardQueued(uid: uid)
             } else if let key = added.key, let objectId = added.objectId {
                 try await calendarStore.delete(key, objectId: objectId, EventDeleteRequest(notify: false))

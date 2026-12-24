@@ -78,7 +78,7 @@ public final class MVEventOwnSideStore {
         case .some(.none), nil: count = 0
         }
         return MVEventPage.reminderLine(
-            obstacle, calendar: event.flatMap { calendarStore.calendar($0.calendarId) }, count: count)
+            obstacle, calendar: event.flatMap { calendarStore.calendar($0.calendarId) }, count: count, inSheet: true)
     }
 
     /// Everything an answer needs is known: the event, the address its calendar answers as and
