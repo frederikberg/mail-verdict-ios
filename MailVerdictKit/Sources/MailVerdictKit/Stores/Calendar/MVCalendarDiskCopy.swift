@@ -124,21 +124,38 @@ public struct MVQueuedEvent: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Where the calendar's copy and its queue live. The copy is re-derivable; the queue is not, so a
-/// real implementation keeps them apart.
+/// An event the person deleted while its Undo is offered, kept on the phone until the server took
+/// the delete: the app may be closed before that, and the delete is sent on its next start.
+public struct MVHeldDelete: Codable, Sendable, Equatable {
+    public let key: MVEventKey
+    public let objectId: UUID
+    /// The title as the List shows it, for what is said about the delete.
+    public let title: String
+
+    public init(key: MVEventKey, objectId: UUID, title: String) {
+        self.key = key
+        self.objectId = objectId
+        self.title = title
+    }
+}
+
+/// Where the calendar's copy, its queue and its held deletes live. The copy is re-derivable; the
+/// queue and the held deletes are not, so a real implementation keeps them apart.
 public protocol MVCalendarStorage: Sendable {
     func loadCopy() async -> MVCalendarCopy?
     func saveCopy(_ copy: MVCalendarCopy) async
     func loadQueue() async -> [MVQueuedEvent]
     func saveQueue(_ queue: [MVQueuedEvent]) async
+    func loadHeldDeletes() async -> [MVHeldDelete]
+    func saveHeldDeletes(_ deletes: [MVHeldDelete]) async
     func discard() async
 }
 
 /// One server's calendar under Application Support, which the system does not clear the way it
 /// clears Caches: `calendar/<server key>/events.json`, kept out of backups since the server holds
-/// the original, and `calendar/<server key>/queue/queue.json`, kept in backups because nothing
-/// else holds it. Both are written whole with an atomic replace and readable only while the phone
-/// is unlocked or by a file already open.
+/// the original, and `calendar/<server key>/queue/queue.json` and `queue/held-deletes.json`, kept
+/// in backups because nothing else holds them. All are written whole with an atomic replace and
+/// readable only while the phone is unlocked or by a file already open.
 public actor MVCalendarDiskStorage: MVCalendarStorage {
     static let formatVersion = 1
 
@@ -206,7 +223,34 @@ public actor MVCalendarDiskStorage: MVCalendarStorage {
         write(Envelope(version: Self.formatVersion, value: queue), to: queueURL, excludedFromBackup: false)
     }
 
-    /// Deletes both files and ignores every later save, so a save already on its way cannot write
+    public nonisolated var heldDeletesURL: URL {
+        directory.appendingPathComponent("queue", isDirectory: true).appendingPathComponent("held-deletes.json")
+    }
+
+    /// Whether a delete was held when the app last ended, without reading anything else.
+    public nonisolated var holdsDeletes: Bool {
+        FileManager.default.fileExists(atPath: heldDeletesURL.path)
+    }
+
+    public func loadHeldDeletes() -> [MVHeldDelete] {
+        guard !isDiscarded, let data = try? Data(contentsOf: heldDeletesURL),
+            let envelope = try? JSONDecoder.mvDefault.decode(Envelope<[MVHeldDelete]>.self, from: data),
+            envelope.version <= Self.formatVersion
+        else { return [] }
+        return envelope.value
+    }
+
+    /// No held delete leaves no file, so `holdsDeletes` is the answer for the next start.
+    public func saveHeldDeletes(_ deletes: [MVHeldDelete]) {
+        guard !isDiscarded else { return }
+        guard !deletes.isEmpty else {
+            try? FileManager.default.removeItem(at: heldDeletesURL)
+            return
+        }
+        write(Envelope(version: Self.formatVersion, value: deletes), to: heldDeletesURL, excludedFromBackup: false)
+    }
+
+    /// Deletes every file and ignores every later save, so a save already on its way cannot write
     /// the calendar back after signing out.
     public func discard() {
         isDiscarded = true
@@ -236,12 +280,18 @@ public actor MVCalendarDiskStorage: MVCalendarStorage {
 public actor MVMemoryCalendarStorage: MVCalendarStorage {
     private var copy: MVCalendarCopy?
     private var queue: [MVQueuedEvent]
+    private var heldDeletes: [MVHeldDelete]
     public private(set) var copySaves = 0
 
-    public init(copy: MVCalendarCopy? = nil, queue: [MVQueuedEvent] = []) {
+    public init(copy: MVCalendarCopy? = nil, queue: [MVQueuedEvent] = [], heldDeletes: [MVHeldDelete] = []) {
         self.copy = copy
         self.queue = queue
+        self.heldDeletes = heldDeletes
     }
+
+    public func loadHeldDeletes() -> [MVHeldDelete] { heldDeletes }
+
+    public func saveHeldDeletes(_ deletes: [MVHeldDelete]) { heldDeletes = deletes }
 
     public func loadCopy() -> MVCalendarCopy? { copy }
 
@@ -257,5 +307,6 @@ public actor MVMemoryCalendarStorage: MVCalendarStorage {
     public func discard() {
         copy = nil
         queue = []
+        heldDeletes = []
     }
 }

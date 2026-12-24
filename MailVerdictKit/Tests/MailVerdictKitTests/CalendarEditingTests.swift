@@ -34,9 +34,11 @@ final class CalendarEditingTests: XCTestCase {
         FakeCalendarServer(events: events, calendars: Self.calendars(), timeZone: CalendarFixture.berlin)
     }
 
-    private func calendarStore(_ server: FakeCalendarServer) async -> MVCalendarStore {
+    private func calendarStore(
+        _ server: FakeCalendarServer, storage: MVMemoryCalendarStorage = MVMemoryCalendarStorage()
+    ) async -> MVCalendarStore {
         let store = MVCalendarStore(
-            backend: server, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            backend: server, storage: storage, clock: CalendarFixture.clock,
             now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
         await store.load()
         await store.settle()
@@ -301,7 +303,9 @@ final class CalendarEditingTests: XCTestCase {
         sheet.setLine("Collect parcel 18:00")
         await sheet.add()
         XCTAssertEqual(store.queue.map(\.summary), ["Collect parcel"])
-        XCTAssertEqual(sheet.added?.message, "Saved on this phone, waiting for a connection")
+        XCTAssertEqual(
+            sheet.added?.message.hasPrefix("Saved on this phone, waiting for a connection: Collect parcel, "), true,
+            "the waiting add is named as the Added it turns into")
         XCTAssertEqual(sheet.line, "")
 
         sheet.setLine("Workshop 10:00 /work")
@@ -335,7 +339,7 @@ final class CalendarEditingTests: XCTestCase {
         let sheet = await quick(store)
         sheet.setLine("Collect parcel 18:00")
         await sheet.add()
-        XCTAssertEqual(sheet.addedMessage, "Saved on this phone, waiting for a connection")
+        XCTAssertEqual(sheet.addedMessage?.hasPrefix("Saved on this phone, waiting for a connection"), true)
 
         await server.setDown(false)
         await store.flushQueue().value
@@ -834,7 +838,81 @@ final class CalendarEditingTests: XCTestCase {
         await held?.sent?.value
         XCTAssertNotNil(store.event(event.id))
         XCTAssertTrue(store.heldDeletes.isEmpty)
-        XCTAssertEqual(said, "Not deleted: the server cannot be reached. Delete again when you are online.")
+        XCTAssertEqual(said?.hasPrefix("Not deleted: \(event.summary)."), true, said ?? "nothing said")
+    }
+
+    /// Leaving the screen ends Undo: the held delete is sent at once, and an Undo after that
+    /// changes nothing.
+    func testAHeldDeleteIsSentWhenTheAppLeavesTheScreen() async {
+        let event = Self.review(attendees: [], recurring: false)
+        let server = server([event])
+        let store = await calendarStore(server)
+        let page = MVEventPageStore(key: event.id, calendarStore: store, backend: server, now: { CalendarFixture.now })
+        var undoEnded = false
+        let held = page.deleteWithUndo(after: .seconds(600), failed: { _ in XCTFail("nothing was refused") }) {
+            undoEnded = true
+        }
+
+        let failures = await store.sendHeldDeletes()
+        XCTAssertEqual(failures, [])
+        let sent = await server.deletes
+        XCTAssertEqual(sent.count, 1, "sent without waiting for Undo's time")
+        XCTAssertTrue(undoEnded, "the Undo on screen is taken away")
+        held?.undo()
+        XCTAssertNil(store.event(event.id), "an Undo after the send brings nothing back")
+        XCTAssertTrue(store.heldDeletes.isEmpty)
+    }
+
+    /// The app ended inside Undo's time (closed from the app switcher, or by the system): the next
+    /// start never draws the event and sends its delete.
+    func testAHeldDeleteSurvivesTheAppEndingAndIsSentOnTheNextStart() async throws {
+        let event = Self.review(attendees: [], recurring: false)
+        let server = server([event])
+        let storage = MVMemoryCalendarStorage()
+        let first = await calendarStore(server, storage: storage)
+        let page = MVEventPageStore(key: event.id, calendarStore: first, backend: server, now: { CalendarFixture.now })
+        _ = page.deleteWithUndo(after: .seconds(600)) { _ in XCTFail("nothing was refused") }
+        var written: [MVHeldDelete] = []
+        for _ in 0..<200 {
+            written = await storage.loadHeldDeletes()
+            if !written.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(written.map(\.key), [event.id], "kept on the phone before its time is over")
+
+        // The next start: a new store over what the phone kept.
+        let next = MVCalendarStore(
+            backend: server, storage: storage, clock: CalendarFixture.clock, now: { CalendarFixture.now },
+            saveDelay: .milliseconds(1))
+        await next.load()
+        let day = MVWallClock(event.dtstart, in: next.clock.timeZone).day
+        XCTAssertFalse(next.days[day]?.contains { $0.occurrence.key == event.id } == true, "never drawn again")
+        let beforeSend = await server.deletes
+        XCTAssertTrue(beforeSend.isEmpty)
+
+        let failures = await next.sendLeftoverDeletes()
+        XCTAssertEqual(failures, [])
+        let sent = await server.deletes
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.1?.notify, false, "a delete with Undo mails nobody")
+        let left = await storage.loadHeldDeletes()
+        XCTAssertTrue(left.isEmpty, "sent once, never again")
+    }
+
+    /// Coming back to the screen sends only what an earlier run left: a delete whose Undo still
+    /// stands keeps it.
+    func testComingBackLeavesAStandingUndoAlone() async {
+        let event = Self.review(attendees: [], recurring: false)
+        let server = server([event])
+        let store = await calendarStore(server)
+        let page = MVEventPageStore(key: event.id, calendarStore: store, backend: server, now: { CalendarFixture.now })
+        let held = page.deleteWithUndo(after: .seconds(600)) { _ in XCTFail("nothing was refused") }
+        _ = await store.sendLeftoverDeletes()
+        let sent = await server.deletes
+        XCTAssertTrue(sent.isEmpty)
+        held?.undo()
+        XCTAssertNotNil(store.event(event.id))
+        XCTAssertTrue(store.heldDeletes.isEmpty)
     }
 
     // MARK: - Nobody else's calendar or inbox is touched unasked

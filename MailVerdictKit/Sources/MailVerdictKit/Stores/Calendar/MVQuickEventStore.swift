@@ -682,7 +682,8 @@ public final class MVQuickEventStore {
                     end: times.end, location: request.location, rrule: request.rrule,
                     reminderOffsets: form.reminders.compactMap(\.offsetMinutes), createdAt: now))
             added = Added(
-                message: MVEventWriteMessage.queued, key: nil, objectId: nil, queuedUid: uid,
+                message: MVEventWriteMessage.queued(form, clock: clock, today: today), key: nil, objectId: nil,
+                queuedUid: uid,
                 deliveredMessage:
                     "Added: \(form.trimmedTitle), \(MVEventWriteMessage.addedWhen(form, clock: clock, today: today))",
                 canUndo: true, at: now, draft: sent)

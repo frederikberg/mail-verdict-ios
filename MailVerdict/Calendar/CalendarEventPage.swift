@@ -203,20 +203,23 @@ struct CalendarEventPage: View {
     }
 
     /// A write the server refused, said where the person is, until they close it.
-    /// Nothing to ask: the event leaves at once, "Event deleted" offers Undo for as long as the
-    /// toast stands, and the delete is sent when that time is over.
+    /// Nothing to ask: the event leaves at once, "Event deleted: <title>" offers Undo for as long
+    /// as the toast stands, and the delete is sent when that time is over, or when the app leaves
+    /// the screen first, which also takes the toast and its Undo away.
     private func deleteWithUndo() {
         let toasts = environment.toasts
         let stretch = toasts.assistiveTechnologyRunning ? MVToastStore.assistiveStretch : 1
+        let noticeId = UUID()
         guard
             let held = page.deleteWithUndo(
                 after: .seconds(MVToast.undoSeconds * stretch),
-                failed: { reason in toasts.show(MVToast(variant: .error, message: reason, duration: 0)) })
+                failed: { reason in toasts.show(MVToast(variant: .error, message: reason, duration: 0)) },
+                undoEnds: { toasts.dismiss(id: noticeId) })
         else { return }
         toasts.show(
             MVToast(
-                variant: .success, message: "Event deleted", duration: MVToast.undoSeconds, actionTitle: "Undo",
-                action: { Task { @MainActor in held.undo() } }))
+                id: noticeId, variant: .success, message: MVEventWriteMessage.deletedWithUndo(held.title),
+                duration: MVToast.undoSeconds, actionTitle: "Undo", action: { Task { @MainActor in held.undo() } }))
         leave()
     }
 

@@ -238,6 +238,7 @@ public final class MVContactsStore {
         removedDuringPass = []
         defer { isReading = false }
 
+        let booksBefore = Set(addressbooks.map(\.id))
         do {
             let books = try await backend.addressbooks()
             addressbooks = books
@@ -247,7 +248,10 @@ public final class MVContactsStore {
             return
         }
 
-        if pass == nil, completedAt != nil, let token = syncToken {
+        // A book holding nobody, or whose address books changed since, is read whole: a server
+        // that lost the address books and found them again names none of their contacts as changed.
+        let booksChanged = booksBefore != Set(addressbooks.map(\.id))
+        if pass == nil, completedAt != nil, let token = syncToken, !contacts.isEmpty, !booksChanged {
             do {
                 let changes = try await backend.contactChanges(since: token)
                 await applyChanges(changes)
@@ -861,7 +865,10 @@ public final class MVContactsStore {
     /// Names only what works: adding is offered only with a book that takes new contacts.
     public var emptyBookText: String {
         let writable = writableAddressbooks
-        guard !addressbooks.isEmpty else { return "Your calendar server has no address book yet." }
+        guard !addressbooks.isEmpty else {
+            return
+                "Your calendar server lists no address book right now, so nothing can be added here. If it had one before, the server may no longer let MailVerdict in: try Sync now under Calendar settings, or change its password on the web."
+        }
         guard !writable.isEmpty else {
             return "Your address books are empty and read-only, so contacts cannot be added from this phone."
         }
@@ -871,6 +878,11 @@ public final class MVContactsStore {
             : "Your address books are empty."
         return
             "\(place) Add someone here, or use Add on a person found by the search, which also looks through your mail."
+    }
+
+    /// The empty book's heading: a server listing no address book is not an empty one.
+    public var emptyBookTitle: String {
+        addressbooks.isEmpty ? "No address book found" : "No contacts yet"
     }
 
     /// The book holds nothing at all, as the server confirmed.

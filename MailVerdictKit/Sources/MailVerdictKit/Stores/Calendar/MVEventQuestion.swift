@@ -351,7 +351,14 @@ public enum MVEventWriteMessage {
         return mailChosen ? "Event deleted. \(notMailed)" : "Event deleted"
     }
 
-    public static let queued = "Saved on this phone, waiting for a connection"
+    /// "Event deleted: Lunch", beside its Undo: two deletes in a row are told apart.
+    public static func deletedWithUndo(_ title: String) -> String { "Event deleted: \(title)" }
+
+    /// "Saved on this phone, waiting for a connection: Lunch, Tue 22 Dec, 12:30", named as the
+    /// "Added: …" it turns into once sent.
+    static func queued(_ form: MVEventForm, clock: MVCalendarClock, today: MVCalendarDay) -> String {
+        "Saved on this phone, waiting for a connection: \(form.trimmedTitle), \(addedWhen(form, clock: clock, today: today))"
+    }
     public static let guestsNeedConnection =
         "Invitations can only be sent with a connection. Your event is kept as a draft."
 }

@@ -346,13 +346,41 @@ final class AppEnvironment {
         case .background:
             connection?.liveEventHub.pause()
             finishActionsInBackground()
+            sendHeldDeletesInBackground()
         case .active:
             connection?.liveEventHub.resume()
             connection?.intentLedger.resume()
             // A role change announces nothing on the stream.
             if let me = connection?.me { Task { await me.load() } }
+            Task { await self.sendLeftoverDeletes() }
         default: break
         }
+    }
+
+    /// Leaving the screen ends the Undo of every delete still held for it: each is sent now, kept
+    /// running in the background for as long as iOS allows. One the app does not get to send stays
+    /// on the phone and goes on the next start (`sendLeftoverDeletes`).
+    private func sendHeldDeletesInBackground() {
+        guard CalendarStoreHolder.shared.holdsDeletes else { return }
+        let assertion = BackgroundAssertion()
+        assertion.task = UIApplication.shared.beginBackgroundTask(withName: "MailVerdict.deletes") {
+            MainActor.assumeIsolated { assertion.end() }
+        }
+        let toasts = toasts
+        Task { @MainActor in
+            for failure in await CalendarStoreHolder.shared.sendHeldDeletes() {
+                toasts.show(MVToast(variant: .error, message: failure, duration: 0))
+            }
+            assertion.end()
+        }
+    }
+
+    /// The deletes held when the app last ended (closed from the app switcher, or ended by iOS
+    /// inside their Undo time) are sent once it is in front again; a refusal stays on screen.
+    func sendLeftoverDeletes() async {
+        guard let connection else { return }
+        let failures = await CalendarStoreHolder.shared.sendLeftoverDeletes(for: connection, serverURL: backendURL)
+        for failure in failures { toasts.show(MVToast(variant: .error, message: failure, duration: 0)) }
     }
 
     /// Keeps the app running for as long as iOS allows while actions are still on their way, so

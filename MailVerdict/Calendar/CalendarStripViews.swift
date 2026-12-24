@@ -202,10 +202,11 @@ struct CalendarStripDayCell: View {
         }
     }
 
+    /// The cake, answering taps only inside `target`, which never reaches over the day's number.
     @ViewBuilder
-    private var cake: some View {
+    private func cake(target: CGSize) -> some View {
         if !day.birthdays.isEmpty {
-            CalendarBirthdayCake(birthdays: day.birthdays, open: openBirthday)
+            CalendarBirthdayCake(birthdays: day.birthdays, target: target, open: openBirthday)
         }
     }
 
@@ -223,8 +224,11 @@ struct CalendarStripDayCell: View {
                         Circle().fill(day.isToday ? MVPalette.calendarNow : Color.primary)
                     }
                 }
-                // Clear of the selection circle, never on today's red.
-                .overlay(alignment: .topTrailing) { cake.offset(x: 15, y: -11) }
+                // Beside the number's circle, never on it or on today's red: a tap on the number is
+                // the day's.
+                .overlay(alignment: .trailing) {
+                    cake(target: CGSize(width: 18, height: 22)).offset(x: 20)
+                }
         }
         .padding(.vertical, 2)
     }
@@ -254,7 +258,8 @@ struct CalendarStripDayCell: View {
                     ForEach(Array(day.dots.enumerated()), id: \.offset) { _, hex in
                         Circle().fill(MVPalette.calendarColor(hex: hex)).frame(width: 6, height: 6)
                     }
-                    cake.frame(width: 10, height: 6)
+                    // Its target is the band under the number, never the number's circle above.
+                    cake(target: CGSize(width: 22, height: 10)).frame(width: 10, height: 6)
                 }
             }
             .frame(height: 6)
@@ -285,6 +290,8 @@ struct CalendarStripDayCell: View {
 /// birthdays where a strip or a grid's day header shows the day, so a full day never hides one.
 struct CalendarBirthdayCake: View {
     let birthdays: [MVBirthdayEntry]
+    /// The box that answers a tap, centred on the mark.
+    var target = CGSize(width: 22, height: 22)
     let open: (MVEventKey) -> Void
 
     var body: some View {
@@ -306,12 +313,12 @@ struct CalendarBirthdayCake: View {
         }
     }
 
-    /// Small, with a finger-sized target around it.
+    /// Small, with as large a target around it as its place allows.
     private var mark: some View {
         Image(systemName: "birthday.cake.fill")
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(MVPalette.calendarColor(hex: MVBirthdayCalendar.colorHex))
-            .frame(width: 22, height: 22)
+            .frame(width: target.width, height: target.height)
             .contentShape(Rectangle())
     }
 }

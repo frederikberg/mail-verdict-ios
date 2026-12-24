@@ -673,6 +673,30 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertEqual(store.span.centre, CalendarFixture.month(2026, 12))
     }
 
+    /// A calendar that emptied (a server refusing MailVerdict lists nothing) and filled again goes
+    /// back to the day the reader had chosen: the empty List kept no row to stand by.
+    func testAListFilledAgainAfterHoldingNothingGoesBackToTheChosenDay() async {
+        let server = server()
+        let store = makeStore(server)
+        await store.load()
+        await store.settle()
+        store.showSelectedDayOnce()
+        store.jumpLanded(store.jump!)
+        let chosen = CalendarFixture.day("2026-12-23")
+        store.follow(chosen)
+
+        await store.refresh()
+        XCTAssertNil(store.jump, "a List that never held nothing stays where the reader is")
+
+        let events = await server.events
+        await server.setEvents([])
+        await store.refresh()
+        XCTAssertTrue(store.days.isEmpty, "the calendar holds nothing now")
+        await server.setEvents(events)
+        await store.refresh()
+        XCTAssertEqual(store.jump?.day, chosen)
+    }
+
     func testACalendarLeftOpenOvernightGoesToTodayOnTheNewDay() async {
         let clock = TestClock()
         func set(_ local: String) { clock.advance(by: CalendarFixture.local(local).timeIntervalSince(clock.now)) }
