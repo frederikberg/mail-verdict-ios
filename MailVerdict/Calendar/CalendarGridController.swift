@@ -29,7 +29,9 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         var open: (MVEventKey) -> Void
         /// A day header in 3 Days or Week: that day in Day.
         var openDay: (MVCalendarDay) -> Void
-        var drop: (EventInstance, Date, Date) -> Void
+        /// A drop: the new times, and what to call once it is known whether the move is made
+        /// (at once, or the question answered) or not (the question cancelled).
+        var drop: (EventInstance, Date, Date, @escaping @MainActor (Bool) -> Void) -> Void
         var refuse: (String) -> Void
         /// Whether the server can be reached now: a move is refused at the lift without it.
         var reachability: () -> MVReachability
@@ -709,8 +711,10 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         vertical.isScrollEnabled = true
         if dropping, let event = liftedEvent, let proposal, !proposal.isUnchanged {
             impact.impactOccurred()
-            callbacks.drop(event, proposal.start, proposal.end)
-            reveal(proposal)
+            // The hours move only for a move that is made: a cancelled question leaves them be.
+            callbacks.drop(event, proposal.start, proposal.end) { [weak self] made in
+                if made { self?.reveal(proposal) }
+            }
         } else if dropping, let day = newBlockDay, let minute = newBlockMinute {
             callbacks.create?(day, minute)
         }
@@ -735,15 +739,17 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         view.bringSubviewToFront(edgeGlow)
     }
 
-    /// The dropped event lies under the slot: the grid scrolls just enough to show it.
+    /// The moved event lies under the slot: the grid scrolls just enough to show it
+    /// (`MVCalendarDropScroll`), 8 pt clear of the slot.
     private func reveal(_ proposal: MVCalendarDrag.Proposal) {
-        let top = CGFloat(geometry.y(minute: Double(proposal.wallStart.minuteOfDay)))
-        let length = CGFloat(proposal.end.timeIntervalSince(proposal.start) / 60 / 60 * geometry.hourHeight)
-        let visibleBottom = vertical.contentOffset.y + vertical.bounds.height - vertical.contentInset.bottom
-        let bottom = min(top + length, CGFloat(geometry.contentHeight))
-        guard bottom > visibleBottom else { return }
+        let top = geometry.y(minute: Double(proposal.wallStart.minuteOfDay))
+        let length = proposal.end.timeIntervalSince(proposal.start) / 60 / 60 * Double(geometry.hourHeight)
         let highest = max(vertical.contentSize.height + vertical.contentInset.bottom - vertical.bounds.height, 0)
-        let target = min(vertical.contentOffset.y + bottom - visibleBottom + 8, highest)
+        let target = MVCalendarDropScroll.offsetAfter(
+            offset: Double(vertical.contentOffset.y), top: top, bottom: min(top + length, geometry.contentHeight),
+            height: Double(vertical.bounds.height), keepClear: Double(vertical.contentInset.bottom) + 8,
+            most: Double(highest))
+        guard target != Double(vertical.contentOffset.y) else { return }
         vertical.setContentOffset(CGPoint(x: 0, y: target), animated: true)
     }
 

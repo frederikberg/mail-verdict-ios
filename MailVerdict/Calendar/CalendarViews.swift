@@ -96,6 +96,8 @@ struct CalendarTimeViews<Lines: View>: View {
     @State private var asking: CalendarDropQuestion? = CalendarTimeViews.initialQuestion
     /// The event the open question is about, until it is answered.
     @State private var unanswered: MVEventKey?
+    /// Told whether the open question's move is made, so the grid scrolls only for one that is.
+    @State private var afterAnswer: (@MainActor (Bool) -> Void)?
 
     init(
         environment: AppEnvironment, connection: AppEnvironment.Connection, store: MVCalendarStore,
@@ -186,7 +188,7 @@ struct CalendarTimeViews<Lines: View>: View {
         CalendarGridController.Callbacks(
             open: { environment.navigationPath.append(store.destination(for: $0)) },
             openDay: { choice.open($0, in: .day, store: store) },
-            drop: { event, start, end in drop(event, start: start, end: end) },
+            drop: { event, start, end, made in drop(event, start: start, end: end, made: made) },
             refuse: { reason in environment.toasts.show(MVToast(variant: .info, message: reason, duration: 4)) },
             reachability: { connection.reachability },
             create: { day, minute in newEvent(MVQuickEventStore.Context(day: day, minute: minute)) },
@@ -209,18 +211,22 @@ struct CalendarTimeViews<Lines: View>: View {
     }
 
     /// A drop of an event of a series, or with guests, asks first; any other is saved at once.
-    private func drop(_ event: EventInstance, start: Date, end: Date) {
+    private func drop(_ event: EventInstance, start: Date, end: Date, made: @escaping @MainActor (Bool) -> Void) {
         if let question = moves.question(for: event, start: start, end: end) {
             unanswered = event.id
+            afterAnswer = made
             asking = CalendarDropQuestion(event: event, start: start, end: end, question: question)
         } else {
             save(event, start: start, end: end, mail: false, wholeSeries: false)
+            made(true)
         }
     }
 
     private func answer(_ drop: CalendarDropQuestion, mail: Bool, wholeSeries: Bool) {
         unanswered = nil
         asking = nil
+        afterAnswer?(true)
+        afterAnswer = nil
         let moves = moves
         let toasts = environment.toasts
         Task {
@@ -235,6 +241,8 @@ struct CalendarTimeViews<Lines: View>: View {
     private func withdrawUnanswered() {
         if let key = unanswered { moves.withdraw(key) }
         unanswered = nil
+        afterAnswer?(false)
+        afterAnswer = nil
     }
 
     /// Saves the move and says what happened, with Undo while nobody was mailed.

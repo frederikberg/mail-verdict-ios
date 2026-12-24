@@ -368,6 +368,21 @@ public final class MVCalendarMoveStore {
     }
 }
 
+/// Where the hours stand once a dropped event's move is made: unmoved while its end is clear of the
+/// room kept at the bottom (the toast's slot and the bar); else just far enough that it is, but
+/// never so far that its start leaves the top (a short window has no room for both), never back,
+/// never past the end of the hours. `offset` is how far the hours are scrolled, `top` and `bottom`
+/// the event's, `height` how much of the hours shows, `most` the largest offset; one unit for all.
+public enum MVCalendarDropScroll {
+    public static func offsetAfter(
+        offset: Double, top: Double, bottom: Double, height: Double, keepClear: Double, most: Double
+    ) -> Double {
+        let wanted = bottom - (height - keepClear)
+        guard wanted > offset else { return offset }
+        return min(max(offset, min(wanted, top)), max(most, 0))
+    }
+}
+
 /// When the hours scroll under a lifted event held near the top or bottom of the grid: only once
 /// the finger has rested in that edge `zone` for `dwell`, moving no further than `slop` from where
 /// it came to rest, so a finger that passes through the zone or aims a drop there moves nothing;
