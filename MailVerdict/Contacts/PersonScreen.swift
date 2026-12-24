@@ -168,6 +168,7 @@ struct PersonScreen: View {
     private func formFinished(_ request: ContactFormRequest, _ outcome: ContactFormOutcome) {
         switch outcome {
         case .deleted:
+            announceDeleted()
             dismiss()
         case .saved(let contact):
             // A new contact made from this page (added, or copied) gets its own page.
@@ -279,11 +280,17 @@ struct PersonScreen: View {
         )
     }
 
+    /// Said over the screen the page returns to, as an event's delete is.
+    private func announceDeleted() {
+        environment.toasts.show(MVToast(variant: .success, message: "Contact deleted"))
+    }
+
     private func deleteContact() {
         guard let contact = store.contact else { return }
         Task {
             do {
                 try await contacts.delete(contact.id)
+                announceDeleted()
                 dismiss()
             } catch {
                 actionFailure = "Not deleted: \(error.mvUserMessage)"
