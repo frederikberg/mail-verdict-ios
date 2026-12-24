@@ -555,6 +555,34 @@ final class CalendarGridTests: XCTestCase {
             geometry.openingOffset(minute: 14 * 60 + 2, viewportHeight: 600, topInset: 0, bottomInset: 90))
     }
 
+    func testAnEventBroughtIntoViewStandsAnHourBelowTheTopWithRoomAroundIt() async {
+        let store = await makeStore()
+        let geometry = MVCalendarGridGeometry()
+        let haircut = MVEventKey(objectId: CalendarFixture.id(4).uuidString.lowercased(), recurrenceId: nil)
+        let day = page(store, from: CalendarFixture.day("2027-01-13"), columns: 1)
+
+        // The Haircut at 17:30 below the morning a page shows: the hour before it, 16:00, at the
+        // top, its label whole.
+        guard
+            case .scroll(let offset) = geometry.reveal(
+                haircut, on: day, from: 0, viewportHeight: 400, bottomInset: 90)
+        else { return XCTFail("the grid did not move to the event") }
+        XCTAssertEqual(geometry.minute(y: offset + MVCalendarGridGeometry.edgePadding), 16 * 60, accuracy: 0.0001)
+        XCTAssertEqual(
+            geometry.reveal(haircut, on: day, from: offset, viewportHeight: 400, bottomInset: 90), .inView,
+            "once there, nothing moves")
+        // Shown already with room above and below: the hours stay where the reader has them.
+        XCTAssertEqual(
+            geometry.reveal(haircut, on: day, from: offset - 60, viewportHeight: 400, bottomInset: 90), .inView)
+        // Shown at the very bottom edge: room below it is wanted.
+        let atTheEdge = geometry.y(minute: 18 * 60 + 15) - 310
+        XCTAssertNotEqual(
+            geometry.reveal(haircut, on: day, from: atTheEdge, viewportHeight: 400, bottomInset: 90), .inView)
+        // An event the page does not draw once its day is known (a hidden calendar): nothing to wait for.
+        let hidden = MVEventKey(objectId: CalendarFixture.id(77).uuidString.lowercased(), recurrenceId: nil)
+        XCTAssertEqual(geometry.reveal(hidden, on: day, from: 0, viewportHeight: 400, bottomInset: 90), .inView)
+    }
+
     /// The edge where a grid opens is always an hour: its label whole, and no block that hour
     /// started cut through its title, whatever the viewport (the header grows at large text) and
     /// wherever the minute meant a third down falls; the minute stays in sight.

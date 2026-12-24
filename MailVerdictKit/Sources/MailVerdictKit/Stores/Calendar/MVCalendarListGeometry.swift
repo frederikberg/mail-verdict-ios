@@ -113,21 +113,30 @@ public struct MVCalendarListGeometry: Equatable, Sendable {
         return clamped(tops[index] - topInset, contentHeight: tops[rows.count])
     }
 
-    /// The offset that shows the row of event `key` (its first row) at the top of the viewport,
-    /// unchanged when it stands there already. The row is revealed while the quick sheet that
-    /// added it is up, and the sheet with its keyboard leaves no more of the List in sight than
-    /// a strip under the strip at the top; the viewport's own bottom inset is no guide then,
-    /// since the keyboard's inset can reach past the List's whole height. `nil` while the row is
-    /// not in the List.
+    /// The offset that brings the row of event `key` (its first row) into view: its day's heading
+    /// at the top of the viewport when the heading and every row down to the event's end fit what
+    /// the viewport shows between its insets, else the event's row itself at the top; unchanged
+    /// when the List stands there already. An open quick sheet leaves only the List's upper strip
+    /// in sight, and a keyboard inset reaching past the List's whole height leaves no room for the
+    /// heading, so the row itself is what stays in sight then. `nil` while the row is not in the
+    /// List.
     public func offsetY(revealing key: MVEventKey, in rows: [MVCalendarRow], from offsetY: Double) -> Double? {
         guard
             let index = rows.firstIndex(where: { row in
                 if case .event(let event) = row { return event.key == key }
                 return false
-            })
+            }),
+            case .event(let event) = rows[index]
         else { return nil }
         let tops = tops(rows)
-        let target = clamped(tops[index] - topInset, contentHeight: tops[rows.count])
+        var landing = index
+        if let heading = rows[..<index].lastIndex(where: { row in
+            if case .dayHeader(let header) = row { return header.day == event.day }
+            return false
+        }), tops[index + 1] - tops[heading] <= viewportHeight - topInset - bottomInset {
+            landing = heading
+        }
+        let target = clamped(tops[landing] - topInset, contentHeight: tops[rows.count])
         return abs(target - offsetY) < 0.5 ? offsetY : target
     }
 

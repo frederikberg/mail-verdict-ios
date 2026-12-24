@@ -127,6 +127,8 @@ public final class MVQuickEventStore {
         public let queuedUid: String?
         /// Nothing that mailed someone can be undone.
         public let canUndo: Bool
+        /// When the add happened: the toast after the sheet closes counts its Undo from here.
+        public let at: Date
         /// Everything the event was made from (the words, what was taken back, the chips' picks),
         /// which Undo puts back.
         let draft: MVQuickEventDraft
@@ -158,7 +160,8 @@ public final class MVQuickEventStore {
     private var earlier: [MVQuickEventDraft] = []
     private var draftTask: Task<Void, Never>?
 
-    /// How long Undo stays as a toast after the sheet closed.
+    /// How long Undo is offered after an add, counted from the add: the toast after the sheet
+    /// closes stands only for what is left of it.
     public static let undoSeconds: TimeInterval = 6
 
     public init(
@@ -652,21 +655,13 @@ public final class MVQuickEventStore {
         let typedChoices = choices
         let sent = MVQuickEventDraft(
             line: line, takenBack: takenBack, choices: choices, contextDay: context.day, readAt: readAt, savedAt: now)
-        let what = "\(form.trimmedTitle), \(addedWhen(form))"
         do {
             let created = try await calendarStore.create(request)
-            let invited = created.mailed?.invited.count ?? 0
-            let message: String
-            if invited > 0 {
-                message = "Added and invited \(MVEventQuestion.guests(invited)): \(what)"
-            } else if notify {
-                message = "Added: \(what). \(MVEventWriteMessage.notMailed)"
-            } else {
-                message = "Added: \(what)"
-            }
+            let message = MVEventWriteMessage.added(
+                form, answer: created, mailChosen: notify, clock: clock, today: today)
             added = Added(
-                message: message, key: created.id, objectId: created.objectId, queuedUid: nil, canUndo: invited == 0,
-                draft: sent)
+                message: message, key: created.id, objectId: created.objectId, queuedUid: nil,
+                canUndo: MVEventWriteMessage.addedCanUndo(created), at: now, draft: sent)
             calendarStore.reveal(created.id, on: form.startDay)
         } catch let error where error.mvIsServerUnreachable {
             guard form.guests.isEmpty else {
@@ -682,8 +677,8 @@ public final class MVQuickEventStore {
                     end: times.end, location: request.location, rrule: request.rrule,
                     reminderOffsets: form.reminders.compactMap(\.offsetMinutes), createdAt: now))
             added = Added(
-                message: MVEventWriteMessage.queued, key: nil, objectId: nil, queuedUid: uid, canUndo: true, draft: sent
-            )
+                message: MVEventWriteMessage.queued, key: nil, objectId: nil, queuedUid: uid, canUndo: true, at: now,
+                draft: sent)
             if let queued = calendarStore.queued(uid: uid) { calendarStore.reveal(queued.key, on: form.startDay) }
         } catch {
             notice = "Not added: \(error.mvUserMessage). What you typed is kept."
@@ -693,12 +688,6 @@ public final class MVQuickEventStore {
         if let calendarId = form.calendarId { calendarStore.calendarPicked(calendarId) }
         clearLine(sent: typed, choices: typedChoices)
         await writeDraft()
-    }
-
-    /// "Tue 22 Dec, 12:30", the day always named.
-    private func addedWhen(_ form: MVEventForm) -> String {
-        let day = MVEventPage.shortDay(form.startDay, today: today)
-        return form.allDay ? day : "\(day), \(clock.time(minuteOfDay: form.startMinute))"
     }
 
     /// The line empties for the next event; the day the sheet opened with stays its default.
@@ -722,9 +711,11 @@ public final class MVQuickEventStore {
         readAt = now
     }
 
-    /// The full form saved what "More" carried over: the line's work is done.
+    /// The full form saved what "More" carried over: the line's work is done, and what the form
+    /// says of it is the last word, so an earlier add's Undo is not offered again on closing.
     public func formSaved() async {
         clearLine()
+        added = nil
         await writeDraft()
     }
 
@@ -760,8 +751,10 @@ public final class MVQuickEventStore {
 
     // MARK: - The draft
 
+    /// What is kept of the sheet: its words, or the guests picked. A sheet closed with neither
+    /// keeps nothing, so a time a pressed slot put in its chips never comes back with the next +.
     private var currentDraft: MVQuickEventDraft? {
-        guard !line.trimmingCharacters(in: .whitespaces).isEmpty || choices != MVQuickEventChoices() else { return nil }
+        guard !line.trimmingCharacters(in: .whitespaces).isEmpty || !choices.guests.isEmpty else { return nil }
         // A sheet opened for a person holds only her name until something is typed.
         if let person = context.person, choices == MVQuickEventChoices(),
             line == "with \(person.shown.split(separator: " ").first.map(String.init) ?? person.shown)"

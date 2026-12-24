@@ -8,6 +8,29 @@ enum EventFormOutcome {
     case cancelled
 }
 
+/// The toast after a form's save: its message, and for a new event Undo while nobody was mailed,
+/// for the same time as the quick sheet's.
+@MainActor
+enum EventFormToast {
+    static func show(_ outcome: MVEventFormStore.Outcome, calendarStore: MVCalendarStore, toasts: MVToastStore) {
+        guard outcome.canUndo else {
+            toasts.show(MVToast(variant: .success, message: outcome.message))
+            return
+        }
+        let undo: @Sendable () -> Void = {
+            Task { @MainActor in
+                if let failure = await MVEventFormStore.undo(outcome, in: calendarStore) {
+                    toasts.show(MVToast(variant: .error, message: failure, duration: 0))
+                }
+            }
+        }
+        toasts.show(
+            MVToast(
+                variant: .success, message: outcome.message, duration: MVQuickEventStore.undoSeconds,
+                actionTitle: "Undo", action: undo))
+    }
+}
+
 /// The full event form, as a full-height sheet with Cancel and Save: title, all-day, Starts and
 /// Ends, Repeat, Calendar, Place, Guests, reminders, Show as and Notes. Closing it with changes
 /// asks first, a swipe down included; what was typed is kept as a draft through the app being

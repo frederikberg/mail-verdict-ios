@@ -200,10 +200,10 @@ struct CalendarEventPage: View {
         Task { report(await ownSide.answer(reply, wholeSeries: wholeSeries)) }
     }
 
-    /// A write the server refused, said where the person is.
+    /// A write the server refused, said where the person is, until they close it.
     private func report(_ failure: String?) {
         guard let failure else { return }
-        environment.toasts.show(.init(variant: .warning, message: failure))
+        environment.toasts.show(.init(variant: .warning, message: failure, duration: 0))
     }
 
     // MARK: - Hand-offs
@@ -267,9 +267,9 @@ struct CalendarEventPage: View {
         Task { await page.discardQueued(uid: uid) }
     }
 
-    /// The Calendar area on the event's day.
+    /// The Calendar area on the event's day, the event brought into view.
     private func showInCalendar(_ day: MVCalendarDay) {
-        store.open(day)
+        store.show(key, on: day)
         environment.navigationPath = environment.shell.showCalendar(from: environment.navigationPath)
     }
 

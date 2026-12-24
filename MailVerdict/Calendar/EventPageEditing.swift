@@ -64,10 +64,9 @@ struct EventPageEditingModifier: ViewModifier {
     /// page, which would otherwise say the event is gone.
     private func formFinished(_ outcome: EventFormOutcome, replacing uid: String?) {
         guard case .saved(let saved) = outcome else { return }
-        switch saved {
-        case .saved(_, let message), .queued(_, let message):
-            toasts.show(MVToast(variant: .success, message: message))
-        }
+        EventFormToast.show(
+            saved, calendarStore: CalendarStoreHolder.shared.store(for: connection, serverURL: serverURL),
+            toasts: toasts)
         if let uid {
             leave()
             Task { await page.discardQueued(uid: uid) }
@@ -88,7 +87,7 @@ struct EventPageEditingModifier: ViewModifier {
                 toasts.show(MVToast(variant: .success, message: message))
                 leave()
             case .failed(let message):
-                toasts.show(MVToast(variant: .error, message: message))
+                toasts.show(MVToast(variant: .error, message: message, duration: 0))
             }
         }
     }

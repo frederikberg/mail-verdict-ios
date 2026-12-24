@@ -292,12 +292,30 @@ public enum MVEventWriteMessage {
     /// Said when the person chose to mail and the server mailed nobody.
     public static let notMailed = "The guests were not mailed."
 
-    /// "Event added", "Event added, 3 guests invited"; with mail chosen and none sent, "Event
-    /// added. The guests were not mailed."
-    public static func added(_ event: EventInstance, mailChosen: Bool) -> String {
-        let invited = event.mailed?.invited.count ?? 0
-        if invited > 0 { return "Event added, \(MVEventQuestion.guests(invited)) invited" }
-        return mailChosen ? "Event added. \(notMailed)" : "Event added"
+    /// "Added: Lunch, Tue 22 Dec, 12:30", "Added and invited 3 guests: …"; with mail chosen and
+    /// none sent, "Added: …. The guests were not mailed.": the one way an add is said, from the
+    /// quick sheet and from the full form alike. Undo goes with it while nobody was mailed
+    /// (`addedCanUndo`).
+    public static func added(
+        _ form: MVEventForm, answer: EventInstance, mailChosen: Bool, clock: MVCalendarClock, today: MVCalendarDay
+    )
+        -> String
+    {
+        let what = "\(form.trimmedTitle), \(addedWhen(form, clock: clock, today: today))"
+        let invited = answer.mailed?.invited.count ?? 0
+        if invited > 0 { return "Added and invited \(MVEventQuestion.guests(invited)): \(what)" }
+        return mailChosen ? "Added: \(what). \(notMailed)" : "Added: \(what)"
+    }
+
+    /// Whether an add can be taken back: only while it mailed nobody.
+    public static func addedCanUndo(_ answer: EventInstance) -> Bool {
+        (answer.mailed?.invited.count ?? 0) == 0
+    }
+
+    /// "Tue 22 Dec, 12:30", the day always named.
+    static func addedWhen(_ form: MVEventForm, clock: MVCalendarClock, today: MVCalendarDay) -> String {
+        let day = MVEventPage.shortDay(form.startDay, today: today)
+        return form.allDay ? day : "\(day), \(clock.time(minuteOfDay: form.startMinute))"
     }
 
     /// "Saved", "Moved, 3 guests told"; with mail chosen and none sent, "Moved. The guests were

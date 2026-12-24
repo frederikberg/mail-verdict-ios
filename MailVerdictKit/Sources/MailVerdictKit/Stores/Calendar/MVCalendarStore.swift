@@ -37,8 +37,9 @@ public final class MVCalendarStore {
         /// The calendar day changed while the screen was open: a jump the List gives up when the
         /// reader's finger is on it, rather than pulling the list from under them.
         public let isNewDay: Bool
-        /// An event just added: the List brings its row to the top, the strip the quick sheet
-        /// leaves in sight, and the selected day stays where it was.
+        /// An event brought into view (just added, or "Show in calendar"): its day is the selected
+        /// day, and the List brings its row to the top with the day's heading above it where both
+        /// fit; the time grids open an hour above it.
         public let reveal: MVEventKey?
         let serial: Int
 
@@ -151,10 +152,14 @@ public final class MVCalendarStore {
     private var wasConnected: Bool?
     private var jumpSerial = 0
     private var hasShownSelectedDay = false
-    /// Objects a live delete removed, each with the number of removals up to it: a read that left
-    /// before a removal never brings the removed object back (`readOnce`).
+    /// Objects a live delete removed, each with the number of changes made here up to it: a read
+    /// that left before a removal never brings the removed object back (`readOnce`).
     private var removals: [(serial: Int, objectId: String)] = []
-    private var removalSerial = 0
+    /// Events made or taken here (an add, an edit, the server's answer for an event's page, a
+    /// queued event sent), each with the number of changes up to it: a read that left before one
+    /// never drops it or puts an older copy back; the next read decides (`readOnce`).
+    private var takes: [(serial: Int, event: EventInstance)] = []
+    private var changeSerial = 0
     /// The months the List last asked for: what a revalidation reads first.
     private var nearReader: Set<MVCalendarMonth> = []
 
@@ -287,7 +292,10 @@ public final class MVCalendarStore {
                 await self.readOnce(range)
             } while self.rangesAskedAgain.contains(range)
             self.rangeTasks[range] = nil
-            if self.rangeTasks.isEmpty { self.removals = [] }
+            if self.rangeTasks.isEmpty {
+                self.removals = []
+                self.takes = []
+            }
             self.loadingMonths.subtract(months)
             self.rebuild()
         }
@@ -295,7 +303,7 @@ public final class MVCalendarStore {
 
     private func readOnce(_ range: ClosedRange<MVCalendarMonth>) async {
         let months = monthsIn(range)
-        let sentAfter = removalSerial
+        let sentAfter = changeSerial
         do {
             var answer = try await backend.events(
                 from: range.lowerBound, through: range.upperBound, timeZone: clock.timeZone)
@@ -306,6 +314,10 @@ public final class MVCalendarStore {
                 answer.events.removeAll { removedSince.contains(MVEventKey($0).objectId) }
             }
             cache.apply(answer, for: range, at: clockSource(), timeZone: clock.timeZone)
+            // An event made or taken after the read left is newer than anything it holds.
+            for taken in takes where taken.serial > sentAfter {
+                cache.upsert(taken.event, timeZone: clock.timeZone)
+            }
             freshMonths.formUnion(months)
             for month in months { failedMonths[month] = nil }
             unconfirmedMonths.subtract(months)
@@ -433,7 +445,7 @@ public final class MVCalendarStore {
         go(to: today)
     }
 
-    private func go(to day: MVCalendarDay, isNewDay: Bool = false) {
+    private func go(to day: MVCalendarDay, isNewDay: Bool = false, reveal: MVEventKey? = nil) {
         selectedDay = day
         if !span.contains(day) || (day == today && span.centre != today.calendarMonth) {
             span = MVCalendarListSpan(centre: day.calendarMonth)
@@ -442,20 +454,26 @@ public final class MVCalendarStore {
             _ = placeBirthdays()
         }
         jumpSerial += 1
-        jump = Jump(day: day, isNewDay: isNewDay, serial: jumpSerial)
+        jump = Jump(day: day, isNewDay: isNewDay, reveal: reveal, serial: jumpSerial)
         rebuild()
         if let range = span.range(containing: day.calendarMonth), !freshMonths.contains(day.calendarMonth) {
             read(range, force: false)
         }
     }
 
-    /// An event was just added on `day` from the quick sheet: the List shows its row at its top
-    /// (`MVCalendarListGeometry.offsetY(revealing:)`), and the selected day stays (the sheet's
-    /// default day with it). A day outside the List's 24 months is not scrolled to.
+    /// An event on `day` is brought into view (added from the quick sheet or the form): its day is
+    /// selected, so the strip, the title and the List agree, and the List shows its row
+    /// (`MVCalendarListGeometry.offsetY(revealing:)`). An open quick sheet keeps the day it opened
+    /// with as its own default. A day beyond the List's edge moves the List's 24 months onto it.
     public func reveal(_ key: MVEventKey, on day: MVCalendarDay) {
-        guard span.contains(day) else { return }
-        jumpSerial += 1
-        jump = Jump(day: day, isNewDay: false, reveal: key, serial: jumpSerial)
+        go(to: day, reveal: key)
+    }
+
+    /// "Show in calendar" on an event's page: its day opened as from a strip (listed even when the
+    /// event itself is not drawn), and the event brought into view.
+    public func show(_ key: MVEventKey, on day: MVCalendarDay) {
+        tappedDay = day
+        go(to: day, reveal: key)
     }
 
     /// The List landed on the jump's day for good.
@@ -544,12 +562,14 @@ public final class MVCalendarStore {
     public var title: (month: String, year: String?) { title(of: selectedDay.calendarMonth) }
 
     /// The month the List's title names, given the month of its top row: that month, except while
-    /// the selected day's month is not known (being read, or not saved offline). The List cannot
-    /// bring such a day to its top, since nothing of its month is listed, so the title names the
-    /// month the strip shows instead of the last month above it.
+    /// a jump is owed (the List is about to go to the selected day) or while the selected day's
+    /// month is not known (being read, or not saved offline). The List cannot bring such a day to
+    /// its top, since nothing of its month is listed, so the title names the month the strip shows
+    /// instead of the last month above it.
     public func listMonthInView(top: MVCalendarMonth?) -> MVCalendarMonth {
         let selected = selectedDay.calendarMonth
-        guard let top, cache.isKnown(selected) else { return selected }
+        // A jump still owed: the List has not moved yet, and its top row is the old place's.
+        guard let top, jump == nil, cache.isKnown(selected) else { return selected }
         return top
     }
 
@@ -628,15 +648,30 @@ public final class MVCalendarStore {
     /// holds, so the List shows what the page shows.
     public func take(_ event: EventInstance) {
         guard cache.events[event.id] != event else { return }
-        cache.upsert(event, timeZone: clock.timeZone)
+        upsertTaken(event)
         rebuild()
         saveSoon()
+    }
+
+    /// Places an event made or taken here, remembered against every read still on its way.
+    private func upsertTaken(_ event: EventInstance) {
+        cache.upsert(event, timeZone: clock.timeZone)
+        guard !rangeTasks.isEmpty else { return }
+        changeSerial += 1
+        takes.removeAll { $0.event.id == event.id }
+        takes.append((changeSerial, event))
+    }
+
+    /// An event gone here: no read still on its way brings back what was taken of it.
+    private func forgetTaken(_ matches: (MVEventKey) -> Bool) {
+        takes.removeAll { matches($0.event.id) }
     }
 
     /// The server says this event no longer exists: it leaves the List at once, before the months
     /// are read again.
     public func forget(_ key: MVEventKey) {
         guard cache.events[key] != nil else { return }
+        forgetTaken { $0 == key }
         cache.remove(key)
         rebuild()
         saveSoon()
@@ -755,7 +790,7 @@ public final class MVCalendarStore {
                 let created = try await backend.createEvent(entry.request)
                 // The server's copy first, so a page following the event never finds it in neither
                 // place while the queue is written.
-                cache.upsert(created, timeZone: clock.timeZone)
+                upsertTaken(created)
                 queue.removeAll { $0.uid == entry.uid }
                 rebuild()
                 await storage.saveQueue(queue)
@@ -800,7 +835,10 @@ public final class MVCalendarStore {
     public func update(_ key: MVEventKey, objectId: UUID, _ request: EventUpdateRequest) async throws -> EventInstance {
         let updated = try await backend.updateEvent(objectId: objectId, request)
         if request.scope == .this || !updated.isRecurring {
-            if updated.id != key { cache.remove(key) }
+            if updated.id != key {
+                forgetTaken { $0 == key }
+                cache.remove(key)
+            }
             applyWritten(updated)
         } else {
             reread(Set(cache.months.keys))
@@ -817,11 +855,13 @@ public final class MVCalendarStore {
     {
         let mailed = try await backend.deleteEvent(objectId: objectId, request)
         let months = Set(cache.months.filter { $0.value.keys.contains(key) }.map(\.key))
-        removalSerial += 1
+        changeSerial += 1
         if request?.scope == .this {
+            forgetTaken { $0 == key }
             cache.remove(key)
         } else {
-            removals.append((removalSerial, objectId.uuidString.lowercased()))
+            removals.append((changeSerial, objectId.uuidString.lowercased()))
+            forgetTaken { $0.objectId == objectId.uuidString.lowercased() }
             cache.removeObject(objectId)
         }
         rebuild()
@@ -841,7 +881,7 @@ public final class MVCalendarStore {
             reread(Set(cache.months.keys))
             return
         }
-        cache.upsert(event, timeZone: clock.timeZone)
+        upsertTaken(event)
         rebuild()
         saveSoon()
     }
@@ -941,8 +981,9 @@ extension MVCalendarStore: LiveEventSubscriber {
                 refreshInvitationCount()
                 guard hasLoadedCopy else { continue }
                 if change.op == "delete", let objectId = change.objectId {
-                    removalSerial += 1
-                    removals.append((removalSerial, objectId.uuidString.lowercased()))
+                    changeSerial += 1
+                    removals.append((changeSerial, objectId.uuidString.lowercased()))
+                    forgetTaken { $0.objectId == objectId.uuidString.lowercased() }
                     cache.removeObject(objectId)
                     rebuild()
                     saveSoon()

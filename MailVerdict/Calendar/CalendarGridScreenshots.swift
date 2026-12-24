@@ -1,5 +1,6 @@
 import Foundation
 import MailVerdictKit
+import UIKit
 
 #if DEBUG
 
@@ -17,8 +18,12 @@ import MailVerdictKit
     /// corpus' all-day stack (2, 4 and 6 all-day events, one over all three, one over two, a
     /// birthday) in Day on the day of six (c3-allday-day), 3 Days from the day of two
     /// (c3-allday-3days), Week (c3-allday-week), and 3 Days with the area scrolled to its last
-    /// lane (c3-allday-scrolled). Each opens the calendar, chooses its view as the view menu
-    /// would, and waits for the months it shows.
+    /// lane (c3-allday-scrolled). Day after an event at 21:30 was added from the quick sheet,
+    /// the hours moved so it stands an hour below the top (c3-revealed). The phone on its side:
+    /// the List (c1-landscape), Day (c3-landscape-day), Week (c3-landscape-week) and Month
+    /// (c2-landscape-month); these turn the screen, so they are dispatched on their own. Each
+    /// opens the calendar, chooses its view as the view menu would, and waits for the months it
+    /// shows.
     enum CalendarGridScreenshots {
         static let entries: [MVScreenshotEntry] = [
             view("c2-2", .month),
@@ -104,6 +109,26 @@ import MailVerdictKit
             allDay("c3-allday-week", .week, dayOfStack: 1),
             allDay("c3-allday-scrolled", .threeDays, dayOfStack: 0, scrolledToEnd: true),
             MVScreenshotEntry(
+                id: "c3-revealed", destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    await choose(.day, store)
+                    CalendarEditing.shared.openQuick(
+                        MVQuickEventStore.Context(day: store.today), connection: conn, serverURL: env.backendURL)
+                    guard let sheet = CalendarEditing.shared.quickSheet?.store else { return }
+                    for _ in 0..<100 where !sheet.isOpen { try? await Task.sleep(for: .milliseconds(50)) }
+                    sheet.setLine("Run 21:30")
+                    await sheet.add()
+                    try? await Task.sleep(for: .milliseconds(700))
+                    CalendarEditing.shared.quickSheet = nil
+                    for _ in 0..<100 where store.jump != nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    try? await Task.sleep(for: .milliseconds(600))
+                }),
+            onItsSide("c1-landscape", .list),
+            onItsSide("c3-landscape-day", .day),
+            onItsSide("c3-landscape-week", .week),
+            onItsSide("c2-landscape-month", .month),
+            MVScreenshotEntry(
                 id: "c2-drilled", destination: .route(.calendar),
                 prepare: { env, conn in
                     let store = await settled(env, conn)
@@ -146,6 +171,20 @@ import MailVerdictKit
                 id: id, destination: .route(.calendar),
                 prepare: { env, conn in
                     let store = await settled(env, conn)
+                    await choose(view, store)
+                })
+        }
+
+        /// The calendar in `view` with the phone turned on its side, the way a person holds it.
+        private static func onItsSide(_ id: String, _ view: MVCalendarView) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await settled(env, conn)
+                    if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+                    }
+                    try? await Task.sleep(for: .milliseconds(800))
                     await choose(view, store)
                 })
         }

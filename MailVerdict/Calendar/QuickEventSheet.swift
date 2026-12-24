@@ -276,16 +276,16 @@ struct QuickEventSheet: View {
     private func formFinished(_ outcome: EventFormOutcome) {
         guard case .saved(let saved) = outcome else { return }
         Task { await store.formSaved() }
-        switch saved {
-        case .saved(_, let message), .queued(_, let message):
-            toasts.show(MVToast(variant: .success, message: message))
-        }
+        EventFormToast.show(
+            saved, calendarStore: CalendarStoreHolder.shared.store(for: connection, serverURL: serverURL),
+            toasts: toasts)
         dismiss()
     }
 
     // MARK: - Closing
 
-    /// The draft is written, and an Undo still offered lives on as a toast for a few seconds.
+    /// The draft is written, and an Undo still offered lives on as a toast for what is left of its
+    /// time, counted from the add; past it, nothing is said.
     private func closed() {
         let store = self.store
         Task { await store.flushDraft() }
@@ -293,7 +293,7 @@ struct QuickEventSheet: View {
         toasts.show(
             MVToast(
                 variant: .success, message: added.message, duration: MVQuickEventStore.undoSeconds,
-                actionTitle: "Undo", action: { Task { @MainActor in await store.undo() } }))
+                actionTitle: "Undo", action: { Task { @MainActor in await store.undo() } }, at: added.at))
     }
 }
 

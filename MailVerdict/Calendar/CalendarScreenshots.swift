@@ -9,7 +9,9 @@ import MailVerdictKit
     /// failing (c9-4), a month the server could not finish with a free day opened (c9-5), a day
     /// whose month is loading (c9-7), the same offline (c9-8), the end of the List (c9-9); and the
     /// List while its first range loads (c1-loading) and after a refresh failed over the copy
-    /// (c1-failed).
+    /// (c1-failed); and "Show in calendar" on the Dentist with the List two years away
+    /// (c6-show-far: the strip on the Dentist's week with its day selected, the title its month, its
+    /// day's heading over its row).
     ///
     /// The event's page: an own meeting with guests (c6-1), an invitation waiting for an answer
     /// (c6-2), the person's own event for its "..." menu (c6-3: a fixture cannot open a menu, so
@@ -93,6 +95,17 @@ import MailVerdictKit
                         try? await Task.sleep(for: .milliseconds(400))
                     }),
                 list("c1-failed"),
+                MVScreenshotEntry(
+                    id: "c6-show-far", destination: .route(.calendar),
+                    prepare: { env, conn in
+                        let store = await settled(env, conn)
+                        store.open(store.today.adding(days: 730))
+                        await landed(store)
+                        await store.settle()
+                        store.show(event(CalendarContactsFixtureCorpus.nextObjectId), on: store.today)
+                        await store.settle()
+                        await landed(store)
+                    }),
                 page("c6-1", event(CalendarContactsFixtureCorpus.designReviewObjectId)),
                 // The invitation that overlaps the Dentist, one occurrence of its series, as drawn.
                 page("c6-2", MVCalendarAnswerFixtureBackend.planningKey(now: CalendarFixtures.now, calendar: .current)),

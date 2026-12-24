@@ -117,22 +117,27 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertNil(kept.current, "nothing is left to restore once the server has the event")
     }
 
-    func testAnAddShowsItsRowInTheListWithoutMovingTheSelectedDay() async throws {
+    func testAnAddSelectsItsDayAndShowsItsRowUnderItsDayHeading() async throws {
         let store = await calendarStore(server())
-        let sheet = await quick(store, context: .init(day: CalendarFixture.day("2026-12-22")))
-        sheet.setLine("Lunch with Lena 12:30")
+        let sheet = await quick(store, context: .init(day: CalendarFixture.day("2026-12-21")))
+        sheet.setLine("Lunch with Lena tomorrow 12:30")
         await sheet.add()
 
         let added = try XCTUnwrap(sheet.added?.key)
-        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2026-12-21"), "the strip stays where it was")
+        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2026-12-22"), "the strip goes to the event's day")
         let jump = try XCTUnwrap(store.jump)
         XCTAssertEqual(jump.reveal, added)
         XCTAssertEqual(jump.day, CalendarFixture.day("2026-12-22"))
+        XCTAssertEqual(
+            store.listMonthInView(top: CalendarFixture.month(2026, 11)), CalendarFixture.month(2026, 12),
+            "until the List has moved, the title names the selected day's month, not the old top row's")
+        sheet.setLine("Dentist")
+        XCTAssertEqual(sheet.form.startDay, CalendarFixture.day("2026-12-21"), "the open sheet keeps its own day")
 
-        // The row comes to the top of the List, the one strip the sheet leaves in sight, from
-        // above and from below alike; once it is there nothing moves. A keyboard inset larger
-        // than the List itself (the sheet's keyboard reaching the screen under it) changes
-        // nothing about where it lands.
+        // The day's heading comes to the top with the row under it, from above and from below
+        // alike; once there nothing moves. A keyboard inset larger than the List itself (the
+        // sheet's keyboard reaching the screen under it) leaves no room for the heading: the row
+        // itself comes to the top.
         let heights = Dictionary(uniqueKeysWithValues: MVCalendarRowKind.allCases.map { ($0, 44.0) })
         let rows = store.rows
         let index = try XCTUnwrap(
@@ -140,16 +145,37 @@ final class CalendarEditingTests: XCTestCase {
                 if case .event(let event) = row { return event.key == added }
                 return false
             })
-        for bottomInset in [80.0, 560.0] {
+        let heading = try XCTUnwrap(
+            rows.firstIndex { row in
+                if case .dayHeader(let header) = row { return header.day == CalendarFixture.day("2026-12-22") }
+                return false
+            })
+        XCTAssertLessThan(heading, index)
+        for (bottomInset, landing) in [(80.0, heading), (560.0, index)] {
             let geometry = MVCalendarListGeometry(heights: heights, bottomInset: bottomInset, viewportHeight: 400)
             let tops = geometry.tops(rows)
             let fromAbove = try XCTUnwrap(
                 geometry.offsetY(revealing: added, in: rows, from: max(tops[index] - 2000, 0)))
-            XCTAssertEqual(fromAbove, tops[index], accuracy: 0.001, "inset \(bottomInset)")
+            XCTAssertEqual(fromAbove, tops[landing], accuracy: 0.001, "inset \(bottomInset)")
             XCTAssertEqual(geometry.offsetY(revealing: added, in: rows, from: fromAbove), fromAbove)
             let fromBelow = try XCTUnwrap(geometry.offsetY(revealing: added, in: rows, from: tops[index] + 100))
-            XCTAssertEqual(fromBelow, tops[index], accuracy: 0.001)
+            XCTAssertEqual(fromBelow, tops[landing], accuracy: 0.001)
         }
+    }
+
+    func testShowInCalendarSelectsTheEventsDayFromFarAwayAndListsIt() async throws {
+        let store = await calendarStore(server())
+        let far = CalendarFixture.day("2029-03-10")
+        store.open(far)
+        XCTAssertEqual(store.span.centre, far.calendarMonth, "the List was moved two years away")
+        let haircut = MVEventKey(objectId: CalendarFixture.id(4).uuidString.lowercased(), recurrenceId: nil)
+
+        store.show(haircut, on: CalendarFixture.day("2027-01-13"))
+        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2027-01-13"))
+        XCTAssertEqual(store.tappedDay, CalendarFixture.day("2027-01-13"))
+        XCTAssertTrue(store.span.contains(CalendarFixture.day("2027-01-13")), "the List's months are the event's")
+        XCTAssertEqual(store.jump?.reveal, haircut)
+        XCTAssertEqual(store.strip.selectedDay, store.selectedDay, "the strip draws the day the List goes to")
     }
 
     func testFromAMailOrAPersonTheSheetOpensWithTheSubjectOrTheirNameAndKeepsTheMail() async throws {
@@ -315,6 +341,67 @@ final class CalendarEditingTests: XCTestCase {
         await sheet.undo()
         let deletes = await server.deletes
         XCTAssertTrue(deletes.isEmpty)
+    }
+
+    func testAnAddFromTheFormIsSaidAsTheQuickSheetSaysItWithUndoAndIsBroughtIntoView() async throws {
+        let server = server()
+        let store = await calendarStore(server)
+        let sheet = await quick(store)
+        sheet.setLine("Gym tue 19:00")
+        await sheet.add()
+        let fromSheet = try XCTUnwrap(sheet.added?.message)
+
+        let editor = await form(
+            store,
+            .new(
+                prefill: MVEventForm(
+                    title: "Gym", allDay: false, startDay: CalendarFixture.day("2026-12-29"), startMinute: 19 * 60,
+                    endDay: CalendarFixture.day("2026-12-29"), endMinute: 20 * 60, calendarId: CalendarFixture.personal)
+            ))
+        let saved = await editor.save()
+        let outcome = try XCTUnwrap(saved)
+        XCTAssertEqual(fromSheet, "Added: Gym, Tue 22 Dec, 19:00")
+        XCTAssertEqual(outcome.message, "Added: Gym, Tue 29 Dec, 19:00", "the sheet's words, for the form's event")
+        XCTAssertTrue(outcome.canUndo, "nobody was mailed")
+        XCTAssertEqual(store.selectedDay, CalendarFixture.day("2026-12-29"), "brought into view on its day")
+        guard case .added(let key, _, _, _) = outcome else { return XCTFail("not an add: \(outcome)") }
+        XCTAssertEqual(store.jump?.reveal, key)
+
+        let failure = await MVEventFormStore.undo(outcome, in: store)
+        XCTAssertNil(failure)
+        let deletes = await server.deletes
+        XCTAssertEqual(deletes.last?.1?.notify, false, "Undo tells nobody")
+        XCTAssertNil(store.event(key), "the event leaves the List at once")
+    }
+
+    func testAFormAddThatMailedGuestsOffersNoUndo() async throws {
+        let server = server()
+        await server.setMailed(EventMailOut(invited: ["ben@example.com"]))
+        let store = await calendarStore(server)
+        var prefill = MVEventForm(
+            title: "Workshop", allDay: false, startDay: CalendarFixture.day("2026-12-22"), startMinute: 10 * 60,
+            endDay: CalendarFixture.day("2026-12-22"), endMinute: 11 * 60, calendarId: CalendarFixture.work)
+        prefill.guests = [MVEventForm.Guest(email: "ben@example.com")]
+        let editor = await form(store, .new(prefill: prefill))
+        _ = await editor.save()
+        let answered = await editor.answer(mail: true, wholeSeries: false)
+        let outcome = try XCTUnwrap(answered)
+        XCTAssertEqual(outcome.message, "Added and invited 1 guest: Workshop, Tue 22 Dec, 10:00")
+        XCTAssertFalse(outcome.canUndo)
+    }
+
+    func testASlotPressedAndClosedWithoutWordsLeavesNoTimeForTheNextPlus() async {
+        let store = await calendarStore(server())
+        let drafts = MVMemoryEventDrafts()
+        let slot = await quick(
+            store, drafts: drafts, context: .init(day: CalendarFixture.day("2026-12-22"), minute: 18 * 60))
+        XCTAssertFalse(slot.form.allDay, "the slot's time is in the sheet")
+        await slot.flushDraft()
+
+        let plus = await quick(store, drafts: drafts, context: .init(day: CalendarFixture.day("2026-12-21")))
+        plus.setLine("Call mom")
+        XCTAssertTrue(plus.form.allDay, "no 18:00 carried over from the slot")
+        XCTAssertNil(plus.earlierDraft)
     }
 
     // MARK: - The full form

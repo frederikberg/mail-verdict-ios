@@ -186,8 +186,8 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         if MVCalendarListGeometry.jumpIsFinal(jump.day, in: appliedRows) { store.jumpLanded(jump) }
     }
 
-    /// An event just added: the List brings its row to the top, where the quick sheet leaves it in
-    /// sight. Waits for the row while its month is still being read.
+    /// An event brought into view: the List brings its row to the top, with its day's heading
+    /// above it where both fit. Waits for the row while its month is still being read.
     private func revealRow(_ key: MVEventKey, of jump: MVCalendarStore.Jump) {
         if let target = geometry().offsetY(revealing: key, in: appliedRows, from: offsetY) {
             UIView.performWithoutAnimation { write(target) }
@@ -195,7 +195,11 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         } else if MVCalendarListGeometry.jumpIsFinal(jump.day, in: appliedRows),
             !store.loadingMonths.contains(jump.day.calendarMonth)
         {
-            // Read and not listed (a hidden calendar, a declined invitation): nothing to show.
+            // Read and not listed (a hidden calendar, a declined invitation): the List still goes
+            // to the selected day, so it agrees with the strip.
+            if let target = geometry().offsetY(jumpingTo: jump.day, in: appliedRows) {
+                UIView.performWithoutAnimation { write(target) }
+            }
             store.jumpLanded(jump)
         }
     }

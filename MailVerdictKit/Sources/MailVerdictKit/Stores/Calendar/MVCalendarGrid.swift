@@ -93,6 +93,41 @@ public struct MVCalendarGridGeometry: Equatable, Sendable {
         return startingAtAnHour(clamped(top, viewportHeight: viewportHeight, topInset: 0, bottomInset: bottomInset))
     }
 
+    /// What a page does with an event brought into view (`MVCalendarStore.reveal`).
+    public enum Reveal: Equatable, Sendable {
+        /// The event's day is still being read: asked again when the page changes.
+        case waiting
+        /// Nothing to scroll: the event shows already with room around it, sits in the all-day
+        /// area, or is not drawn on the page (a hidden calendar) once its day is known.
+        case inView
+        /// The grid's offset that puts the hour before the event at the top, the event about an
+        /// hour below it, the way another day's page opens.
+        case scroll(Double)
+    }
+
+    /// Where the grid stands for the event `key` on `page`, from `offset`: left alone while the
+    /// event shows whole with half an hour above and below it, else moved so the hour before it
+    /// starts at the top.
+    public func reveal(
+        _ key: MVEventKey, on page: MVCalendarGridPage, from offset: Double, viewportHeight: Double,
+        bottomInset: Double
+    ) -> Reveal {
+        let blocks = page.columns.flatMap(\.blocks).filter { $0.key == key && $0.phase == .normal }
+        guard let first = blocks.min(by: { ($0.day, $0.startMinute) < ($1.day, $1.startMinute) }) else {
+            if page.allDay.contains(where: { $0.key == key }) { return .inView }
+            return page.columns.contains { $0.known == .loading } ? .waiting : .inView
+        }
+        let room = hourHeight / 2
+        let visible = max(viewportHeight - bottomInset, 0)
+        let top = y(minute: Double(first.startMinute)) - room
+        let bottom = y(minute: Double(first.endMinute)) + room
+        if top >= offset, bottom <= offset + visible { return .inView }
+        let wanted = y(minute: Double(max(first.startMinute - 60, 0))) - Self.edgePadding
+        let target = startingAtAnHour(
+            clamped(wanted, viewportHeight: viewportHeight, topInset: 0, bottomInset: bottomInset))
+        return abs(target - offset) < 0.5 ? .inView : .scroll(target)
+    }
+
     /// The hour at the top of a page that does not show today: the hour before its first timed
     /// event starts, or before 08:00 when it has none.
     public static func topMinute(of page: MVCalendarGridPage) -> Int {
