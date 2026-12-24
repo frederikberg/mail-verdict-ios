@@ -35,6 +35,16 @@ actor ScriptedSearchServer: MVEventSearchBackend {
 final class CalendarSearchAndSettingsTests: XCTestCase {
     private let now = CalendarFixture.now
 
+    /// The last searches leave with the sign-out, so the next person on the phone starts with none.
+    func testTheLastSearchesAreForgottenAtSignOut() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "recents-\(UUID().uuidString)"))
+        let recents = MVEventSearchRecentsDefaults(defaults: defaults)
+        recents.save(["dentist", "standup"])
+        XCTAssertEqual(recents.load(), ["dentist", "standup"])
+        MVEventSearchRecentsDefaults.forget(defaults: defaults)
+        XCTAssertEqual(recents.load(), [])
+    }
+
     private func hit(_ n: Int, _ summary: String, upcoming: Bool, hidden: Bool = false, field: String = "title")
         -> EventSearchHit
     {

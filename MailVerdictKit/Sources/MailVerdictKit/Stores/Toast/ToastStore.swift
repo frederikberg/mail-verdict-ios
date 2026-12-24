@@ -40,6 +40,14 @@ public struct MVToast: Identifiable, Sendable {
     /// A warning or an error the person closes themselves: a refusal, which a lesser toast never
     /// replaces.
     public var isRefusal: Bool { duration == 0 && (variant == .warning || variant == .error) }
+
+    /// What VoiceOver says as the toast appears: the message, then its button's word, as the
+    /// Android client's screen reader reads a message and its action ("Event deleted. Undo.").
+    public var spoken: String {
+        guard let actionTitle else { return message }
+        let ending = message.hasSuffix(".") ? "" : "."
+        return "\(message)\(ending) \(actionTitle)."
+    }
 }
 
 /// The root toast host's state — one current toast at a time, the latest call replacing whatever

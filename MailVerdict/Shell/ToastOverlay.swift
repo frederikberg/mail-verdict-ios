@@ -25,13 +25,8 @@ struct ToastOverlay: View {
         .onChange(of: voiceOver, initial: true) { _, on in store.assistiveTechnologyRunning = on }
         .onChange(of: store.current?.id) { _, id in
             guard voiceOver, let id, store.claimAnnouncement(id), let toast = store.current else { return }
-            AccessibilityNotification.Announcement(announcement(for: toast)).post()
+            AccessibilityNotification.Announcement(toast.spoken).post()
         }
-    }
-
-    private func announcement(for toast: MVToast) -> String {
-        guard let title = toast.actionTitle else { return toast.message }
-        return "\(toast.message). \(title) is offered."
     }
 
     private func capsule(for toast: MVToast) -> some View {

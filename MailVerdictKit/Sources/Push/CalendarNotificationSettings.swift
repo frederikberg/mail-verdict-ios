@@ -78,9 +78,6 @@ public final class MVCalendarNotificationSettings {
     public private(set) var authorization: PushAuthorization?
     /// This phone is registered for push with the server and the last attempt succeeded.
     public private(set) var pushWorks = false
-    /// Said once by the screen that shows it, then cleared.
-    public var notice: String?
-
     private let dependencies: Dependencies
     /// Called after every change of what the phone may show, so its own copies follow at once.
     public var onChange: (@MainActor () -> Void)?
@@ -142,24 +139,24 @@ public final class MVCalendarNotificationSettings {
         }
         await refreshState()
         onChange?()
-        await syncServer(calendarShown: true, saying: true)
+        await syncServer(calendarShown: true)
     }
 
     public func setInvitations(_ on: Bool) async {
         choice.invitations = on
         save()
         onChange?()
-        await syncServer(calendarShown: true, saying: true)
+        await syncServer(calendarShown: true)
     }
 
     // MARK: The server's copy
 
     /// Brings this device's row to the person's choice and the phone's zone; asks nothing while
     /// the row already says so. Only for a phone that shows the calendar and is registered.
-    ///
-    /// - Parameter saying: A choice the person just made: a server that cannot be told is said.
+    /// A server that cannot be told is not said: the phone follows the choice at once, and the
+    /// next pass (a foreground, a refresh) tells the server.
     @discardableResult
-    public func syncServer(calendarShown: Bool, saying: Bool = false) async -> Bool {
+    public func syncServer(calendarShown: Bool) async -> Bool {
         guard calendarShown, let record = dependencies.records.load(serverOrigin: dependencies.serverOrigin),
             record.isRegistered, let subscriptionId = record.subscriptionId
         else { return false }
@@ -180,7 +177,6 @@ public final class MVCalendarNotificationSettings {
             save()
             return true
         } catch {
-            if saying { notice = "Saved on this phone. The server is told once it can be reached." }
             return false
         }
     }
@@ -225,6 +221,7 @@ public struct MVCalendarNotificationSection: Equatable, Sendable {
     public init(authorization: PushAuthorization?, remindersOn: Bool, invitationsOn: Bool, pushWorks: Bool) {
         let denied = authorization == .denied
         let nothingShows = "On, but nothing can show"
+        let noPushLine = "On · cannot arrive until the server reaches this phone"
         reminders = Row(
             title: "Event reminders",
             line: denied && remindersOn
@@ -235,7 +232,8 @@ public struct MVCalendarNotificationSection: Equatable, Sendable {
         invitations = Row(
             title: "Invitations",
             line: invitationsBlocked
-                ? nothingShows : "With Accept and Decline. Off: an invitation notifies like any other mail",
+                ? (denied ? nothingShows : noPushLine)
+                : "With Accept and Decline. Off: an invitation notifies like any other mail",
             lineIsWarning: invitationsBlocked, isOn: invitationsOn)
         if denied, remindersOn || invitationsOn {
             warning = Warning(
@@ -244,10 +242,10 @@ public struct MVCalendarNotificationSection: Equatable, Sendable {
                 action: .systemSettings)
         } else if !pushWorks, remindersOn {
             warning = Warning(
-                lead: "Only reminders this phone already knows will show;",
+                lead: "Reminders may come late on this phone:",
                 text: invitationsOn
-                    ? "changes made elsewhere may arrive late, and invitations cannot notify until the server can reach this phone."
-                    : "changes made elsewhere may arrive late.",
+                    ? "the server cannot reach it, so invitations cannot notify either."
+                    : "the server cannot reach it.",
                 actionTitle: "Details", action: .pushSettings)
         } else if !pushWorks, invitationsOn {
             warning = Warning(

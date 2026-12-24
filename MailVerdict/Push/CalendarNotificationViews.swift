@@ -12,11 +12,6 @@ struct CalendarNotificationRows: View {
 
     var body: some View {
         reminders
-            .onChange(of: settings.notice) { _, notice in
-                guard let notice else { return }
-                environment.toasts.show(MVToast(variant: .info, message: notice))
-                settings.notice = nil
-            }
             .task { await settings.refreshState() }
         invitations
     }

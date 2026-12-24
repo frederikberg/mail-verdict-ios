@@ -115,7 +115,7 @@ public struct ReminderFacts: Equatable, Sendable {
     public let heldChange: Bool
 
     /// What the server's own reminder text ends with for such an event.
-    public static let heldChangeNote = "the organizer changed this, not applied yet"
+    public static let heldChangeNote = "the organizer sent a change you have not accepted"
 
     public init(
         reminderId: String, firesAt: Date, objectId: String?, recurrenceId: String?, uid: String?, summary: String,
@@ -145,7 +145,7 @@ public struct ReminderFacts: Equatable, Sendable {
     }
 
     /// "15:00 – 15:45 · Praxis Dr. Weber", "Wed 23 Dec, 08:12 – 10:47 · Aachen Hbf",
-    /// "Started 09:00 · Video call", "15:00 – 15:45 · the organizer changed this, not applied yet".
+    /// "Started 09:00 · Video call", "15:00 – 15:45 · the organizer sent a change you have not accepted".
     public func body(shownAt: Date, clock: PushBannerClock) -> String {
         let location: String? = place ?? (link == nil ? nil : "Video call")
         let note: String? = heldChange ? Self.heldChangeNote : nil

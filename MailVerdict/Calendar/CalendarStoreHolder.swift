@@ -81,5 +81,6 @@ final class CalendarStoreHolder {
         drafts = MVMemoryEventDrafts()
         hub = nil
         MVCalendarDiskStorage.removeAll(under: Self.base)
+        MVEventSearchRecentsDefaults.forget()
     }
 }

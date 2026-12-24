@@ -27,6 +27,12 @@ public struct MVEventSearchRecentsDefaults: MVEventSearchRecents, @unchecked Sen
 
     public func load() -> [String] { defaults.stringArray(forKey: Self.key) ?? [] }
     public func save(_ queries: [String]) { defaults.set(queries, forKey: Self.key) }
+
+    /// Signing out forgets them with the calendar's copy: the next person to sign in on this
+    /// phone does not see what the last one searched for.
+    public static func forget(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
 }
 
 public final class MVMemoryEventSearchRecents: MVEventSearchRecents, @unchecked Sendable {
