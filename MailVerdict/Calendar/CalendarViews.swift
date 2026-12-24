@@ -227,7 +227,7 @@ struct CalendarTimeViews<Lines: View>: View {
         unanswered = nil
     }
 
-    /// Saves the move and says what happened, with Undo for six seconds when nothing was mailed.
+    /// Saves the move and says what happened, with Undo while nobody was mailed.
     private func save(_ event: EventInstance, start: Date, end: Date, mail: Bool, wholeSeries: Bool) {
         let moves = moves
         let toasts = environment.toasts
@@ -265,11 +265,11 @@ enum CalendarMoveToast {
                 }
             }
         }
-        // A refused move stays until it is closed; a move done offers its Undo for six seconds.
+        // A refused move stays until it is closed; a move done offers its Undo for `MVToast.undoSeconds`.
         toasts.show(
             MVToast(
                 variant: outcome.failed ? .error : .info, message: outcome.message,
-                duration: outcome.failed ? 0 : 6, actionTitle: undo == nil ? nil : "Undo", action: undo))
+                duration: outcome.failed ? 0 : MVToast.undoSeconds, actionTitle: undo == nil ? nil : "Undo", action: undo))
     }
 }
 

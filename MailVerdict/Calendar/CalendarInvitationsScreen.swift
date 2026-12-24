@@ -310,7 +310,7 @@ struct CalendarInvitationsScreen: View {
         let toasts = environment.toasts
         environment.toasts.show(
             MVToast(
-                variant: .success, message: change.message, duration: 6, actionTitle: "Undo",
+                variant: .success, message: change.message, duration: MVToast.undoSeconds, actionTitle: "Undo",
                 action: {
                     Task { @MainActor in
                         if let undone = await store.undo(change) {

@@ -119,7 +119,7 @@ public final class MVQuickEventStore {
     }
 
     /// The confirmation after a Return, with Undo for as long as it stands in the sheet (and
-    /// for `undoSeconds` as a toast once the sheet is closed).
+    /// for `MVToast.undoSeconds` from the add as a toast once the sheet is closed).
     public struct Added: Equatable, Sendable {
         public let message: String
         public let key: MVEventKey?
@@ -159,10 +159,6 @@ public final class MVQuickEventStore {
     private let draftDelay: Duration
     private var earlier: [MVQuickEventDraft] = []
     private var draftTask: Task<Void, Never>?
-
-    /// How long Undo is offered after an add, counted from the add: the toast after the sheet
-    /// closes stands only for what is left of it.
-    public static let undoSeconds: TimeInterval = 6
 
     public init(
         context: Context, calendarStore: MVCalendarStore, drafts: any MVEventDraftStorage,

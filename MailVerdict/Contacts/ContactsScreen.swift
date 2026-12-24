@@ -178,7 +178,7 @@ struct ContactsScreen: View {
             }
         }
         environment.toasts.show(
-            MVToast(variant: .success, message: addition.message, duration: 6, actionTitle: "Undo", action: undo))
+            MVToast(variant: .success, message: addition.message, duration: MVToast.undoSeconds, actionTitle: "Undo", action: undo))
     }
 
     #if DEBUG

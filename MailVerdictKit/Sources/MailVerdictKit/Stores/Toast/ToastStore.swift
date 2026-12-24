@@ -33,6 +33,10 @@ public struct MVToast: Identifiable, Sendable {
         self.at = at
     }
 
+    /// How long Undo is offered after an action that can be taken back, counted from the action:
+    /// an add, a move, an answer or "Not now" in the invitations list, a line added to a contact.
+    public static let undoSeconds: TimeInterval = 10
+
     /// A warning or an error the person closes themselves: a refusal, which a lesser toast never
     /// replaces.
     public var isRefusal: Bool { duration == 0 && (variant == .warning || variant == .error) }
@@ -54,6 +58,12 @@ public final class MVToastStore {
     private var waiting: (toast: MVToast, at: Date)?
     private let now: () -> Date
 
+    /// VoiceOver is running: a toast with an action stands `assistiveStretch` times as long, since
+    /// reaching its button by swiping takes far longer than a tap. Set by the app.
+    public var assistiveTechnologyRunning = false
+    public static let assistiveStretch: Double = 3
+    @ObservationIgnored private var announced: UUID?
+
     public init(now: @escaping () -> Date = { Date() }) {
         self.now = now
     }
@@ -70,7 +80,8 @@ public final class MVToastStore {
     /// Shows `toast` for what is left of its duration counted from `at`; a toast whose time has
     /// passed is not shown and replaces nothing.
     private func present(_ toast: MVToast, from at: Date) {
-        let left = toast.duration - now().timeIntervalSince(at)
+        let stretch = assistiveTechnologyRunning && toast.action != nil ? Self.assistiveStretch : 1
+        let left = toast.duration * stretch - now().timeIntervalSince(at)
         guard toast.duration == 0 || left > 0 else { return }
         dismissTask?.cancel()
         current = toast
@@ -83,6 +94,14 @@ public final class MVToastStore {
             guard !Task.isCancelled else { return }
             self?.dismiss(id: id)
         }
+    }
+
+    /// Whether the toast `id` is still to be said aloud: true once per toast, so several overlays
+    /// over one store (one under a sheet, one on it) say it once.
+    public func claimAnnouncement(_ id: UUID) -> Bool {
+        guard announced != id else { return false }
+        announced = id
+        return true
     }
 
     /// A no-op if a different (newer) toast is already showing — a delayed timer firing for a

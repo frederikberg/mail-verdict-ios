@@ -98,6 +98,40 @@ final class ToastTimingTests: XCTestCase {
         store.dismiss(id: second.id)
         XCTAssertNil(store.current, "one that waited past its own time is not shown")
     }
+
+    /// An Undo stands ten seconds from the action, and with VoiceOver on long enough to be reached
+    /// by swiping; a toast with nothing to press is not kept longer.
+    func testUndoStandsTenSecondsFromTheActionAndLongerWithVoiceOver() async {
+        let clock = Clock()
+        let store = MVToastStore(now: { clock.now })
+        func undo(at: Date) -> MVToast {
+            MVToast(
+                variant: .success, message: "Moved", duration: MVToast.undoSeconds, actionTitle: "Undo", action: {},
+                at: at)
+        }
+        store.show(undo(at: clock.now.addingTimeInterval(-9)))
+        XCTAssertEqual(store.current?.message, "Moved", "nine seconds after the action Undo is still offered")
+        store.show(undo(at: clock.now.addingTimeInterval(-11)))
+        XCTAssertEqual(store.current?.message, "Moved")
+        store.dismiss(id: store.current!.id)
+        store.show(undo(at: clock.now.addingTimeInterval(-11)))
+        XCTAssertNil(store.current, "eleven seconds after the action it is over")
+
+        store.assistiveTechnologyRunning = true
+        store.show(undo(at: clock.now.addingTimeInterval(-25)))
+        XCTAssertEqual(store.current?.message, "Moved", "with VoiceOver an Undo is still there after 25 s")
+        store.dismiss(id: store.current!.id)
+        store.show(MVToast(variant: .info, message: "Copied", duration: 5, at: clock.now.addingTimeInterval(-6)))
+        XCTAssertNil(store.current, "nothing to press, nothing kept longer")
+    }
+
+    func testEachToastIsSaidAloudOnceWhateverNumberOfOverlaysShowIt() async {
+        let store = MVToastStore()
+        let toast = MVToast(variant: .success, message: "Added", duration: 0)
+        store.show(toast)
+        XCTAssertTrue(store.claimAnnouncement(toast.id))
+        XCTAssertFalse(store.claimAnnouncement(toast.id))
+    }
 }
 
 final class SymbolsTests: XCTestCase {

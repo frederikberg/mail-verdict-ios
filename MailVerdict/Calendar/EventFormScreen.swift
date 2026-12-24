@@ -26,7 +26,7 @@ enum EventFormToast {
         }
         toasts.show(
             MVToast(
-                variant: .success, message: outcome.message, duration: MVQuickEventStore.undoSeconds,
+                variant: .success, message: outcome.message, duration: MVToast.undoSeconds,
                 actionTitle: "Undo", action: undo))
     }
 }
