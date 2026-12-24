@@ -7,8 +7,8 @@ import SwiftUI
 /// phone were searched. A person's next birthday is among the upcoming hits and opens the person.
 /// While new words are searched over the hits of the old ones, a thin line runs along the top of
 /// the list and the old hits are faded; nothing changes height. Before two characters, the last
-/// five searches. Pages of thirty are read as the end comes into view; a new search is a new
-/// list, which starts at the top.
+/// five searches. Pages of thirty are read as the end comes into view; a new search goes back to
+/// the top of the list.
 struct CalendarSearchScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -98,39 +98,68 @@ struct CalendarSearchScreen: View {
         .background(.bar)
     }
 
-    @ViewBuilder
+    /// One list for the last searches and for the hits, so the field above it keeps its focus and
+    /// every typed letter: the scroll view under the field is never replaced, and only a drag
+    /// lowers the keyboard (a list swapped in, or moved by the keyboard's own inset, took the field's
+    /// focus mid-word). A new search goes back to the list's top.
     private var content: some View {
-        if store.showsRecent {
-            recentList
-        } else {
-            results.id(store.searchedQuery ?? "")
+        ScrollViewReader { proxy in
+            List {
+                Color.clear.frame(height: 0)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .id(Self.top)
+                if store.showsRecent {
+                    recentSection
+                } else {
+                    CalendarSearchLines(store: store, clock: calendarStore.clock, today: calendarStore.today)
+                    hitsSection("Upcoming", sections.upcoming, complete: store.isComplete)
+                    hitsSection("Past", sections.past, complete: store.isComplete)
+                    listEnd
+                }
+            }
+            .listStyle(.plain)
+            .scrollDismissesKeyboard(.interactively)
+            .opacity(!store.showsRecent && searchingOverHits ? 0.45 : 1)
+            .overlay(alignment: .top) {
+                if !store.showsRecent, searchingOverHits { CalendarSearchingLine() }
+            }
+            .overlay {
+                if store.showsRecent { recentEmptyState } else { emptyState }
+            }
+            .background {
+                CalendarSearchColumnMeasure(texts: MVEventSearchList.columnTexts(sections), width: $columnWidth)
+            }
+            .onChange(of: store.searchedQuery) { _, _ in proxy.scrollTo(Self.top, anchor: .top) }
         }
     }
 
-    private var recentList: some View {
-        List {
-            if !store.recent.isEmpty {
-                Section {
-                    ForEach(store.recent, id: \.self) { query in
-                        Button {
-                            text = query
-                            Task { await store.submit(query) }
-                        } label: {
-                            Label(query, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary)
-                        }
+    private static let top = "top"
+
+    @ViewBuilder
+    private var recentSection: some View {
+        if !store.recent.isEmpty {
+            Section {
+                ForEach(store.recent, id: \.self) { query in
+                    Button {
+                        text = query
+                        Task { await store.submit(query) }
+                    } label: {
+                        Label(query, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary)
                     }
-                } header: {
-                    recentHeader
                 }
+            } header: {
+                recentHeader
             }
         }
-        .listStyle(.insetGrouped)
-        .overlay {
-            if store.recent.isEmpty {
-                ContentUnavailableView(
-                    "Search every calendar", systemImage: "magnifyingglass",
-                    description: Text("Titles, places, notes and guests, in every year."))
-            }
+    }
+
+    @ViewBuilder
+    private var recentEmptyState: some View {
+        if store.recent.isEmpty {
+            ContentUnavailableView(
+                "Search every calendar", systemImage: "magnifyingglass",
+                description: Text("Titles, places, notes and guests, in every year."))
         }
     }
 
@@ -154,25 +183,6 @@ struct CalendarSearchScreen: View {
     /// New words are being searched while the old words' hits are on screen.
     private var searchingOverHits: Bool {
         store.isSearching && !(store.hits.isEmpty && store.birthdays.isEmpty)
-    }
-
-    private var results: some View {
-        let sections = self.sections
-        let complete = store.isComplete
-        return List {
-            CalendarSearchLines(store: store, clock: calendarStore.clock, today: calendarStore.today)
-            hitsSection("Upcoming", sections.upcoming, complete: complete)
-            hitsSection("Past", sections.past, complete: complete)
-            listEnd
-        }
-        .listStyle(.plain)
-        .scrollDismissesKeyboard(.immediately)
-        .opacity(searchingOverHits ? 0.45 : 1)
-        .overlay(alignment: .top) {
-            if searchingOverHits { CalendarSearchingLine() }
-        }
-        .overlay { emptyState }
-        .background { CalendarSearchColumnMeasure(texts: MVEventSearchList.columnTexts(sections), width: $columnWidth) }
     }
 
     /// The next page while there is one; where one could not be read, why, with Try again for
