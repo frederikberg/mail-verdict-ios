@@ -70,13 +70,17 @@ final class CalendarBirthdaysTests: XCTestCase {
         XCTAssertTrue(row.isRegularWeight)
         XCTAssertEqual(row.detail, "turns 34")
         XCTAssertEqual(store.destination(for: row.key), .person(.contact(CalendarFixture.id(1))))
-        XCTAssertTrue(
-            store.colorsByDay[CalendarFixture.day("2026-12-21")]?.contains(MVBirthdayCalendar.colorHex) ?? false)
+        let day = CalendarFixture.day("2026-12-21")
+        XCTAssertEqual(store.birthdaysByDay[day]?.map(\.title), ["Clara Neumann’s birthday"])
+        let stripDay = store.strip.week(containing: day).days.first { $0.day == day }
+        XCTAssertEqual(stripDay?.birthdays.map(\.key), [row.key], "the strip's cake")
+        XCTAssertEqual(stripDay?.dots.contains(MVBirthdayCalendar.colorHex), false, "a cake, not a dot as well")
+        XCTAssertEqual(store.dayState(day), .events, "a day with only a birthday is not free")
 
         store.showsBirthdays = false
         XCTAssertNil(birthdayRow())
-        XCTAssertFalse(
-            store.colorsByDay[CalendarFixture.day("2026-12-21")]?.contains(MVBirthdayCalendar.colorHex) ?? false)
+        XCTAssertNil(store.birthdaysByDay[day])
+        XCTAssertEqual(store.strip.week(containing: day).days.first { $0.day == day }?.birthdays, [])
     }
 
     func testAnEventsRowStillOpensTheEventsPage() async {

@@ -48,6 +48,12 @@ public struct MVCalendarChrome: Equatable, Sendable {
     /// their grid already shows.
     public var compactDayHeaders: Bool { isShort }
 
+    /// Whether a birthday stands as the cake beside its day's number above a time grid instead of
+    /// as a pill in its all-day area, where it is the last item and the first a full day hides:
+    /// 3 Days and Week always (their column headers), Day while the week strip heads it. Day on a
+    /// short window has neither, and keeps the pill. The List and Month keep their rows.
+    public var birthdaysInDayHeaders: Bool { view == .threeDays || view == .week || (view == .day && !isShort) }
+
     /// The title in the bar's row: Day names its day ("Thu 24 Dec", the year when it is not this
     /// one); every other view its month ("December", "January 2027").
     public func barTitle(month: MVCalendarMonth, selectedDay: MVCalendarDay, today: MVCalendarDay) -> String {

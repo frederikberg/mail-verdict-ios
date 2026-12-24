@@ -62,7 +62,9 @@ struct CalendarScreen: View {
                         }
                     }
                     if chrome.showsStrip(monthOpen: showsMonth) {
-                        CalendarStripView(store: store, showsMonth: $showsMonth)
+                        CalendarStripView(store: store, showsMonth: $showsMonth) {
+                            environment.navigationPath.append(store.destination(for: $0))
+                        }
                     }
                     lines
                     Divider()

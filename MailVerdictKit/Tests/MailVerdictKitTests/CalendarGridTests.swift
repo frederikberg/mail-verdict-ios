@@ -414,6 +414,40 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertTrue(store.cache.isKnown(far))
     }
 
+    /// Above 3 Days and Week, and above Day while the strip heads it, a birthday is the cake beside
+    /// its day's number and leaves the all-day area, where it was the last item and the first a
+    /// full day hides; Day on a short window has no header and keeps it.
+    func testABirthdayStandsInTheDayHeaderAndLeavesTheAllDayAreaWhereAHeaderShowsIt() async {
+        let holiday = CalendarFixture.event(
+            63, "Public holiday", start: CalendarFixture.instant("2026-12-23T00:00:00Z"),
+            end: CalendarFixture.instant("2026-12-24T00:00:00Z"), allDay: true)
+        let store = await makeStore([holiday])
+        store.setBirthdays(from: [
+            ContactResponse(
+                id: CalendarFixture.id(91), addressbookId: CalendarFixture.id(500), addressbookName: "Personal",
+                readOnly: false, summary: "Jonas Albrecht", birthday: "1988-12-23",
+                name: ContactNameIO(given: "Jonas", family: "Albrecht"))
+        ])
+        for (view, short, inHeader) in [
+            (MVCalendarView.week, false, true), (.week, true, true), (.threeDays, true, true), (.day, false, true),
+            (.day, true, false), (.list, false, false), (.month, false, false),
+        ] {
+            XCTAssertEqual(
+                MVCalendarChrome(view: view, isShort: short).birthdaysInDayHeaders, inHeader, "\(view) short \(short)")
+        }
+        let input = MVCalendarGridInput(store: store, birthdaysInHeaders: true)
+        let page = MVCalendarGridBuilder.page(firstDay: today, columns: 3, input: input)
+        XCTAssertEqual(page.allDay.map(\.title), ["Public holiday"], "the birthday left the area")
+        XCTAssertEqual(page.allDayLaneCount, 1, "and takes no lane")
+        let birthday = CalendarFixture.day("2026-12-23")
+        let kept = MVCalendarGridBuilder.page(firstDay: birthday, columns: 1, input: MVCalendarGridInput(store: store))
+        XCTAssertEqual(kept.allDay.map(\.title), ["Public holiday", "Jonas Albrecht’s birthday"])
+        let header = store.strip.week(containing: birthday).days.first { $0.day == birthday }
+        XCTAssertEqual(header?.birthdays.map(\.title), ["Jonas Albrecht’s birthday"])
+        XCTAssertEqual(
+            header?.birthdays.first.map { store.destination(for: $0.key) }, .person(.contact(CalendarFixture.id(91))))
+    }
+
     func testABirthdayIsDrawnInEveryViewAndNothingTakesALaneItCannotDraw() async {
         let store = await makeStore()
         store.setBirthdays(from: [

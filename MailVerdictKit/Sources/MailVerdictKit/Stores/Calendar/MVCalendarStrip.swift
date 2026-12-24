@@ -14,11 +14,14 @@ public struct MVCalendarStripDay: Equatable, Sendable, Identifiable {
     public let dots: [String]
     /// The day's month is not known: one hollow dot instead of colours, never a free day.
     public let isNotKnown: Bool
+    /// Whose birthday it is: a cake beside the number, a tap on it opening the person.
+    public let birthdays: [MVBirthdayEntry]
 
     public init(
         day: MVCalendarDay, letter: String, isToday: Bool, isSelected: Bool, isOtherMonth: Bool,
-        dots: [String], isNotKnown: Bool
+        dots: [String], isNotKnown: Bool, birthdays: [MVBirthdayEntry] = []
     ) {
+        self.birthdays = birthdays
         self.day = day
         self.letter = letter
         self.isToday = isToday
@@ -49,11 +52,14 @@ public struct MVCalendarStripBuilder: Sendable {
     public let knownMonths: Set<MVCalendarMonth>
     /// The colours of the calendars with a drawn event on each day, in the order of the calendars.
     public let colorsByDay: [MVCalendarDay: [String]]
+    /// The shown Birthdays on each day.
+    public let birthdaysByDay: [MVCalendarDay: [MVBirthdayEntry]]
 
     public init(
         today: MVCalendarDay, selectedDay: MVCalendarDay, firstWeekday: MVWeekday, knownMonths: Set<MVCalendarMonth>,
-        colorsByDay: [MVCalendarDay: [String]]
+        colorsByDay: [MVCalendarDay: [String]], birthdaysByDay: [MVCalendarDay: [MVBirthdayEntry]] = [:]
     ) {
+        self.birthdaysByDay = birthdaysByDay
         self.today = today
         self.selectedDay = selectedDay
         self.firstWeekday = firstWeekday
@@ -77,7 +83,7 @@ public struct MVCalendarStripBuilder: Sendable {
                 day: current, letter: String(current.weekday.name.prefix(1)), isToday: current == today,
                 isSelected: current == selectedDay, isOtherMonth: month.map { current.calendarMonth != $0 } ?? false,
                 dots: dots,
-                isNotKnown: !known)
+                isNotKnown: !known, birthdays: birthdaysByDay[current] ?? [])
         }
         return MVCalendarStripWeek(
             number: MVWeekNumber.number(weekStart: start, firstWeekday: firstWeekday), days: days)
