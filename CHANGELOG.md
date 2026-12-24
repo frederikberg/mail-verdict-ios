@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- A birthday is a small cake beside its day's number in the week strip and in the day headers of
-  3 Days and Week; tap it to open the person (with several birthdays that day, a menu names
+- A birthday is a small cake under its day's number in the week strip and beside it in the day
+  headers of 3 Days and Week, never on today's red circle; tap it to open the person (with several birthdays that day, a menu names
   them). Above a time grid it leaves the all-day area, where on a full day it was the last item
   and the first to be hidden. Day on a phone turned on its side has no header and keeps it there;
   the List and Month keep their rows.
@@ -21,13 +21,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the chips. Where rows would leave too little room for the preview of what you typed (the
   largest accessibility text sizes, a phone turned on its side, a small screen), the chips scroll
   in one row instead, fading out before More.
-- In Week a word too long for a narrow block runs on over the block's free lines ("Bould /
-  ering") instead of being cut, and a block too narrow for three letters shows the title's first
-  letter instead of nothing.
+- An event's title in Day, 3 Days and Week breaks between words; a word wider than the block is cut
+  at its last whole letter and the next word starts the next line ("Desig / revie / navig"), and
+  the block's last line ends with as much of the next word as fits. A one-word title runs on over
+  the block's lines ("Hairc / ut"). There is no hyphen, and "…" only in a block wide enough for
+  it. All-day chips in Week end on a whole letter.
 - In Month an all-day event of one day is a tinted chip like the grids draw it; a solid bar now
   always means an event over several days.
 - A repeating event in search results says "repeats monthly" (or "repeats every 2 weeks") instead
   of the whole rule, which its page still shows.
+- Deleting an event without guests that is not part of a series asks nothing: it leaves at once and
+  "Event deleted" offers Undo; the delete is sent when Undo's time is over. A series or guests who
+  would get a cancellation still ask first.
+- On Contacts the bottom bar stands where it does on Mail and Calendar: the list has no search
+  field of its own there, and the bar's search opens it with the field and the keyboard, as on
+  Calendar.
+- After an add in the quick sheet the next line starts on the day just used.
+- A birthday is a cake everywhere: in the List, in Day's all-day row and in search.
+- Without push, the event page says "Reminders may come late on this phone" with Details; the quick
+  sheet and the reply confirmation no longer carry that notice.
+- A person's mail rows say which way a mail went ("from Dana", "to Dana"), and the reader's
+  invitation card says an event's time as the calendar does.
+- The words of a few notifications and settings match the Android app: a reminder of an event the
+  organizer changed by mail ends "the organizer sent a change you have not accepted", and a switch
+  the server could not be told about says nothing more (the server is told later).
+- Signing out forgets the last event searches.
+- Calendar settings: "Calendar servers" says under it that servers are added and removed on the
+  web, and the row beside it is "How to connect another server".
+
+### Fixed
+
+- Calendar search kept only part of a word typed in one go ("plan" of "planning"), and after
+  clearing the field nothing typed arrived.
+- The invitations list said "Forwarded by" for an organizer's own mail, and named senders in their
+  raw `"Name" <address>` form; a person's mail rows did too.
+- An add made offline kept saying "Saved on this phone, waiting for a connection" in the quick sheet
+  after it reached the server.
+- An event stored in UTC showed a second "in UTC" time line on its page and a time zone row in the
+  form.
+- Times on a person's page and on the reader's invitation card ignored the phone's 12-hour clock.
+- The offline capsule let the List's text show through, and stood behind the quick sheet.
+- The event form's time wheel opened under the keyboard.
+- The calendars sheet headed a server "alice · alice", and the own guest row without a name showed
+  the address twice.
+- The first-open question cut its second paragraph at the buttons.
+- Month's Saturday chips ran to the screen's edge; the person page's photo slid under the bar's
+  buttons; the delete question's last line touched its buttons.
+- VoiceOver: the contact form's and event form's fields had no labels, contact rows were not
+  buttons, List rows read a stray comma, and a List row under the strip was still reachable.
+- A nameless calendar part in a mail is called "Invitation.ics", not "Attachment".
 
 ## [0.29.7] - 2026-12-24
 
