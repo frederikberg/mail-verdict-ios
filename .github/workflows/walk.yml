@@ -1,19 +1,232 @@
 name: Walk
 
 # Runs the simulator build against a real, seeded MailVerdict server and walks the app's screens,
-# one picture per step. Dispatch only: `gh workflow run walk.yml --ref <branch>`.
+# a picture and the app's own state per step. Dispatch only:
 #
-# GitHub offers a manual run only for a workflow file that exists on the default branch; the
-# file on the dispatched ref is the one that runs.
+#   gh workflow run walk.yml --ref <branch> -f steps=0
+#
+# Hosted runners cannot run containers on Apple silicon, so the server lives in its own job on
+# Linux: mail-verdict's development stack (`scripts/devstack.py`), seeded mail, calendars and
+# contacts, and the stack's own sign-in issuer. The phone job reaches it through an SSH forward
+# over a Cloudflare quick tunnel, so the simulator sees the app at 127.0.0.1:18310 and the issuer
+# at 127.0.0.1:18311. The two jobs meet through artifacts: the phone job's public key one way,
+# the tunnel's name and the server's host key the other. sshd takes that one key, which never
+# leaves the phone job, and forwards to those two ports only; it is gone when the server job ends.
+#
+# `Tooling/walk/` holds the scripts, so a step is changed there, never here.
 on:
   workflow_dispatch:
+    inputs:
+      steps:
+        description: 'Comma-separated step numbers from Tooling/walk/walk.sh'
+        type: string
+        default: '0'
+      server_ref:
+        description: 'mail-verdict ref the server runs'
+        type: string
+        default: main
+      appearance:
+        description: 'Simulator appearance'
+        type: choice
+        options: [dark, light]
+        default: dark
 
 permissions:
   contents: read
+  actions: read
+
+concurrency:
+  group: walk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # renovate: datasource=github-releases depName=cloudflare/cloudflared
+  CLOUDFLARED_VERSION: 2026.12.2
 
 jobs:
-  walk:
+  server:
+    name: server
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - run: echo "Dispatch with --ref <branch> to run the branch's walk."
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: frederikberg/mail-verdict
+          ref: ${{ inputs.server_ref }}
+          path: server
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Install the server
+        working-directory: server
+        run: |
+          uv pip install --system -e ".[dev]"
+          python scripts/pull_test_images.py
+
+      - name: Start the stack, sshd and the tunnel
+        run: Tooling/walk/server.sh start server
+
+      - name: Wait for the stack
+        run: Tooling/walk/server.sh ready
+
+      - name: Let the phone job's key in
+        run: |
+          Tooling/walk/fetch-artifact.sh walk-phone-key "$RUNNER_TEMP/phone-key" 1800 phone
+          Tooling/walk/server.sh admit "$RUNNER_TEMP/phone-key/phone.pub"
+          Tooling/walk/server.sh publish walk-server
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: walk-server
+          path: walk-server/
+          retention-days: 1
+
+      - name: Serve until the phone job is done
+        run: Tooling/walk/server.sh hold phone
+
+      - name: Stop
+        if: always()
+        run: Tooling/walk/server.sh stop server-logs
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: walk-server-logs
+          path: server-logs/
+          retention-days: 14
+
+  phone:
+    name: phone
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Generated here and kept here; only the public half leaves the job.
+      - name: Make the link's key
+        run: |
+          mkdir -p "$RUNNER_TEMP/walk" phone-key
+          ssh-keygen -q -t ed25519 -N '' -C walk-phone -f "$RUNNER_TEMP/walk/phone_key"
+          cp "$RUNNER_TEMP/walk/phone_key.pub" phone-key/phone.pub
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: walk-phone-key
+          path: phone-key/
+          retention-days: 1
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '27.1'
+
+      # Europe/Berlin, so "tomorrow 12:30" in a step means what it means in the owner's zone; the
+      # simulator takes the host's zone at boot. The push relay is unreachable on purpose: the
+      # server lists none, and this makes sure nothing reaches one anyway.
+      - name: Zone and hosts
+        run: |
+          sudo systemsetup -settimezone Europe/Berlin > /dev/null
+          echo '0.0.0.0 push.frederikberg.net' | sudo tee -a /etc/hosts > /dev/null
+
+      - uses: actions/cache/restore@v6
+        id: xcode-cache
+        with:
+          path: |
+            build/dd/SourcePackages
+            build/dd/CompilationCache.noindex
+          key: xcode-${{ runner.os }}-${{ hashFiles('MailVerdictKit/Package.swift', 'MailVerdict.xcodeproj/project.pbxproj') }}-${{ github.run_id }}
+          restore-keys: |
+            xcode-${{ runner.os }}-${{ hashFiles('MailVerdictKit/Package.swift', 'MailVerdict.xcodeproj/project.pbxproj') }}-
+            xcode-${{ runner.os }}-
+
+      - name: Start a simulator
+        id: sim
+        run: echo "udid=$(Tooling/sim/boot.sh start)" >> "$GITHUB_OUTPUT"
+
+      # fb-idb's client does not run on the newest Python the image ships.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install idb
+        run: |
+          brew tap facebook/fb
+          brew trust --formula facebook/fb/idb-companion
+          brew install facebook/fb/idb-companion
+          python3 -m venv "$RUNNER_TEMP/idb"
+          "$RUNNER_TEMP/idb/bin/pip" install --quiet fb-idb
+          echo "$RUNNER_TEMP/idb/bin" >> "$GITHUB_PATH"
+
+      # Signed to run locally, so the Keychain takes the sign-in (`build.sh` says why).
+      - name: Build the app
+        run: Tooling/sim/build.sh Debug adhoc
+
+      - name: Surface compiler errors
+        if: failure()
+        run: grep -E "error:" /tmp/build.log | head -40 || echo "no compiler errors in the log"
+
+      - name: What the build was signed with
+        run: |
+          app=$(find build/dd/Build/Products -name '*.app' -maxdepth 3 | head -1)
+          codesign -dvv "$app" 2>&1 | grep -E 'Identifier|Signature|TeamIdentifier|Authority' || true
+          echo '--- signed entitlements'
+          codesign -d --entitlements - "$app" 2>&1 | head -40 || true
+          echo '--- embedded simulator entitlements'
+          strings "$app/MailVerdict" 2>/dev/null | grep -A1 -E 'keychain-access-groups' | head -6 || true
+          strings "$app/MailVerdict" 2>/dev/null | grep -oE '[A-Z0-9]{10}\.com\.frederikberg\.mailverdict[a-z.]*' | sort -u || true
+
+      - uses: actions/cache/save@v6
+        with:
+          path: |
+            build/dd/SourcePackages
+            build/dd/CompilationCache.noindex
+          key: ${{ steps.xcode-cache.outputs.cache-primary-key }}
+
+      - name: Wait for the simulator
+        env:
+          APPEARANCE: ${{ inputs.appearance }}
+        run: Tooling/sim/boot.sh wait "${{ steps.sim.outputs.udid }}"
+
+      - name: Install the app
+        run: Tooling/sim/install.sh "${{ steps.sim.outputs.udid }}" build/dd
+
+      - name: Reach the server
+        run: |
+          Tooling/walk/fetch-artifact.sh walk-server "$RUNNER_TEMP/walk-server" 1800 server
+          Tooling/walk/connect.sh "$RUNNER_TEMP/walk/phone_key" "$RUNNER_TEMP/walk-server"
+
+      - name: Walk
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+          STEPS: ${{ inputs.steps }}
+        run: Tooling/walk/walk.sh
+
+      - name: Application logs
+        if: always()
+        run: |
+          mkdir -p artifacts
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log show --last 30m --style compact \
+            --predicate 'processImagePath CONTAINS "MailVerdict"' > artifacts/app.log 2>&1 || true
+
+      - name: Collect crash reports
+        if: always()
+        run: |
+          mkdir -p artifacts/crashes
+          find ~/Library/Logs/DiagnosticReports -maxdepth 1 -iname '*MailVerdict*' \
+            -newer /tmp/mac-sweep-start-marker -exec cp {} artifacts/crashes/ \; 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: walk
+          path: artifacts/
+          retention-days: 14

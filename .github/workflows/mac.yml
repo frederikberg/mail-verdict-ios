@@ -94,13 +94,7 @@ jobs:
       # Everything else in the package is already green from free-checks, so this builds only the
       # app target — the part that needs an iOS SDK.
       - name: Build the app
-        run: |
-          set -o pipefail
-          xcodebuild -project MailVerdict.xcodeproj -scheme MailVerdict \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration "${{ inputs.configuration || 'Debug' }}" -derivedDataPath build/dd \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee /tmp/build.log | tail -20
+        run: Tooling/sim/build.sh "${{ inputs.configuration || 'Debug' }}" none
 
       # Saved here rather than at the end of the job, so a red sweep keeps what the build produced.
       - uses: actions/cache/save@v6

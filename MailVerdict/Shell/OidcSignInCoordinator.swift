@@ -51,7 +51,7 @@ final class OidcSignInCoordinator: NSObject, ASWebAuthenticationPresentationCont
             guard let scheme = URL(string: config.redirectUri)?.scheme else {
                 throw Failure(message: "The server's sign-in address could not be used.")
             }
-            guard let callback = try await present(url, callbackScheme: scheme) else { return .cancelled }
+            guard let callback = try await openBrowser(url, callbackScheme: scheme) else { return .cancelled }
             let code = try oidc.parseCallback(callback, expectedState: state)
             let tokens = try await oidc.exchangeCode(code, pkce: pkce, config: config, metadata: metadata)
             return .signedIn(tokens)
@@ -60,6 +60,20 @@ final class OidcSignInCoordinator: NSObject, ASWebAuthenticationPresentationCont
         } catch let error as MVOidcError {
             throw Failure(message: Self.message(for: error))
         }
+    }
+
+    #if DEBUG
+        /// Stands in for the browser sheet in a walk launch, which signs in without a person
+        /// (`SessionDebugRoutes`). Everything before and after the sheet runs as it does for a
+        /// person.
+        var debugBrowser: (@MainActor (URL) async throws -> URL?)?
+    #endif
+
+    private func openBrowser(_ url: URL, callbackScheme: String) async throws -> URL? {
+        #if DEBUG
+            if let debugBrowser { return try await debugBrowser(url) }
+        #endif
+        return try await present(url, callbackScheme: callbackScheme)
     }
 
     /// The redirect that ended the sheet, or `nil` when the person closed it.
