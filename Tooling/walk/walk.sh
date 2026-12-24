@@ -96,6 +96,7 @@ step_10() {
   state 10 calendar /calendar/state
   state 10 grid /calendar/grid/state
   state 10 shell /shell/state
+  state 10 reminders /reminders/state
 }
 
 # An event's page, opened from the List.
@@ -189,6 +190,9 @@ step_15() {
   type_text planning
   sleep 3
   shot 15 calendar-search
+  local typed
+  typed=$(value_of '.type == "TextField" or .type == "SearchField"')
+  check 15 "the search field holds what was typed (planning; it holds '$typed')" test "$typed" = planning
   check 15 "searching planning finds Quarterly planning" wait_for "$(has_label 'Quarterly planning')" 10
 }
 
@@ -197,9 +201,10 @@ step_16() {
   fresh
   tap_on "$(is_id shell-tab-calendar)"
   sleep 2
-  check 16 "the calendar's More menu opens" tap More
-  sleep 1
-  check 16 "it offers Calendar settings" tap 'Calendar settings'
+  tap_bar More "$BAR_TRAILING"
+  check 16 "the calendar's More menu opens and offers Calendar settings" \
+    wait_for "$(is_label 'Calendar settings')" 5
+  tap 'Calendar settings'
   sleep 3
   shot 16 calendar-settings
   swipe 200 700 200 250 --duration 0.4
@@ -208,6 +213,267 @@ step_16() {
   api /dav-accounts > "$OUT/16-dav-accounts.json"
   check 16 "the server's DAV account is active ($(jq -c '[.[] | .state]' "$OUT/16-dav-accounts.json" 2> /dev/null))" \
     test "$(jq -r '.[0].state' "$OUT/16-dav-accounts.json" 2> /dev/null)" = active
+}
+
+# Day, 3 Days, Week and Month with the real events, each with the grid's own account of itself.
+step_17() {
+  fresh
+  tap_on "$(is_id shell-tab-calendar)"
+  sleep 2
+  local view
+  for view in Day '3 Days' Week Month; do
+    tap_bar View "$BAR_SECOND"
+    if ! wait_for "$(is_label "$view")" 5; then
+      note 17 FAIL "the view menu offers $view"
+      fail=1
+      shot 17 "view-menu-$view"
+      continue
+    fi
+    tap "$view"
+    sleep 3
+    shot 17 "view-$(echo "$view" | tr ' ' '-')"
+    state 17 "grid-$(echo "$view" | tr ' ' '-')" /calendar/grid/state
+    note 17 ok "$view drew"
+  done
+  tap_bar View "$BAR_SECOND"
+  wait_for "$(is_label List)" 5 && tap List
+}
+
+# An own event edited from its page: Team standup renamed Team sync and its start moved by the
+# time wheel; the server holds both.
+step_18() {
+  local from to before
+  from=$(date +%F)
+  to=$(date -v+3d +%F)
+  events_between "$from" "$to" > "$OUT/18-events-before.json"
+  before=$(jq -r '[.events[] | select(.summary == "Team standup")][0].dtstart // empty' "$OUT/18-events-before.json")
+  fresh
+  tap_on "$(is_id shell-tab-calendar)"
+  check 18 "Team standup is in the List (starts $before)" wait_for "$(has_label 'Team standup')" 15
+  tap_on "$(has_label 'Team standup')"
+  sleep 3
+  tap_bar Edit "$BAR_SECOND"
+  check 18 "Edit opens the form with the title" \
+    wait_for '(.AXValue // "") | contains("Team standup")' 8
+  shot 18 form
+  clear_field '(.AXValue // "") | contains("Team standup")'
+  type_text 'Team sync'
+  sleep 1
+  # The first time chip is the start's; its wheel opens under the row.
+  tap_on '(.type == "Button") and ((.AXLabel // "") | test("^[0-9]{1,2}:[0-9]{2}"))'
+  sleep 2
+  shot 18 start-wheel
+  local wheel
+  wheel=$(ax | jq -r '[.[] | select((.type // "") | test("Picker"))][0].frame
+    | select(. != null) | "\(.x + .width / 4 | floor) \(.y + .height / 2 | floor)"' 2> /dev/null)
+  if [ -n "$wheel" ]; then
+    set -- $wheel
+    swipe "$1" "$2" "$1" $(($2 - 45)) --duration 0.6
+    sleep 2
+  else
+    note 18 FAIL "no time wheel in the accessibility tree"
+    fail=1
+  fi
+  shot 18 form-changed
+  tap_bar Save "$SHEET_TRAILING"
+  sleep 4
+  shot 18 after-save
+  events_between "$from" "$to" > "$OUT/18-events-after.json"
+  local after
+  after=$(jq -r '[.events[] | select(.summary == "Team sync")][0].dtstart // empty' "$OUT/18-events-after.json")
+  check 18 "the server holds Team sync" test -n "$after"
+  check 18 "its start moved ($before before, $after after)" test -n "$after" -a "$after" != "$before"
+}
+
+# An event deleted from its page: Undo brings it back on the server, and a delete left standing
+# removes it there.
+step_19() {
+  local from to
+  from=$(date +%F)
+  to=$(date -v+3d +%F)
+  lunches() { events_between "$from" "$to" | jq '[.events[] | select(.summary == "Lunch")] | length'; }
+  check 19 "the server holds Lunch before ($(lunches))" test "$(lunches)" = 1
+  delete_lunch() {
+    fresh
+    tap_on "$(is_id shell-tab-calendar)"
+    wait_for "$(has_label 'Lunch')" 15 || return 1
+    tap_on "$(has_label ', Lunch,')" || tap_on "$(has_label 'Lunch')"
+    sleep 3
+    tap_bar More "$BAR_TRAILING"
+    wait_for "$(is_label 'Delete event')" 5 || return 1
+    tap 'Delete event'
+    sleep 2
+    shot 19 delete-question
+    tap 'Delete event'
+  }
+  check 19 "the page's More menu deletes Lunch" delete_lunch
+  sleep 1
+  shot 19 after-delete
+  if wait_for "$(is_label Undo)" 5; then
+    tap Undo
+    sleep 4
+    shot 19 after-undo
+    check 19 "Undo brings Lunch back on the server ($(lunches))" test "$(lunches)" = 1
+  else
+    note 19 FAIL "no Undo after deleting an event"
+    fail=1
+  fi
+  if delete_lunch; then
+    sleep 10
+    shot 19 deleted
+    check 19 "a delete left standing removes Lunch on the server ($(lunches) left)" test "$(lunches)" = 0
+  else
+    note 19 FAIL "could not delete Lunch a second time"
+    fail=1
+  fi
+}
+
+# The calendars sheet.
+step_20() {
+  fresh
+  tap_on "$(is_id shell-tab-calendar)"
+  sleep 2
+  tap_bar More "$BAR_TRAILING"
+  check 20 "the More menu offers Calendars" wait_for "$(is_label Calendars)" 5
+  tap Calendars
+  sleep 3
+  shot 20 calendars-sheet
+  check 20 "the sheet lists Personal and Work" wait_for "$(has_label Personal)" 5
+}
+
+# A contact created, edited and deleted, each checked on the server.
+step_21() {
+  contact_json() { api '/contacts?limit=200' | jq -c "[.contacts[] | select(.summary == \"$1\")]"; }
+  fresh
+  check 21 "the Contacts tab is there" tap_on "$(is_id shell-tab-contacts)"
+  sleep 2
+  check 21 "the bar offers New Contact" tap 'New Contact'
+  sleep 2
+  local field
+  for field in 'First name:Walk' 'Last name:Tester' 'Company:Walk Co'; do
+    tap_on "((.AXLabel // \"\") == \"${field%%:*}\") or ((.title // \"\") == \"${field%%:*}\")" \
+      || { note 21 FAIL "no ${field%%:*} field"; fail=1; }
+    type_text "${field#*:}"
+  done
+  shot 21 new-contact-form
+  tap_bar Save "$SHEET_TRAILING"
+  sleep 4
+  shot 21 after-create
+  check 21 "the server holds Walk Tester ($(contact_json 'Walk Tester'))" \
+    test "$(contact_json 'Walk Tester' | jq length)" = 1
+  local id
+  id=$(contact_json 'Walk Tester' | jq -r '.[0].id // empty')
+
+  # Saving may leave the list or the new person's page on screen; the page names the company alone.
+  wait_for "$(is_label 'Walk Co')" 3 || { tap_on "$(has_label 'Walk Tester')"; sleep 3; }
+  tap_bar Edit "$BAR_SECOND"
+  sleep 2
+  shot 21 edit-form
+  clear_field '(.AXValue // "") == "Walk Co"'
+  type_text 'Walk Ltd'
+  tap_bar Save "$SHEET_TRAILING"
+  sleep 4
+  shot 21 after-edit
+  api "/contacts/$id" > "$OUT/21-contact-after-edit.json"
+  check 21 "the server holds the new company (Walk Ltd)" grep -q 'Walk Ltd' "$OUT/21-contact-after-edit.json"
+
+  tap_bar More "$BAR_TRAILING"
+  check 21 "the person's More menu offers Delete Contact" wait_for "$(is_label 'Delete Contact')" 5
+  tap 'Delete Contact'
+  sleep 2
+  shot 21 delete-question
+  tap Delete
+  sleep 4
+  shot 21 after-delete
+  check 21 "the server no longer holds Walk Tester" test "$(contact_json 'Walk Tester' | jq length)" = 0
+}
+
+# A person's page leads to their mail and their events.
+step_22() {
+  open_dana() {
+    fresh
+    tap_on "$(is_id shell-tab-contacts)"
+    wait_for "$(has_label 'Dana Whitfield')" 15 || return 1
+    tap_on "$(has_label 'Dana Whitfield')"
+    sleep 3
+  }
+  open_dana
+  check 22 "Dana's page lists the Design review mail" wait_for "$(has_label 'Design review')" 10
+  tap_on "$(has_label 'Design review')"
+  sleep 4
+  shot 22 mail-from-person
+  state 22 reader /reader/state
+  check 22 "the mail opens in the reader" \
+    test "$(jq -r 'if .unanswered then "" else "yes" end' "$OUT/22-reader.json" 2> /dev/null)" = yes
+  open_dana
+  tap_on "$(has_label 'Supplier lunch') and ((.AXLabel // \"\") | contains(\"Accepted\") | not)"
+  sleep 3
+  shot 22 event-from-person
+  state 22 event /calendar/event/state
+  check 22 "the event opens its page" \
+    test "$(jq -r 'if .unanswered then "" else "yes" end' "$OUT/22-event.json" 2> /dev/null)" = yes
+}
+
+# The server unreachable mid-walk: what the calendar says, a quick add kept on the phone, and the
+# add arriving once when the server is back.
+step_23() {
+  landlords() {
+    events_between "$(date +%F)" "$(date -v+2d +%F)" \
+      | jq '[.events[] | select(.summary == "Call the landlord")] | length'
+  }
+  fresh
+  tap_on "$(is_id shell-tab-calendar)"
+  sleep 3
+  check 23 "the forward goes down" link down
+  sleep 10
+  shot 23 calendar-unreachable
+  state 23 calendar /calendar/state
+  state 23 shell /shell/state
+  tap 'New Event'
+  sleep 2
+  type_text 'Call the landlord 20:30'
+  press_return
+  sleep 4
+  shot 23 quick-add-unreachable
+  state 23 edit /calendar/edit/state
+  check 23 "the forward comes back" link up
+  local count=""
+  for _ in $(seq 1 12); do
+    count=$(landlords)
+    [ "$count" = 1 ] && break
+    sleep 5
+  done
+  shot 23 after-reconnect
+  check 23 "the queued add reaches the server once ($count)" test "$count" = 1
+  state 23 reminders /reminders/state
+}
+
+# The same screens in light.
+step_30() {
+  xcrun simctl ui "$udid" appearance light
+  fresh
+  tap_on "$(is_id shell-tab-calendar)"
+  sleep 3
+  shot 30 light-calendar
+  tap_on "$(has_label 'Quarterly planning')" && sleep 3 && shot 30 light-event
+  fresh
+  tap_on "$(is_id shell-tab-calendar)"
+  sleep 2
+  tap_bar View "$BAR_SECOND"
+  wait_for "$(is_label Week)" 5 && tap Week && sleep 3 && shot 30 light-week
+  tap_bar View "$BAR_SECOND"
+  wait_for "$(is_label List)" 5 && tap List
+  fresh
+  tap_on "$(is_id shell-tab-calendar)"
+  sleep 2
+  tap_on "$(has_label invitation) and (.AXUniqueId // \"\") != \"shell-tab-calendar\"" && sleep 3 && shot 30 light-invitations
+  fresh
+  tap_on "$(is_id shell-tab-contacts)"
+  sleep 3
+  shot 30 light-contacts
+  tap_on "$(has_label 'Dana Whitfield')" && sleep 3 && shot 30 light-person
+  xcrun simctl ui "$udid" appearance "${APPEARANCE:-dark}"
+  note 30 ok "light pictures taken"
 }
 
 : > "$OUT/walk.md"

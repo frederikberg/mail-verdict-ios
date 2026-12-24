@@ -124,3 +124,37 @@ srv() {
   # shellcheck disable=SC2046
   ssh -o ControlPath="$RUNNER_TEMP/walk/link.sock" walk-server $(cat "$RUNNER_TEMP/walk/ctl") "$@"
 }
+
+# Buttons sharing one glass capsule in the navigation bar (List and More on the calendar, Edit
+# and More on an event's or a person's page) are missing from idb's accessibility tree, while a
+# bar button standing alone is in it. These tap the label where the tree has it and the
+# capsule's place where it does not; the step then checks that what the tap opens is there.
+BAR_TRAILING="363 84"
+BAR_SECOND="298 84"
+tap_bar() { # tap_bar <label> <"x y">
+  tap "$1" && return 0
+  # shellcheck disable=SC2086
+  idb ui tap $2 --udid "$udid" 2>> "$OUT/idb-errors.log"
+}
+
+# A sheet's own bar sits lower than the screen's.
+SHEET_TRAILING="363 100"
+
+# clear_field <condition>: focus the field and delete everything in it, wherever the caret lands.
+clear_field() {
+  tap_on "$1" || return 1
+  sleep 1
+  # shellcheck disable=SC2046
+  idb ui key-sequence $(printf '76 %.0s' $(seq 1 40)) --udid "$udid" 2>> "$OUT/idb-errors.log"
+  # shellcheck disable=SC2046
+  idb ui key-sequence $(printf '42 %.0s' $(seq 1 40)) --udid "$udid" 2>> "$OUT/idb-errors.log"
+}
+
+# The value an element holds now (a text field's text).
+value_of() { ax | jq -r "[.[] | select($1)][0].AXValue // empty" 2> /dev/null; }
+
+# events_between <from> <to>: the server's events of those days, in the owner's zone.
+events_between() { api "/calendar/events?start=$1&end=$2&tz=Europe%2FBerlin"; }
+
+# link down|up: the forward to the server, so a step can make the server unreachable.
+link() { "$WALK_DIR/connect.sh" "$1"; }
