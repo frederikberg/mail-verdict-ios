@@ -20,7 +20,7 @@ on:
       steps:
         description: 'Comma-separated step numbers from Tooling/walk/walk.sh; 0 signs in and comes first'
         type: string
-        default: '0,10,11,12,13,14,15,16'
+        default: '0,10,11,12,13,14,15,16,17,18,19,20,21,22,23,30'
       server_ref:
         description: 'mail-verdict ref the server runs'
         type: string
@@ -214,7 +214,7 @@ jobs:
         if: always()
         run: |
           mkdir -p artifacts
-          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log show --last 30m --style compact \
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log show --last 60m --style compact \
             --predicate 'processImagePath CONTAINS "MailVerdict"' > artifacts/app.log 2>&1 || true
 
       - name: Collect crash reports
