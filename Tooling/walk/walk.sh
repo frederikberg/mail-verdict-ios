@@ -213,15 +213,43 @@ step_15() {
   type_text whitfield
   sleep 3
   shot 15 contacts-search
-  typed=$(value_of "$SEARCH_FIELD")
+  typed=$(contacts_query)
   # Read again later: tells letters that arrive late from letters that never arrive.
   sleep 7
   shot 15 contacts-search-later
   local later
-  later=$(value_of "$SEARCH_FIELD")
+  later=$(contacts_query)
   check 15 "contacts search, typed at once: the field holds whitfield (it holds '$typed' after 3 s, '$later' after 10 s)" \
-    test "$later" = whitfield
+    test "${later#* }" = whitfield
   check 15 "the contacts search finds Dana Whitfield" wait_for "$(has_label 'Dana Whitfield')" 5
+  # Four more times, emptied by keys alone (the caret stands at the end and the keyboard stays
+  # up), so a field that loses letters only some of the time shows it in one walk.
+  local round readings="" whole=yes
+  for round in 2 3 4 5; do
+    # shellcheck disable=SC2046
+    idb ui key-sequence $(printf '42 %.0s' $(seq 1 30)) --udid "$udid" 2>> "$OUT/idb-errors.log"
+    sleep 1
+    type_text whitfield
+    sleep 3
+    typed=$(contacts_query)
+    readings="$readings $round:'$typed'"
+    [ "${typed#* }" = whitfield ] || whole=no
+  done
+  shot 15 contacts-search-repeated
+  check 15 "contacts search, typed at once four more times: the field holds whitfield each time ($readings)" \
+    test "$whole" = yes
+}
+
+# What the contacts search field holds, with where it was read: "field <text>" from the
+# accessibility tree, or "store <text>" from the bridge when the tree does not answer. The field
+# reads and writes the store's query itself, so the two are one value.
+contacts_query() {
+  local tree
+  if tree=$(ax); then
+    echo "field $(printf '%s\n' "$tree" | jq -r "[.[] | select($SEARCH_FIELD)][0].AXValue // empty" 2> /dev/null)"
+  else
+    echo "store $(bridge /contacts/state | jq -r '.query // empty' 2> /dev/null)"
+  fi
 }
 
 # The calendar servers' state in Calendar settings.

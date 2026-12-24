@@ -4,8 +4,9 @@
     import MailVerdictKit
 
     /// `/contacts/state`: what the contacts list holds and where it is scrolled to: how many contacts
-    /// the book has, whether a read is under way and what it says, the list's identity, its row and
-    /// header heights, and the row at the top of the viewport with how far past it the list sits.
+    /// the book has, whether a read is under way and what it says, the search's query (what its
+    /// field shows, since the field reads and writes it), the list's identity, its row and header
+    /// heights, and the row at the top of the viewport with how far past it the list sits.
     /// The measurement behind "the list keeps its place by contact" without a screenshot.
     enum ContactsDebugRoutes {
         static func register(_ router: inout DebugRouter) {
@@ -20,6 +21,7 @@
         let isReading: Bool?
         let progressLine: String?
         let failure: String?
+        let query: String?
         let identity: String?
         let sectionCount: Int?
         let rowCount: Int?
@@ -86,6 +88,7 @@
 
         private let lock = NSLock()
         private var book: (count: Int, isReading: Bool, progress: String?, failure: String?)?
+        private var query: String?
         private var list:
             (
                 identity: String?, sections: Int, rows: Int, rowHeight: Double, headerHeight: Double, offsetY: Double,
@@ -96,6 +99,12 @@
             lock.lock()
             defer { lock.unlock() }
             book = (count, isReading, progress, failure)
+        }
+
+        func recordQuery(_ query: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            self.query = query
         }
 
         func recordList(
@@ -112,9 +121,9 @@
             defer { lock.unlock() }
             return ContactsDebugSnapshot(
                 contactCount: book?.count, isReading: book?.isReading, progressLine: book?.progress,
-                failure: book?.failure, identity: list?.identity, sectionCount: list?.sections, rowCount: list?.rows,
-                rowHeight: list?.rowHeight, headerHeight: list?.headerHeight, offsetY: list?.offsetY,
-                anchorItem: list?.anchorItem, anchorDelta: list?.anchorDelta)
+                failure: book?.failure, query: query, identity: list?.identity, sectionCount: list?.sections,
+                rowCount: list?.rows, rowHeight: list?.rowHeight, headerHeight: list?.headerHeight,
+                offsetY: list?.offsetY, anchorItem: list?.anchorItem, anchorDelta: list?.anchorDelta)
         }
     }
 
