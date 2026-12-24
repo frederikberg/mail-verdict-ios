@@ -126,6 +126,11 @@ public actor MVOfflineCache {
         MailboxesDiskCache(directory: directory)
     }
 
+    /// The last number behind the bell, kept beside the overview.
+    public nonisolated var deviceBadgeCopy: MVDeviceBadgeCopy {
+        MVDeviceBadgeCopy(directory: directory)
+    }
+
     /// `base/<server key>`: one server's mail never shows for another.
     public static func directory(base: URL, serverURL: String) -> URL {
         base.appendingPathComponent(MVServerKey.fileKey(serverURL), isDirectory: true)

@@ -21,10 +21,9 @@ public struct PushReconciler: Sendable {
         public let subscriptionLost: Bool
     }
 
-    /// Whether one of these live events can change the number the server counts: an alert raised
-    /// or dismissed, a sync notification raised or acknowledged, or a resync after a gap.
+    /// Whether one of these live events can change the number the server counts.
     public static func changesBadge(_ invalidations: [MVLiveInvalidation]) -> Bool {
-        invalidations.contains { $0 == .alertsChanged || $0 == .notificationsChanged || $0 == .resync }
+        MVLiveInvalidation.changesDeviceBadge(invalidations)
     }
 
     private let backend: any PushBackend

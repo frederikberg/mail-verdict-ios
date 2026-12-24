@@ -18,29 +18,26 @@ extension FolderResponse: MVFolderLeadSortable {}
 /// What one batch of live invalidations asks the Mailboxes screen to re-read. Plans from
 /// successive batches merge, so a reload that is already running costs at most one more.
 public struct MailboxesReloadPlan: Equatable, Sendable {
-    /// Accounts, unified views, the dead outbox, the badge and every account's sync status and
-    /// folders.
+    /// Accounts, unified views, the dead outbox and every account's sync status and folders.
     public var everything = false
     /// Folder rows of `countAccountIds` (every account when `countsForAllAccounts`) and the
     /// unified rows.
     public var counts = false
     public var countAccountIds: Set<UUID> = []
     public var countsForAllAccounts = false
-    public var badge = false
     public var deadOutbox = false
     /// The `mail` settings, which say whether rows show their totals.
     public var settings = false
 
     public init(
         everything: Bool = false, counts: Bool = false, countAccountIds: Set<UUID> = [],
-        countsForAllAccounts: Bool = false, badge: Bool = false, deadOutbox: Bool = false,
+        countsForAllAccounts: Bool = false, deadOutbox: Bool = false,
         settings: Bool = false
     ) {
         self.everything = everything
         self.counts = counts
         self.countAccountIds = countAccountIds
         self.countsForAllAccounts = countsForAllAccounts
-        self.badge = badge
         self.deadOutbox = deadOutbox
         self.settings = settings
     }
@@ -54,7 +51,6 @@ public struct MailboxesReloadPlan: Equatable, Sendable {
         counts = counts || other.counts
         countAccountIds.formUnion(other.countAccountIds)
         countsForAllAccounts = countsForAllAccounts || other.countsForAllAccounts
-        badge = badge || other.badge
         deadOutbox = deadOutbox || other.deadOutbox
         settings = settings || other.settings
     }
@@ -223,8 +219,6 @@ public enum MailboxesSupport {
                 if MVLiveInvalidation.messageUpdateMovesCounts(changed: changed) {
                     countsChanged(accountId: accountId, folderId: folderId)
                 }
-            case .alertsChanged, .notificationsChanged:
-                plan.badge = true
             case .outboxUpdated:
                 plan.deadOutbox = true
             case .settingsChanged(let category):

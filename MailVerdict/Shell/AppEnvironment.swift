@@ -137,6 +137,9 @@ final class AppEnvironment {
         /// servers' section. Read only where the areas are offered.
         let calendarServers: MVCalendarServersStore
 
+        /// The number behind Mailboxes' bell, which the Mail tab's dot reads too.
+        let deviceBadge: MVDeviceBadgeStore
+
         /// Whether the server can be reached, as every screen shows it.
         @MainActor var reachability: MVReachability {
             #if DEBUG
@@ -441,13 +444,21 @@ final class AppEnvironment {
         assistant.subscribeToLive(liveEventHub)
         Task { await assistant.load() }
         let calendarServers = MVCalendarServersStore(backend: client)
+        let deviceBadge = MVDeviceBadgeStore(
+            apiClient: client, copy: offlineCache?.deviceBadgeCopy,
+            deviceSubscription: { [weak self] in
+                self.flatMap { PushCoordinator.shared.registeredSubscriptionId(for: $0) }
+            })
+        deviceBadge.subscribeToLive(liveEventHub)
+        Task { await deviceBadge.load() }
         connection = Connection(
             requestFactory: factory, apiClient: client, liveEventHub: liveEventHub,
             imageLoader: MVAuthenticatedImageLoader(apiClient: client), membership: membership,
             placeResolver: MVMessagePlaceResolver(apiClient: client, membershipLookup: membership),
             referenceCache: referenceCache, threadCache: threadCache, intentLedger: intentLedger,
             networkStatus: MVNetworkStatus(connectivity: connectivity),
-            offlineCache: offlineCache, me: me, assistant: assistant, calendarServers: calendarServers)
+            offlineCache: offlineCache, me: me, assistant: assistant, calendarServers: calendarServers,
+            deviceBadge: deviceBadge)
         lastAuthFailure = nil
         // Every launch with a stored credential comes through here, so an install that predates
         // the share extension publishes its address on first launch after the update.

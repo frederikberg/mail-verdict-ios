@@ -4,8 +4,8 @@ import Observation
 /// Mail and System tabs — the Mail tab over `GET /api/alerts`, the System tab merging the
 /// non-mail alert kinds with the cross-account `GET /api/notifications`, one call rather than a
 /// fan-out across every account. The badge itself is never computed here, or anywhere on the
-/// phone — `GET /api/alerts/badge` is the one source, read by whichever screen shows it
-/// (Mailboxes' bell).
+/// phone — `GET /api/alerts/badge` is the one source, held by `MVDeviceBadgeStore` for the bell
+/// and the Mail tab's dot.
 @Observable
 @MainActor
 public final class NotificationsStore {

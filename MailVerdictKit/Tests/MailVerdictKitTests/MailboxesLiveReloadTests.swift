@@ -122,18 +122,17 @@ final class MailboxesLiveReloadTests: XCTestCase {
         XCTAssertEqual(MVStubURLProtocol.capturedRequests.count, before)
     }
 
-    /// The badge is alerts, and alert events say when they change; the dead banner follows the
-    /// outbox. Each reads its own request.
-    func testAlertAndOutboxEventsReadOnlyTheirOwnRequest() async {
+    /// The bell's count follows alert events in its own store, which the shell's Mail tab reads
+    /// too; Mailboxes reads nothing for them. The dead banner follows the outbox alone.
+    func testAlertEventsReadNothingHereAndOutboxEventsOnlyTheOutbox() async {
         stubServer(unread: 1)
         let store = makeStore()
         await store.load()
         var before = MVStubURLProtocol.capturedRequests.count
 
-        MVStubURLProtocol.stubsByPath["/api/alerts/badge"] = json(#"{"count":4}"#)
-        store.apply([.alertsChanged])
-        await waitUntil { store.bellBadgeCount == 4 }
-        XCTAssertEqual(MVStubURLProtocol.capturedPaths.dropFirst(before).map { $0 }, ["/api/alerts/badge"])
+        store.apply([.alertsChanged, .notificationsChanged])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(MVStubURLProtocol.capturedRequests.count, before)
 
         before = MVStubURLProtocol.capturedRequests.count
         store.apply([.outboxUpdated(MVOutboxEventPayload(id: UUID(), status: "dead"))])

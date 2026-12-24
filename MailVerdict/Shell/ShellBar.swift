@@ -16,6 +16,9 @@ struct ShellBar: View {
     let shell: MVShell
     /// Waiting invitation items, the Calendar tab's amber badge.
     let invitations: Int?
+    /// Something waits behind Mailboxes' bell (`MVDeviceBadgeStore.showsMailDot`): the Mail tab's
+    /// dot, in the same amber at the same corner, without a number.
+    let mailDot: Bool
     var isRail = false
     let search: () -> Void
     let create: () -> Void
@@ -83,7 +86,8 @@ struct ShellBar: View {
             ForEach(MVRootArea.allCases) { area in
                 ShellTab(
                     area: area, selected: area == shell.shownArea,
-                    badge: area == .calendar ? MVShellBadge.text(invitations) : nil
+                    badge: area == .calendar ? MVShellBadge.text(invitations) : nil,
+                    dot: area == .mail && mailDot
                 ) {
                     shell.select(area)
                 }
@@ -115,6 +119,7 @@ private struct ShellTab: View {
     let area: MVRootArea
     let selected: Bool
     let badge: String?
+    let dot: Bool
     let action: () -> Void
 
     var body: some View {
@@ -174,10 +179,19 @@ private struct ShellTab: View {
                 .background(Capsule().fill(MVPalette.calendarWaits))
                 .offset(x: 10, y: -6)
                 .accessibilityHidden(true)
+        } else if dot {
+            // Centred where the number's capsule is centred: its 18 pt height, its offset.
+            Circle()
+                .fill(MVPalette.calendarWaits)
+                .frame(width: 10, height: 10)
+                .padding(4)
+                .offset(x: 10, y: -6)
+                .accessibilityHidden(true)
         }
     }
 
     private var accessibilityText: String {
+        if dot { return "\(area.title), new notifications" }
         guard let badge else { return area.title }
         return badge == "1" ? "\(area.title), 1 invitation waits" : "\(area.title), \(badge) invitations wait"
     }
