@@ -5,7 +5,8 @@
 #   server.sh start <mail-verdict checkout>   start the stack, sshd and the tunnel; test the tunnel
 #   server.sh ready                           wait for the stack to finish seeding
 #   server.sh admit <public key file>         let that key in
-#   server.sh publish <dir>                   write what the phone job needs into <dir>
+#   server.sh publish <dir>                   write what the phone job needs into <dir>: the tunnel,
+#                                             the host key, the user, how to run server-ctl.sh
 #   server.sh hold <job>                      wait for <job> of this run to finish
 #   server.sh stop <dir>                      stop everything; the stack's log, tokens removed, into <dir>
 #
@@ -145,6 +146,8 @@ EOF
     cp "$STATE/tunnel-url" "$out/tunnel-url"
     cp "$SSH_DIR/known_hosts" "$out/known_hosts"
     echo "$USER" > "$out/user"
+    # How the phone job runs `server-ctl.sh` here over the link.
+    echo "$(cd "$(dirname "$0")" && pwd)/server-ctl.sh $STATE" > "$out/ctl"
     ;;
 
   hold)

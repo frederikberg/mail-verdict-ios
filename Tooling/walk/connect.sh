@@ -36,7 +36,7 @@ case "${1:-}" in
     dir=${2:?usage: connect.sh <key> <rendezvous dir> | down | up}
     cp "$key" "$STATE/key"
     chmod 600 "$STATE/key"
-    cp "$dir/tunnel-url" "$dir/known_hosts" "$dir/user" "$STATE/"
+    cp "$dir/tunnel-url" "$dir/known_hosts" "$dir/user" "$dir/ctl" "$STATE/"
     curl -sSfL -o "$STATE/cloudflared.tgz" \
       "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION:?}/cloudflared-darwin-arm64.tgz"
     tar -xzf "$STATE/cloudflared.tgz" -C "$STATE"
