@@ -79,6 +79,19 @@ extension MVLiveInvalidation {
     public static func messageUpdateMovesCounts(changed: [String]) -> Bool {
         changed.isEmpty || !changed.allSatisfy(messageColumnsWithoutCountEffect.contains)
     }
+
+    /// Whether one of these can change the number behind the bell and on the app icon: an alert
+    /// raised or dismissed (reading the mail dismisses its alert), a sync notification raised or
+    /// acknowledged, the mail settings (whether new mail counts), or a resync after a gap.
+    public static func changesDeviceBadge(_ invalidations: [MVLiveInvalidation]) -> Bool {
+        invalidations.contains {
+            switch $0 {
+            case .alertsChanged, .notificationsChanged, .resync: return true
+            case .settingsChanged(let category): return category == nil || category == MVSettingsCategory.mail.rawValue
+            default: return false
+            }
+        }
+    }
 }
 
 /// `outbox.updated`'s own payload — mirrored by hand against `server.py::_outbox_event_payload`,

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The Mail tab at the bottom carries a small dot while something waits behind the bell on
+  Mailboxes, the same number the app icon shows: new mail (unless you turned that off for the
+  bell) and the other notices. It shows whichever area is in front, so mail arriving while you
+  are in Calendar or Contacts is not missed, and it goes when the bell is empty, here or because
+  the mail was read on another device. It is never the unread count of a folder, and reminders
+  and invitations stay out of it.
+
 ## [0.29.6] - 2026-12-24
 
 ### Changed

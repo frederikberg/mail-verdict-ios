@@ -267,7 +267,7 @@ final class MailboxesSupportReloadPlanTests: XCTestCase {
     }
 
     /// A mail event can change a count and nothing else on this screen: no account list, sync
-    /// status, dead outbox or badge request is needed for it.
+    /// status or dead outbox request is needed for it.
     func testAMailEventReloadsOnlyTheCountsOfItsAccount() {
         let result = plan([.mailNew(accountId: account, folderId: folder, messageId: UUID())])
         XCTAssertEqual(result, MailboxesReloadPlan(counts: true, countAccountIds: [account]))
@@ -297,9 +297,11 @@ final class MailboxesSupportReloadPlanTests: XCTestCase {
         }
     }
 
+    /// The bell's count follows alerts by itself (`MVDeviceBadgeStore`), so Mailboxes reads nothing
+    /// for them.
     func testAlertAndOutboxEventsReloadOnlyTheirOwnPiece() {
-        XCTAssertEqual(plan([.alertsChanged]), MailboxesReloadPlan(badge: true))
-        XCTAssertEqual(plan([.notificationsChanged]), MailboxesReloadPlan(badge: true))
+        XCTAssertTrue(plan([.alertsChanged]).isEmpty)
+        XCTAssertTrue(plan([.notificationsChanged]).isEmpty)
         XCTAssertEqual(plan([.outboxUpdated(MVOutboxEventPayload(id: nil))]), MailboxesReloadPlan(deadOutbox: true))
     }
 
@@ -308,7 +310,7 @@ final class MailboxesSupportReloadPlanTests: XCTestCase {
         var merged = plan([.mailNew(accountId: account, folderId: folder, messageId: nil)])
         merged.merge(plan([.mailNew(accountId: other, folderId: nil, messageId: nil), .alertsChanged]))
         XCTAssertEqual(
-            merged, MailboxesReloadPlan(counts: true, countAccountIds: [account, other], badge: true))
+            merged, MailboxesReloadPlan(counts: true, countAccountIds: [account, other]))
     }
 }
 

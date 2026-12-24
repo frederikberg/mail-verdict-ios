@@ -54,6 +54,7 @@ struct ShellRoot: View {
                 "area": shell.shownArea.rawValue, "barShows": "\(shell.barShows(path: environment.navigationPath))",
                 "setupRow": "\(shell.showsSetupRow)", "mailboxesKeepsItsBar": "\(shell.mailboxesKeepsItsBar)",
                 "hasCalendarServer": shell.hasCalendarServer.map { "\($0)" } ?? "unknown",
+                "mailDot": "\(connection.deviceBadge.showsMailDot)",
             ]
         }
     #endif
@@ -74,12 +75,15 @@ struct ShellRoot: View {
     @ViewBuilder
     private var bar: some View {
         if shell.barShows(path: []) {
-            ShellBar(shell: shell, invitations: calendarStore?.invitationCount, search: search, create: create)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { height in
-                    shell.barHeight = Double(height)
-                }
+            ShellBar(
+                shell: shell, invitations: calendarStore?.invitationCount,
+                mailDot: connection.deviceBadge.showsMailDot, search: search, create: create
+            )
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                shell.barHeight = Double(height)
+            }
         }
     }
 
@@ -88,7 +92,8 @@ struct ShellRoot: View {
     private var rail: some View {
         if shell.barShows(path: []) {
             ShellBar(
-                shell: shell, invitations: calendarStore?.invitationCount, isRail: true, search: search, create: create
+                shell: shell, invitations: calendarStore?.invitationCount,
+                mailDot: connection.deviceBadge.showsMailDot, isRail: true, search: search, create: create
             )
             .onAppear { shell.barHeight = 0 }
         }

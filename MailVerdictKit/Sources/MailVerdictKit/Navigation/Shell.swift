@@ -350,10 +350,18 @@ public enum MVAreaShortcutFallback: Equatable, Sendable {
     case notice(String)
 }
 
-/// The Calendar tab's badge: the number of waiting invitation items, none at zero.
+/// The bar's marks: the Calendar tab's number of waiting invitation items, none at zero, and the
+/// Mail tab's dot.
 public enum MVShellBadge {
     public static func text(_ count: Int?) -> String? {
         guard let count, count > 0 else { return nil }
         return count > 99 ? "99+" : "\(count)"
+    }
+
+    /// The Mail tab's dot: the number behind Mailboxes' bell (`MVDeviceBadgeStore`) is above zero.
+    /// Unknown shows none.
+    public static func mailDot(_ count: Int?) -> Bool {
+        guard let count else { return false }
+        return count > 0
     }
 }

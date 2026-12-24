@@ -12,7 +12,9 @@ import MailVerdictKit
     /// the calendar servers' section with a healthy server, one that refused the sign-in, one that
     /// did not show the account, one that is down and one that never connected (c8-4-servers). On
     /// its side, the calendar under the bar turned rail: the List (s1-calendar-landscape), Day
-    /// (s1-calendar-landscape-day) and Week (s1-calendar-landscape-week).
+    /// (s1-calendar-landscape-day) and Week (s1-calendar-landscape-week). The Mail tab's dot while
+    /// something waits behind the bell: beside the Calendar tab's number (s1-mail-dot-calendar), on
+    /// the contacts (s1-mail-dot-contacts) and on the rail (s1-mail-dot-landscape).
     ///
     /// These run with the calendar and contacts switch on, which every other entry leaves off, so
     /// the mail screens' own pictures stay those of the app as released. The switch, the area on
@@ -39,6 +41,25 @@ import MailVerdictKit
             onItsSide("s1-calendar-landscape", .list),
             onItsSide("s1-calendar-landscape-day", .day),
             onItsSide("s1-calendar-landscape-week", .week),
+            MVScreenshotEntry(
+                id: "s1-mail-dot-calendar", destination: .area(.calendar),
+                prepare: { env, conn in
+                    await lightMailDot(conn)
+                    await loadCalendar(env, conn)
+                }),
+            MVScreenshotEntry(
+                id: "s1-mail-dot-contacts", destination: .area(.contacts),
+                prepare: { env, conn in
+                    await lightMailDot(conn)
+                    _ = await settleContacts(env, conn)
+                }),
+            MVScreenshotEntry(
+                id: "s1-mail-dot-landscape", destination: .area(.calendar), landscape: true,
+                prepare: { env, conn in
+                    await lightMailDot(conn)
+                    await loadCalendar(env, conn)
+                    try? await Task.sleep(for: .milliseconds(800))
+                }),
             MVScreenshotEntry(
                 id: "s1-contacts", destination: .area(.contacts),
                 prepare: { env, conn in _ = await settleContacts(env, conn) }),
@@ -107,9 +128,10 @@ import MailVerdictKit
             switch MVFixtureLaunch.targetScreenId() {
             case "s1-1": (area, servers) = (.mail, .corpus)
             case "s1-toast": (area, servers, announced) = (.mail, .corpus, false)
-            case "s1-calendar", "s1-calendar-landscape", "s1-calendar-landscape-day", "s1-calendar-landscape-week":
+            case "s1-calendar", "s1-calendar-landscape", "s1-calendar-landscape-day", "s1-calendar-landscape-week",
+                "s1-mail-dot-calendar", "s1-mail-dot-landscape":
                 (area, servers) = (.calendar, .corpus)
-            case "s1-contacts", "s1-contacts-select", "s1-contacts-end", "s1-contacts-offline":
+            case "s1-contacts", "s1-contacts-select", "s1-contacts-end", "s1-contacts-offline", "s1-mail-dot-contacts":
                 (area, servers) = (.contacts, .corpus)
             case "s1-10", "c9-1-assistant": (area, servers) = (.mail, .empty)
             case "c9-1-web":
@@ -180,6 +202,15 @@ import MailVerdictKit
             guard let store = await poll({ MailboxesFixtures.activeStore }) else { return }
             await store.load()
             if store.loadError != nil { await store.load() }
+        }
+
+        /// Something waiting behind the bell, read by the one store the bell and the Mail tab share.
+        @MainActor
+        private static func lightMailDot(_ connection: AppEnvironment.Connection) async {
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/alerts/badge") {
+                Data(#"{"count":3}"#.utf8)
+            }
+            await connection.deviceBadge.load()
         }
 
         /// The calendar's copy and first range, which also gives the tab its badge.
