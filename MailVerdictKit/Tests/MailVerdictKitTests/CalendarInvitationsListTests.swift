@@ -317,8 +317,8 @@ final class CalendarInvitationsListTests: XCTestCase {
         XCTAssertNotNil(back?.undo)
     }
 
-    /// A waiting row says when, how it repeats, where and from whom, the dot never starting a line;
-    /// one today says how soon, as the event's page does.
+    /// A waiting row says when, how it repeats and where, then from whom on a line of its own; one
+    /// today says how soon, as the event's page does.
     func testAWaitingRowSaysWhereAndFromWhomAndHowSoon() {
         let item = InvitationItem(
             item: "event:x", kind: .needsAnswer, uid: "x", summary: "Planning", start: now.addingTimeInterval(5280),
@@ -330,7 +330,8 @@ final class CalendarInvitationsListTests: XCTestCase {
         ).waiting[0]
         let second = row.lines[1].text
         XCTAssertTrue(second.contains("Lothringerstr. 61"), second)
-        XCTAssertTrue(second.hasSuffix("\u{00A0}· from Mira Klein"), second)
+        XCTAssertFalse(second.contains("from"), second)
+        XCTAssertEqual(row.lines[2].text, "from Mira Klein")
         XCTAssertEqual(row.pill?.tone, .soon)
     }
 
@@ -368,6 +369,26 @@ final class CalendarInvitationsListTests: XCTestCase {
         XCTAssertTrue(text.contains("ceo@example.com"), text)
         XCTAssertEqual(
             row.opens, .event(MVEventKey(objectId: CalendarFixture.id(61).uuidString.lowercased(), recurrenceId: nil)))
+    }
+
+    /// The mail's sender comes as a header: the organizer's own mail is no forward, and a real
+    /// forward names its sender by name, never in the raw `"Name" <address>` form.
+    func testAnInvitationNamesItsSenderByNameAndSaysForwardedOnlyWhenSomeoneElseSentIt() {
+        func row(from: String) -> MVInvitationRow {
+            let item = InvitationItem(
+                item: "mail:a:INBOX:3", kind: .unfiled, status: "unlinked", messageId: CalendarFixture.id(52),
+                method: "REQUEST", uid: "m3", summary: "Design review", start: now.addingTimeInterval(86400),
+                end: now.addingTimeInterval(90000),
+                organizer: EventOrganizer(email: "dana.whitfield@example.org", cn: "Dana Whitfield"), fromAddr: from)
+            return MVInvitationsList.row(
+                item, calendars: CalendarFixture.calendars(), now: now, clock: CalendarFixture.clock)
+        }
+        let own = row(from: "\"Dana Whitfield\" <Dana.Whitfield@example.org>").lines.map(\.text)
+        XCTAssertEqual(own.count, 2, "\(own)")
+        XCTAssertEqual(own[1], "from Dana Whitfield")
+        let forwarded = row(from: "\"Ben Fischer\" <ben@example.com>").lines.map(\.text)
+        XCTAssertEqual(forwarded.last, "Forwarded by Ben Fischer")
+        XCTAssertEqual(row(from: "<ben@example.com>").lines.last?.text, "Forwarded by ben@example.com")
     }
 
     /// The fixture run's list counts what the calendar's fixture server puts on the line, so the

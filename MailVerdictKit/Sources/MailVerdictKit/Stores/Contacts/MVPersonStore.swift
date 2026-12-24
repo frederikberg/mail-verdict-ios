@@ -155,7 +155,7 @@ public final class MVPersonStore {
             let newest = Self.newestConversations(answers.map(\.response))
             lastAccountId = newest.first?.accountId
             mail = .loaded(
-                rows: newest.map { row($0, address: found[$0.id] ?? addresses[0]) },
+                rows: newest.map { row($0, address: found[$0.id] ?? addresses[0], addresses: addresses) },
                 allMail: allMailLines(answers))
         } catch {
             guard !error.mvIsCancellation else { return }
@@ -204,13 +204,23 @@ public final class MVPersonStore {
         SearchContext(mode: .text, query: address, fields: [.from, .to])
     }
 
-    private func row(_ result: SearchResult, address: String) -> MVPersonMailRow {
+    /// "from Dana · Thanks, see you then", "to Dana": which way the mail went, then its first
+    /// words. A snippet that is the matched address header (the search found the mail by its
+    /// address) says nothing the direction does not, so it is left out. Today's time is the
+    /// calendar's clock, as every time on this page.
+    private func row(_ result: SearchResult, address: String, addresses: [String]) -> MVPersonMailRow {
         let snippet = parseBoldMarkers(result.snippet ?? "").map(\.text).joined()
             .split(whereSeparator: \.isNewline).joined(separator: " ")
         let subject = result.subject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = page.map(\.shortName).flatMap { $0.isEmpty ? nil : $0 } ?? address
+        let fromThem = addresses.contains { sameAddress($0, result.fromAddr) }
+        let direction = "\(fromThem ? "from" : "to") \(name)"
+        let words = snippet.contains("@") ? "" : snippet.trimmingCharacters(in: .whitespaces)
         return MVPersonMailRow(
-            id: result.id, subject: subject.isEmpty ? "(no subject)" : subject, snippet: snippet,
-            date: MVDateFormat.relativeDate(result.receivedAt, now: now(), calendar: calendar),
+            id: result.id, subject: subject.isEmpty ? "(no subject)" : subject,
+            snippet: words.isEmpty ? direction : "\(direction) · \(words)",
+            date: MVDateFormat.relativeDate(
+                result.receivedAt, now: now(), calendar: calendar, time: { [clock] in clock.time($0) }),
             reader: ReaderContext(source: .search(Self.mailSearch(address)), messageId: result.id))
     }
 

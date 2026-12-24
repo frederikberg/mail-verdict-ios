@@ -209,12 +209,15 @@ public enum InvitationCardBuilder {
         eventTimeText(start: invitation.dtstart, end: invitation.dtend, allDay: invitation.allDay, timeZone: timeZone)
     }
 
-    /// "EEE, MMM d · All day" or "EEE, MMM d · HH:mm–HH:mm" — the card's and the event details
-    /// sheet's one time format, the web's own.
-    public static func eventTimeText(start: Date, end: Date, allDay: Bool, timeZone: TimeZone = .current) -> String {
-        let day = format(start, "EEE, MMM d", timeZone)
-        if allDay { return "\(day) · All day" }
-        return "\(day) · \(format(start, "HH:mm", timeZone))–\(format(end, "HH:mm", timeZone))"
+    /// "Sat 26 Dec · 9:55 PM – 10:55 PM", "Today · all-day": the card's and the event details
+    /// sheet's one time format, the calendar's own, so an event reads the same in the mail and on
+    /// its page (day first, the phone's 12- or 24-hour clock).
+    public static func eventTimeText(
+        start: Date, end: Date, allDay: Bool, timeZone: TimeZone = .current,
+        uses24Hour: Bool = MVCalendarClock.current().uses24Hour, now: Date = Date()
+    ) -> String {
+        let clock = MVCalendarClock(timeZone: timeZone, uses24Hour: uses24Hour, firstWeekday: .monday)
+        return MVEventPage.when(start: start, end: end, allDay: allDay, now: now, clock: clock)
     }
 
     // MARK: Status
@@ -419,14 +422,6 @@ public enum InvitationCardBuilder {
 
     private static func escape(_ text: String) -> String {
         PlainTextLinkifier.escapeHTML(text)
-    }
-
-    private static func format(_ date: Date, _ pattern: String, _ timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = pattern
-        return formatter.string(from: date)
     }
 
     // MARK: Icons

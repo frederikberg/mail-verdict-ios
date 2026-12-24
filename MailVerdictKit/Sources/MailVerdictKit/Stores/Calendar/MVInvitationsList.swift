@@ -153,8 +153,9 @@ public enum MVInvitationsList {
         case .needsAnswer:
             lines.append(MVInvitationLine(when))
             let repeats = RecurrenceSentence.describe(rrule: item.rrule, start: item.start, timeZone: clock.timeZone)
-            let second = [repeats, place, from.map { "from \($0)" }].compactMap { $0 }.joined(separator: separator)
+            let second = [repeats, place].compactMap { $0 }.joined(separator: separator)
             if !second.isEmpty { lines.append(MVInvitationLine(second)) }
+            if let from { lines.append(MVInvitationLine("from \(from)")) }
             buttons = [.accept, .tentative, .decline]
             if let key = item.eventKey { opens = .event(key) }
         case .pendingReview:
@@ -176,7 +177,8 @@ public enum MVInvitationsList {
             if let messageId = item.messageId { buttons.append(.openMail(messageId)) }
             if let key = item.eventKey { opens = .event(key) } else if let id = item.messageId { opens = .mail(id) }
         case .unfiled:
-            lines.append(MVInvitationLine(from.map { "\(when)\(separator)from \($0)" } ?? when))
+            lines.append(MVInvitationLine(when))
+            if let from { lines.append(MVInvitationLine("from \(from)")) }
             if let forwarded = forwardedBy(item) { lines.append(MVInvitationLine("Forwarded by \(forwarded)")) }
             if item.status == "failed" {
                 failure = item.error.map { "Could not be filed: \($0)" } ?? "Could not be filed."
@@ -205,18 +207,18 @@ public enum MVInvitationsList {
         parts.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    /// The organizer's name, else the address the mail came from.
+    /// The organizer's name, else the name or address the mail came from.
     private static func sender(_ item: InvitationItem) -> String? {
         if let organizer = item.organizer { return MVReplyConfirmationModel.name(organizer) }
-        return item.fromAddr
+        return item.fromAddr.map(participantShown)
     }
 
-    /// The mail's sender where it is not the organizer the invitation names.
+    /// The mail's sender, by name, where it is not the organizer the invitation names. The
+    /// addresses are compared bare: the sender comes as a header (`"Dana" <dana@…>`).
     private static func forwardedBy(_ item: InvitationItem) -> String? {
-        guard let from = item.fromAddr, let organizer = item.organizer,
-            from.lowercased() != organizer.email.lowercased()
+        guard let from = item.fromAddr, let organizer = item.organizer, !sameAddress(from, organizer.email)
         else { return nil }
-        return from
+        return participantShown(from)
     }
 
     /// "Sent by ada@example.org, the organizer." A change sent by someone else than the organizer
@@ -225,9 +227,11 @@ public enum MVInvitationsList {
         guard let from = item.fromAddr else {
             return item.organizer.map { "Sent by \(MVReplyConfirmationModel.name($0)), the organizer." } ?? ""
         }
-        guard let organizer = item.organizer, organizer.email.lowercased() != from.lowercased() else {
-            return "Sent by \(from), the organizer."
+        guard let organizer = item.organizer, !sameAddress(from, organizer.email) else {
+            return
+                "Sent by \(item.organizer.map(MVReplyConfirmationModel.name) ?? participantShown(from)), the organizer."
         }
-        return "Sent by \(from); the organizer it names is \(organizer.email)."
+        // Bare addresses on both sides: a display name is what a forged sender would copy.
+        return "Sent by \(extractEmail(from)); the organizer it names is \(organizer.email)."
     }
 }

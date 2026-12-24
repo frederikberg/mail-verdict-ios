@@ -176,12 +176,42 @@ final class PersonStoreTests: XCTestCase {
         XCTAssertNil(person.page)
     }
 
-    private func mail(_ subject: String, thread: Int, hoursAgo: Double, from: String) -> SearchResult {
+    private func mail(
+        _ subject: String, thread: Int, hoursAgo: Double, from: String, snippet: String = "Hi **Sam**, see you"
+    ) -> SearchResult {
         SearchResult(
             id: UUID(), accountId: UUID(), folderId: UUID(),
             threadId: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", thread))!, subject: subject,
             fromAddr: from, toAddrs: nil, receivedAt: Date(timeIntervalSince1970: 1_800_000_000 - hoursAgo * 3600),
-            snippet: "Hi **Sam**, see you", mirroredAt: Date())
+            snippet: snippet, mirroredAt: Date())
+    }
+
+    /// A mail row says which way the mail went, by the person's name: the sender in its header
+    /// form is still the person, and a snippet that is only the matched address header is left out
+    /// rather than printed as `"Name" <address>`.
+    func testAMailRowSaysWhichWayItWentByNameNeverInTheHeadersForm() async {
+        let dana = ContactsTestData.contact(3, "Dana Whitfield", emails: ["dana.whitfield@example.org"])
+        let server = FakeContactsServer([dana])
+        await server.setMail(
+            SearchResponse(
+                results: [
+                    mail(
+                        "Invitation: Design review", thread: 1, hoursAgo: 2,
+                        from: "\"Dana Whitfield\" <Dana.Whitfield@example.org>",
+                        snippet: "\"Dana Whitfield\" <dana.whitfield@example.org>"),
+                    mail(
+                        "Accepted: Supplier lunch", thread: 2, hoursAgo: 1, from: "sam@example.com",
+                        snippet: "sam@example.com dana.whitfield@example.org"),
+                ], hasMore: false, nextCursor: nil, query: "", total: 2),
+            for: "dana.whitfield@example.org")
+        let contacts = MVContactsStore(backend: server, storage: MVMemoryContactsCopy(), saveDelay: .milliseconds(1))
+        await contacts.refresh()
+        let person = MVPersonStore(ref: .contact(dana.id), contacts: contacts, backend: server)
+
+        await person.load()
+
+        guard case .loaded(let rows, _) = person.mail else { return XCTFail("mail never loaded") }
+        XCTAssertEqual(rows.map(\.snippet), ["to Dana Whitfield", "from Dana Whitfield"])
     }
 
     /// A person with two addresses: mail to either is listed, newest first and one row per
@@ -214,7 +244,8 @@ final class PersonStoreTests: XCTestCase {
         XCTAssertEqual(Set(asked), ["lena@example.com", "lena@work.example"])
         guard case .loaded(let rows, _) = person.mail else { return XCTFail("mail never loaded") }
         XCTAssertEqual(rows.map(\.subject), ["Climbing", "Design review", "Book club"])
-        XCTAssertEqual(rows.first?.snippet, "Hi Sam, see you", "search marks are not shown as asterisks")
+        XCTAssertEqual(
+            rows.first?.snippet, "from Lena Hofmann · Hi Sam, see you", "search marks are not shown as asterisks")
         XCTAssertEqual(
             person.allMail.map(\.title), ["All mail with lena@example.com", "All mail with lena@work.example"])
         XCTAssertEqual(person.allMail.map(\.count), [47, 1])

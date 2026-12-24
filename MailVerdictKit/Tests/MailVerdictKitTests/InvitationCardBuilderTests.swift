@@ -136,15 +136,18 @@ final class InvitationCardBuilderTests: XCTestCase {
         XCTAssertTrue(html.contains(href(.confirmChange)))
     }
 
-    func testTimesReadLikeTheWeb() {
+    /// The card says an event's time as the calendar does: day first, the phone's own clock.
+    func testTimesReadLikeTheCalendar() {
         let utc = TimeZone(identifier: "UTC")!
-        var timed = invitation(status: .imported)
-        XCTAssertEqual(InvitationCardBuilder.timeText(timed, timeZone: utc), "Mon, Jan 1 · 09:00–10:30")
-        timed = Invitation(
-            messageId: messageId, method: .request, status: .imported, uid: "u", summary: "", dtstart: timed.dtstart,
-            dtend: timed.dtend, allDay: true, location: nil, organizer: nil, ownAddress: nil, sequence: 0,
-            calendarId: nil, calendarName: nil, objectId: nil, error: nil, ownReply: nil, fromAddr: nil)
-        XCTAssertEqual(InvitationCardBuilder.timeText(timed, timeZone: utc), "Mon, Jan 1 · All day")
+        let timed = invitation(status: .imported)
+        let later = Date(timeIntervalSince1970: 1_704_099_600 + 2 * 86400)
+        func text(allDay: Bool, uses24Hour: Bool) -> String {
+            InvitationCardBuilder.eventTimeText(
+                start: timed.dtstart, end: allDay ? timed.dtstart.addingTimeInterval(86400) : timed.dtend,
+                allDay: allDay, timeZone: utc, uses24Hour: uses24Hour, now: later)
+        }
+        XCTAssertEqual(text(allDay: false, uses24Hour: false), "Mon 1 Jan · 9:00 AM – 10:30 AM")
+        XCTAssertEqual(text(allDay: false, uses24Hour: true), "Mon 1 Jan · 09:00 – 10:30")
     }
 
     /// Expected values computed with the web's own `paletteColorForCalendarId`, so both clients

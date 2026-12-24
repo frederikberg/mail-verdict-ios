@@ -26,6 +26,23 @@ public func extractEmail(_ from: String?) -> String {
     return from
 }
 
+/// How a mail participant is named in a sentence: the display name of `"Name" <address>`, else the
+/// bare address, never the header's raw form with quotes and angle brackets.
+public func participantShown(_ address: String?) -> String {
+    guard let address = address?.trimmingCharacters(in: .whitespaces), !address.isEmpty else { return "" }
+    let email = extractEmail(address).trimmingCharacters(in: .whitespaces)
+    guard email != address, let open = address.firstIndex(of: "<") else { return address }
+    let name = address[..<open].trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+    return name.isEmpty || name.contains("@") ? email : name
+}
+
+/// Whether two mail participants are the same address, whatever names and case they carry.
+public func sameAddress(_ first: String?, _ second: String?) -> Bool {
+    guard let first, let second else { return false }
+    return extractEmail(first).trimmingCharacters(in: .whitespaces).lowercased()
+        == extractEmail(second).trimmingCharacters(in: .whitespaces).lowercased()
+}
+
 /// The envelope sender worth showing beside a From header: `nil` when it is missing or is the From
 /// address itself, since then it says nothing the From address does not.
 public func distinctEnvelopeSender(_ envelopeSender: String?, from: String?) -> String? {
