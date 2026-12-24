@@ -79,9 +79,11 @@ public struct MVCalendarMonthWeek: Equatable, Sendable, Identifiable {
 }
 
 public enum MVCalendarMonthBuilder {
-    /// The week `index`, with `focus` the month in view (its days in ink, the rest grey).
+    /// The week `index`, with `focus` the month in view (its days in ink, the rest grey), at most
+    /// `lanes` lanes of titles (`MVCalendarChrome.monthLanes`), the rest counted as "+n".
     public static func week(
-        _ index: Int, in monthIndex: MVCalendarMonthIndex, focus: MVCalendarMonth, input: MVCalendarGridInput
+        _ index: Int, in monthIndex: MVCalendarMonthIndex, focus: MVCalendarMonth, input: MVCalendarGridInput,
+        lanes maxLanes: Int = MVCalendarMonthWeek.lanes
     ) -> MVCalendarMonthWeek {
         let start = monthIndex.weekStart(index)
         let weekDays = (0..<7).map { start.adding(days: $0) }
@@ -105,7 +107,7 @@ public enum MVCalendarMonthBuilder {
             }
         }
         let lanes = MVCalendarGridLayout.lanes(
-            Array(spans.values), from: start, through: start.adding(days: 6), maxRows: MVCalendarMonthWeek.lanes)
+            Array(spans.values), from: start, through: start.adding(days: 6), maxRows: maxLanes)
         let items = spans.values.compactMap { span -> MVCalendarMonthItem? in
             guard let lane = lanes.lanes[span.key] else { return nil }
             return item(span, lane: lane, weekStart: start, input: input)

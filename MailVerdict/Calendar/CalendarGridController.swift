@@ -69,7 +69,15 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private var gutterHost: UIHostingController<CalendarGridGutter>?
     private var headerGutterHost: UIHostingController<CalendarGridHeaderGutter>?
     private var headerHeight: CGFloat = 0
-    private var measuredFor: (UIContentSizeCategory, CGFloat, Double)?
+    private var measuredFor: (UIContentSizeCategory, CGFloat, Double, Bool)?
+    /// A short window: 3 Days' and Week's day headers on one line, without dots.
+    var compactHeaders = false {
+        didSet {
+            guard compactHeaders != oldValue, isViewLoaded else { return }
+            showHeaders()
+            view.setNeedsLayout()
+        }
+    }
     private var allDayArea = MVCalendarAllDayArea()
     private var allDayRowHeight: CGFloat = CalendarAllDayPill.rowHeight(for: .large)
     /// The first day of the page on screen.
@@ -206,7 +214,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private func headerView(_ step: Int) -> CalendarGridHeaderPage {
         CalendarGridHeaderPage(
             store: store, drag: drag, firstDay: day(ofPage: step), columns: columns, showsDays: showsDayHeaders,
-            allDayRows: allDayArea.rows, rowHeight: allDayRowHeight, allDayAnchor: allDayAnchor,
+            compactDays: compactHeaders, allDayRows: allDayArea.rows, rowHeight: allDayRowHeight,
+            allDayAnchor: allDayAnchor,
             openDay: { [weak self] day in self?.callbacks.openDay(day) },
             open: { [weak self] key in self?.callbacks.open(key) },
             refuseLift: { [weak self] key in self?.refuse(key, reason: MVCalendarLift.allDay) })
@@ -323,10 +332,11 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         let category = traitCollection.preferredContentSizeCategory
         let width = pageWidth
         let rows = allDayArea.rows
-        guard width > 1, measuredFor.map({ $0.0 != category || $0.1 != width || $0.2 != rows }) ?? true,
+        guard width > 1,
+            measuredFor.map({ $0.0 != category || $0.1 != width || $0.2 != rows || $0.3 != compactHeaders }) ?? true,
             let host = headerHosts.first
         else { return }
-        measuredFor = (category, width, rows)
+        measuredFor = (category, width, rows, compactHeaders)
         let rowHeight = CalendarAllDayPill.rowHeight(for: category)
         if rowHeight != allDayRowHeight {
             allDayRowHeight = rowHeight
@@ -821,15 +831,18 @@ struct CalendarGridView: UIViewControllerRepresentable {
     let view: MVCalendarView
     let callbacks: CalendarGridController.Callbacks
     let bottomInset: CGFloat
+    let compactHeaders: Bool
 
     func makeUIViewController(context: Context) -> CalendarGridController {
         let controller = CalendarGridController(store: store, moves: moves, view: view, callbacks: callbacks)
         controller.bottomInset = bottomInset
+        controller.compactHeaders = compactHeaders
         return controller
     }
 
     func updateUIViewController(_ controller: CalendarGridController, context: Context) {
         controller.callbacks = callbacks
         controller.bottomInset = bottomInset
+        controller.compactHeaders = compactHeaders
     }
 }

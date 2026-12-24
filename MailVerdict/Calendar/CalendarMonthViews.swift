@@ -2,7 +2,7 @@ import MailVerdictKit
 import SwiftUI
 
 /// One week of the month view: the week number at the left edge, each day's number (today red,
-/// the selected day in a filled circle, days of other months grey), up to four titles a day as
+/// the selected day in a filled circle, days of other months grey), up to `lanes` titles a day as
 /// tinted chips (an all-day event, or one over several days, a filled bar across its days) and
 /// "+3" for what does not fit. A day not known yet shows a hollow dot instead of looking free.
 /// The whole day is one target: a tap opens it in List or Day. Text stops growing at the default
@@ -14,22 +14,28 @@ struct CalendarMonthWeekRow: View {
     let focus: MVCalendarMonth
     let openDay: (MVCalendarDay) -> Void
     let create: ((MVCalendarDay) -> Void)?
+    /// Four upright; fewer on a short window, so three weeks stand in sight.
+    var lanes = MVCalendarMonthWeek.lanes
 
     static let numberColumn: CGFloat = 26
     static let dayHeight: CGFloat = 32
     static let laneHeight: CGFloat = 19
     static let moreHeight: CGFloat = 15
 
+    /// A row's height without its lanes: the divider, the day number, the "+3" and the room under it.
+    static let fixedHeight: CGFloat = 1 + dayHeight + moreHeight + 6
+
     /// A row as it is measured: every row has the same height whatever it holds.
-    static func sample(store: MVCalendarStore) -> CalendarMonthWeekRow {
+    static func sample(store: MVCalendarStore, lanes: Int) -> CalendarMonthWeekRow {
         let index = MVCalendarMonthIndex(around: store.today, firstWeekday: store.clock.firstWeekday)
         return CalendarMonthWeekRow(
             store: store, week: index.week(of: store.today), index: index, focus: store.today.calendarMonth,
-            openDay: { _ in }, create: nil)
+            openDay: { _ in }, create: nil, lanes: lanes)
     }
 
     var body: some View {
-        let row = MVCalendarMonthBuilder.week(week, in: index, focus: focus, input: MVCalendarGridInput(store: store))
+        let row = MVCalendarMonthBuilder.week(
+            week, in: index, focus: focus, input: MVCalendarGridInput(store: store), lanes: lanes)
         VStack(spacing: 0) {
             Divider()
             HStack(alignment: .top, spacing: 0) {
@@ -45,7 +51,7 @@ struct CalendarMonthWeekRow: View {
                 CalendarMonthWeekBody(row: row, openDay: openDay, create: create)
             }
         }
-        .frame(height: 1 + Self.dayHeight + Self.laneHeight * CGFloat(MVCalendarMonthWeek.lanes) + Self.moreHeight + 6)
+        .frame(height: Self.fixedHeight + Self.laneHeight * CGFloat(lanes))
         .dynamicTypeSize(...DynamicTypeSize.large)
     }
 }

@@ -511,6 +511,19 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(week.days[2].accessibilityLabel, "Wednesday 23 December, 1 event")
     }
 
+    func testAMonthWeekWithFewerLanesCountsWhatItDoesNotShow() async {
+        let store = await makeStore()
+        let index = MVCalendarMonthIndex(around: today, firstWeekday: .monday)
+        let input = MVCalendarGridInput(store: store)
+        let full = MVCalendarMonthBuilder.week(
+            index.week(of: today), in: index, focus: CalendarFixture.month(2026, 12), input: input)
+        let two = MVCalendarMonthBuilder.week(
+            index.week(of: today), in: index, focus: CalendarFixture.month(2026, 12), input: input, lanes: 2)
+        XCTAssertEqual(full.days[0].more, 0, "today's four events fit four lanes")
+        XCTAssertLessThan(two.items.map(\.lane).max() ?? 0, 2)
+        XCTAssertGreaterThan(two.days[0].more, 0, "what two lanes cannot show of today's four is counted")
+    }
+
     func testInMonthTheFirstOfAMonthNamesItsMonth() async {
         let store = await makeStore()
         let index = MVCalendarMonthIndex(around: today, firstWeekday: .monday)

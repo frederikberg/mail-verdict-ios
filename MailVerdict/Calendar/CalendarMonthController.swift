@@ -23,11 +23,16 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
     var bottomInset: CGFloat = 0 {
         didSet { if bottomInset != oldValue { applyInsets() } }
     }
+    /// A short window: the rows show as many lanes as let three weeks stand in sight.
+    var isShort = false {
+        didSet { if isShort != oldValue { viewIfLoaded?.setNeedsLayout() } }
+    }
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let index: MVCalendarMonthIndex
     private var rowHeight: CGFloat = 116
-    private var measuredFor: (UIContentSizeCategory, CGFloat)?
+    private var measuredFor: (UIContentSizeCategory, CGFloat, Int)?
+    private var lanes = MVCalendarMonthWeek.lanes
     private var hasOpened = false
     /// The month the rows grey everything else against: the month in view.
     private(set) var focus: MVCalendarMonth
@@ -83,16 +88,23 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
         tableView.verticalScrollIndicatorInsets.bottom = bottom
     }
 
-    /// One height for every week row, from the fullest sample: four lanes and a "+3".
+    /// One height for every week row, from the fullest sample: every lane and a "+3". The rows run
+    /// under the slot and the home indicator, so the lanes are fitted to the view's whole height.
     private func measureIfNeeded() {
         let category = traitCollection.preferredContentSizeCategory
         let width = tableView.bounds.width
-        guard width > 0, measuredFor.map({ $0.0 != category || $0.1 != width }) ?? true else { return }
+        let wanted = MVCalendarChrome(view: .month, isShort: isShort).monthLanes(
+            visible: Double(tableView.bounds.height), fixed: Double(CalendarMonthWeekRow.fixedHeight),
+            lane: Double(CalendarMonthWeekRow.laneHeight))
+        guard width > 0, measuredFor.map({ $0.0 != category || $0.1 != width || $0.2 != wanted }) ?? true
+        else { return }
         let top = topWeek
-        measuredFor = (category, width)
+        measuredFor = (category, width, wanted)
+        lanes = wanted
         let dynamicType = DynamicTypeSize(category) ?? .large
         let host = UIHostingController(
-            rootView: CalendarMonthWeekRow.sample(store: store).environment(\.dynamicTypeSize, dynamicType))
+            rootView: CalendarMonthWeekRow.sample(store: store, lanes: lanes).environment(
+                \.dynamicTypeSize, dynamicType))
         host.safeAreaRegions = []
         let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         let scale = max(traitCollection.displayScale, 1)
@@ -176,7 +188,7 @@ final class CalendarMonthController: UIViewController, UITableViewDataSource, UI
         CalendarMonthWeekRow(
             store: store, week: week, index: index, focus: focus,
             openDay: { [weak self] day in self?.callbacks.openDay(day) },
-            create: callbacks.create)
+            create: callbacks.create, lanes: lanes)
     }
 
     // MARK: - Scrolling
@@ -277,15 +289,18 @@ struct CalendarMonthView: UIViewControllerRepresentable {
     let store: MVCalendarStore
     let callbacks: CalendarMonthController.Callbacks
     let bottomInset: CGFloat
+    let isShort: Bool
 
     func makeUIViewController(context: Context) -> CalendarMonthController {
         let controller = CalendarMonthController(store: store, callbacks: callbacks)
         controller.bottomInset = bottomInset
+        controller.isShort = isShort
         return controller
     }
 
     func updateUIViewController(_ controller: CalendarMonthController, context: Context) {
         controller.callbacks = callbacks
         controller.bottomInset = bottomInset
+        controller.isShort = isShort
     }
 }

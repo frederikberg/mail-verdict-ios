@@ -274,7 +274,9 @@ struct PersonScreen: View {
     private func announce(_ message: String, undo: @escaping @MainActor @Sendable () async -> Void) {
         let action: @Sendable () -> Void = { Task { @MainActor in await undo() } }
         environment.toasts.show(
-            MVToast(variant: .success, message: message, duration: MVToast.undoSeconds, actionTitle: "Undo", action: action))
+            MVToast(
+                variant: .success, message: message, duration: MVToast.undoSeconds, actionTitle: "Undo", action: action)
+        )
     }
 
     private func deleteContact() {

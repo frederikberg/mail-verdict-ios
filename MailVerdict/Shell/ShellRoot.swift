@@ -2,7 +2,8 @@ import MailVerdictKit
 import SwiftUI
 
 /// The root of the app's one navigation stack: Mailboxes, the calendar or the contacts list, with
-/// the bar that switches between them as its bottom inset. Pushed screens cover the root and its
+/// the bar that switches between them as its bottom inset, or in a short window (a phone on its
+/// side) as a rail at its leading edge, where a row under the content would take its height. Pushed screens cover the root and its
 /// bar alike. Without the calendar and contacts areas this is Mailboxes alone, with its own
 /// bottom bar, exactly as before the areas existed.
 struct ShellRoot: View {
@@ -34,7 +35,8 @@ struct ShellRoot: View {
 
     private var shelled: some View {
         root
-            .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !shell.isShortWindow { bar } }
+            .safeAreaInset(edge: .leading, spacing: 0) { if shell.isShortWindow { rail } }
             .task { await readServers() }
             .task(id: shell.areasAreReachable) { holdCalendarStore() }
             .onChange(of: connection.calendarServers.hasCalendarServer) { _, has in
@@ -78,6 +80,17 @@ struct ShellRoot: View {
                 } action: { height in
                     shell.barHeight = Double(height)
                 }
+        }
+    }
+
+    /// The same bar standing at the leading edge; nothing floats above it, so it lifts nothing.
+    @ViewBuilder
+    private var rail: some View {
+        if shell.barShows(path: []) {
+            ShellBar(
+                shell: shell, invitations: calendarStore?.invitationCount, isRail: true, search: search, create: create
+            )
+            .onAppear { shell.barHeight = 0 }
         }
     }
 

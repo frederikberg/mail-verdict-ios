@@ -71,12 +71,15 @@ struct CalendarViewMenu: View {
 
 /// Day, 3 Days, Week and Month under the calendar's top: the month (in Month the month in view,
 /// with no strip to open), the week strip in Day (the month strip in every grid while open), the
-/// lines that say what waits, then the grid or the month. The List is the screen's own.
+/// lines that say what waits, then the grid or the month. The List is the screen's own. On a short
+/// window the bar's row names the month or the day, and nothing but the grid's own column headers
+/// and all-day area stand above the hours (`MVCalendarChrome`).
 struct CalendarTimeViews<Lines: View>: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
     let store: MVCalendarStore
     let choice: MVCalendarViewChoice
+    let chrome: MVCalendarChrome
     /// The height of the slot the screen draws over the bottom.
     let slotHeight: CGFloat
     @Binding var today: MVTodayDirection
@@ -84,7 +87,8 @@ struct CalendarTimeViews<Lines: View>: View {
 
     @State private var moves: MVCalendarMoveStore
     @State private var showsMonth = false
-    @State private var monthInView: MVCalendarMonth?
+    /// The month the month view shows, the screen's, which names it in the bar on a short window.
+    @Binding var monthInView: MVCalendarMonth?
     /// What covers the bottom edge from the outside: the home indicator, and the bar's row while
     /// the bar shows; with the slot, the grid's and the month's bottom inset, as the List's.
     @State private var bottomSafeArea: CGFloat = 0
@@ -95,23 +99,27 @@ struct CalendarTimeViews<Lines: View>: View {
 
     init(
         environment: AppEnvironment, connection: AppEnvironment.Connection, store: MVCalendarStore,
-        choice: MVCalendarViewChoice, slotHeight: CGFloat, today: Binding<MVTodayDirection>,
-        @ViewBuilder lines: () -> Lines
+        choice: MVCalendarViewChoice, chrome: MVCalendarChrome, slotHeight: CGFloat,
+        today: Binding<MVTodayDirection>, monthInView: Binding<MVCalendarMonth?>, @ViewBuilder lines: () -> Lines
     ) {
         self.environment = environment
         self.connection = connection
         self.store = store
         self.choice = choice
+        self.chrome = chrome
         self.slotHeight = slotHeight
         _today = today
+        _monthInView = monthInView
         self.lines = lines()
         _moves = State(initialValue: CalendarViewsHolder.shared.moves(for: store, connection: connection))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            if choice.current == .day || (showsMonth && choice.current != .month) {
+            if !chrome.titleInBar {
+                header
+            }
+            if chrome.showsStrip(monthOpen: showsMonth) {
                 CalendarStripView(store: store, showsMonth: $showsMonth)
             }
             lines
@@ -163,10 +171,12 @@ struct CalendarTimeViews<Lines: View>: View {
     @ViewBuilder
     private func content(bottomInset: CGFloat) -> some View {
         if choice.current == .month {
-            CalendarMonthView(store: store, callbacks: monthCallbacks, bottomInset: bottomInset)
+            CalendarMonthView(
+                store: store, callbacks: monthCallbacks, bottomInset: bottomInset, isShort: chrome.isShort)
         } else {
             CalendarGridView(
-                store: store, moves: moves, view: choice.current, callbacks: gridCallbacks, bottomInset: bottomInset
+                store: store, moves: moves, view: choice.current, callbacks: gridCallbacks, bottomInset: bottomInset,
+                compactHeaders: chrome.compactDayHeaders
             )
             .id(choice.current)
         }
@@ -269,7 +279,8 @@ enum CalendarMoveToast {
         toasts.show(
             MVToast(
                 variant: outcome.failed ? .error : .info, message: outcome.message,
-                duration: outcome.failed ? 0 : MVToast.undoSeconds, actionTitle: undo == nil ? nil : "Undo", action: undo))
+                duration: outcome.failed ? 0 : MVToast.undoSeconds, actionTitle: undo == nil ? nil : "Undo",
+                action: undo))
     }
 }
 

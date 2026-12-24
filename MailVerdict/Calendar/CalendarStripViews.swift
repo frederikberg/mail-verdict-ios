@@ -174,8 +174,37 @@ struct CalendarStripWeekRow: View {
 struct CalendarStripDayCell: View {
     let day: MVCalendarStripDay
     let showsLetter: Bool
+    /// One line, the letter beside a smaller number and no dots: a day column's header on a short
+    /// window, where the grid under it shows the day's events anyway.
+    var compact = false
 
     var body: some View {
+        if compact { compactCell } else { fullCell }
+    }
+
+    private var compactCell: some View {
+        HStack(spacing: 4) {
+            Text(day.letter)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text("\(day.day.day)")
+                .font(.subheadline.weight(day.isToday || day.isSelected ? .semibold : .regular).monospacedDigit())
+                .foregroundStyle(numberStyle)
+                .frame(minWidth: 28, minHeight: 28)
+                .background {
+                    if day.isSelected {
+                        Circle().fill(day.isToday ? MVPalette.calendarNow : Color.primary)
+                    }
+                }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(day.isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var fullCell: some View {
         VStack(spacing: 4) {
             if showsLetter {
                 Text(day.letter)

@@ -20,14 +20,19 @@ import SwiftUI
 
         let id: String
         let destination: Destination
+        /// The phone on its side. Every launch turns the screen to what its entry (or the launch's
+        /// `-MVFixtureLandscape`) asks for before navigating (`FixtureOrientation`), so a landscape
+        /// picture never leaves the simulator on its side for the next screen of a sweep.
+        let landscape: Bool
         let prepare: (@MainActor @Sendable (AppEnvironment, AppEnvironment.Connection) async -> Void)?
 
         init(
-            id: String, destination: Destination,
+            id: String, destination: Destination, landscape: Bool = false,
             prepare: (@MainActor @Sendable (AppEnvironment, AppEnvironment.Connection) async -> Void)? = nil
         ) {
             self.id = id
             self.destination = destination
+            self.landscape = landscape
             self.prepare = prepare
         }
 
@@ -42,6 +47,18 @@ import SwiftUI
 
         func matchesCompose(_ intent: ComposeIntent) -> Bool {
             destination == .compose(intent)
+        }
+    }
+
+    /// Turns the screen upright or on its side for a fixture launch, before anything is navigated
+    /// to: the simulator keeps the orientation the last app asked for, and nothing else turns it back.
+    @MainActor
+    enum FixtureOrientation {
+        static func turn(landscape: Bool) {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
+            else { return }
+            let wanted: UIInterfaceOrientationMask = landscape ? .landscapeRight : .portrait
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: wanted))
         }
     }
 

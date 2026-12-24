@@ -42,6 +42,10 @@ private struct ConnectedShell: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// The window's whole height, its safe areas included.
+    @State private var windowHeight: CGFloat = 0
+
     var body: some View {
         ZStack {
             NavigationStack(path: Bindable(environment).navigationPath) {
@@ -71,6 +75,12 @@ private struct ConnectedShell: View {
         }
         .environment(\.mvImageLoader, connection.imageLoader)
         .environment(\.mvApiClient, connection.apiClient)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+        } action: { height in
+            windowHeight = height
+        }
+        .onChange(of: isShortWindow, initial: true) { _, short in environment.shell.isShortWindow = short }
         .sheet(item: Bindable(environment).presentedCompose) { intent in
             ComposerScreen(intent: intent, environment: environment, connection: connection)
         }
@@ -83,6 +93,10 @@ private struct ConnectedShell: View {
                 navigateToFixtureScreenshotTargetIfNeeded()
             }
         #endif
+    }
+
+    private var isShortWindow: Bool {
+        MVShortWindow.isShort(height: Double(windowHeight), verticalSizeClassIsCompact: verticalSizeClass == .compact)
     }
 
     /// What floats at the bottom (a toast, the undo-send capsule) sits above the bar while the bar
@@ -109,6 +123,7 @@ private struct ConnectedShell: View {
             }
             DebugLogBuffer.shared.append(
                 .info, "navigation", "fixture target '\(targetId)': entry found, destination=\(entry.destination)")
+            FixtureOrientation.turn(landscape: entry.landscape || MVFixtureLaunch.isLandscape())
             switch entry.destination {
             case .root, .area:
                 // Mailboxes is on screen already; an area's root was restored at launch, the way a

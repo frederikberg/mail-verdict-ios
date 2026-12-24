@@ -10,6 +10,9 @@
 #                 matching nothing fails.
 #   PROBE         a script sourced at the end; $udid, $bundle and `terminate_and_wait` are in scope
 #   CONTENT_SIZE  `accessibility-large` for the large Dynamic Type sweep
+#   ORIENTATION   `landscape` turns every screen on its side; otherwise each launch turns the screen
+#                 upright unless its own entry is a landscape one, so one landscape screen never
+#                 leaves the simulator on its side for the next
 set -o pipefail
 # shellcheck source=lib.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
@@ -117,6 +120,9 @@ done
 content_size_args=()
 if [ "${CONTENT_SIZE:-default}" = "accessibility-large" ]; then
   content_size_args=(-UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL)
+fi
+if [ "${ORIENTATION:-portrait}" = "landscape" ]; then
+  content_size_args+=(-MVFixtureLandscape YES)
 fi
 
 while IFS= read -r id; do

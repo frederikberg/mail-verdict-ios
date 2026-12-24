@@ -9,15 +9,22 @@ import SwiftUI
 /// none, so a tab is under the thumb where it was a moment ago. Behind the row the screen fades
 /// to its own background, so what scrolls under the bar ends softly instead of reading through
 /// the glass. Its text stops growing at the largest ordinary size; a long press on a tab shows
-/// its name large, as the system's tab bars do.
+/// its name large, as the system's tab bars do. As a rail (a short window) the same pieces stand
+/// one under the other at the leading edge, beside the content rather than over it, scrolling
+/// when the window is lower than they are.
 struct ShellBar: View {
     let shell: MVShell
     /// Waiting invitation items, the Calendar tab's amber badge.
     let invitations: Int?
+    var isRail = false
     let search: () -> Void
     let create: () -> Void
 
     var body: some View {
+        if isRail { rail } else { row }
+    }
+
+    private var row: some View {
         HStack(spacing: 10) {
             tabs
             searchButton
@@ -29,6 +36,26 @@ struct ShellBar: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .background(alignment: .bottom) { ShellBarBackdrop(area: shell.shownArea) }
     }
+
+    private var rail: some View {
+        ScrollView(.vertical) {
+            VStack(spacing: 10) {
+                tabs.frame(width: ShellBar.railWidth)
+                searchButton
+                createButton
+            }
+            .padding(.vertical, 8)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .background { ShellRailBackdrop(area: shell.shownArea) }
+    }
+
+    /// The rail's tabs: wide enough for a tab's name under its symbol.
+    static let railWidth: CGFloat = 68
 
     @ViewBuilder
     private var searchButton: some View {
@@ -51,7 +78,8 @@ struct ShellBar: View {
     }
 
     private var tabs: some View {
-        HStack(spacing: 0) {
+        let layout = isRail ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
             ForEach(MVRootArea.allCases) { area in
                 ShellTab(
                     area: area, selected: area == shell.shownArea,
@@ -199,6 +227,18 @@ private struct ShellBarBackdrop: View {
     /// Mailboxes is a grouped list on its grey; the calendar and the contacts are plain lists.
     private var background: Color {
         area == .mail ? Color(uiColor: .systemGroupedBackground) : Color(uiColor: .systemBackground)
+    }
+}
+
+/// What lies behind the rail: the screen's own background, so the rail reads as the screen's
+/// edge, not as a strip of another colour.
+private struct ShellRailBackdrop: View {
+    let area: MVRootArea
+
+    var body: some View {
+        (area == .mail ? Color(uiColor: .systemGroupedBackground) : Color(uiColor: .systemBackground))
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }
 
