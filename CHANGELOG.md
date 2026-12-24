@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Calendar search kept only part of a word typed in one go ("plan" of "planning"), and after
   clearing the field nothing typed arrived.
+- Contacts search could drop the last letters of a word typed quickly while results came in
+  ("whitfi" of "whitfield"). In the quick sheet, a line typed the moment it opened is no longer
+  replaced by the draft kept from last time; that draft is offered above the line instead.
 - The invitations list said "Forwarded by" for an organizer's own mail, and named senders in their
   raw `"Name" <address>` form; a person's mail rows did too.
 - An add made offline kept saying "Saved on this phone, waiting for a connection" in the quick sheet
