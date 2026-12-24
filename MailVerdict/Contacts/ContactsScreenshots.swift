@@ -11,8 +11,9 @@ import MailVerdictKit
     /// (k3-5) and its end with the birthday wheels open (k3-3), new from the mail (k3-4), with a
     /// restored draft (k3-draft), that draft discarded with its Undo (k3-discarded), after the server
     /// refused a save (k3-refused), with a phone line just removed and its Undo (k3-removed), with only
-    /// a note typed and the reason Save is off pinned under the bar (k3-saveoff), and a new contact
-    /// for one person while another's waits unfinished (k3-waiting); a group's contacts
+    /// a note typed and the reason Save is off pinned under the bar (k3-saveoff), with a phone line
+    /// that holds no digit and its reason under it (k3-phone-no-digit), and a new contact for one
+    /// person while another's waits unfinished (k3-waiting); a group's contacts
     /// opened from a person's page (k1-group); the contact with a photo (in k1-1's first rows and
     /// row of faces, its page k2-photo), the one with a very long name (its row k1-long, its page
     /// k2-long) and the one with no name (the list's end k1-nameless, its page k2-nameless).
@@ -117,6 +118,14 @@ import MailVerdictKit
                         _ = await ContactsFixtures.activeFormStore?.save()
                         try? await Task.sleep(for: .milliseconds(300))
                     }),
+                editForm("k3-phone-no-digit") {
+                    // Words typed into a phone line: the line says why, Save is off, nothing above moves.
+                    ContactsFixtures.activeFormStore?.update {
+                        $0.phones.append(MVContactForm.Entry(type: "work", value: "Lead designer"))
+                    }
+                    ContactsDebugState.shared.requestFormScroll(to: "phones")
+                    try? await Task.sleep(for: .milliseconds(300))
+                },
                 editForm("k3-removed") {
                     guard let store = ContactsFixtures.activeFormStore, store.form.phones.count > 1 else { return }
                     store.removeEntry(store.form.phones[1].id, from: .phones)

@@ -276,6 +276,16 @@ public struct MVContactForm: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// The phone lines that hold something but no digit at all ("Lead designer"): never a number
+    /// anyone can call, so the form is not saved while one stands. Letters beside digits stay
+    /// allowed ("+49 171 555 0142 ext 12"). Said at the line, not in the band under the bar, so no
+    /// field moves while it is typed.
+    public var phonesWithoutDigit: Set<UUID> {
+        Set(phones.filter { Self.filled($0.value) && !$0.value.contains(where: \.isNumber) }.map(\.id))
+    }
+
+    public static let phoneNeedsDigit = "A phone number needs at least one digit."
+
     /// What the list and the page will call the contact while no name is typed: its company, else
     /// its first mail address, else its first number, the order the server names such a card by.
     /// `nil` while a name is typed, or while nothing could name it (Save then says why it is off).
