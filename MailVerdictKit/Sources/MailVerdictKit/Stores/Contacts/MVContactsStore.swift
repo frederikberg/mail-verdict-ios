@@ -865,10 +865,7 @@ public final class MVContactsStore {
     /// Names only what works: adding is offered only with a book that takes new contacts.
     public var emptyBookText: String {
         let writable = writableAddressbooks
-        guard !addressbooks.isEmpty else {
-            return
-                "Your calendar server lists no address book right now, so nothing can be added here. If it had one before, the server may no longer let MailVerdict in: try Sync now under Calendar settings, or change its password on the web."
-        }
+        guard !addressbooks.isEmpty else { return Self.noAddressbookText }
         guard !writable.isEmpty else {
             return "Your address books are empty and read-only, so contacts cannot be added from this phone."
         }
@@ -883,6 +880,18 @@ public final class MVContactsStore {
     /// The empty book's heading: a server listing no address book is not an empty one.
     public var emptyBookTitle: String {
         addressbooks.isEmpty ? "No address book found" : "No contacts yet"
+    }
+
+    static let noAddressbookText =
+        "Your calendar server lists no address book right now, so nothing can be added here. If it had one before, the server may no longer let MailVerdict in: try Sync now under Calendar settings, or change its password on the web."
+
+    /// Why a new contact cannot be begun here, said instead of opening a form that cannot be
+    /// saved (the bar's create button, the New Contact shortcut); `nil` while one can, or while
+    /// the server has not yet said which address books there are.
+    public var newContactRefusal: String? {
+        guard completedAt != nil, writableAddressbooks.isEmpty else { return nil }
+        guard !addressbooks.isEmpty else { return "No address book found. \(Self.noAddressbookText)" }
+        return "Your address books are read-only, so contacts cannot be added from this phone."
     }
 
     /// The book holds nothing at all, as the server confirmed.
