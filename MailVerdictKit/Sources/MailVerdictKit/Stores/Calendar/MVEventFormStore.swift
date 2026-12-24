@@ -561,7 +561,10 @@ public final class MVEventFormStore {
             let outcome: Outcome
             switch mode {
             case .new:
-                guard let request = form.createRequest(timeZone: timeZone, uid: uid, notify: notify) else { return nil }
+                guard
+                    let request = form.createRequest(
+                        timeZone: timeZone, uid: uid, notify: notify, sourceMessageId: form.sourceMessageId)
+                else { return nil }
                 do {
                     let created = try await calendarStore.create(request)
                     outcome = .saved(key: created.id, message: MVEventWriteMessage.added(created, mailChosen: notify))

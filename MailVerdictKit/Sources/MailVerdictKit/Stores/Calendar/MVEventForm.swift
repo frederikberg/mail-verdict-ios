@@ -90,6 +90,9 @@ public struct MVEventForm: Codable, Equatable, Sendable {
     /// Shown as Free: the event does not block time.
     public var free: Bool
     public var notes: String
+    /// The mail a new event was begun from (the quick sheet's "New event from this mail", carried
+    /// on by More), which the server links the event to. Not a field of the form.
+    public var sourceMessageId: UUID? = nil
 
     public init(
         title: String = "", allDay: Bool = true, startDay: MVCalendarDay, startMinute: Int = 9 * 60,
@@ -368,6 +371,7 @@ public struct MVEventForm: Codable, Equatable, Sendable {
     /// since. Stable across launches (FNV-1a over sorted-key JSON), never a security measure.
     public var fingerprint: String {
         var shown = self
+        shown.sourceMessageId = nil
         shown.guests = guests.map { Guest(email: $0.email.lowercased()) }.sorted { $0.email < $1.email }
         shown.place = trimmedPlace
         shown.title = trimmedTitle
