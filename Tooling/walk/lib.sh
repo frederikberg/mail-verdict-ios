@@ -38,10 +38,15 @@ terminate() {
   done
 }
 
-# shot NN name: the picture plus the accessibility tree beside it.
+# shot NN name: the picture plus the accessibility tree beside it, numbered in the order taken so
+# a step's pictures sort as they happened.
+shots=0
 shot() {
-  sim_screenshot "$udid" "$OUT/$1-$2.png" > /dev/null 2>&1
-  idb ui describe-all --json --udid "$udid" > "$OUT/$1-$2.ax.json" 2>> "$OUT/idb-errors.log" || true
+  shots=$((shots + 1))
+  local base
+  base=$OUT/$1-$(printf %02d "$shots")-$2
+  sim_screenshot "$udid" "$base.png" > /dev/null 2>&1
+  idb ui describe-all --json --udid "$udid" > "$base.ax.json" 2>> "$OUT/idb-errors.log" || true
 }
 
 # state NN name route: one bridge route's answer beside the pictures.
@@ -50,22 +55,72 @@ state() { bridge "$3" -o "$OUT/$1-$2.json" 2> /dev/null || echo '{"unanswered": 
 # field file filter: a jq filter's answer on a saved file, empty when it has none.
 field() { jq -r "$2 // empty" "$1" 2> /dev/null; }
 
-# frame label: "x y" of the centre of the first accessibility element with that label, in points.
-frame() {
-  idb ui describe-all --json --udid "$udid" 2>> "$OUT/idb-errors.log" | python3 -c "
-import json, sys
-want = sys.argv[1]
-for e in json.load(sys.stdin):
-    if (e.get('AXLabel') or '') == want:
-        f = e['frame']; print(int(f['x'] + f['width'] / 2), int(f['y'] + f['height'] / 2)); break
-" "$1"
+# ax: the accessibility tree now, as JSON. A system alert over the app is in it too.
+ax() { idb ui describe-all --json --udid "$udid" 2>> "$OUT/idb-errors.log"; }
+
+# find <jq condition on an element>: "x y" of the centre of the first element meeting it.
+find_el() {
+  ax | jq -r "[.[] | select($1)][0] | select(. != null)
+    | \"\(.frame.x + .frame.width / 2 | floor) \(.frame.y + .frame.height / 2 | floor)\"" 2> /dev/null
 }
 
-# tap label: a real touch on the element; fails when nothing carries the label.
-tap() {
+# The conditions the steps use: a label equal to, a label containing, an identifier.
+is_label() { printf '(.AXLabel // "") == "%s"' "$1"; }
+has_label() { printf '((.AXLabel // "") | contains("%s"))' "$1"; }
+is_id() { printf '(.AXUniqueId // "") == "%s"' "$1"; }
+
+# tap_on <condition>: a real touch on the first element meeting it; fails when none does.
+tap_on() {
   local at
-  at=$(frame "$1")
+  at=$(find_el "$1")
   [ -n "$at" ] || return 1
   # shellcheck disable=SC2086
   idb ui tap $at --udid "$udid" 2>> "$OUT/idb-errors.log"
+}
+
+# tap label: the first element with exactly that label.
+tap() { tap_on "$(is_label "$1")"; }
+
+# wait_for <condition> [seconds]: until an element meets it.
+wait_for() {
+  local deadline=$((SECONDS + ${2:-15}))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    [ -n "$(find_el "$1")" ] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+type_text() { idb ui text "$1" --udid "$udid" 2>> "$OUT/idb-errors.log"; }
+
+# The Return key, as a hardware keyboard sends it (HID usage 40).
+press_return() { idb ui key 40 --udid "$udid" 2>> "$OUT/idb-errors.log"; }
+
+swipe() { idb ui swipe "$@" --udid "$udid" 2>> "$OUT/idb-errors.log"; }
+
+# Whatever iOS put over the app that a person would answer first: the notification permission
+# alert. Answered with Allow, as the walk's owner would.
+answer_alerts() {
+  tap_on "$(is_label Allow)" 2> /dev/null && sleep 1
+  return 0
+}
+
+# A fresh start of a step: the app relaunched, at its area's root, alerts answered.
+fresh() {
+  terminate
+  launch || return 1
+  sleep 3
+  answer_alerts
+  bridge /session/home -X POST -o /dev/null 2> /dev/null
+  sleep 1
+}
+
+# api <path>: the server's own answer, through the forward. The development stack acts as the
+# owner for a request without a token.
+api() { curl -sS --max-time 15 -H 'Accept: application/json' "$SERVER/api$1"; }
+
+# srv <verb>: `server-ctl.sh` on the server runner, over the walk's link.
+srv() {
+  # shellcheck disable=SC2046
+  ssh -o ControlPath="$RUNNER_TEMP/walk/link.sock" walk-server $(cat "$RUNNER_TEMP/walk/ctl") "$@"
 }

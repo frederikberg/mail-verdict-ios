@@ -3,7 +3,7 @@ name: Walk
 # Runs the simulator build against a real, seeded MailVerdict server and walks the app's screens,
 # a picture and the app's own state per step. Dispatch only:
 #
-#   gh workflow run walk.yml --ref <branch> -f steps=0
+#   gh workflow run walk.yml --ref <branch> -f steps=0,10,12
 #
 # Hosted runners cannot run containers on Apple silicon, so the server lives in its own job on
 # Linux: mail-verdict's development stack (`scripts/devstack.py`), seeded mail, calendars and
@@ -18,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       steps:
-        description: 'Comma-separated step numbers from Tooling/walk/walk.sh'
+        description: 'Comma-separated step numbers from Tooling/walk/walk.sh; 0 signs in and comes first'
         type: string
-        default: '0'
+        default: '0,10,11,12,13,14,15,16'
       server_ref:
         description: 'mail-verdict ref the server runs'
         type: string

@@ -3,8 +3,8 @@
     import Foundation
     import MailVerdictKit
 
-    /// `POST /session/sign-in` and `GET /session/state`, for a walk against a real server
-    /// (`Tooling/walk/`); both answer 404 unless the app was launched with `-MVWalk`.
+    /// `POST /session/sign-in`, `GET /session/state` and `POST /session/home`, for a walk against a
+    /// real server (`Tooling/walk/`); each answers 404 unless the app was launched with `-MVWalk`.
     ///
     /// The sign-in is the app's own: the sign-in coordinator reads the server's sign-in config,
     /// discovers the provider, sends the authorization request with PKCE and state, checks the
@@ -16,6 +16,7 @@
     ///     curl -X POST 127.0.0.1:8765/session/sign-in \
     ///       -d '{"backendURL":"http://127.0.0.1:18310","user":"owner"}'
     ///     curl 127.0.0.1:8765/session/state
+    ///     curl -X POST 127.0.0.1:8765/session/home
     enum SessionDebugRoutes {
         static func register(_ router: inout DebugRouter) {
             router.register("GET", "/session/state") { _ in
@@ -29,6 +30,18 @@
                 }
                 DispatchQueue.main.sync { MainActor.assumeIsolated { SessionDebugState.startSignIn(body) } }
                 return .message("signing in; /session/state reports the outcome")
+            }
+            // Back to the area's root, so each step of a walk starts where a person would start it
+            // and one step's leftover screen never becomes the next step's.
+            router.register("POST", "/session/home") { _ in
+                guard MVWalkLaunch.isEnabled() else { return notAWalk }
+                DispatchQueue.main.sync {
+                    MainActor.assumeIsolated {
+                        AppEnvironment.shared.presentedCompose = nil
+                        AppEnvironment.shared.navigationPath = []
+                    }
+                }
+                return .message("home")
             }
         }
 
