@@ -27,6 +27,32 @@
             /// it, so a real build can never silently keep a credential outside the Keychain.
             nonisolated(unsafe) private static var fixtureCredential: MVOidcTokens?
             private static let fixtureLock = NSLock()
+
+            /// A walk launch's credential when the Keychain refuses it, for the same reason as the
+            /// fixture credential above, but on disk: a walk relaunches the app and must come back
+            /// signed in. Consulted only in a walk launch, and only after the Keychain had nothing.
+            private static var walkCredentialFile: URL {
+                (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                    ?? FileManager.default.temporaryDirectory)
+                    .appendingPathComponent("walk-credential.json")
+            }
+
+            /// The status of the last credential write to the Keychain, and whether the walk's file
+            /// holds the credential: what the bridge's `/session/state` reports.
+            public struct WalkCredentialReport: Encodable, Sendable {
+                public let lastKeychainWriteStatus: Int32?
+                public let walkFileInUse: Bool
+            }
+
+            nonisolated(unsafe) private static var lastKeychainWriteStatus: OSStatus?
+
+            public static func walkCredentialReport() -> WalkCredentialReport {
+                fixtureLock.lock()
+                defer { fixtureLock.unlock() }
+                return WalkCredentialReport(
+                    lastKeychainWriteStatus: lastKeychainWriteStatus,
+                    walkFileInUse: FileManager.default.fileExists(atPath: walkCredentialFile.path))
+            }
         #endif
 
         /// The app's bundle identifier, which names the Keychain service and the access group. A
@@ -76,7 +102,13 @@
                     if let tokens = Self.fixtureCredential { return tokens }
                 }
             #endif
-            guard let data = readItem(account: credentialAccount) else { return nil }
+            var stored = readItem(account: credentialAccount)
+            #if DEBUG
+                if stored == nil, MVWalkLaunch.isEnabled() {
+                    stored = try? Data(contentsOf: Self.walkCredentialFile)
+                }
+            #endif
+            guard let data = stored else { return nil }
             switch MVStoredCredential.decode(data) {
             case .current(let tokens):
                 return tokens
@@ -96,11 +128,25 @@
         public func write(_ tokens: MVOidcTokens?) -> Bool {
             guard let tokens, tokens.isUsable, let data = try? JSONEncoder().encode(tokens) else {
                 removeItem(account: credentialAccount)
+                #if DEBUG
+                    try? FileManager.default.removeItem(at: Self.walkCredentialFile)
+                #endif
                 return true
             }
 
             let status = writeItem(data, account: credentialAccount)
             #if DEBUG
+                Self.fixtureLock.lock()
+                Self.lastKeychainWriteStatus = status
+                Self.fixtureLock.unlock()
+                if status != errSecSuccess, MVWalkLaunch.isEnabled() {
+                    let file = Self.walkCredentialFile
+                    try? FileManager.default.createDirectory(
+                        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    return
+                        (try? data.write(
+                            to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+                }
                 if status != errSecSuccess, MVFixtureLaunch.isEnabled() {
                     Self.fixtureLock.lock()
                     Self.fixtureCredential = tokens

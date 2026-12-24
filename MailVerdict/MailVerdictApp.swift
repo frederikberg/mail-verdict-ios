@@ -45,7 +45,7 @@ struct MailVerdictApp: App {
             NotificationsDebugRoutes.register, PushDebugRoutes.register, MailListDebugRoutes.register,
             ComposerDebugRoutes.register, ReaderDebugRoutes.register, ShellDebugRoutes.register,
             OrdersDebugRoutes.register, AssistantDebugRoutes.register, ContactsDebugRoutes.register,
-            CalendarDebugRoutes.register, CalendarGridDebugRoutes.register,
+            CalendarDebugRoutes.register, CalendarGridDebugRoutes.register, SessionDebugRoutes.register,
         ]
 
         static func make() -> DebugRouter {

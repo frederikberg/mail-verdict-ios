@@ -264,6 +264,7 @@ the required gate.
 | `Free checks` | compiles, tests pass, formatted; nightly, the vendored API contract still matches the backend | Linux | pull requests, manual dispatch, nightly |
 | `Mac` | the app target compiles and the built bundle declares what it needs; with the simulator lane (manual dispatch only) it also boots the app, screenshots every registered screen (fixture mode, no backend needed) and queries the debug bridge | macOS | pull requests that change the app, package, extension or project (through `Free checks`), manual dispatch, and before every `Release` upload |
 | `Release` | signs and ships the app to TestFlight | macOS | a `v*.*.*` tag, manual dispatch |
+| `Walk` | the simulator build against a real, seeded MailVerdict server (mail-verdict's development stack on a Linux runner, reached over an SSH forward through a Cloudflare quick tunnel), signed in through the app's own sign-in; a picture, the accessibility tree and the debug bridge's answers per step of `Tooling/walk/walk.sh` | Linux and macOS | manual dispatch |
 
 A dispatch can ask one question: `gh workflow run mac.yml -f only=list,reader-default` runs just those
 screens, and `-f script=<path>` sources a probe from the branch after them.
