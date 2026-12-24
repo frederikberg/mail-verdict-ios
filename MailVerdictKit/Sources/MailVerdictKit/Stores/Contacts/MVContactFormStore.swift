@@ -447,9 +447,11 @@ public final class MVContactFormStore {
         return form.saveBlockReason(isNew: isNew)
     }
 
-    /// An edit nothing was changed in has nothing to save, and says so by a grey Save.
+    /// An edit nothing was changed in has nothing to save, and says so by a grey Save; a phone
+    /// line without a digit keeps Save off too, its reason said at the line.
     public var canSave: Bool {
-        isOpen && openFailure == nil && saveBlockReason == nil && !isSaving && (isNew || isDirty)
+        isOpen && openFailure == nil && saveBlockReason == nil && form.phonesWithoutDigit.isEmpty && !isSaving
+            && (isNew || isDirty)
     }
 
     /// Sends the form. Returns the saved contact, or `nil` with `saveFailure` saying why and the
@@ -485,7 +487,7 @@ public final class MVContactFormStore {
             removals = []
             return saved
         } catch {
-            saveFailure = Self.failureText(error, saving: true, book: savingBookName)
+            saveFailure = Self.failureText(error, saving: true, book: savingBookName, isNew: isNew)
             return nil
         }
     }
@@ -514,15 +516,21 @@ public final class MVContactFormStore {
     }
 
     /// What the band under the bar says: what happened to the input, and no guessed cause. A
-    /// refused save names the book it was meant for and says the typing is kept.
-    static func failureText(_ error: Error, saving: Bool, book: String? = nil) -> String {
+    /// refused save names the book it was meant for and says the typing is kept; a save the
+    /// server answers with "not found" says what is gone (the contact, or for a new one its
+    /// address book) instead of the server's bare words.
+    static func failureText(_ error: Error, saving: Bool, book: String? = nil, isNew: Bool = false) -> String {
         if error.mvIsServerUnreachable {
             return saving
                 ? "Not saved: the server cannot be reached. What you typed is kept on this phone; save again when you are online."
                 : "Not deleted: the server cannot be reached."
         }
         guard saving else { return "Not deleted: \(error.mvUserMessage)" }
-        let reason = error.mvUserMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notFound = (error as? MVError)?.statusCode == 404
+        let reason =
+            notFound
+            ? (isNew ? "the address book is no longer on the server" : "the contact is no longer on the server")
+            : error.mvUserMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         let sentence = reason.hasSuffix(".") ? reason : "\(reason)."
         return "Not saved\(book.map { " in “\($0)”" } ?? ""): \(sentence) What you typed is kept."
     }

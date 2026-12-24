@@ -129,7 +129,7 @@ struct ContactFormScreen: View {
             Button("Save") { Task { await save() } }
                 .buttonStyle(.borderedProminent)
                 .disabled(!store.canSave)
-                .accessibilityHint(store.saveBlockReason ?? "")
+                .accessibilityHint(saveHint)
         }
         ToolbarItemGroup(placement: .keyboard) {
             Spacer()
@@ -139,6 +139,11 @@ struct ContactFormScreen: View {
                 Label("Hide", systemImage: "keyboard.chevron.compact.down")
             }
         }
+    }
+
+    /// Why Save is off: the band's reason, else a phone line's.
+    private var saveHint: String {
+        store.saveBlockReason ?? (store.form.phonesWithoutDigit.isEmpty ? "" : MVContactForm.phoneNeedsDigit)
     }
 
     private func attemptClose() {
@@ -455,9 +460,14 @@ struct ContactFormScreen: View {
         let layout = labelAndValue(stacked: list != .phones)
         return HStack(spacing: 10) {
             RemoveRowButton(title: removeTitle(list)) { store.removeEntry(id, from: kind) }
-            layout {
-                entryLabel(list, entry: entry)
-                entryField(list, entry: entry)
+            VStack(alignment: .leading, spacing: 4) {
+                layout {
+                    entryLabel(list, entry: entry)
+                    entryField(list, entry: entry)
+                }
+                if list == .phones, store.form.phonesWithoutDigit.contains(id) {
+                    Text(MVContactForm.phoneNeedsDigit).font(.footnote).foregroundStyle(MVPalette.destructive)
+                }
             }
         }
     }

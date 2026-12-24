@@ -207,6 +207,42 @@ final class ContactFormTests: XCTestCase {
         XCTAssertNil(created.first?.summary, "the server shows it by the number")
     }
 
+    func testAPhoneLineWithoutADigitKeepsTheContactFromBeingSaved() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (server, contacts) = await stores([contact])
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+        let line = MVContactForm.Entry(type: "work", value: "Lead designer")
+        store.update { $0.phones.append(line) }
+        XCTAssertEqual(store.form.phonesWithoutDigit, [line.id], "the line itself says why")
+        XCTAssertNil(store.saveBlockReason, "the band under the bar stays as it was: nothing moves")
+        XCTAssertFalse(store.canSave)
+        _ = await store.save()
+        let refused = await server.updates
+        XCTAssertTrue(refused.isEmpty, "nothing was sent")
+
+        store.update { form in
+            if let index = form.phones.firstIndex(where: { $0.id == line.id }) {
+                form.phones[index].value = "0241 555 12 ext 3"
+            }
+        }
+        XCTAssertTrue(store.form.phonesWithoutDigit.isEmpty, "letters beside digits are a number")
+        XCTAssertTrue(store.canSave)
+    }
+
+    func testASaveRefusedAsNotFoundSaysWhatIsGone() async {
+        let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
+        let (server, contacts) = await stores([contact])
+        await server.refuse(contact.id, with: MVError.detail("Not Found", statusCode: 404))
+        let store = form(.edit(contact.id), contacts, MVMemoryContactDrafts())
+        await store.open()
+        store.update { $0.jobTitle = "Designer" }
+        _ = await store.save()
+        XCTAssertEqual(
+            store.saveFailure,
+            "Not saved in “Personal”: the contact is no longer on the server. What you typed is kept.")
+    }
+
     func testAnEditNothingWasChangedInHasNothingToSave() async {
         let contact = lena(name: ContactNameIO(given: "Lena", family: "Hofmann"))
         let (_, contacts) = await stores([contact])
