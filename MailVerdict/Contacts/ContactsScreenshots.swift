@@ -4,7 +4,7 @@ import MailVerdictKit
 #if DEBUG
 
     /// The contacts screens' screenshot entries, named by the design's screen ids: the list (k1-1),
-    /// a search (k1-3), selecting several (k1-4), the empty address book (k4-4), the first read under
+    /// a search (k1-3), the bar's search opening it (k1-search), selecting several (k1-4), the empty address book (k4-4), the first read under
     /// way, the list offline and after a failed refresh; a person's page at its top (k2-1) and its
     /// end (k2-2), someone who is not a contact (k2-4) and a contact of a read-only address book
     /// (k4-3); the contact form editing (k3-1), asking for a custom label (k3-2), at its addresses
@@ -28,6 +28,15 @@ import MailVerdictKit
                     id: "k1-1", destination: .route(.contacts), prepare: { env, conn in await settleList(env, conn) }),
                 MVScreenshotEntry(
                     id: "k1-3", destination: .route(.contacts),
+                    prepare: { env, conn in
+                        let store = await settleList(env, conn)
+                        store.setQuery("web")
+                        _ = await poll { store.recentHits.isEmpty ? nil : true }
+                    }),
+                // The bar's search on Contacts: the list pushed with its field open and the
+                // keyboard up.
+                MVScreenshotEntry(
+                    id: "k1-search", destination: .route(.contactsSearch),
                     prepare: { env, conn in
                         let store = await settleList(env, conn)
                         store.setQuery("web")

@@ -74,7 +74,7 @@ final class ShellTests: XCTestCase {
         let shell = makeShell(on: false, servers: true)
         let areaRoutes: [Route] = [
             .calendar, event, .calendarInvitations, .calendarSearch, .calendarSettings, .calendarPage(UUID()),
-            .calendarSetup, .calendarServers, .contacts, .person(.contact(UUID())),
+            .calendarSetup, .calendarServers, .contacts, .contactsSearch, .person(.contact(UUID())),
             .person(.address(email: "a@example.org", name: nil)), .contactGroup("Family"), .addressBooks,
         ]
         for route in areaRoutes {

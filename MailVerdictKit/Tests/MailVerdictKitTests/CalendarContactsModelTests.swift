@@ -97,8 +97,8 @@ final class CalendarContactsModelTests: XCTestCase {
             .calendar,
             .calendarEvent(MVEventKey(objectId: UUID().uuidString.lowercased(), recurrenceId: "20261221T090000Z")),
             .calendarInvitations, .calendarSearch, .calendarSettings, .calendarPage(UUID()), .calendarSetup,
-            .contacts, .person(.contact(UUID())), .person(.address(email: "ada@example.org", name: nil)),
-            .addressBooks,
+            .contacts, .contactsSearch, .person(.contact(UUID())),
+            .person(.address(email: "ada@example.org", name: nil)), .addressBooks,
         ]
         XCTAssertTrue(routes.allSatisfy(\.isCalendarOrContacts))
         let decoded = try JSONDecoder().decode([Route].self, from: try JSONEncoder().encode(routes))
