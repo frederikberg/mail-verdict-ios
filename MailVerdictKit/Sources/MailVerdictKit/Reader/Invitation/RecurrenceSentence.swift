@@ -46,6 +46,19 @@ public enum RecurrenceSentence {
         return sentence(rule, start: start, calendar: calendar)
     }
 
+    /// The rule in two or three words, for a row that has a line for it and no more: "repeats
+    /// monthly", "repeats every 2 weeks", or "repeats" for a rule it cannot read; nil when it does
+    /// not repeat. Days, ends and conditions are left to the event's page.
+    public static func short(rrule: String?) -> String? {
+        guard let rrule, !rrule.isEmpty else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        guard let rule = parse(rrule, calendar: calendar) else { return "repeats" }
+        guard rule.interval > 1 else { return "repeats \(rule.freq.rawValue.lowercased())" }
+        let unit = ["DAILY": "days", "WEEKLY": "weeks", "MONTHLY": "months", "YEARLY": "years"][rule.freq.rawValue]!
+        return "repeats every \(rule.interval) \(unit)"
+    }
+
     private static func parse(_ rrule: String, calendar: Calendar) -> Rule? {
         var parts: [String: String] = [:]
         var body = rrule
