@@ -52,13 +52,36 @@ extension MVEventPageStore {
         return form
     }
 
-    /// The question Delete asks; always one, since nothing brings an event back.
+    /// The question Delete asks, which `deletesWithUndo` skips.
     public var deleteQuestion: MVEventQuestion? {
         guard let event = shownEvent else { return nil }
         return MVEventQuestion.forDelete(
             event: event, guests: otherGuests, organizedBySelf: organizedBySelf,
             from: calendarStore.drawRules.addressByCalendar[event.calendarId], clock: calendarStore.clock,
             now: calendarStore.now)
+    }
+
+    /// Delete goes at once with Undo: an event outside a series that mails nobody, where the
+    /// question would have nothing to ask.
+    public var deletesWithUndo: Bool { deleteQuestion?.asksNothing == true }
+
+    /// Takes the event off every view at once and sends the delete once `window` has passed,
+    /// unless the answer's `undo()` comes first. A delete the server refuses brings the event back
+    /// and says why through `failed`. `nil` where Delete asks first.
+    public func deleteWithUndo(
+        after window: Duration, failed: @escaping @MainActor (String) -> Void
+    ) -> MVHeldEventDelete? {
+        guard deletesWithUndo, let event = shownEvent else { return nil }
+        let held = MVHeldEventDelete(key: event.id, calendarStore: calendarStore)
+        calendarStore.holdDelete(event.id)
+        held.sending = Task { @MainActor [self] in
+            try? await Task.sleep(for: window)
+            guard !Task.isCancelled, !held.isUndone else { return }
+            let result = await delete(mail: false, wholeSeries: false)
+            calendarStore.releaseDelete(event.id)
+            if case .failed(let reason) = result { failed(reason) }
+        }
+        return held
     }
 
     public enum DeleteResult: Equatable, Sendable {
@@ -90,4 +113,29 @@ extension MVEventPageStore {
             return .failed("Not deleted: \(error.mvUserMessage)")
         }
     }
+}
+
+/// A delete that waits out its Undo. Undo before the time is over sends nothing and draws the
+/// event again; the app closing meanwhile sends nothing either, so the event stays.
+@MainActor
+public final class MVHeldEventDelete {
+    public let key: MVEventKey
+    public private(set) var isUndone = false
+    var sending: Task<Void, Never>?
+    private let calendarStore: MVCalendarStore
+
+    init(key: MVEventKey, calendarStore: MVCalendarStore) {
+        self.key = key
+        self.calendarStore = calendarStore
+    }
+
+    public func undo() {
+        guard !isUndone else { return }
+        isUndone = true
+        sending?.cancel()
+        calendarStore.releaseDelete(key)
+    }
+
+    /// The send itself, for whoever must wait for it.
+    public var sent: Task<Void, Never>? { sending }
 }

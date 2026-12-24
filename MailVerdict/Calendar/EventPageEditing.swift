@@ -40,7 +40,7 @@ struct EventPageEditingModifier: ViewModifier {
             .onChange(of: CalendarEditing.shared.pageAsksDelete) { _, asks in
                 guard asks else { return }
                 CalendarEditing.shared.pageAsksDelete = false
-                if let question = page.deleteQuestion { editing = .delete(question) }
+                if !page.deletesWithUndo, let question = page.deleteQuestion { editing = .delete(question) }
             }
         #endif
     }

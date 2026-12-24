@@ -126,6 +126,9 @@ public final class MVCalendarStore {
     /// Events the person declined while the calendar was open: drawn, struck through, until they
     /// leave the calendar, so a row does not vanish under the answer that hid it.
     public private(set) var keptDeclined: Set<String> = []
+    /// Events deleted while their Undo is still offered: drawn nowhere, sent to the server once
+    /// the Undo's time is over (`MVHeldEventDelete`).
+    public private(set) var heldDeletes: Set<MVEventKey> = []
     /// The phone's own Birthdays calendar, drawn from the contacts on the phone.
     public private(set) var birthdays: [MVEventKey: MVBirthdayEntry] = [:]
     /// The birthdays drawn: none while Birthdays is hidden.
@@ -533,7 +536,7 @@ public final class MVCalendarStore {
     /// drawn events and the queued ones.
     private func rebuild() {
         let rules = drawRules
-        let drawn = cache.events.values.filter(rules.draws)
+        let drawn = cache.events.values.filter { rules.draws($0) && !heldDeletes.contains($0.id) }
         let queuedByKey = Dictionary(queue.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let shownBirthdays = self.shownBirthdays
         let occurrences =
@@ -661,6 +664,12 @@ public final class MVCalendarStore {
         MVBirthdayCalendar.contactId(of: key).map { .person(.contact($0)) } ?? .calendarEvent(key)
     }
 
+    /// The event the server holds under `uid`, as the phone's copy has it: an event made here
+    /// that the queue has sent.
+    public func event(uid: String) -> EventInstance? {
+        cache.events.values.first { $0.uid == uid }
+    }
+
     public func queued(_ key: MVEventKey) -> MVQueuedEvent? { queue.first { $0.key == key } }
 
     public func queued(uid: String) -> MVQueuedEvent? { queue.first { $0.uid == uid } }
@@ -713,6 +722,19 @@ public final class MVCalendarStore {
         }
         rebuild()
         saveSoon()
+    }
+
+    /// Takes an event off every view while its delete waits for the Undo's time to pass.
+    public func holdDelete(_ key: MVEventKey) {
+        guard heldDeletes.insert(key).inserted else { return }
+        rebuild()
+    }
+
+    /// Undo, or the delete was sent: the event is drawn from the copy again (a sent delete has
+    /// taken it out of the copy by then).
+    public func releaseDelete(_ key: MVEventKey) {
+        guard heldDeletes.remove(key) != nil else { return }
+        rebuild()
     }
 
     /// The person declined this event here: it stays drawn, struck through, until they leave the

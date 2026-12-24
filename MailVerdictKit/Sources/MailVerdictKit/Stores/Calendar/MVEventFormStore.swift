@@ -517,7 +517,8 @@ public final class MVEventFormStore {
     /// The event's own zone when it differs from the phone's: "Lisbon". Times are shown and saved
     /// in the phone's zone; the server keeps the event in its own.
     public var otherZoneName: String? {
-        guard let event, !event.allDay, let id = event.tz, let zone = TimeZone(identifier: id),
+        guard let event, !event.allDay, let id = event.tz, MVEventPage.zoneNamesAPlace(id),
+            let zone = TimeZone(identifier: id),
             zone.secondsFromGMT(for: event.dtstart) != timeZone.secondsFromGMT(for: event.dtstart)
         else { return nil }
         return id.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? id

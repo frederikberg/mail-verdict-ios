@@ -177,7 +177,11 @@ struct CalendarEventPage: View {
                 editing = .form(EventFormRequest(mode: .new(prefill: prefill)))
             }
         case .delete:
-            if let question = page.deleteQuestion { editing = .delete(question) }
+            if page.deletesWithUndo {
+                deleteWithUndo()
+            } else if let question = page.deleteQuestion {
+                editing = .delete(question)
+            }
         case .shareAsText, .removeFromCalendar: break
         }
     }
@@ -199,6 +203,23 @@ struct CalendarEventPage: View {
     }
 
     /// A write the server refused, said where the person is, until they close it.
+    /// Nothing to ask: the event leaves at once, "Event deleted" offers Undo for as long as the
+    /// toast stands, and the delete is sent when that time is over.
+    private func deleteWithUndo() {
+        let toasts = environment.toasts
+        let stretch = toasts.assistiveTechnologyRunning ? MVToastStore.assistiveStretch : 1
+        guard
+            let held = page.deleteWithUndo(
+                after: .seconds(MVToast.undoSeconds * stretch),
+                failed: { reason in toasts.show(MVToast(variant: .error, message: reason, duration: 0)) })
+        else { return }
+        toasts.show(
+            MVToast(
+                variant: .success, message: "Event deleted", duration: MVToast.undoSeconds, actionTitle: "Undo",
+                action: { Task { @MainActor in held.undo() } }))
+        leave()
+    }
+
     private func report(_ failure: String?) {
         guard let failure else { return }
         environment.toasts.show(.init(variant: .warning, message: failure, duration: 0))
@@ -234,6 +255,8 @@ struct CalendarEventPage: View {
         case .calendar(let id):
             let manage = MVCalendarManageStore(calendarStore: store, backend: CalendarWrites.backend(connection))
             Task { report(await manage.setNotifies(id, true)) }
+        case .pushSettings:
+            environment.navigationPath.append(.notificationSettings)
         }
     }
 
