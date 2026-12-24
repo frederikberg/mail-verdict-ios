@@ -63,6 +63,13 @@ public struct MVEventQuestion: Equatable, Sendable {
 
     public var isDestructive: Bool { kind == .delete }
 
+    /// The same question under another title: a drop says what the hand just did.
+    func titled(_ title: String) -> MVEventQuestion {
+        MVEventQuestion(
+            kind: kind, title: title, message: message, change: change, scope: scope, seriesNote: seriesNote,
+            mail: mail, mailNote: mailNote)
+    }
+
     /// The change reaches every event of the series whatever is picked.
     public var forcesWholeSeries: Bool { seriesNote != nil }
 

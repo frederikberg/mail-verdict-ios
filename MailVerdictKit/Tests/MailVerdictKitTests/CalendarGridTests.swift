@@ -150,6 +150,25 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertTrue(nextWeek.columns.allSatisfy { $0.nowMinute == nil })
     }
 
+    /// A finger just above or below a short event takes it; farther off it takes nothing, and
+    /// between two events it takes the nearer one. A block under the finger always wins.
+    func testAFingerBesideAShortEventTakesItAndTheNearerOfTwo() async {
+        let store = await makeStore([
+            CalendarFixture.timed(60, "Call", "2026-12-23T11:00", "2026-12-23T11:15"),
+            CalendarFixture.timed(61, "Tea", "2026-12-23T11:45", "2026-12-23T12:00"),
+        ])
+        let day = page(store, from: CalendarFixture.day("2026-12-23"), columns: 1).columns[0]
+        let geometry = MVCalendarGridGeometry()
+        func near(_ minute: Double) -> String? {
+            geometry.blockNear(in: day, x: 20, minute: minute, columnWidth: 340)?.title
+        }
+        XCTAssertEqual(near(11 * 60 + 5), "Call")
+        XCTAssertEqual(near(10 * 60 + 50), "Call", "8 pt above")
+        XCTAssertEqual(near(11 * 60 + 22), "Call", "nearer Call than Tea")
+        XCTAssertEqual(near(11 * 60 + 38), "Tea", "nearer Tea than Call")
+        XCTAssertNil(near(10 * 60 + 40), "16 pt above is not near")
+    }
+
     func testOverlappingEventsShareTheColumnAndWhatIsOverTodayIsDimmed() async {
         let events =
             CalendarFixture.standardEvents() + [
@@ -890,6 +909,7 @@ final class CalendarGridTests: XCTestCase {
         let until = CalendarFixture.local("2026-12-22T11:30")
 
         let question = try XCTUnwrap(moves.question(for: occurrence, start: at, end: until))
+        XCTAssertEqual(question.title, "Move Focus?", "the title says what the hand just did")
         XCTAssertNotNil(question.scope)
         XCTAssertNil(question.mail)
         // Drawn where it was dropped while the question is open; Cancel puts it back.

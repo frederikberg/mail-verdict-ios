@@ -46,6 +46,29 @@ public struct MVCalendarGridGeometry: Equatable, Sendable {
         }
     }
 
+    /// How far above or below a block a finger still lands on it: a 15-minute event is a 12 pt
+    /// target, which a finger misses as often as it hits.
+    public static let fingerSlop = 12.0
+
+    /// The block a finger touches, or, where it touches none, the nearest block across `x` within
+    /// `fingerSlop` above or below: a tap or a long press just beside a short event takes that
+    /// event instead of nothing or a new one.
+    public func blockNear(
+        in column: MVCalendarGridColumn, x: Double, minute: Double, columnWidth: Double
+    ) -> MVCalendarGridBlock? {
+        if let hit = block(in: column, x: x, minute: minute, columnWidth: columnWidth) { return hit }
+        let slop = Self.fingerSlop / hourHeight * 60
+        var nearest: (block: MVCalendarGridBlock, distance: Double)?
+        for block in column.blocks where block.phase != .ghost {
+            let span = blockSpan(block, columnWidth: columnWidth)
+            guard span.x <= x, x < span.x + span.width else { continue }
+            let distance = max(Double(block.startMinute) - minute, minute - Double(block.endMinute), 0)
+            guard distance <= slop, distance < nearest?.distance ?? .infinity else { continue }
+            nearest = (block, distance)
+        }
+        return nearest?.block
+    }
+
     /// The offset a grid opens at: `minute` a third of the way down what is visible between the
     /// insets, kept inside the content, then moved up to the hour that starts there
     /// (`startingAtAnHour`) unless that takes the minute out of sight.
