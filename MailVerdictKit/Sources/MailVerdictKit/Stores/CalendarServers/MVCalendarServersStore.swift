@@ -10,20 +10,19 @@ public protocol MVCalendarServersBackend: Sendable {
 
 extension MVApiClient: MVCalendarServersBackend {}
 
-/// One calendar server as its row says it: the name, how it is, one line of detail and what the
-/// phone can do about it, the likeliest remedy first.
+/// One calendar server as its row says it: the name, how it is, one line of detail and the one
+/// thing the phone can do about it.
 public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
     public enum Status: Equatable, Sendable {
         case healthy, syncing, retrying, failing, paused
     }
 
     public enum Action: Equatable, Sendable {
-        case syncNow, tryAgain, changePassword
+        case syncNow, changePassword
 
         public var title: String {
             switch self {
             case .syncNow: return "Sync now"
-            case .tryAgain: return "Try again"
             case .changePassword: return "Change password"
             }
         }
@@ -33,13 +32,13 @@ public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
     public let name: String
     public let status: Status
     public let detail: String
-    /// What the row offers, the likeliest remedy first; empty when the phone can do nothing.
+    /// What the row offers; empty when the phone can do nothing.
     public let actions: [Action]
 
-    /// The server's state in words. A failing server shows the server's own error; where those
-    /// words plainly say the server could not be reached, or that it refused the sign-in, the row
-    /// says so in front of them and offers that remedy first. Words it cannot read offer both, Try
-    /// again first, since a password is the one thing the phone should not ask for on a guess.
+    /// The server's state in words. Change password is offered only when the server's error says
+    /// the sign-in was refused or the server did not show the account; a server that cannot be
+    /// reached says so and offers Sync now, and any other error shows the server's own words with
+    /// Sync now, never a guessed cause.
     public init(_ account: DavAccountResponse, now: Date) {
         id = account.id
         name = account.name
@@ -54,10 +53,20 @@ public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
             actions = []
         case "error":
             status = syncedBefore ? .retrying : .failing
-            let kind = error.map(MVCalendarServerError.kind) ?? .unknown
-            let words = kind.sentence(error ?? "Could not connect.")
-            detail = syncedBefore ? "Reconnecting. \(words)" : words
-            actions = kind.remedies
+            switch MVCalendarServerError.kind(error) {
+            case .signInRefused:
+                detail = "The server refused the sign-in: \(error ?? "")"
+                actions = [.changePassword]
+            case .accountNotFound:
+                detail = "The server did not show this account. A changed password is the usual reason."
+                actions = [.changePassword]
+            case .unreachable:
+                detail = "The server cannot be reached. It is tried again by itself."
+                actions = [.syncNow]
+            case .unknown:
+                detail = syncedBefore ? "Reconnecting after: \(error ?? "an error")" : error ?? "Could not connect."
+                actions = [.syncNow]
+            }
         case "created", "syncing":
             status = .syncing
             detail = syncedBefore ? Self.contents(account, now: now) : "Fetching calendars and contacts…"
@@ -82,40 +91,34 @@ public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
     }
 }
 
-/// What a calendar server's error text plainly says, read from the words alone: the server sends
-/// free text with no kind, so only the unmistakable cases are named, and anything else is passed
-/// on as it came.
+/// What a calendar server's error text says went wrong, as far as its words tell. The server hands
+/// its error over as free text, so the sign-in counts as refused only where the text says so: an
+/// HTTP 401 or 403, or the words a refusal is reported in. A network failure is named by the errors
+/// the server's fetch and socket layers write. A server that answers without showing the account
+/// (no principal found) is what a refused sign-in reads as when no status reaches the text, so it
+/// is its own kind. Anything else is unknown, never a password problem.
 public enum MVCalendarServerError: Equatable, Sendable {
-    case unreachable, signInRefused, unknown
+    case signInRefused, accountNotFound, unreachable, unknown
 
-    static func kind(_ text: String) -> MVCalendarServerError {
-        let words = text.lowercased()
-        let signIn = ["401", "403", "unauthorized", "forbidden", "authentication", "credentials", "password"]
-        if signIn.contains(where: words.contains) { return .signInRefused }
-        let reach = [
-            "enotfound", "getaddrinfo", "econnrefused", "etimedout", "ehostunreach", "enetunreach", "econnreset",
-            "timed out", "timeout", "could not resolve", "connection refused", "certificate", "ssl", "tls",
-        ]
-        if reach.contains(where: words.contains) { return .unreachable }
+    static func kind(_ error: String?) -> MVCalendarServerError {
+        guard let text = error?.lowercased() else { return .unknown }
+        if text.range(of: #"\b40[13]\b"#, options: .regularExpression) != nil
+            || refusedWords.contains(where: text.contains)
+        {
+            return .signInRefused
+        }
+        if unreachableWords.contains(where: text.contains) { return .unreachable }
+        if text.contains("current-user-principal") { return .accountNotFound }
         return .unknown
     }
 
-    /// The server's own words, with what they mean for the person in front where that is plain.
-    func sentence(_ words: String) -> String {
-        switch self {
-        case .unreachable: return "Cannot reach the server: \(words)"
-        case .signInRefused: return "The server refused the sign-in: \(words)"
-        case .unknown: return words
-        }
-    }
-
-    var remedies: [MVCalendarServerRow.Action] {
-        switch self {
-        case .unreachable: return [.tryAgain]
-        case .signInRefused: return [.changePassword, .tryAgain]
-        case .unknown: return [.tryAgain, .changePassword]
-        }
-    }
+    private static let refusedWords = [
+        "unauthorized", "forbidden", "authentication failed", "invalid credentials", "login failed",
+    ]
+    private static let unreachableWords = [
+        "fetch failed", "econnrefused", "econnreset", "enotfound", "eai_again", "getaddrinfo", "ehostunreach",
+        "enetunreach", "etimedout", "timed out", "timeout", "socket hang up",
+    ]
 }
 
 /// The person's calendar servers: the answer to "has this person a calendar server" that the shell

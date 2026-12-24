@@ -9,8 +9,8 @@ import MailVerdictKit
     /// selecting contacts (s1-contacts-select), the first time it
     /// shows with its toast (s1-toast), the set-up row on Mailboxes without a calendar server
     /// (s1-10), the set-up page with the assistant and with the web (c9-1-assistant, c9-1-web), and
-    /// the calendar servers' section with a healthy, a reconnecting and a failing server
-    /// (c8-4-servers).
+    /// the calendar servers' section with a healthy server, one that refused the sign-in, one that
+    /// did not show the account, one that is down and one that never connected (c8-4-servers).
     ///
     /// These run with the calendar and contacts switch on, which every other entry leaves off, so
     /// the mail screens' own pictures stay those of the app as released. The switch, the area on
@@ -133,7 +133,19 @@ import MailVerdictKit
                     discoveryUrl: "https://dav.office.example.net/", username: "sam", isActive: true,
                     state: "error", stateError: "getaddrinfo ENOTFOUND dav.office.example.net", lastPolledAt: nil,
                     collections: [], createdAt: now, updatedAt: now)
-                return [corpus[0], climbing, office]
+                let attic = DavAccountResponse(
+                    id: UUID(uuidString: "5e7e0000-0000-4000-8000-0000000000c3")!, name: "Attic",
+                    discoveryUrl: "https://dav.attic.example.org/", username: "sam", isActive: true,
+                    state: "error", stateError: "fetch failed", lastPolledAt: since,
+                    collections: [collection("Family", "calendar", synced: true)], createdAt: since,
+                    updatedAt: since)
+                let lab = DavAccountResponse(
+                    id: UUID(uuidString: "5e7e0000-0000-4000-8000-0000000000c4")!, name: "Lab",
+                    discoveryUrl: "https://dav.lab.example.org/", username: "sam", isActive: true,
+                    state: "error", stateError: "Could not discover current-user-principal", lastPolledAt: since,
+                    collections: [collection("Lab", "calendar", synced: true)], createdAt: since,
+                    updatedAt: since)
+                return [corpus[0], climbing, lab, attic, office]
             }
         }
 
