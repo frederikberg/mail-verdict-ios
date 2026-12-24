@@ -18,10 +18,9 @@ final class QuickChipRowsTests: XCTestCase {
     }
 
     func testMoreAndHideStayTogetherAtTheEndOfTheLastRow() {
-        // Guests would fit beside Repeat; More with Hide would not, so they start the next row
-        // together rather than splitting.
-        let rows = MVQuickChipRows.rows(
-            widths: [150, 150, 120, 120], keptTogether: 2, available: 370, spacing: 8)
+        // More alone would fit beside the second chip; More with Hide would not, so they start the
+        // next row together rather than splitting.
+        let rows = MVQuickChipRows.rows(widths: [150, 100, 100, 20], keptTogether: 2, available: 370, spacing: 8)
         XCTAssertEqual(rows, [[0, 1], [2, 3]])
         let tight = MVQuickChipRows.rows(widths: [150, 150, 40, 120, 44], keptTogether: 2, available: 370, spacing: 8)
         XCTAssertEqual(tight, [[0, 1, 2], [3, 4]], "More is never parted from Hide")
