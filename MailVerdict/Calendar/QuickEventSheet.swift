@@ -19,6 +19,12 @@ struct QuickEventSheet: View {
     /// "More": the full form with everything typed so far.
     @State private var moreForm: EventFormRequest?
     @State private var lineFocused = true
+    /// The preview's bottom edge and the chips' top on the screen, and whether rows of chips were
+    /// found to leave the preview cut (`MVQuickChipRows.crowdsPreview`).
+    @State private var previewBottom: CGFloat = 0
+    @State private var chipsTop: CGFloat = 0
+    @State private var chipsCrowdPreview = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -48,7 +54,14 @@ struct QuickEventSheet: View {
                 } action: { value in
                     chipsHeight = value
                 }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minY
+                } action: { value in
+                    chipsTop = value
+                }
         }
+        .task(id: [previewBottom, chipsTop]) { await settleChipRows() }
+        .onChange(of: typeSize) { _, _ in chipsCrowdPreview = false }
         .presentationDetents([.height(contentHeight + chipsHeight)])
         .presentationDragIndicator(.visible)
         .presentationBackgroundInteraction(.disabled)
@@ -89,7 +102,13 @@ struct QuickEventSheet: View {
             lineRow
             if let preview = store.preview {
                 QuickEventPreviewCard(
-                    preview: preview, takeBack: { store.takeBack($0) }, invite: { store.invitePerson() })
+                    preview: preview, takeBack: { store.takeBack($0) }, invite: { store.invitePerson() }
+                )
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).maxY
+                } action: { value in
+                    previewBottom = value
+                }
                 if let line = store.reminderLine(ReminderObstacleSource.current) {
                     ReminderObstacleLine(line: line)
                 }
@@ -191,12 +210,12 @@ struct QuickEventSheet: View {
     // MARK: - Chips
 
     /// Every chip whole, on as many rows as the width and the text size need, with More (the way
-    /// to the full form) and the keyboard's Hide together at the end (`MVQuickChipRows`). A phone
-    /// on its side has no height for rows: there the value chips scroll in one row, fading out
-    /// before More, so a chip cut by the edge reads as one that goes on.
+    /// to the full form) and the keyboard's Hide together at the end, unless the rows would leave
+    /// the preview cut (`MVQuickChipRows.wraps`): then the value chips scroll in one row, fading
+    /// out before More, so a chip cut by the edge reads as one that goes on.
     @ViewBuilder
     private var chipsRow: some View {
-        if AppEnvironment.shared.shell.isShortWindow {
+        if !wrapsChips {
             scrollingChips
         } else {
             // Hide keeps its place while a picker stands in for the keyboard, so the rows never
@@ -213,6 +232,24 @@ struct QuickEventSheet: View {
     }
 
     private var showsHideButton: Bool { lineFocused && store.activeChip == nil }
+
+    private var wrapsChips: Bool {
+        MVQuickChipRows.wraps(
+            shortWindow: AppEnvironment.shared.shell.isShortWindow, accessibilityText: typeSize.isAccessibilitySize,
+            crowdsPreview: chipsCrowdPreview)
+    }
+
+    /// Once the sheet has held still for a moment (its height animates as it opens and grows),
+    /// rows that leave the preview cut give way to the one row; they come back only with another
+    /// text size, so the chips never flip between the two forms under the person.
+    private func settleChipRows() async {
+        guard wrapsChips, store.preview != nil else { return }
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled else { return }
+        if MVQuickChipRows.crowdsPreview(previewBottom: Double(previewBottom), chipsTop: Double(chipsTop)) {
+            chipsCrowdPreview = true
+        }
+    }
 
     private var scrollingChips: some View {
         HStack(spacing: 8) {
