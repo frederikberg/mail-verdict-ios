@@ -37,7 +37,8 @@ struct CalendarGridPageView: View {
 
 /// How a block's text is set for the width a view gives a column: in Week's seven narrow columns
 /// the title is small, set line by line by `MVCalendarBlockTitle` (whole words, a word longer
-/// than a line cut at its end with nothing after it), fills the block, and has no second line.
+/// than a line running on where the block has the lines, else cut), fills the block, and has no
+/// second line.
 /// A block draws only the lines whose whole height it holds (`MVCalendarBlockTitle.linesThatFit`
 /// with the title's line height at the text size in use).
 struct CalendarGridDensity: Equatable {
@@ -55,12 +56,13 @@ struct CalendarGridDensity: Equatable {
 
     var titleFont: Font { isNarrow ? .caption2 : .caption }
 
-    /// The narrow title's lines in a block `textWidth` wide; none when it is too narrow for one.
-    func narrowLines(_ text: String, textWidth: CGFloat) -> [String] {
+    /// The narrow title's lines in a block `textWidth` wide that holds `maxLines` whole lines.
+    func narrowLines(_ text: String, textWidth: CGFloat, maxLines: Int) -> [String] {
         MVCalendarBlockTitle.lines(
             text,
             lettersPerLine: MVCalendarBlockTitle.lettersPerLine(
-                width: Double(textWidth), letterWidth: Double(letterWidth)))
+                width: Double(textWidth), letterWidth: Double(letterWidth)),
+            maxLines: maxLines)
     }
 
     /// Measured on the semibold caption the narrow title uses, with a tenth to spare, so a word
@@ -326,10 +328,10 @@ struct CalendarGridBlockView: View {
         }
     }
 
-    /// Week's title, one line each, each cut at the block's edge without a mark, and only as many
-    /// lines as the block holds whole.
+    /// Week's title, one line each, each cut at the block's edge without a mark, in no more lines
+    /// than the block holds whole.
     private var narrowLines: [String] {
-        Array(density.narrowLines(block.title, textWidth: textWidth).prefix(linesThatFit))
+        density.narrowLines(block.title, textWidth: textWidth, maxLines: linesThatFit)
     }
 
     private var narrowTitle: some View {
