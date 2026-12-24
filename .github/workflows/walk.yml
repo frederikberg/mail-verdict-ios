@@ -1,0 +1,19 @@
+name: Walk
+
+# Runs the simulator build against a real, seeded MailVerdict server and walks the app's screens,
+# one picture per step. Dispatch only: `gh workflow run walk.yml --ref <branch>`.
+#
+# GitHub offers a manual run only for a workflow file that exists on the default branch; the
+# file on the dispatched ref is the one that runs.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Dispatch with --ref <branch> to run the branch's walk."
