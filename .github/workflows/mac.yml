@@ -46,6 +46,11 @@ on:
         type: choice
         options: [default, accessibility-large]
         default: default
+      orientation:
+        description: 'Every screen of the sweep upright or on its side (a phone in landscape)'
+        type: choice
+        options: [portrait, landscape]
+        default: portrait
       only:
         description: 'Comma-separated screen ids from Tooling/sim/sweep.sh; empty runs all, none only the plain launch'
         type: string
@@ -310,6 +315,7 @@ jobs:
           ONLY: ${{ inputs.only }}
           PROBE: ${{ inputs.script }}
           CONTENT_SIZE: ${{ inputs.content_size }}
+          ORIENTATION: ${{ inputs.orientation }}
         run: Tooling/sim/sweep.sh
 
       # No debug bridge in Release — this is the plain "does it draw anything" check the Debug

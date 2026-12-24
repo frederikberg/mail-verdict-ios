@@ -6,7 +6,9 @@ import SwiftUI
 /// List of days from the copy on the phone. The offline capsule and the Today pill share the slot
 /// at the bottom. Nothing above the List depends on where the reader is: what belongs to one month
 /// (not saved, incomplete) is a row of the List at that month, and the open month always has six
-/// weeks, so scrolling never changes the List's height under the finger.
+/// weeks, so scrolling never changes the List's height under the finger. In a short window (a
+/// phone on its side) only the bar's row stands above the content (`MVCalendarChrome`): the title
+/// small in it, the way back from a drilled-down day at its leading end.
 struct CalendarScreen: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -15,6 +17,8 @@ struct CalendarScreen: View {
     @State private var showsMonth = false
     @State private var today: MVTodayDirection = .inView
     @State private var topMonth: MVCalendarMonth?
+    /// The month the month view shows, which the bar's title names on a short window.
+    @State private var monthViewMonth: MVCalendarMonth?
     @State private var slotHeight: CGFloat = 0
     /// What covers the List's bottom edge from the outside: the home indicator, and the bar's
     /// row while the bar shows.
@@ -42,22 +46,30 @@ struct CalendarScreen: View {
     /// Which view shows: the List here, the others in `CalendarTimeViews`.
     private var views: MVCalendarViewChoice { CalendarViewsHolder.shared.choice }
 
+    private var chrome: MVCalendarChrome {
+        MVCalendarChrome(view: views.current, isShort: environment.shell.isShortWindow)
+    }
+
     var body: some View {
         Group {
             if views.current == .list {
                 VStack(spacing: 0) {
-                    CalendarMonthHeader(title: store.title(of: monthInView), isOpen: showsMonth, back: back) {
-                        showsMonth.toggle()
+                    if !chrome.titleInBar {
+                        CalendarMonthHeader(title: store.title(of: monthInView), isOpen: showsMonth, back: back) {
+                            showsMonth.toggle()
+                        }
                     }
-                    CalendarStripView(store: store, showsMonth: $showsMonth)
+                    if chrome.showsStrip(monthOpen: showsMonth) {
+                        CalendarStripView(store: store, showsMonth: $showsMonth)
+                    }
                     lines
                     Divider()
                     content
                 }
             } else {
                 CalendarTimeViews(
-                    environment: environment, connection: connection, store: store, choice: views,
-                    slotHeight: slotHeight, today: $today
+                    environment: environment, connection: connection, store: store, choice: views, chrome: chrome,
+                    slotHeight: slotHeight, today: $today, monthInView: $monthViewMonth
                 ) { lines }
             }
         }
@@ -113,6 +125,17 @@ struct CalendarScreen: View {
             serverURL: environment.backendURL)
     }
 
+    /// The title in the bar's row on a short window: the month in view, or in Day the day.
+    private var barTitle: String {
+        let month: MVCalendarMonth
+        switch views.current {
+        case .list: month = monthInView
+        case .month: month = monthViewMonth ?? store.selectedDay.calendarMonth
+        default: month = store.selectedDay.calendarMonth
+        }
+        return chrome.barTitle(month: month, selectedDay: store.selectedDay, today: store.today)
+    }
+
     private var titleText: String {
         let title = store.title(of: monthInView)
         return [title.month, title.year].compactMap { $0 }.joined(separator: " ")
@@ -127,8 +150,24 @@ struct CalendarScreen: View {
     private var toolbar: some ToolbarContent {
         // The month is drawn large under the bar (`CalendarMonthHeader`); the bar's own title stays
         // empty so it is not said twice, and still names the screen for the page pushed above it.
+        // On a short window the title stands small in the bar's row instead.
         ToolbarItem(placement: .principal) {
-            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            if chrome.titleInBar {
+                Text(barTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            }
+        }
+        if chrome.titleInBar, let back {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: back.action) {
+                    Label(back.title, systemImage: "chevron.left").labelStyle(.titleAndIcon)
+                }
+                .accessibilityLabel("Back to \(back.title)")
+            }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             CalendarViewMenu(choice: views, store: store)
@@ -138,7 +177,7 @@ struct CalendarScreen: View {
                 } label: {
                     Label("Calendars", systemImage: "circle.grid.2x1")
                 }
-                Button("Invitations", systemImage: "envelope") {
+                Button(MVCalendarChrome.invitationsMenuTitle(count: store.invitationCount), systemImage: "envelope") {
                     environment.navigationPath.append(.calendarInvitations)
                 }
                 Button("Calendar settings", systemImage: "gearshape") {
@@ -163,7 +202,7 @@ struct CalendarScreen: View {
     private var lines: some View {
         // Above "The calendar could not be loaded" a count of invitations reads as if something
         // had loaded.
-        if store.blockingFailure == nil, let invitations = store.invitationsLine {
+        if chrome.showsInvitationsLine, store.blockingFailure == nil, let invitations = store.invitationsLine {
             CalendarInvitationsLine(text: invitations) { environment.navigationPath.append(.calendarInvitations) }
         }
         if store.isFirstSyncRunning {

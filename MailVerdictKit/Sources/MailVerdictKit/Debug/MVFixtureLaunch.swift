@@ -13,6 +13,7 @@
 
         static let modeFlag = "-MVFixtureMode"
         static let screenFlag = "-MVFixtureScreen"
+        static let landscapeFlag = "-MVFixtureLandscape"
 
         /// Whether the process was launched with `-MVFixtureMode`. The Mac workflow passes
         /// `-MVFixtureMode YES`; the trailing value is never read, only the flag's presence — the
@@ -31,6 +32,12 @@
                 return nil
             }
             return arguments[flagIndex + 1]
+        }
+
+        /// Whether the launch asked for the screen on its side (`-MVFixtureLandscape`, the Mac
+        /// workflow's `orientation: landscape`), whatever the screen's own entry says.
+        public static func isLandscape(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+            arguments.contains(landscapeFlag)
         }
     }
 

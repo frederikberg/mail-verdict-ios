@@ -10,7 +10,9 @@ import MailVerdictKit
     /// shows with its toast (s1-toast), the set-up row on Mailboxes without a calendar server
     /// (s1-10), the set-up page with the assistant and with the web (c9-1-assistant, c9-1-web), and
     /// the calendar servers' section with a healthy server, one that refused the sign-in, one that
-    /// did not show the account, one that is down and one that never connected (c8-4-servers).
+    /// did not show the account, one that is down and one that never connected (c8-4-servers). On
+    /// its side, the calendar under the bar turned rail: the List (s1-calendar-landscape), Day
+    /// (s1-calendar-landscape-day) and Week (s1-calendar-landscape-week).
     ///
     /// These run with the calendar and contacts switch on, which every other entry leaves off, so
     /// the mail screens' own pictures stay those of the app as released. The switch, the area on
@@ -34,6 +36,9 @@ import MailVerdictKit
             MVScreenshotEntry(
                 id: "s1-calendar", destination: .area(.calendar),
                 prepare: { env, conn in await loadCalendar(env, conn) }),
+            onItsSide("s1-calendar-landscape", .list),
+            onItsSide("s1-calendar-landscape-day", .day),
+            onItsSide("s1-calendar-landscape-week", .week),
             MVScreenshotEntry(
                 id: "s1-contacts", destination: .area(.contacts),
                 prepare: { env, conn in _ = await settleContacts(env, conn) }),
@@ -77,6 +82,20 @@ import MailVerdictKit
 
         private enum Servers { case empty, corpus, withFailing }
 
+        /// The calendar area in `view`, the phone turned on its side at launch.
+        private static func onItsSide(_ id: String, _ view: MVCalendarView) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .area(.calendar), landscape: true,
+                prepare: { env, conn in
+                    await loadCalendar(env, conn)
+                    let store = CalendarStoreHolder.shared.store(for: conn, serverURL: env.backendURL)
+                    CalendarViewsHolder.shared.choice.select(view, store: store)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    await store.settle()
+                    try? await Task.sleep(for: .milliseconds(800))
+                })
+        }
+
         /// Called while the app environment is built, before anything is read: sets the shell's
         /// stored state for this launch's id and answers what the shell asks at once. Returns
         /// whether the calendar and contacts switch is on for this launch.
@@ -88,7 +107,8 @@ import MailVerdictKit
             switch MVFixtureLaunch.targetScreenId() {
             case "s1-1": (area, servers) = (.mail, .corpus)
             case "s1-toast": (area, servers, announced) = (.mail, .corpus, false)
-            case "s1-calendar": (area, servers) = (.calendar, .corpus)
+            case "s1-calendar", "s1-calendar-landscape", "s1-calendar-landscape-day", "s1-calendar-landscape-week":
+                (area, servers) = (.calendar, .corpus)
             case "s1-contacts", "s1-contacts-select", "s1-contacts-end", "s1-contacts-offline":
                 (area, servers) = (.contacts, .corpus)
             case "s1-10", "c9-1-assistant": (area, servers) = (.mail, .empty)

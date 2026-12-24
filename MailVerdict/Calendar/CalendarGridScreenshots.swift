@@ -178,12 +178,10 @@ import UIKit
         /// The calendar in `view` with the phone turned on its side, the way a person holds it.
         private static func onItsSide(_ id: String, _ view: MVCalendarView) -> MVScreenshotEntry {
             MVScreenshotEntry(
-                id: id, destination: .route(.calendar),
+                id: id, destination: .route(.calendar), landscape: true,
                 prepare: { env, conn in
                     let store = await settled(env, conn)
-                    if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-                        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
-                    }
+                    // The turn asked for at launch settles before the view is chosen.
                     try? await Task.sleep(for: .milliseconds(800))
                     await choose(view, store)
                 })

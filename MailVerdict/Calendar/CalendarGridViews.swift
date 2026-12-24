@@ -496,6 +496,8 @@ struct CalendarGridHeaderPage: View {
     let firstDay: MVCalendarDay
     let columns: Int
     let showsDays: Bool
+    /// The day headers on one line (a short window).
+    let compactDays: Bool
     let allDayRows: Double
     let rowHeight: CGFloat
     /// Where the area's lanes open: the first, or for a screenshot of a scrolled area the last.
@@ -538,7 +540,7 @@ struct CalendarGridHeaderPage: View {
                 Button {
                     openDay(day)
                 } label: {
-                    CalendarStripDayCell(day: stripDay(day, strip: strip), showsLetter: true)
+                    CalendarStripDayCell(day: stripDay(day, strip: strip), showsLetter: true, compact: compactDays)
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                 }

@@ -130,8 +130,11 @@ public final class MVShell {
     public private(set) var request: MVShellRequest?
     public private(set) var setupRowDismissed: Bool
     public private(set) var barAnnounced: Bool
-    /// The bar row's height on screen, for what floats above it.
+    /// The bar row's height on screen, for what floats above it; `0` while the bar is a rail.
     public var barHeight: Double = 0
+    /// The window is short (`MVShortWindow`): the bar stands as a rail at the leading edge and the
+    /// calendar gives its chrome's height to its content. Set by the app from the window's size.
+    public var isShortWindow = false
 
     private let defaults: UserDefaults
 
