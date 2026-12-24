@@ -42,13 +42,13 @@ private final class FakeServers: MVCalendarServersBackend, @unchecked Sendable {
 }
 
 private func account(
-    _ name: String, state: String = "active", error: String? = nil, active: Bool = true, synced: Bool = true,
-    kinds: [String] = ["calendar", "calendar", "addressbook"], polled: Date? = nil
+    _ name: String, state: String = "active", error: String? = nil, problem: String? = nil, active: Bool = true,
+    synced: Bool = true, kinds: [String] = ["calendar", "calendar", "addressbook"], polled: Date? = nil
 ) -> DavAccountResponse {
     let now = Date()
     return DavAccountResponse(
         id: UUID(), name: name, discoveryUrl: "https://dav.example.org/", username: "sam", isActive: active,
-        state: state, stateError: error, lastPolledAt: polled,
+        state: state, stateError: error, stateProblem: problem, lastPolledAt: polled,
         collections: kinds.map {
             DavCollectionSummary(
                 id: UUID(), kind: $0, displayName: nil, syncTier: nil, initialSyncDone: synced, totalCount: 1,
@@ -135,6 +135,39 @@ final class CalendarServersStoreTests: XCTestCase {
             XCTAssertEqual(MVCalendarServerError.kind(error), expected, error)
         }
         XCTAssertEqual(MVCalendarServerError.kind(nil), .unknown)
+    }
+
+    /// A server that names the kind decides it, whatever its words would read as here.
+    func testTheServersOwnKindWinsOverTheWordsAndTheWordsDecideOnlyWithoutIt() async {
+        let now = Date()
+        func row(_ error: String, _ problem: String?) -> MVCalendarServerRow {
+            MVCalendarServerRow(account("Club", state: "error", error: error, problem: problem), now: now)
+        }
+        XCTAssertEqual(row("fetch failed", "sign_in_refused").actions, [.changePassword])
+        XCTAssertEqual(row("401 Unauthorized", "unreachable").actions, [.syncNow])
+        XCTAssertEqual(
+            row("401 Unauthorized", "unreachable").detail, "The server cannot be reached. It is tried again by itself.")
+        XCTAssertEqual(row("fetch failed", "account_not_found").actions, [.changePassword])
+        XCTAssertEqual(row("401 Unauthorized", "unknown").actions, [.syncNow], "unknown is never a password problem")
+        XCTAssertEqual(row("401 Unauthorized", "quota_exceeded").actions, [.syncNow], "a kind this phone does not know")
+        // An older server: the words decide.
+        XCTAssertEqual(row("401 Unauthorized", nil).actions, [.changePassword])
+        XCTAssertEqual(row("fetch failed", nil).actions, [.syncNow])
+    }
+
+    func testTheKindDecodesWhenTheServerSendsItAndIsAbsentFromAnOlderOne() async throws {
+        func decode(_ extra: String) throws -> DavAccountResponse {
+            let json = """
+                {"id":"6f7b9b52-1c43-4a8e-9d55-0f8c2b7a1e01","name":"Club","discovery_url":"https://dav.example.org/",
+                "username":"sam","is_active":true,"state":"error","state_error":"fetch failed",\(extra)
+                "last_polled_at":null,"collections":[],"created_at":"2026-12-21T10:00:00Z",
+                "updated_at":"2026-12-21T10:00:00Z"}
+                """
+            return try JSONDecoder.mvDefault.decode(DavAccountResponse.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decode(#""state_problem":"sign_in_refused","#).stateProblem, "sign_in_refused")
+        XCTAssertNil(try decode("").stateProblem)
+        XCTAssertNil(try decode(#""state_problem":null,"#).stateProblem)
     }
 
     func testChangePasswordSendsThePasswordAloneAndSaysWhyWhenRefused() async {
