@@ -35,40 +35,40 @@ struct CalendarGridPageView: View {
     }
 }
 
-/// How a block's text is set for the width a view gives a column: in Week's seven narrow columns
-/// the title is small, set line by line by `MVCalendarBlockTitle` (whole words, a word longer
-/// than a line running on where the block has the lines, else cut), fills the block, and has no
-/// second line.
-/// A block draws only the lines whose whole height it holds (`MVCalendarBlockTitle.linesThatFit`
-/// with the title's line height at the text size in use).
+/// How a block's text is set for the width a view gives a column: line by line by
+/// `MVCalendarBlockTitle` in every grid, the title smaller in Week's seven narrow columns. A block
+/// draws only the lines whose whole height it holds (`MVCalendarBlockTitle.linesThatFit` with the
+/// title's line height at the text size in use).
 struct CalendarGridDensity: Equatable {
     let isNarrow: Bool
-    /// The width of an average letter of the narrow title at the text size in use.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The width of an average letter of the title at the text size in use.
     let letterWidth: CGFloat
     /// The height of one line of the title at the text size in use.
     let lineHeight: CGFloat
 
     init(columns: Int, dynamicTypeSize: DynamicTypeSize = .large) {
         isNarrow = columns >= 7
-        letterWidth = isNarrow ? Self.letterWidth(dynamicTypeSize) : 0
+        letterWidth = Self.letterWidth(dynamicTypeSize, narrow: columns >= 7)
         lineHeight = Self.titleUIFont(dynamicTypeSize, narrow: columns >= 7).lineHeight
     }
 
     var titleFont: Font { isNarrow ? .caption2 : .caption }
 
-    /// The narrow title's lines in a block `textWidth` wide that holds `maxLines` whole lines.
-    func narrowLines(_ text: String, textWidth: CGFloat, maxLines: Int) -> [String] {
-        MVCalendarBlockTitle.lines(
+    /// The title's lines in a block `textWidth` wide that holds `maxLines` whole lines; a cut on
+    /// the last line ends in "…" from `MVCalendarBlockTitle.ellipsisWidth` on.
+    func titleSetting(_ text: String, textWidth: CGFloat, maxLines: Int) -> MVCalendarBlockTitle.Setting {
+        MVCalendarBlockTitle.setting(
             text,
             lettersPerLine: MVCalendarBlockTitle.lettersPerLine(
                 width: Double(textWidth), letterWidth: Double(letterWidth)),
-            maxLines: maxLines)
+            maxLines: maxLines, ellipsis: Double(textWidth) >= MVCalendarBlockTitle.ellipsisWidth)
     }
 
-    /// Measured on the semibold caption the narrow title uses, with a tenth to spare, so a word
-    /// counted as fitting does fit.
-    private static func letterWidth(_ size: DynamicTypeSize) -> CGFloat {
-        let font = titleUIFont(size, narrow: true)
+    /// Measured on the semibold caption the title uses, with a tenth to spare, so a word counted
+    /// as fitting does fit.
+    static func letterWidth(_ size: DynamicTypeSize, narrow: Bool) -> CGFloat {
+        let font = titleUIFont(size, narrow: narrow)
         let sample = "Abcdefghijklmnopqrstuvwxyz" as NSString
         return sample.size(withAttributes: [.font: font]).width / CGFloat(sample.length) * 1.1
     }
@@ -286,11 +286,12 @@ struct CalendarGridBlockView: View {
         MVCalendarBlockTitle.linesThatFit(blockHeight: Double(height), lineHeight: Double(density.lineHeight))
     }
 
-    /// Outside Week: two lines of title with the second line under them where three fit, one of
-    /// each where two do, and the title's one line however short the block (its first letters
-    /// are the event's name).
-    private var wideTitleLines: Int { linesThatFit >= 3 ? 2 : 1 }
-    private var showsDetail: Bool { linesThatFit >= 2 }
+    /// The second line, under a title drawn whole, in a block wide enough for it and with a
+    /// line left.
+    private var showsDetail: Bool {
+        Double(textWidth) >= MVCalendarBlockTitle.ellipsisWidth && titleSetting.isWhole
+            && titleSetting.lines.count < linesThatFit
+    }
 
     private var hasEdge: Bool { block.style != .free && !lifted }
     private var edgeWidth: CGFloat { hasEdge ? 3 : 0 }
@@ -315,28 +316,14 @@ struct CalendarGridBlockView: View {
         lifted ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary)
     }
 
-    @ViewBuilder
+    /// The title, one line each, in no more lines than the block holds whole.
+    private var titleSetting: MVCalendarBlockTitle.Setting {
+        density.titleSetting(block.title, textWidth: textWidth, maxLines: linesThatFit)
+    }
+
     private var title: some View {
-        if density.isNarrow {
-            narrowTitle
-        } else {
-            Text(block.title)
-                .font(titleFont)
-                .strikethrough(block.isStruck)
-                .foregroundStyle(titleColor)
-                .lineLimit(wideTitleLines)
-        }
-    }
-
-    /// Week's title, one line each, each cut at the block's edge without a mark, in no more lines
-    /// than the block holds whole.
-    private var narrowLines: [String] {
-        density.narrowLines(block.title, textWidth: textWidth, maxLines: linesThatFit)
-    }
-
-    private var narrowTitle: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(narrowLines.enumerated()), id: \.offset) {
+            ForEach(Array(titleSetting.lines.enumerated()), id: \.offset) {
                 _, line in
                 Text(line)
                     .font(titleFont)
@@ -350,7 +337,7 @@ struct CalendarGridBlockView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let detail = block.detail, !density.isNarrow, showsDetail {
+        if let detail = block.detail, showsDetail {
             Text(detail)
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(detailStyle)
@@ -608,6 +595,7 @@ struct CalendarAllDayLanes: View {
 struct CalendarAllDayPill: View {
     let item: MVCalendarAllDayItem
     let isNarrow: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// How many times it was refused a lift: each one more shakes it once.
     var shakes: Int = 0
     let open: () -> Void
@@ -688,7 +676,7 @@ struct CalendarAllDayPill: View {
     private var titleWithMarks: some View {
         HStack(spacing: 3) {
             if item.isBirthday {
-                mark("gift")
+                mark("birthday.cake.fill")
             }
             Text(item.title)
                 .font(.caption.weight(item.style == .free ? .regular : .semibold))
@@ -718,14 +706,26 @@ struct CalendarAllDayPill: View {
             bottomTrailing: item.continuesAfter ? 0 : 6, topTrailing: item.continuesAfter ? 0 : 6)
     }
 
-    /// Its first letters, cut at the pill's end: the overlay's leading alignment keeps the start
-    /// in place and the pill's clip cuts the rest.
+    /// One line, by the grids' title rule: cut at the last whole letter that fits the pill, never
+    /// inside a letter, with "…" only where the pill is wide enough for one.
     private var narrowTitle: some View {
-        Text(item.title)
-            .font(.caption2.weight(item.style == .free ? .regular : .semibold))
-            .strikethrough(item.isStruck)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
+        GeometryReader { proxy in
+            let width = Double(proxy.size.width)
+            let line =
+                MVCalendarBlockTitle.setting(
+                    item.title,
+                    lettersPerLine: MVCalendarBlockTitle.lettersPerLine(
+                        width: width,
+                        letterWidth: Double(CalendarGridDensity.letterWidth(dynamicTypeSize, narrow: true))),
+                    maxLines: 1, ellipsis: width >= MVCalendarBlockTitle.ellipsisWidth
+                ).lines.first ?? ""
+            Text(line)
+                .font(.caption2.weight(item.style == .free ? .regular : .semibold))
+                .strikethrough(item.isStruck)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(maxHeight: .infinity, alignment: .leading)
+        }
     }
 
     private func mark(_ symbol: String) -> some View {

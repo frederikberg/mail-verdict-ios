@@ -136,7 +136,8 @@ public enum MVEventSearchList {
         _ entry: MVBirthdayEntry, query: String, hidden: Bool, today: MVCalendarDay, clock: MVCalendarClock
     ) -> MVEventSearchRow {
         let otherYear = entry.day.year != today.year
-        let details = entry.age.map { [MVEventSearchRow.Detail(symbol: "gift", text: .marking("", in: $0))] } ?? []
+        let details =
+            entry.age.map { [MVEventSearchRow.Detail(symbol: "birthday.cake.fill", text: .marking("", in: $0))] } ?? []
         return MVEventSearchRow(
             key: entry.key, dayText: dayText(entry.day, today: today, clock: clock),
             secondText: otherYear ? String(entry.day.year) : "all-day", colorHex: MVBirthdayCalendar.colorHex,

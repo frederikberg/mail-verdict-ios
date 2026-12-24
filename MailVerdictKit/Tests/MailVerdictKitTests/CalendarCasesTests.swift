@@ -19,6 +19,7 @@ final class CalendarCasesTests: XCTestCase {
     /// The SHA-256 of each case file. The Android app's `CalendarCasesTest` holds the same values,
     /// so a case changed in one repository and not the other fails a test in both.
     static let caseFileDigests = [
+        "block-titles": "9529217f202db6753f2ab79c5d721857b02f89db47ff96d1c47667bc61a26f4c",
         "day-list": "5af912f89f97bc8c4e4b3ee56628e4be886347ca87505df936fd6cbea44d4054",
         "grid-layout": "409961bb790f204e5184ef213cecf28061f4461c630f0ffad24c711e3224b0e6",
         "line-parser": "50ce3c6ba3721637dc56e44c31bf326e485cf94d9ed53d6ff5b0742c9a4b97bb",
@@ -261,6 +262,19 @@ final class CalendarCasesTests: XCTestCase {
     }
 
     // MARK: Grid
+
+    func testBlockTitleCases() throws {
+        for testCase in try Self.cases(try Self.load("block-titles"), "cases") {
+            let title = testCase["title"] as! String
+            let lines = testCase["lines"] as! Int
+            let letters = testCase["letters"] as! Int
+            let set = MVCalendarBlockTitle.setting(
+                title, lettersPerLine: letters, maxLines: lines, ellipsis: testCase["ellipsis"] as! Bool)
+            let name = "\(title) / \(letters) letters / \(lines) lines"
+            XCTAssertEqual(set.lines, testCase["expect"] as! [String], name)
+            XCTAssertEqual(set.isWhole, testCase["whole"] as! Bool, name)
+        }
+    }
 
     func testColumnCases() throws {
         for testCase in try Self.cases(try Self.load("grid-layout"), "columns") {

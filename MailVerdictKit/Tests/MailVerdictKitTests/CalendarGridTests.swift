@@ -1092,46 +1092,11 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertTrue(outcome.offersUndo)
     }
 
-    // MARK: - Titles in Week's narrow columns
+    // MARK: - Titles in the grids' blocks (the rule's cases: `calendar-cases/block-titles.json`)
 
-    func testANarrowBlockBreaksAtSpacesAndCutsAWordLongerThanALineWithNothingAfterIt() {
-        func lines(_ title: String, _ letters: Int, _ maxLines: Int = 1) -> [String] {
-            MVCalendarBlockTitle.lines(title, lettersPerLine: letters, maxLines: maxLines)
-        }
-        XCTAssertEqual(lines("Team lunch", 6, 3), ["Team", "lunch"])
-        XCTAssertEqual(lines("1:1 with Mira", 6, 3), ["1:1", "with", "Mira"])
-        XCTAssertEqual(lines("Go to the gym", 6, 3), ["Go to", "the", "gym"])
-        XCTAssertEqual(lines("Go to the gym", 6, 2), ["Go to", "the"], "never more lines than the block holds")
-        // Where the block has no line for the rest of a word longer than a line, the word is cut at
-        // the line's end, and nothing of it, or after it, goes on: no line starts with a stub.
-        XCTAssertEqual(lines("Haircut", 6), ["Haircu"])
-        XCTAssertEqual(lines("Parents' visit", 6), ["Parent"])
-        XCTAssertEqual(lines("Go bouldering", 6, 2), ["Go", "boulde"])
-        XCTAssertEqual(lines("Design review: navigation", 6, 2), ["Design", "review"])
-        XCTAssertEqual(lines("Haircut", 7), ["Haircut"])
-        XCTAssertEqual(lines("Tea", 3), ["Tea"])
-        XCTAssertEqual(lines("Team lunch", 6, 0), [])
+    func testLettersPerLineCountsWholeLetters() {
         XCTAssertEqual(MVCalendarBlockTitle.lettersPerLine(width: 38, letterWidth: 6.2), 6)
         XCTAssertEqual(MVCalendarBlockTitle.lettersPerLine(width: 0, letterWidth: 6.2), 0)
-    }
-
-    func testAWordLongerThanALineRunsOnEvenlyWhereTheBlockHasTheLines() {
-        func lines(_ title: String, _ letters: Int, _ maxLines: Int) -> [String] {
-            MVCalendarBlockTitle.lines(title, lettersPerLine: letters, maxLines: maxLines)
-        }
-        XCTAssertEqual(lines("Bouldering", 5, 5), ["Bould", "ering"])
-        XCTAssertEqual(lines("Haircut", 6, 2), ["Hair", "cut"], "never a one-letter remainder")
-        XCTAssertEqual(lines("Parents' visit", 6, 4), ["Pare", "nts'", "visit"], "the title goes on after it")
-        XCTAssertEqual(lines("Go bouldering", 6, 3), ["Go", "bould", "ering"])
-        XCTAssertEqual(lines("Go bouldering", 6, 2), ["Go", "boulde"], "the whole word or nothing of its rest")
-        XCTAssertEqual(lines("Physiotherapy", 4, 4), ["Phys", "iot", "her", "apy"], "the longer pieces first")
-    }
-
-    func testABlockTooNarrowForThreeLettersShowsTheTitlesFirstLetter() {
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Quarterly planning", lettersPerLine: 2, maxLines: 3), ["Q"])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("  zoom call", lettersPerLine: 1, maxLines: 1), ["z"])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Quarterly planning", lettersPerLine: 0, maxLines: 3), [])
-        XCTAssertEqual(MVCalendarBlockTitle.lines("Quarterly planning", lettersPerLine: 2, maxLines: 0), [])
     }
 
     // MARK: - Opening a day from another view

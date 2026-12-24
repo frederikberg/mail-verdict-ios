@@ -415,7 +415,8 @@ public enum MVCalendarListBuilder {
             return MVCalendarEventRow(
                 key: key, day: entry.day, timeTop: top, timeBottom: bottom, colorHex: MVBirthdayCalendar.colorHex,
                 bar: .thin, title: birthday.title, isStruck: false, isDimmed: false, isRegularWeight: true,
-                detailSymbol: birthday.age == nil ? nil : "gift", detail: birthday.age, detailTone: .plain, pill: nil,
+                detailSymbol: birthday.age == nil ? nil : "birthday.cake.fill", detail: birthday.age,
+                detailTone: .plain, pill: nil,
                 pillTone: nil, repeats: false, timeLine: line)
         }
         if let queued = input.queued[key] {

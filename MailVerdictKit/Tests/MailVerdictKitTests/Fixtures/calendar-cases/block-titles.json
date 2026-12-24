@@ -1,0 +1,35 @@
+{
+  "description": [
+    "How an event's title is set in a timed block of the Day, 3 Days and Week grids. Shared byte for byte by the iPhone and Android test suites; a change here is made in both repositories.",
+    "Each case gives the title, the letters a line holds (letters), the whole lines the block holds (lines), whether the block's text is wide enough for an ellipsis (ellipsis, 96 pt/dp or more), and the lines drawn (expect) with whether every word was drawn whole (whole).",
+    "The rule: only whole lines are drawn. The title is split at spaces into words and the lines are filled by ordinary word wrapping. A word wider than a line is cut at the last whole letter that fits and its rest is not shown; the next word starts the next line. A title of exactly one word runs on over the lines the block has, each line filled as far as it goes, and a last piece of one letter takes one more letter from the line above. The block's last line takes the words that fit whole, then the next word cut at the last whole letter that fits; a cut shorter than two letters is left out. No hyphen anywhere. With ellipsis, a cut on the block's last line ends in '…', in place of the line's last letter when the line is full. A block one letter wide shows the title's first letter alone."
+  ],
+  "cases": [
+    { "title": "Design review: navigation for calendar", "letters": 5, "lines": 5, "ellipsis": false, "expect": ["Desig", "revie", "navig", "for", "calen"], "whole": false },
+    { "title": "Design review: navigation for calendar", "letters": 5, "lines": 2, "ellipsis": false, "expect": ["Desig", "revie"], "whole": false },
+    { "title": "Parents' visit", "letters": 5, "lines": 3, "ellipsis": false, "expect": ["Paren", "visit"], "whole": false },
+    { "title": "Team lunch", "letters": 5, "lines": 2, "ellipsis": false, "expect": ["Team", "lunch"], "whole": true },
+    { "title": "1:1 with Mira", "letters": 5, "lines": 3, "ellipsis": false, "expect": ["1:1", "with", "Mira"], "whole": true },
+    { "title": "1:1 with Mira", "letters": 5, "lines": 2, "ellipsis": false, "expect": ["1:1", "with"], "whole": false },
+    { "title": "Bouldering", "letters": 5, "lines": 4, "ellipsis": false, "expect": ["Bould", "ering"], "whole": true },
+    { "title": "Haircut", "letters": 5, "lines": 2, "ellipsis": false, "expect": ["Hairc", "ut"], "whole": true },
+    { "title": "Haircut", "letters": 5, "lines": 1, "ellipsis": false, "expect": ["Hairc"], "whole": false },
+    { "title": "Conference in Lisbon", "letters": 5, "lines": 3, "ellipsis": false, "expect": ["Confe", "in", "Lisbo"], "whole": false },
+    { "title": "Quarterly planning Q1", "letters": 5, "lines": 2, "ellipsis": false, "expect": ["Quart", "plann"], "whole": false },
+    { "title": "Call with Dana", "letters": 5, "lines": 1, "ellipsis": false, "expect": ["Call"], "whole": false },
+    { "title": "Parents' visit", "letters": 4, "lines": 2, "ellipsis": false, "expect": ["Pare", "visi"], "whole": false },
+    { "title": "Team lunch", "letters": 4, "lines": 2, "ellipsis": false, "expect": ["Team", "lunc"], "whole": false },
+    { "title": "Bouldering", "letters": 4, "lines": 3, "ellipsis": false, "expect": ["Boul", "deri", "ng"], "whole": true },
+    { "title": "Haircuts", "letters": 7, "lines": 2, "ellipsis": false, "expect": ["Haircu", "ts"], "whole": true },
+    { "title": "Go to the gym", "letters": 6, "lines": 2, "ellipsis": false, "expect": ["Go to", "the gy"], "whole": false },
+    { "title": "Lunch with Lena at Pizzeria Roma", "letters": 7, "lines": 2, "ellipsis": false, "expect": ["Lunch", "with Le"], "whole": false },
+    { "title": "Lunch with Lena at Pizzeria Romana", "letters": 16, "lines": 2, "ellipsis": true, "expect": ["Lunch with Lena", "at Pizzeria Rom…"], "whole": false },
+    { "title": "Quarterly planning Q1", "letters": 16, "lines": 1, "ellipsis": true, "expect": ["Quarterly plann…"], "whole": false },
+    { "title": "Supercalifragilistic", "letters": 16, "lines": 1, "ellipsis": true, "expect": ["Supercalifragil…"], "whole": false },
+    { "title": "Team standup", "letters": 16, "lines": 2, "ellipsis": true, "expect": ["Team standup"], "whole": true },
+    { "title": "Dentist", "letters": 1, "lines": 3, "ellipsis": false, "expect": ["D"], "whole": false },
+    { "title": "  zoom call", "letters": 2, "lines": 1, "ellipsis": false, "expect": ["zo"], "whole": false },
+    { "title": "Team lunch", "letters": 5, "lines": 0, "ellipsis": false, "expect": [], "whole": false },
+    { "title": "", "letters": 5, "lines": 2, "ellipsis": false, "expect": [], "whole": true }
+  ]
+}

@@ -223,7 +223,8 @@ struct CalendarStripDayCell: View {
                         Circle().fill(day.isToday ? MVPalette.calendarNow : Color.primary)
                     }
                 }
-                .overlay(alignment: .topTrailing) { cake.offset(x: 9, y: -6) }
+                // Clear of the selection circle, never on today's red.
+                .overlay(alignment: .topTrailing) { cake.offset(x: 15, y: -11) }
         }
         .padding(.vertical, 2)
     }
@@ -244,7 +245,8 @@ struct CalendarStripDayCell: View {
                         Circle().fill(day.isToday ? MVPalette.calendarNow : Color.primary)
                     }
                 }
-                .overlay(alignment: .topTrailing) { cake.offset(x: 7, y: -5) }
+            // The cake stands in the row of dots under the number, where the Birthdays dot would
+            // be: beside the number it lay on today's red circle.
             HStack(spacing: 3) {
                 if day.isNotKnown {
                     Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 6, height: 6)
@@ -252,6 +254,7 @@ struct CalendarStripDayCell: View {
                     ForEach(Array(day.dots.enumerated()), id: \.offset) { _, hex in
                         Circle().fill(MVPalette.calendarColor(hex: hex)).frame(width: 6, height: 6)
                     }
+                    cake.frame(width: 10, height: 6)
                 }
             }
             .frame(height: 6)
