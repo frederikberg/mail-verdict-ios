@@ -47,6 +47,59 @@ final class ToastStoreTests: XCTestCase {
     }
 }
 
+/// What a toast shown late and a refusal on show do: the time counts from what happened, and a
+/// refusal is never replaced by a lesser toast.
+@MainActor
+final class ToastTimingTests: XCTestCase {
+    private final class Clock: @unchecked Sendable {
+        var now = Date(timeIntervalSince1970: 1_000_000)
+    }
+
+    func testAToastShownLateStandsOnlyForTheTimeLeftAndNotAtAllPastIt() async throws {
+        let clock = Clock()
+        let store = MVToastStore(now: { clock.now })
+        let happened = clock.now
+        clock.now = happened.addingTimeInterval(7)
+        store.show(
+            MVToast(
+                variant: .success, message: "Added: Gym", duration: 6, actionTitle: "Undo", action: {}, at: happened))
+        XCTAssertNil(store.current, "past its window it is never shown")
+
+        store.show(MVToast(variant: .info, message: "Moved", duration: 6))
+        clock.now = clock.now.addingTimeInterval(1)
+        store.show(
+            MVToast(
+                variant: .success, message: "Added: Run", duration: 0.2, actionTitle: "Undo", action: {},
+                at: clock.now.addingTimeInterval(-0.15)))
+        XCTAssertEqual(store.current?.message, "Added: Run", "inside its window it shows")
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNil(store.current, "and leaves when what was left of it is over, not a whole duration later")
+    }
+
+    func testARefusalIsNotReplacedByALesserToastWhichShowsOnceItIsClosed() {
+        let clock = Clock()
+        let store = MVToastStore(now: { clock.now })
+        let refusal = MVToast(variant: .warning, message: "Not moved: the server refused it.", duration: 0)
+        store.show(refusal)
+        store.show(MVToast(variant: .success, message: "Reply sent", duration: 5))
+        store.show(MVToast(variant: .info, message: "Copied", duration: 5))
+        XCTAssertEqual(store.current?.message, refusal.message, "the refusal stays until it is closed")
+
+        clock.now = clock.now.addingTimeInterval(2)
+        store.dismiss(id: refusal.id)
+        XCTAssertEqual(store.current?.message, "Copied", "the latest one that waited shows now")
+
+        let second = MVToast(variant: .error, message: "Not saved.", duration: 0)
+        store.show(second)
+        XCTAssertEqual(store.current?.message, "Not saved.", "a refusal replaces anything")
+        let late = MVToast(variant: .success, message: "Added", duration: 5)
+        store.show(late)
+        clock.now = clock.now.addingTimeInterval(6)
+        store.dismiss(id: second.id)
+        XCTAssertNil(store.current, "one that waited past its own time is not shown")
+    }
+}
+
 final class SymbolsTests: XCTestCase {
     func testFolderIconBySpecialUse() {
         XCTAssertEqual(MVSymbols.folderIcon(specialUse: "inbox"), "tray")
