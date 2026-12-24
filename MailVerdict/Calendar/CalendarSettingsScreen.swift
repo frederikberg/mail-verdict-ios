@@ -30,9 +30,9 @@ struct CalendarSettingsScreen: View {
 
     var body: some View {
         Form {
-            warning
             CalendarSettingsNewEvents(store: store)
             notifications
+            warning
             display
             calendars
             CalendarServersSection(store: connection.calendarServers, sheet: servers)
@@ -59,7 +59,8 @@ struct CalendarSettingsScreen: View {
         #endif
     }
 
-    /// What keeps reminders or invitations from showing, on top, where it is read first.
+    /// What keeps reminders or invitations from showing, under the switches it is about: a switch
+    /// turned on that brings it never moves under the finger.
     @ViewBuilder
     private var warning: some View {
         if let settings = CalendarNotifications.shared.settings {

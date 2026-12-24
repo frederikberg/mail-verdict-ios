@@ -340,8 +340,12 @@ struct EventFormScreen: View {
 
     private var whenSection: some View {
         Section {
+            // The words toggle it as the switch does: the whole row is the control.
             Toggle(isOn: allDayBinding) {
                 rowLabel("All day", symbol: "clock")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { allDayBinding.wrappedValue.toggle() }
             }
             startsRow
             if openPicker == .startDay || openPicker == .startTime { wheel }
