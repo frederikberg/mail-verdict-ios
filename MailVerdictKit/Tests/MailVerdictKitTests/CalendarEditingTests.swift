@@ -14,17 +14,19 @@ final class CalendarEditingTests: XCTestCase {
     }
 
     /// Personal (no address, default reminder 30 min before) and Work (answers as sam@, 15 min).
-    private static func calendars() -> [MVCalendar] {
-        func calendar(_ id: UUID, _ name: String, identity: UUID?, reminder: Int?) -> MVCalendar {
+    private static func calendars(workReminds: Bool? = nil) -> [MVCalendar] {
+        func calendar(_ id: UUID, _ name: String, identity: UUID?, reminder: Int?, reminds: Bool?) -> MVCalendar {
             MVCalendar(
                 id: id, davAccountId: id, davAccountName: "Home", displayName: name, color: "#2563eb",
                 colorOverride: nil, isVisible: true, isEnabled: true, readOnly: false, identityId: identity,
                 intake: .none, holdsEvents: true, syncError: nil, initialSyncDone: true, totalCount: 0,
-                defaultReminderMinutes: reminder, remindersEnabled: true, resolvedDefaultReminderMinutes: reminder)
+                defaultReminderMinutes: reminder, remindersEnabled: true, resolvedDefaultReminderMinutes: reminder,
+                notifyReminders: reminds)
         }
         return [
-            calendar(CalendarFixture.personal, "Personal", identity: nil, reminder: 30),
-            calendar(CalendarFixture.work, "Work", identity: CalendarFixture.identity, reminder: 15),
+            calendar(CalendarFixture.personal, "Personal", identity: nil, reminder: 30, reminds: nil),
+            calendar(
+                CalendarFixture.work, "Work", identity: CalendarFixture.identity, reminder: 15, reminds: workReminds),
         ]
     }
 
@@ -83,6 +85,36 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertFalse(sheet.form.allDay)
         XCTAssertEqual(sheet.form.lengthMinutes, 60, "the person's own default length")
         XCTAssertEqual(sheet.form.reminders, [MVEventForm.Reminder(offsetMinutes: -30)], "the calendar's own default")
+    }
+
+    func testRemindersBeingSetSayWhatKeepsThemFromShowingOnThisPhone() async {
+        let server = FakeCalendarServer(
+            events: [], calendars: Self.calendars(workReminds: false), timeZone: CalendarFixture.berlin)
+        let store = await calendarStore(server)
+        let sheet = await quick(store)
+        sheet.setLine("Call 15:00")
+        XCTAssertEqual(sheet.form.calendarId, CalendarFixture.work)
+        XCTAssertEqual(sheet.reminderLine(nil)?.lead, "Reminders are off for the Work calendar.")
+        XCTAssertEqual(
+            sheet.reminderLine(.notificationsOff)?.lead, "This phone will not show the reminder:",
+            "the phone's own reason first")
+        sheet.pickCalendar(CalendarFixture.personal)
+        XCTAssertNil(sheet.reminderLine(nil), "the calendar it goes to now reminds")
+        sheet.pickReminders([])
+        XCTAssertNil(sheet.reminderLine(.notificationsOff), "nothing set, nothing said")
+
+        let prefill = MVEventForm(
+            title: "Workshop", allDay: false, startDay: CalendarFixture.day("2026-12-22"), startMinute: 10 * 60,
+            endDay: CalendarFixture.day("2026-12-22"), endMinute: 11 * 60, calendarId: CalendarFixture.work)
+        let editor = await form(store, .new(prefill: prefill))
+        XCTAssertNil(editor.reminderLine(.offOnThisPhone), "no reminder yet")
+        editor.update {
+            $0.reminders = [MVEventForm.Reminder(offsetMinutes: -15), MVEventForm.Reminder(offsetMinutes: -60)]
+        }
+        XCTAssertEqual(editor.reminderLine(nil)?.lead, "Reminders are off for the Work calendar.")
+        XCTAssertEqual(editor.reminderLine(.notificationsOff)?.lead, "This phone will not show these reminders:")
+        editor.update { $0.calendarId = CalendarFixture.personal }
+        XCTAssertNil(editor.reminderLine(nil))
     }
 
     func testWithoutALastCalendarTheDefaultCalendarIsUsed() async {

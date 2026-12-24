@@ -29,7 +29,7 @@ struct CalendarEventPage: View {
         _store = State(initialValue: store)
         let page = MVEventPageStore(
             key: key, calendarStore: store, backend: holder.backend ?? connection.apiClient,
-            reminderObstacle: Self.reminderObstacle, now: holder.clock)
+            reminderObstacle: ReminderObstacleSource.current, now: holder.clock)
         _page = State(initialValue: page)
         _ownSide = State(
             initialValue: MVEventOwnSideStore(
@@ -71,7 +71,7 @@ struct CalendarEventPage: View {
             .onChange(of: store.event(key) == nil) { _, gone in
                 if gone { Task { await page.calendarCopyChanged() } }
             }
-            .onChange(of: Self.reminderObstacle) { _, obstacle in page.reminderObstacle = obstacle }
+            .onChange(of: ReminderObstacleSource.current) { _, obstacle in page.reminderObstacle = obstacle }
             .modifier(NotificationAnswerOpener(key: key, ownSide: ownSide, environment: environment))
             .modifier(
                 EventPageEditingModifier(
@@ -224,14 +224,6 @@ struct CalendarEventPage: View {
                 }
             }
         }
-    }
-
-    /// What the phone's own reminder check says, followed while the page is open.
-    private static var reminderObstacle: MVReminderObstacle? {
-        #if DEBUG
-            if MVFixtureLaunch.isEnabled() { return CalendarFixtures.reminderObstacle }
-        #endif
-        return CalendarNotifications.shared.settings?.obstacle
     }
 
     /// "Turn on" at the end of the line under the reminders.
@@ -563,7 +555,7 @@ private struct EventDetailsCard: View {
                 }
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
-            if let obstacle = model.reminders?.obstacle { obstacleLine(obstacle) }
+            if let obstacle = model.reminders?.obstacle { ReminderObstacleLine(line: obstacle, turnOn: turnOn) }
         }
     }
 
@@ -628,26 +620,6 @@ private struct EventDetailsCard: View {
         .buttonStyle(.plain)
         .foregroundStyle(MVPalette.tint)
         .accessibilityLabel(title == "Add" ? "Add a reminder" : "Change the reminders")
-    }
-
-    /// The same one-paragraph card as the status lines, "Turn on" inside its last line.
-    private func obstacleLine(_ obstacle: MVEventPage.ObstacleLine) -> some View {
-        let tint: Color = obstacle.isWarning ? MVPalette.calendarWaits : .secondary
-        var paragraph = AttributedString(obstacle.lead)
-        paragraph.font = .subheadline.weight(.semibold)
-        if obstacle.isWarning { paragraph.foregroundColor = tint }
-        if let text = obstacle.text { paragraph += AttributedString(" \(text)") }
-        if obstacle.turnOn != nil {
-            paragraph += EventParagraphCard.link("Turn on", url: EventParagraphCard.firstLink)
-        }
-        return EventParagraphCard(
-            symbol: "bell.slash", tint: tint,
-            background: obstacle.isWarning
-                ? MVPalette.calendarWaits.opacity(0.12) : Color(uiColor: .secondarySystemFill),
-            outline: obstacle.isWarning ? MVPalette.calendarWaitsOutline : nil, paragraph: paragraph
-        ) { _ in
-            if let target = obstacle.turnOn { turnOn(target) }
-        }
     }
 }
 

@@ -396,6 +396,12 @@ public final class MVQuickEventStore {
 
     // MARK: - The event that will be saved
 
+    /// Under the preview: what keeps the reminders the event will get from showing on this phone.
+    public func reminderLine(_ obstacle: MVReminderObstacle?) -> MVEventPage.ObstacleLine? {
+        let form = self.form
+        return MVEventPage.reminderLine(obstacle, calendar: calendar, count: form.reminders.count)
+    }
+
     /// Everything merged: the line's readings, the chips' choices, the context and the defaults.
     public var form: MVEventForm {
         let result = self.result

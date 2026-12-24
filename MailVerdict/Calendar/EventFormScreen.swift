@@ -193,6 +193,22 @@ struct EventFormScreen: View {
     // MARK: - The form
 
     private var form: some View {
+        ScrollViewReader { proxy in
+            formSections
+                #if DEBUG
+                    .onChange(of: CalendarEditing.shared.formScrollsToReminders, initial: true) { _, scroll in
+                        if scroll {
+                            CalendarEditing.shared.formScrollsToReminders = false
+                            proxy.scrollTo(Self.remindersId, anchor: .center)
+                        }
+                    }
+                #endif
+        }
+    }
+
+    private static let remindersId = "reminders"
+
+    private var formSections: some View {
         Form {
             notices
             Section {
@@ -574,9 +590,20 @@ struct EventFormScreen: View {
                     .accessibilityLabel("Remove reminder")
                 }
             }
-            addReminderMenu
+            // One row's identity, never the Section's: an id on a Section reaches each of its rows.
+            addReminderMenu.id(Self.remindersId)
         } header: {
             Text("Reminders")
+        } footer: {
+            reminderLine
+        }
+    }
+
+    /// What keeps the reminders from showing on this phone, said under them.
+    @ViewBuilder
+    private var reminderLine: some View {
+        if let line = store.reminderLine(ReminderObstacleSource.current) {
+            ReminderObstacleLine(line: line).padding(.top, 4)
         }
     }
 

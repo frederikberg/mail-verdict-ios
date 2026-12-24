@@ -42,6 +42,14 @@ struct CalendarInvitationsScreen: View {
             .task {
                 await calendarStore.load()
                 await store.load()
+                #if DEBUG
+                    // The reply confirmation over the list, for the picture of its reminder line.
+                    if MVFixtureLaunch.targetScreenId() == "c8-3-reply-obstacle",
+                        let first = store.counted.first(where: { $0.eventKey != nil })
+                    {
+                        answer(first, .accepted)
+                    }
+                #endif
             }
             .refreshable { await store.refresh() }
             #if DEBUG

@@ -229,6 +229,10 @@ struct EventReplyConfirmationSheet: View {
                     }
                 }
                 .pickerStyle(.menu)
+                if let line = ownSide.reminderLine(for: chosenReminder, obstacle: ReminderObstacleSource.current) {
+                    ReminderObstacleLine(line: line)
+                        .listRowSeparator(.hidden, edges: .top)
+                }
             }
             TextField(model.notePlaceholder, text: note, axis: .vertical)
                 .lineLimit(1...6)

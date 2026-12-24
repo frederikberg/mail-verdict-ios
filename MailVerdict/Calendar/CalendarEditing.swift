@@ -46,6 +46,8 @@ final class CalendarEditing {
         var formShowsRepeat = false
         /// A screenshot asks the open form to show the wheel under Starts' time.
         var formOpensStartTime = false
+        /// A screenshot asks the open form to scroll its reminders into view.
+        var formScrollsToReminders = false
         /// A screenshot asks the page on screen for its delete question.
         var pageAsksDelete = false
         /// A screenshot presses More in the quick sheet.

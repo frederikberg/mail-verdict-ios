@@ -67,6 +67,20 @@ public final class MVEventOwnSideStore {
     /// The server cannot be reached: answering waits, and nothing offers to send now.
     public var isOffline: Bool { page.isOffline }
 
+    /// Under the reply confirmation's reminder: what keeps `choice` from showing on this phone.
+    public func reminderLine(for choice: MVReplyConfirmationModel.ReminderChoice?, obstacle: MVReminderObstacle?)
+        -> MVEventPage.ObstacleLine?
+    {
+        let count: Int
+        switch choice {
+        case .asInvitation(let reminders): count = reminders.count
+        case .offset: count = 1
+        case .some(.none), nil: count = 0
+        }
+        return MVEventPage.reminderLine(
+            obstacle, calendar: event.flatMap { calendarStore.calendar($0.calendarId) }, count: count)
+    }
+
     /// Everything an answer needs is known: the event, the address its calendar answers as and
     /// the identity behind it. Until then the bar is not drawn and nothing can be answered.
     public var canAnswer: Bool {

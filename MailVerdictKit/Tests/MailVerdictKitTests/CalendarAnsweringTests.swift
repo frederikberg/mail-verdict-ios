@@ -312,6 +312,22 @@ final class CalendarAnsweringTests: XCTestCase {
         return (MVEventOwnSideStore(page: page, backend: writes, mail: nil), writes, store)
     }
 
+    func testTheReplyConfirmationSaysWhenThePhoneWillNotShowTheChosenReminder() async {
+        let (ownSide, _, _) = await stores([invitation()])
+        XCTAssertEqual(
+            ownSide.reminderLine(for: .offset(-15), obstacle: .notificationsOff)?.lead,
+            "This phone will not show the reminder:")
+        XCTAssertEqual(
+            ownSide.reminderLine(
+                for: .asInvitation([EventReminder(offsetMinutes: -15), EventReminder(offsetMinutes: -60)]),
+                obstacle: .notificationsOff)?.lead,
+            "This phone will not show these reminders:")
+        XCTAssertNil(
+            ownSide.reminderLine(for: MVReplyConfirmationModel.ReminderChoice.none, obstacle: .notificationsOff))
+        XCTAssertNil(ownSide.reminderLine(for: .asInvitation([]), obstacle: .offOnThisPhone))
+        XCTAssertNil(ownSide.reminderLine(for: .offset(-15), obstacle: nil))
+    }
+
     func testAnInvitationAsksFirstAndSendsTheChosenAnswerToTheOrganizer() async throws {
         let (ownSide, writes, store) = await stores([invitation()])
         let opened = await ownSide.answer(.accepted, wholeSeries: false)

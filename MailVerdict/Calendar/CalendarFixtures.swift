@@ -155,10 +155,13 @@ import MailVerdictKit
         }
 
         /// What the phone's reminder check answers in a fixture run: notifications off, or reminders
-        /// off on this phone, for the screens that show the line; nothing for every other.
+        /// off on this phone, for the screens that show the line (the event's page, and the
+        /// `-obstacle` twins of the quick sheet, the form, the reply confirmation and the
+        /// invitations list's reply); nothing for every other.
         static var reminderObstacle: MVReminderObstacle? {
             switch MVFixtureLaunch.targetScreenId() {
-            case "c6-6": return .notificationsOff
+            case "c6-6", "c4-1-obstacle", "c5-1-obstacle", "c7-1-obstacle", "c8-3-reply-obstacle":
+                return .notificationsOff
             case "c6-6-phone-off": return .offOnThisPhone
             default: return nil
             }

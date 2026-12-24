@@ -3,11 +3,14 @@ import MailVerdictKit
 
 #if DEBUG
 
-    /// Creating and changing events: the quick sheet typing (c4-1), after an add on a selected day
+    /// Creating and changing events: the quick sheet typing (c4-1; with notifications off for the
+    /// app, the line under the preview that says the reminder will not show, c4-1-obstacle), after
+    /// an add on a selected day
     /// that is not today (c4-2), German words (c4-3), the time chip's picker in place of the
     /// keyboard (c4-4), "New event with Lena" (c4-5), an earlier draft offered (c4-earlier), saved
     /// on the phone offline (c4-offline), and guests offline kept as a draft (c4-offline-guests).
-    /// The full form editing the design review (c5-1), new from the quick sheet's line (c5-2),
+    /// The full form editing the design review (c5-1; scrolled to its reminders with
+    /// notifications off for the app, c5-1-obstacle), new from the quick sheet's line (c5-2),
     /// with Ends before Starts (c5-3), its Repeat list (c5-4), an all-day event's reminders
     /// (c5-5), reopened over a kept draft (c5-6), and a save the server refused (c5-refused). The
     /// one question: a changed repeating event with guests (c7-2), deleting it (c7-3), a new event
@@ -29,6 +32,10 @@ import MailVerdictKit
     enum CalendarEditingScreenshots {
         static let entries: [MVScreenshotEntry] = [
             quick("c4-1") { sheet in sheet.setLine("Lunch with Lena tomorrow 12:30 at Pizzeria Roma") },
+            quick("c4-1-obstacle") { sheet in
+                sheet.setLine("Lunch with Lena tomorrow 12:30 at Pizzeria Roma")
+                sheet.pickReminders([MVEventForm.Reminder(offsetMinutes: -15)])
+            },
             quick("c4-2", day: 1) { sheet in
                 sheet.setLine("Lunch with Lena 12:30 at Pizzeria Roma")
                 await sheet.add()
@@ -57,6 +64,14 @@ import MailVerdictKit
                 await sheet.answer(mail: true)
             },
             form("c5-1", .edit(CalendarScreenshots.event(CalendarContactsFixtureCorpus.designReviewObjectId))) { _ in },
+            form("c5-1-obstacle", .edit(CalendarScreenshots.event(CalendarContactsFixtureCorpus.designReviewObjectId)))
+            {
+                form in
+                if form.form.reminders.isEmpty {
+                    form.update { $0.reminders = [MVEventForm.Reminder(offsetMinutes: -15)] }
+                }
+                CalendarEditing.shared.formScrollsToReminders = true
+            },
             quick("c5-2") { sheet in
                 sheet.setLine("Lunch with Lena tomorrow 12:30 at Pizzeria Roma")
                 CalendarEditing.shared.activeFormStore = nil

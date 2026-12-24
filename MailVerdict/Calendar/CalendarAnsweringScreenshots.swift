@@ -5,7 +5,8 @@ import SwiftUI
 #if DEBUG
 
     /// The screenshot entries of answering, the calendars sheet and Birthdays: the reply
-    /// confirmation over a timed invitation that overlaps another event (c7-1), over an all-day
+    /// confirmation over a timed invitation that overlaps another event (c7-1; with notifications
+    /// off for the app, the line under its reminder, c7-1-obstacle), over an all-day
     /// one (c7-1-all-day), for a decline (c7-1-decline), after the server refused it with a note
     /// typed (c7-1-failed), and for Send again (c7-resend); the line under the answer bar once the
     /// reply is sent, on its way, or not sent (c7-sent, c7-sending, c7-not-sent), and after an
@@ -21,6 +22,7 @@ import SwiftUI
     enum CalendarAnsweringScreenshots {
         static let entries: [MVScreenshotEntry] = [
             sheet("c7-1", planning()),
+            sheet("c7-1-obstacle", planning()),
             sheet("c7-1-all-day", MVCalendarAnswerFixtureBackend.offsiteKey),
             sheet("c7-1-decline", planning()),
             sheet("c7-1-failed", planning()),
@@ -108,7 +110,9 @@ import SwiftUI
                 return
             }
             guard let id,
-                ["c7-1", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend", "c7-send-one"].contains(id),
+                [
+                    "c7-1", "c7-1-obstacle", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend", "c7-send-one",
+                ].contains(id),
                 await poll(seconds: 10, { ownSide.canAnswer ? true : nil }) != nil
             else { return }
             switch id {
