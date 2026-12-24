@@ -2,11 +2,14 @@ import MailVerdictKit
 import SwiftUI
 
 /// The root toast host — a floating glass capsule above the bottom bar. Reads `MVToastStore` and
-/// renders whatever it currently holds; it never decides what shows, only how.
+/// renders whatever it currently holds; it never decides what shows, only how. With VoiceOver on
+/// it says each toast as it appears and tells the store, which keeps a toast with Undo longer.
 struct ToastOverlay: View {
     let store: MVToastStore
     /// How far above the bottom edge it sits: the shell's bar height while the bar shows.
     var lift: CGFloat = 0
+
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
         VStack {
@@ -19,6 +22,16 @@ struct ToastOverlay: View {
         }
         .animation(.default, value: store.current?.id)
         .allowsHitTesting(store.current != nil)
+        .onChange(of: voiceOver, initial: true) { _, on in store.assistiveTechnologyRunning = on }
+        .onChange(of: store.current?.id) { _, id in
+            guard voiceOver, let id, store.claimAnnouncement(id), let toast = store.current else { return }
+            AccessibilityNotification.Announcement(announcement(for: toast)).post()
+        }
+    }
+
+    private func announcement(for toast: MVToast) -> String {
+        guard let title = toast.actionTitle else { return toast.message }
+        return "\(toast.message). \(title) is offered."
     }
 
     private func capsule(for toast: MVToast) -> some View {

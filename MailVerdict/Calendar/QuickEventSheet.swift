@@ -292,7 +292,7 @@ struct QuickEventSheet: View {
         guard let added = store.added, store.canUndo else { return }
         toasts.show(
             MVToast(
-                variant: .success, message: added.message, duration: MVQuickEventStore.undoSeconds,
+                variant: .success, message: added.message, duration: MVToast.undoSeconds,
                 actionTitle: "Undo", action: { Task { @MainActor in await store.undo() } }, at: added.at))
     }
 }
