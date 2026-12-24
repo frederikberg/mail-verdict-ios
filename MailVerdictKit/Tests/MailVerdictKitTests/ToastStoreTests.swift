@@ -113,14 +113,14 @@ final class ToastTimingTests: XCTestCase {
         XCTAssertEqual(store.current?.message, "Moved", "nine seconds after the action Undo is still offered")
         store.show(undo(at: clock.now.addingTimeInterval(-11)))
         XCTAssertEqual(store.current?.message, "Moved")
-        store.dismiss(id: store.current!.id)
+        if let shown = store.current { store.dismiss(id: shown.id) }
         store.show(undo(at: clock.now.addingTimeInterval(-11)))
         XCTAssertNil(store.current, "eleven seconds after the action it is over")
 
         store.assistiveTechnologyRunning = true
         store.show(undo(at: clock.now.addingTimeInterval(-25)))
         XCTAssertEqual(store.current?.message, "Moved", "with VoiceOver an Undo is still there after 25 s")
-        store.dismiss(id: store.current!.id)
+        if let shown = store.current { store.dismiss(id: shown.id) }
         store.show(MVToast(variant: .info, message: "Copied", duration: 5, at: clock.now.addingTimeInterval(-6)))
         XCTAssertNil(store.current, "nothing to press, nothing kept longer")
     }
