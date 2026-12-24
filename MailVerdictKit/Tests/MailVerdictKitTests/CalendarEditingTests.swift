@@ -117,6 +117,18 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertNil(kept.current, "nothing is left to restore once the server has the event")
     }
 
+    func testAtTheListsEndTheTitleNamesTheSelectedDaysMonth() async {
+        let store = await calendarStore(server())
+        store.open(CalendarFixture.day("2026-12-30"))
+        await store.settle()
+        store.cancelJump()
+        let november = CalendarFixture.month(2026, 11)
+        XCTAssertEqual(store.listMonthInView(top: november), november, "mid-List the top row names the month")
+        XCTAssertEqual(
+            store.listMonthInView(top: november, selectedShownAtEnd: true), CalendarFixture.month(2026, 12),
+            "a day in the last screenful never reaches the top: the title names its month")
+    }
+
     func testAnAddSelectsItsDayAndShowsItsRowUnderItsDayHeading() async throws {
         let store = await calendarStore(server())
         let sheet = await quick(store, context: .init(day: CalendarFixture.day("2026-12-21")))
@@ -900,6 +912,27 @@ final class CalendarEditingTests: XCTestCase {
         reopened.undoRemoval()
         XCTAssertEqual(reopened.form.notes, "Ask about the crown")
         XCTAssertNotNil(reopened.restoredLine)
+    }
+
+    func testMoreWithTheSameLineAfterTheAppWasEndedBringsBackEverythingTyped() async {
+        let store = await calendarStore(server())
+        let drafts = MVMemoryEventDrafts()
+        let prefill = MVEventForm(title: "Pottery class", startDay: CalendarFixture.day("2026-12-22"))
+        let first = await form(store, .new(prefill: prefill), drafts: drafts)
+        first.update {
+            $0.place = "Old mill"
+            $0.allDay = false
+            $0.startMinute = 18 * 60
+        }
+        await first.flushDraft()
+
+        // The app ends; the quick sheet's line opens More again.
+        let again = await form(store, .new(prefill: prefill), drafts: drafts)
+        XCTAssertEqual(again.form.place, "Old mill")
+        XCTAssertFalse(again.form.allDay)
+        XCTAssertEqual(again.form.startMinute, 18 * 60)
+        XCTAssertTrue(again.restoredLine?.hasPrefix("Restored what you had typed") == true, again.restoredLine ?? "")
+        XCTAssertNil(again.earlierDraftTitle, "no earlier draft offered for what is already in the form")
     }
 
     func testMoreShowsTheLineJustTypedAndOffersTheOlderDraft() async {

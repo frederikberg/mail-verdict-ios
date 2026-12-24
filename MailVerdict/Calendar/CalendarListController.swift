@@ -25,7 +25,9 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         var open: (MVEventKey) -> Void
         var retry: (MVCalendarMonth) -> Void
         /// Whether any of today's rows is on screen, and the month at the top of the viewport.
-        var position: (_ today: MVTodayDirection, _ topMonth: MVCalendarMonth?) -> Void
+        /// Where today lies, the top row's month, and whether the List is at its end with the
+        /// selected day's row in view.
+        var position: (_ today: MVTodayDirection, _ topMonth: MVCalendarMonth?, _ selectedAtEnd: Bool) -> Void
     }
 
     private static let cellIdentifier = "CalendarRow"
@@ -48,7 +50,7 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
     private var isApplying = false
     /// The reader's finger is on the List, or the List is coasting from it.
     private var isReaderScrolling = false
-    private var lastReported: (MVTodayDirection, MVCalendarMonth?)?
+    private var lastReported: (MVTodayDirection, MVCalendarMonth?, Bool)?
     /// Where the List's top edge was on screen at the last layout.
     private var lastTopOnScreen: CGFloat?
 
@@ -368,7 +370,9 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         let to = offsetY + 3 * viewport
         var months: Set<MVCalendarMonth> = []
         var todayVisible = false
+        var selectedVisible = false
         let today = store.today
+        let selected = store.selectedDay
         let visibleTop = offsetY + geometry.topInset
         let visibleBottom = offsetY + viewport - geometry.bottomInset
         for (index, row) in appliedRows.enumerated() {
@@ -380,7 +384,12 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
             if MVCalendarListGeometry.standsForToday(row, today: today), bottom > visibleTop, top < visibleBottom {
                 todayVisible = true
             }
+            if MVCalendarListGeometry.standsForToday(row, today: selected), bottom > visibleTop, top < visibleBottom {
+                selectedVisible = true
+            }
         }
+        let highest = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
+        let selectedAtEnd = selectedVisible && tableView.contentOffset.y >= highest - 1
         store.ensureLoaded(months)
         let topDay = geometry.topDay(offsetY: offsetY, in: appliedRows)
         let topMonth = topDay?.calendarMonth
@@ -393,11 +402,11 @@ final class CalendarListController: UIViewController, UITableViewDelegate {
         } else {
             direction = .earlier
         }
-        if lastReported.map({ $0.0 != direction || $0.1 != topMonth }) ?? true {
-            lastReported = (direction, topMonth)
+        if lastReported.map({ $0.0 != direction || $0.1 != topMonth || $0.2 != selectedAtEnd }) ?? true {
+            lastReported = (direction, topMonth, selectedAtEnd)
             // Reported on the next turn: this can run inside a SwiftUI update (a layout pass), where
             // changing the screen's state is not allowed.
-            Task { @MainActor [weak self] in self?.callbacks.position(direction, topMonth) }
+            Task { @MainActor [weak self] in self?.callbacks.position(direction, topMonth, selectedAtEnd) }
         }
     }
 

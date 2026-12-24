@@ -97,6 +97,9 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
     private var fingerInView: CGPoint = .zero
     private let nearTap = UITapGestureRecognizer()
     private var autoScroll: CADisplayLink?
+    /// When the hours scroll under a held event: only under a finger resting at the top or bottom
+    /// edge (`MVCalendarAutoScroll`), never one passing through or aiming a drop there.
+    private var edgeScroll = MVCalendarAutoScroll(zone: 32, most: 6, slop: 8, dwell: 0.3)
     private var edgeTimer: Timer?
     private let selection = UISelectionFeedbackGenerator()
     private let impact = UIImpactFeedbackGenerator(style: .light)
@@ -617,7 +620,8 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         pager.isScrollEnabled = false
         vertical.isScrollEnabled = false
         selection.prepare()
-        let link = CADisplayLink(target: self, selector: #selector(autoScrollTick))
+        edgeScroll.reset()
+        let link = CADisplayLink(target: self, selector: #selector(autoScrollTick(_:)))
         link.add(to: .main, forMode: .common)
         autoScroll = link
     }
@@ -678,15 +682,14 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         }
     }
 
-    /// Held near the top or bottom of what is visible, the grid scrolls, faster nearer the edge.
-    @objc private func autoScrollTick() {
+    /// Held resting near the top or bottom of what is visible, the grid scrolls, faster nearer the
+    /// edge. The rule's speed is per sixtieth of a second, so a faster display scrolls no faster.
+    @objc private func autoScrollTick(_ link: CADisplayLink) {
         let top = vertical.frame.minY
         let bottom = vertical.frame.maxY - vertical.contentInset.bottom
-        let y = fingerInView.y
-        let zone: CGFloat = 48
-        var speed: CGFloat = 0
-        if y < top + zone { speed = -(top + zone - y) / zone * 12 }
-        if y > bottom - zone { speed = (y - (bottom - zone)) / zone * 12 }
+        let perFrame = edgeScroll.step(
+            y: Double(fingerInView.y - top), height: Double(bottom - top), now: link.timestamp)
+        let speed = CGFloat(perFrame * max(link.targetTimestamp - link.timestamp, 1.0 / 120) * 60)
         guard speed != 0 else { return }
         let lowest: CGFloat = 0
         let highest = max(vertical.contentSize.height + vertical.contentInset.bottom - vertical.bounds.height, 0)

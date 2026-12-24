@@ -17,6 +17,8 @@ struct CalendarScreen: View {
     @State private var showsMonth = false
     @State private var today: MVTodayDirection = .inView
     @State private var topMonth: MVCalendarMonth?
+    /// The List is at its end with the selected day's row in view.
+    @State private var selectedAtEnd = false
     /// The month the month view shows, which the bar's title names on a short window.
     @State private var monthViewMonth: MVCalendarMonth?
     @State private var slotHeight: CGFloat = 0
@@ -144,7 +146,9 @@ struct CalendarScreen: View {
     /// The month in view, which the title names: the List's top row's, or the selected day's
     /// while the List has not reported one or the day's month is not known
     /// (`MVCalendarStore.listMonthInView`).
-    private var monthInView: MVCalendarMonth { store.listMonthInView(top: topMonth) }
+    private var monthInView: MVCalendarMonth {
+        store.listMonthInView(top: topMonth, selectedShownAtEnd: selectedAtEnd)
+    }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
@@ -246,9 +250,10 @@ struct CalendarScreen: View {
         CalendarListController.Callbacks(
             open: { environment.navigationPath.append(store.destination(for: $0)) },
             retry: { store.retry($0) },
-            position: { direction, month in
+            position: { direction, month, atEnd in
                 today = direction
                 topMonth = month
+                selectedAtEnd = atEnd
             })
     }
 
