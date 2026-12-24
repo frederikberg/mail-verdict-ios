@@ -20,7 +20,6 @@ struct ContactsScreen: View {
 
     @State private var store: MVContactsStore
     @State private var selection: MVContactsSelection
-    @State private var searchText = ""
     @State private var formRequest: ContactFormRequest?
     @State private var bottomSlotHeight: CGFloat = 0
     /// The screen's bottom safe area under the list: the home indicator, and the shell's bar row
@@ -56,12 +55,8 @@ struct ContactsScreen: View {
             }
             .modifier(
                 ContactsSearchField(
-                    text: $searchText, isPresented: $searchPresented, shows: showsSearchField, displayMode: searchMode)
+                    text: queryBinding, isPresented: $searchPresented, shows: showsSearchField, displayMode: searchMode)
             )
-            .onChange(of: searchText) { _, text in store.setQuery(text) }
-            .onChange(of: store.query, initial: true) { _, query in
-                if query != searchText { searchText = query }
-            }
             .toolbar { toolbar }
             .modifier(
                 ContactsSelectionActions(
@@ -89,6 +84,7 @@ struct ContactsScreen: View {
                         count: store.contacts.count, isReading: store.isReading, progress: store.progressLine,
                         failure: store.lastFailure.map { "\($0)" })
                 }
+                .onChange(of: store.query, initial: true) { _, query in ContactsDebugState.shared.recordQuery(query) }
             #endif
             .task {
                 #if DEBUG
@@ -118,6 +114,14 @@ struct ContactsScreen: View {
     }
 
     private var searchMode: SearchFieldPlacement.NavigationBarDrawerDisplayMode { .always }
+
+    /// The field reads and writes the store's query itself, never a copy of it. The root and the
+    /// pushed search share one store; a copy per screen, mirrored both ways a render apart, would
+    /// write an older query back into the field while letters are still arriving. Something else
+    /// emptying the query (Back from the search) shows in the field the same way.
+    private var queryBinding: Binding<String> {
+        Binding(get: { store.query }, set: { store.setQuery($0) })
+    }
 
     /// The bar's search, create and back-to-the-top, while Contacts is the root on show.
     private func take(_ request: MVShellRequest?) {
@@ -254,7 +258,7 @@ struct ContactsScreen: View {
             if store.isLookingThroughMail {
                 ProgressView("Looking through your mail…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ContentUnavailableView.search(text: searchText)
+                ContentUnavailableView.search(text: store.query)
             }
         }
     }
