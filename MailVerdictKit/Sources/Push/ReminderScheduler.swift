@@ -110,6 +110,7 @@ public final class MVReminderScheduler {
         }
 
         let onScreen = MVReminderPlan.onScreen(delivered: delivered)
+        let known = MVReminderPlan.known(events: input.events, queue: input.queue, timeZone: clock.timeZone)
         let wanted =
             input.remindersOn
             ? MVReminderPlan.wanted(events: input.events, queue: input.queue, now: now, clock: clock).filter {
@@ -119,7 +120,7 @@ public final class MVReminderScheduler {
             input.remindersOn
             ? MVReminderPlan.changes(
                 pending: own, wanted: wanted,
-                known: MVReminderPlan.known(events: input.events, queue: input.queue, timeZone: clock.timeZone),
+                known: known,
                 held: MVReminderPlan.held(pending: pendingRequests, events: input.events), queue: input.queue,
                 windowIsKnown: input.windowIsKnown, now: now)
             : MVReminderPlan.Changes(add: [], remove: own)
@@ -147,7 +148,9 @@ public final class MVReminderScheduler {
         }
 
         let ended = MVReminderPlan.ended(delivered: delivered, now: now)
-        if !ended.isEmpty { center.removeDelivered(ended) }
+        let gone = MVReminderPlan.gone(delivered: delivered, known: known, windowIsKnown: input.windowIsKnown)
+        let leaving = Array(Set(ended + gone)).sorted()
+        if !leaving.isEmpty { center.removeDelivered(leaving) }
         let takenBack = Set(changes.remove)
         let pendingAfter = Set(own).subtracting(takenBack).union(changes.add.map(\.identifier))
         shown.save(
