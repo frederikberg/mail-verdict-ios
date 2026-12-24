@@ -5,7 +5,10 @@ import UIKit
 /// How an event form closed.
 enum EventFormOutcome {
     case saved(MVEventFormStore.Outcome)
+    /// Closed with nothing changed.
     case cancelled
+    /// Closed by Discard: what was typed is thrown away.
+    case discarded
 }
 
 /// The toast after a form's save: its message, and for a new event Undo while nobody was mailed,
@@ -37,6 +40,8 @@ enum EventFormToast {
 /// closed. Every rule lives in `MVEventFormStore`; this view draws it and hands every change back.
 struct EventFormScreen: View {
     let connection: AppEnvironment.Connection
+    /// Opened by the quick sheet's More: Discard throws the sheet's line away too, and says so.
+    let fromQuickSheet: Bool
     let onFinish: (EventFormOutcome) -> Void
 
     @State private var store: MVEventFormStore
@@ -51,9 +56,10 @@ struct EventFormScreen: View {
 
     init(
         request: EventFormRequest, connection: AppEnvironment.Connection, serverURL: String,
-        onFinish: @escaping (EventFormOutcome) -> Void
+        fromQuickSheet: Bool = false, onFinish: @escaping (EventFormOutcome) -> Void
     ) {
         self.connection = connection
+        self.fromQuickSheet = fromQuickSheet
         self.onFinish = onFinish
         let holder = CalendarStoreHolder.shared
         let calendarStore = holder.store(for: connection, serverURL: serverURL)
@@ -77,10 +83,12 @@ struct EventFormScreen: View {
             Button("Discard", role: .destructive) {
                 Task {
                     await store.discard()
-                    close(.cancelled)
+                    close(.discarded)
                 }
             }
             Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text(fromQuickSheet ? MVQuickEventStore.formDiscardText : MVQuickEventStore.discardText)
         }
         .sheet(isPresented: questionShown) { questionSheet }
         .sheet(isPresented: $customReminder) { customReminderSheet }

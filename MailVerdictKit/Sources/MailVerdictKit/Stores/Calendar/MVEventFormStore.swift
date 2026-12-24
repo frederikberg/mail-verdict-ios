@@ -236,12 +236,14 @@ public final class MVEventFormStore {
     }
 
     /// "Use" on the earlier draft: it comes into the form, and what the form held takes its place
-    /// among the drafts set aside when it holds anything.
+    /// among the drafts set aside when the person changed it here. What the form was opened with
+    /// and nothing more (the quick sheet's line, a copy) is still where it came from, so it is not
+    /// offered back as a draft, which would offer the same card again after every Use.
     public func useEarlierDraft() async {
         var aside = await drafts.loadSetAside()
         guard !aside.isEmpty, case .new(var saved, let savedUid) = aside.removeFirst().kind else { return }
         draftTask?.cancel()
-        if form.differs(from: base) || !form.trimmedTitle.isEmpty {
+        if form.differs(from: base) {
             aside.insert(MVEventDraft(kind: .new(form, uid: uid), savedAt: now()), at: 0)
         }
         await drafts.saveSetAside(aside)
@@ -631,9 +633,18 @@ public final class MVEventFormStore {
             return outcome
         } catch {
             saveFailure = Self.failureText(error)
+            // An edit answered 404: the event was deleted elsewhere, so it leaves the List as it
+            // does when its page finds out; what was typed stays in the form until it closes.
+            if case .edit(let key) = mode, (error as? MVError)?.statusCode == 404 {
+                saveFailure = Self.eventGone
+                calendarStore.forget(key)
+            }
             return nil
         }
     }
+
+    static let eventGone =
+        "Not saved: this event is no longer on the server. What you typed stays in the form until you close it."
 
     /// Only what the person changed, so a field changed on another device while the form was
     /// open is not written back. A field is cleared with `""` or `[]`, which the server reads as

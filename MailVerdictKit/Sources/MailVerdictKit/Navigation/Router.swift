@@ -28,3 +28,20 @@ public final class Router {
         self.gate = gate
     }
 }
+
+/// What the sign-in screen says after the server ended a sign-in: one sentence for one fact, from
+/// what the refusal carried (`AppEnvironment.lastAuthFailure`, an `MVError.userMessage`). The
+/// server's own codes (`not_authenticated`, `user_disabled`) name nothing a person can act on, so
+/// they are never shown.
+public enum MVSignInRejection {
+    public static func sentence(_ detail: String?) -> String {
+        switch detail {
+        case MVError.deviceRevokedMessage:
+            return "This device was signed out. Sign in again to keep using MailVerdict here."
+        case MVError.disabledDetail:
+            return "Your account on this server is turned off. Signing in again does not change that."
+        default:
+            return "Your sign-in has ended. Sign in again."
+        }
+    }
+}

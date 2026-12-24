@@ -54,8 +54,8 @@ struct QuickEventSheet: View {
         .presentationBackgroundInteraction(.disabled)
         .sheet(isPresented: $choosingGuests) { guestPicker }
         .sheet(item: $moreForm) { request in
-            EventFormScreen(request: request, connection: connection, serverURL: serverURL) { outcome in
-                formFinished(outcome)
+            EventFormScreen(request: request, connection: connection, serverURL: serverURL, fromQuickSheet: true) {
+                outcome in formFinished(outcome)
             }
         }
         .sheet(isPresented: questionShown) { questionSheet }
@@ -273,7 +273,14 @@ struct QuickEventSheet: View {
 
     /// The full form saved what the line held: the line's work is done, and the sheet closes
     /// with the form's message.
+    /// Saved: the sheet's work is done. Discarded: the line goes with the form, and so does the
+    /// sheet. Closed with nothing changed: back to the sheet as it was.
     private func formFinished(_ outcome: EventFormOutcome) {
+        if case .discarded = outcome {
+            Task { await store.formDiscarded() }
+            dismiss()
+            return
+        }
         guard case .saved(let saved) = outcome else { return }
         Task { await store.formSaved() }
         EventFormToast.show(
