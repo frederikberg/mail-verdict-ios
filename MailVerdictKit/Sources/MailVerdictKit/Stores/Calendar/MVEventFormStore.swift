@@ -470,6 +470,11 @@ public final class MVEventFormStore {
         return choices
     }
 
+    /// Under the reminders: what keeps them from showing on this phone.
+    public func reminderLine(_ obstacle: MVReminderObstacle?) -> MVEventPage.ObstacleLine? {
+        MVEventPage.reminderLine(obstacle, calendar: calendar(form.calendarId), count: form.reminders.count)
+    }
+
     public func calendar(_ id: UUID?) -> MVCalendar? {
         id.flatMap { calendarStore.calendar($0) }
     }

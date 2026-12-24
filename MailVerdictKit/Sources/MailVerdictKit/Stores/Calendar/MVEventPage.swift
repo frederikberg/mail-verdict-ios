@@ -852,8 +852,19 @@ extension MVEventPage {
     /// that would remind at all: a cancelled or declined one says nothing.
     private static func obstacle(_ event: EventInstance, count: Int, input: MVEventPageInput) -> ObstacleLine? {
         guard event.status != .cancelled, event.partstat != .declined else { return nil }
+        return reminderLine(input.reminderObstacle, calendar: input.calendar, count: count)
+    }
+
+    /// The line under reminders being set (the event's page, the form, the quick sheet, the reply
+    /// confirmation): what keeps `count` reminders in `calendar` from showing on this phone, the
+    /// phone's own check first, else the calendar's switch; `nil` when they will show or nothing
+    /// is set.
+    public static func reminderLine(_ obstacle: MVReminderObstacle?, calendar: MVCalendar?, count: Int)
+        -> ObstacleLine?
+    {
+        guard count > 0 else { return nil }
         let them = count == 1 ? "the reminder" : "these reminders"
-        switch input.reminderObstacle {
+        switch obstacle {
         case .notificationsOff:
             return ObstacleLine(
                 lead: "This phone will not show \(them):",
@@ -867,7 +878,7 @@ extension MVEventPage {
                 lead: "Only reminders this phone already knows will show;",
                 text: "changes made elsewhere may arrive late.", isWarning: true, turnOn: nil)
         case nil:
-            guard let calendar = input.calendar, calendar.notifyReminders == false else { return nil }
+            guard let calendar, calendar.notifyReminders == false else { return nil }
             return ObstacleLine(
                 lead: "Reminders are off for the \(calendar.displayName) calendar.", text: nil, isWarning: false,
                 turnOn: .calendar(calendar.id))

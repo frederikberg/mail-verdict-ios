@@ -28,7 +28,8 @@ enum CalendarWrites {
     enum CalendarAnswerFixtures {
         /// The screens drawn from this server.
         static let screenIds: Set<String> = [
-            "c6-2", "c7-1", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend", "c7-sent", "c7-sending",
+            "c6-2", "c7-1", "c7-1-obstacle", "c7-1-all-day", "c7-1-decline", "c7-1-failed", "c7-resend", "c7-sent",
+            "c7-sending",
             "c7-not-sent", "c7-silent", "c7-send-one", "c6-6-change", "c8-1", "c8-1-refused", "c8-2", "c1-birthdays",
         ]
 

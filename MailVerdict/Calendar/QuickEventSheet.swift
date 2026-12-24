@@ -88,6 +88,9 @@ struct QuickEventSheet: View {
             if let preview = store.preview {
                 QuickEventPreviewCard(
                     preview: preview, takeBack: { store.takeBack($0) }, invite: { store.invitePerson() })
+                if let line = store.reminderLine(ReminderObstacleSource.current) {
+                    ReminderObstacleLine(line: line)
+                }
             }
         }
         .padding(.horizontal, 16)
