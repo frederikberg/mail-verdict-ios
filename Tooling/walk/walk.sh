@@ -191,8 +191,26 @@ step_15() {
   sleep 3
   shot 15 calendar-search
   local typed
-  typed=$(value_of '.type == "TextField" or .type == "SearchField"')
-  check 15 "the search field holds what was typed (planning; it holds '$typed')" test "$typed" = planning
+  typed=$(value_of "$SEARCH_FIELD")
+  check 15 "calendar search, typed at once: the field holds planning (it holds '$typed')" test "$typed" = planning
+  # The same word a key at a time, at a person's pace: tells a field that loses fast typing
+  # from one that loses typing at all.
+  clear_field "$SEARCH_FIELD"
+  type_slowly planning
+  sleep 3
+  shot 15 calendar-search-slow
+  typed=$(value_of "$SEARCH_FIELD")
+  check 15 "calendar search, typed a key at a time: the field holds planning (it holds '$typed')" test "$typed" = planning
+  fresh
+  tap_on "$(is_id shell-tab-contacts)"
+  sleep 2
+  tap_on "$SEARCH_FIELD"
+  sleep 1
+  type_text whitfield
+  sleep 3
+  shot 15 contacts-search
+  typed=$(value_of "$SEARCH_FIELD")
+  check 15 "contacts search, typed at once: the field holds whitfield (it holds '$typed')" test "$typed" = whitfield
   check 15 "searching planning finds Quarterly planning" wait_for "$(has_label 'Quarterly planning')" 10
 }
 
@@ -264,14 +282,16 @@ step_18() {
   sleep 2
   shot 18 start-wheel
   local wheel
-  wheel=$(ax | jq -r '[.[] | select((.type // "") | test("Picker"))][0].frame
-    | select(. != null) | "\(.x + .width / 4 | floor) \(.y + .height / 2 | floor)"' 2> /dev/null)
+  # A time wheel's columns are Slider elements in idb's tree, the hour first. The keyboard still
+  # covers the wheel's lower half, so the swipe stays in the hour column's upper part.
+  wheel=$(ax | jq -r '[.[] | select(.type == "Slider")][0].frame
+    | select(. != null) | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"' 2> /dev/null)
   if [ -n "$wheel" ]; then
     set -- $wheel
     swipe "$1" "$2" "$1" $(($2 - 45)) --duration 0.6
     sleep 2
   else
-    note 18 FAIL "no time wheel in the accessibility tree"
+    note 18 FAIL "no time wheel (Slider) in the accessibility tree"
     fail=1
   fi
   shot 18 form-changed
@@ -285,47 +305,31 @@ step_18() {
   check 18 "its start moved ($before before, $after after)" test -n "$after" -a "$after" != "$before"
 }
 
-# An event deleted from its page: Undo brings it back on the server, and a delete left standing
-# removes it there.
+# An event deleted from its page. The question says it cannot be undone (the web says the same),
+# so no Undo is expected: the step checks the words, the confirmation and the server.
 step_19() {
   local from to
   from=$(date +%F)
   to=$(date -v+3d +%F)
   lunches() { events_between "$from" "$to" | jq '[.events[] | select(.summary == "Lunch")] | length'; }
   check 19 "the server holds Lunch before ($(lunches))" test "$(lunches)" = 1
-  delete_lunch() {
-    fresh
-    tap_on "$(is_id shell-tab-calendar)"
-    wait_for "$(has_label 'Lunch')" 15 || return 1
-    tap_on "$(has_label ', Lunch,')" || tap_on "$(has_label 'Lunch')"
-    sleep 3
-    tap_bar More "$BAR_TRAILING"
-    wait_for "$(is_label 'Delete event')" 5 || return 1
-    tap 'Delete event'
-    sleep 2
-    shot 19 delete-question
-    tap 'Delete event'
-  }
-  check 19 "the page's More menu deletes Lunch" delete_lunch
-  sleep 1
+  fresh
+  tap_on "$(is_id shell-tab-calendar)"
+  check 19 "Lunch is in the List" wait_for "$(has_label ', Lunch,')" 15
+  tap_on "$(has_label ', Lunch,')"
+  sleep 3
+  tap_bar More "$BAR_TRAILING"
+  check 19 "the page's More menu offers Delete event" wait_for "$(is_label 'Delete event')" 5
+  tap 'Delete event'
+  sleep 2
+  shot 19 delete-question
+  check 19 "the question says the delete cannot be undone" wait_for "$(has_label 'cannot be undone')" 5
+  tap 'Delete event'
+  sleep 2
   shot 19 after-delete
-  if wait_for "$(is_label Undo)" 5; then
-    tap Undo
-    sleep 4
-    shot 19 after-undo
-    check 19 "Undo brings Lunch back on the server ($(lunches))" test "$(lunches)" = 1
-  else
-    note 19 FAIL "no Undo after deleting an event"
-    fail=1
-  fi
-  if delete_lunch; then
-    sleep 10
-    shot 19 deleted
-    check 19 "a delete left standing removes Lunch on the server ($(lunches) left)" test "$(lunches)" = 0
-  else
-    note 19 FAIL "could not delete Lunch a second time"
-    fail=1
-  fi
+  check 19 "the app confirms Event deleted" wait_for "$(has_label 'Event deleted')" 5
+  sleep 5
+  check 19 "the server no longer holds Lunch ($(lunches) left)" test "$(lunches)" = 0
 }
 
 # The calendars sheet.
@@ -351,8 +355,7 @@ step_21() {
   sleep 2
   local field
   for field in 'First name:Walk' 'Last name:Tester' 'Company:Walk Co'; do
-    tap_on "((.AXLabel // \"\") == \"${field%%:*}\") or ((.title // \"\") == \"${field%%:*}\")" \
-      || { note 21 FAIL "no ${field%%:*} field"; fail=1; }
+    tap_field_under "${field%%:*}" || { note 21 FAIL "no field under ${field%%:*}"; fail=1; }
     type_text "${field#*:}"
   done
   shot 21 new-contact-form
