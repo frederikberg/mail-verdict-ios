@@ -125,7 +125,13 @@ struct ContactsScreen: View {
         environment.shell.finish(request)
         switch request.kind {
         case .search: environment.navigationPath.append(.contactsSearch)
-        case .create: formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
+        case .create:
+            // Without an address book to save in, the form is never opened: the reason is said.
+            if let refusal = store.newContactRefusal {
+                environment.toasts.show(MVToast(variant: .warning, message: refusal, duration: 0))
+            } else {
+                formRequest = ContactFormRequest(mode: .new(prefill: MVContactForm()))
+            }
         case .returnToTop: topRequest += 1
         }
     }

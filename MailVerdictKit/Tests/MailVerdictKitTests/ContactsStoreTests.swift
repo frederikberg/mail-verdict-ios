@@ -323,6 +323,20 @@ final class ContactsStoreTests: XCTestCase {
         XCTAssertEqual(Set(store.contacts.map(\.id)), Set(kept.map(\.id)))
     }
 
+    /// With no address book to save in, a new contact is refused with the reason instead of
+    /// opening a form that cannot be saved; with one, and before the server said, nothing refuses.
+    func testANewContactIsRefusedOnlyOnceTheServerListsNoAddressBookToSaveIn() async {
+        let server = FakeContactsServer([])
+        let store = makeStore(server)
+        XCTAssertNil(store.newContactRefusal, "not known yet: the form may open")
+        await store.refresh()
+        XCTAssertEqual(store.newContactRefusal?.hasPrefix("No address book found."), true)
+
+        await server.setBooks([Self.personal])
+        await store.refresh()
+        XCTAssertNil(store.newContactRefusal)
+    }
+
     private static let personal = AddressbookSummaryResponse(
         id: ContactsTestData.bookId, davAccountId: UUID(), davAccountName: "Home", displayName: "Personal",
         readOnly: false, totalCount: 3)
