@@ -31,8 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A repeating event in search results says "repeats monthly" (or "repeats every 2 weeks") instead
   of the whole rule, which its page still shows.
 - Deleting an event without guests that is not part of a series asks nothing: it leaves at once and
-  "Event deleted" offers Undo; the delete is sent when Undo's time is over. A series or guests who
-  would get a cancellation still ask first.
+  "Event deleted: <its title>" offers Undo; the delete is sent when Undo's time is over, or at once
+  when you leave the app, which ends the Undo. A series or guests who would get a cancellation
+  still ask first.
 - On Contacts the bottom bar stands where it does on Mail and Calendar: the list has no search
   field of its own there, and the bar's search opens it with the field and the keyboard, as on
   Calendar.
@@ -47,7 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the server could not be told about says nothing more (the server is told later).
 - Signing out forgets the last event searches.
 - Calendar settings: "Calendar servers" says under it that servers are added and removed on the
-  web, and the row beside it is "How to connect another server".
+  web, and the row beside it is "How to connect another server". A server that synced and lists
+  nothing says "No calendars or address books found" with an amber mark, not a green tick.
+- Contacts without any address book on the server says "No address book found" and why, and
+  offers no Add; the bar's new contact button and the New Contact shortcut say the same instead
+  of opening a form that cannot be saved.
+- An add kept on the phone while offline names the event: "Saved on this phone, waiting for a
+  connection: Pottery, Sat 26 Dec, 15:00".
 
 ### Fixed
 
@@ -70,6 +77,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - VoiceOver: the contact form's and event form's fields had no labels, contact rows were not
   buttons, List rows read a stray comma, and a List row under the strip was still reachable.
 - A nameless calendar part in a mail is called "Invitation.ics", not "Attachment".
+- An event deleted with Undo came back when the app was closed from the app switcher, or ended by
+  iOS, inside the ten seconds: such a delete is now sent when the app next starts, and the event
+  is not shown meanwhile, nor does it remind you.
+- Contacts stayed empty after a calendar server that had refused the password let MailVerdict in
+  again, until signing out: a refresh now reads the whole address book when it holds nobody or
+  its address books changed.
+- After the calendar had emptied and filled again, the List could stand two years back instead of
+  on the chosen day.
+- After a cold start the List could show months still loading for a moment before the saved List
+  replaced them; it now waits for the saved List, invitations line included.
+- A tap at the lower edge of a day's number in the week strip could open the birthday instead of
+  the day, as could one at the number's corner in a phone on its side.
 
 ## [0.29.7] - 2026-12-24
 
