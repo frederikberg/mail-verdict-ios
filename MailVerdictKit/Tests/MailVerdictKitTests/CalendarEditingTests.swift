@@ -276,6 +276,28 @@ final class CalendarEditingTests: XCTestCase {
         XCTAssertEqual(kept.current?.line, "Call plumber fri")
     }
 
+    func testWhatIsTypedBeforeAKeptDraftArrivesStaysAndTheDraftIsOffered() async {
+        let store = await calendarStore(server())
+        let drafts = MVMemoryEventDrafts()
+        let first = await quick(store, drafts: drafts)
+        first.setLine("Call plumber fri")
+        await first.flushDraft()
+
+        // The keyboard is up before the kept draft is read: typing lands in the line first.
+        let sheet = MVQuickEventStore(
+            context: .init(), calendarStore: store, drafts: drafts, now: { CalendarFixture.now },
+            draftDelay: .milliseconds(1))
+        sheet.setLine("Dentist")
+        await sheet.open()
+        XCTAssertEqual(sheet.line, "Dentist", "the draft never replaces what was typed")
+        XCTAssertEqual(sheet.earlierDraft?.line, "Call plumber fri", "the draft is offered, not lost")
+
+        await sheet.flushDraft()
+        let kept = await drafts.loadQuick()
+        XCTAssertEqual(kept.current?.line, "Dentist")
+        XCTAssertEqual(kept.earlier.map(\.line), ["Call plumber fri"])
+    }
+
     func testAContextSetsAKeptDraftAsideAndOffersItInsteadOfLosingIt() async {
         let store = await calendarStore(server())
         let drafts = MVMemoryEventDrafts()

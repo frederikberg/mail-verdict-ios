@@ -182,13 +182,16 @@ public final class MVQuickEventStore {
     // MARK: - Opening
 
     /// Fills the sheet: a kept draft back in the line when opened plainly; with a context, the
-    /// context's values, and a kept draft offered in one line instead of thrown away.
+    /// context's values, and a kept draft offered in one line instead of thrown away. The line
+    /// takes typing while this reads (the keyboard is up at once): what was typed meanwhile stays,
+    /// and a kept draft arriving after it is offered in the same way.
     public func open() async {
         await calendarStore.load()
         var stored = await drafts.loadQuick()
         earlier = stored.earlier
+        let typedMeanwhile = !line.isEmpty
         if let current = stored.current {
-            if context.isPlain {
+            if context.isPlain, !typedMeanwhile {
                 restore(current)
             } else {
                 earlier.insert(current, at: 0)
@@ -200,6 +203,8 @@ public final class MVQuickEventStore {
             applyContext()
         }
         isOpen = true
+        // Drafts are written only once the sheet is open, so what was typed before is written now.
+        if typedMeanwhile { scheduleDraft() }
     }
 
     private func applyContext() {
