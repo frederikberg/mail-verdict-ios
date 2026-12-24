@@ -216,6 +216,12 @@ public final class MVEventSearchStore {
         return next.values.sorted { ($0.day, $0.title) < ($1.day, $1.title) }
     }
 
+    /// The search ended with nothing to list: no hit from the server or the saved months and no
+    /// birthday, and nothing went wrong that the lines above the list say instead.
+    public var showsNoHits: Bool {
+        searchedQuery != nil && !isSearching && hits.isEmpty && birthdays.isEmpty && failure == nil && !isUnsupported
+    }
+
     /// Forgets the last searches on this phone.
     public func clearRecent() {
         recent = []

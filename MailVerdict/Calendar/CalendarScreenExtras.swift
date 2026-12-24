@@ -32,8 +32,7 @@ struct CalendarScreenExtras: ViewModifier {
     private func feedBirthdays() async {
         let book = ContactsStoreHolder.shared.store(for: connection, serverURL: environment.backendURL)
         contacts = book
-        store.setBirthdays(from: book.contacts)
-        await book.load()
+        await store.feedBirthdays(from: book)
     }
 
     /// A refusal names what stays and is closed by the person, never by a timer.
