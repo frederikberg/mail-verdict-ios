@@ -46,7 +46,7 @@ shot() {
   local base
   base=$OUT/$1-$(printf %02d "$shots")-$2
   sim_screenshot "$udid" "$base.png" > /dev/null 2>&1
-  idb ui describe-all --json --udid "$udid" > "$base.ax.json" 2>> "$OUT/idb-errors.log" || true
+  ax > "$base.ax.json" || true
 }
 
 # state NN name route: one bridge route's answer beside the pictures.
@@ -55,8 +55,18 @@ state() { bridge "$3" -o "$OUT/$1-$2.json" 2> /dev/null || echo '{"unanswered": 
 # field file filter: a jq filter's answer on a saved file, empty when it has none.
 field() { jq -r "$2 // empty" "$1" 2> /dev/null; }
 
-# ax: the accessibility tree now, as JSON. A system alert over the app is in it too.
-ax() { idb ui describe-all --json --udid "$udid" 2>> "$OUT/idb-errors.log"; }
+# ax: the accessibility tree now, as JSON. A system alert over the app is in it too. The
+# simulator's accessibility service sometimes answers nothing within idb's timeout; a read is
+# tried three times before it counts as empty.
+ax() {
+  local tree
+  for _ in 1 2 3; do
+    tree=$(idb ui describe-all --json --udid "$udid" 2>> "$OUT/idb-errors.log") \
+      && [ -n "$tree" ] && { printf '%s\n' "$tree"; return 0; }
+    sleep 1
+  done
+  return 1
+}
 
 # find <jq condition on an element>: "x y" of the centre of the first element meeting it.
 find_el() {
@@ -64,9 +74,11 @@ find_el() {
     | \"\(.frame.x + .frame.width / 2 | floor) \(.frame.y + .frame.height / 2 | floor)\"" 2> /dev/null
 }
 
-# The conditions the steps use: a label equal to, a label containing, an identifier.
-is_label() { printf '(.AXLabel // "") == "%s"' "$1"; }
-has_label() { printf '((.AXLabel // "") | contains("%s"))' "$1"; }
+# The conditions the steps use: a label equal to, a label containing, an identifier. A label is
+# compared without the zero-width spaces the app puts into addresses so they wrap after "@" and ".".
+LABEL='((.AXLabel // "") | gsub("\u200b"; ""))'
+is_label() { printf '%s == "%s"' "$LABEL" "$1"; }
+has_label() { printf '(%s | contains("%s"))' "$LABEL" "$1"; }
 is_id() { printf '(.AXUniqueId // "") == "%s"' "$1"; }
 
 # tap_on <condition>: a real touch on the first element meeting it; fails when none does.
@@ -115,9 +127,43 @@ fresh() {
   sleep 1
 }
 
-# api <path>: the server's own answer, through the forward. The development stack acts as the
-# owner for a request without a token.
-api() { curl -sS --max-time 15 -H 'Accept: application/json' "$SERVER/api$1"; }
+# The walk's own token for the server's API, signed in as the owner through the stack's issuer
+# the way a phone signs in (authorize page, code, PKCE). The token the stack lends a request
+# without one is minted when the stack starts and lives an hour, which a slow build alone uses
+# up before the walk begins. Kept outside $OUT, which is uploaded, and fetched anew after 50
+# minutes, before it ends.
+ISSUER=http://127.0.0.1:18311
+API_AUTH=${RUNNER_TEMP:?}/walk/api-auth
+api_token() {
+  if [ -s "$API_AUTH" ] && [ $(($(date +%s) - $(stat -f %m "$API_AUTH"))) -lt 3000 ]; then
+    return 0
+  fi
+  local verifier challenge redirect=mailverdict-walk:/signed-in code token
+  # The authorize page offers each user as one link on a single line; one tag per line, the
+  # owner's link is the line ending in its text.
+  verifier=$(openssl rand -hex 32)
+  challenge=$(printf %s "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+  code=$(curl -sS --max-time 15 -G "$ISSUER/authorize" \
+    --data-urlencode response_type=code --data-urlencode client_id=mail-verdict-test-native \
+    --data-urlencode "redirect_uri=$redirect" --data-urlencode code_challenge_method=S256 \
+    --data-urlencode "code_challenge=$challenge" --data-urlencode state=walk \
+    | tr '<' '\n' | grep 'Sign in as owner$' | sed -n 's/.*[?&;]code=\([A-Za-z0-9_-]*\).*/\1/p' | head -1)
+  [ -n "$code" ] || { echo 'api_token: the issuer offered no code for owner' >&2; return 1; }
+  token=$(curl -sS --max-time 15 "$ISSUER/token" -d grant_type=authorization_code \
+    -d client_id=mail-verdict-test-native --data-urlencode "code=$code" \
+    --data-urlencode "code_verifier=$verifier" --data-urlencode "redirect_uri=$redirect" \
+    | jq -r '.access_token // empty')
+  [ -n "$token" ] || { echo 'api_token: the issuer gave no token for the code' >&2; return 1; }
+  (umask 077 && printf 'Authorization: Bearer %s\n' "$token" > "$API_AUTH")
+}
+
+# api <path>: the server's own answer, through the forward, as the owner. A refusal says so in
+# the job's log, so an empty check reads as the server's answer only when there was one.
+api() {
+  api_token || return 1
+  curl -sS --fail-with-body --max-time 15 -H 'Accept: application/json' -H @"$API_AUTH" \
+    "$SERVER/api$1" || { echo "api $1: the server refused or did not answer" >&2; return 1; }
+}
 
 # srv <verb>: `server-ctl.sh` on the server runner, over the walk's link.
 srv() {

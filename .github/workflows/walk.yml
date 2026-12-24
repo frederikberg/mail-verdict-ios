@@ -47,7 +47,9 @@ jobs:
   server:
     name: server
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Serves through the phone job's whole build and walk: a build with no cache of its branch
+    # takes about 50 minutes, the full walk about 20.
+    timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -106,7 +108,7 @@ jobs:
   phone:
     name: phone
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
     steps:

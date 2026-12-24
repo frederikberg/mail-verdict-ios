@@ -25,6 +25,9 @@ check() { # check NN "what" <command...>
 step_0() {
   curl -sS --max-time 10 "$SERVER/api/me" -o "$OUT/00-api-me.json"
   check 00 "the server answers /api/me through the forward" test -s "$OUT/00-api-me.json"
+  api /me > "$OUT/00-api-me-walk-token.json"
+  check 00 "the walk's own token reads the server as the owner" \
+    test "$(field "$OUT/00-api-me-walk-token.json" .display_name)" = Owner
 
   terminate
   check 00 "the app launches with -MVWalk and its bridge answers" launch
@@ -211,7 +214,13 @@ step_15() {
   sleep 3
   shot 15 contacts-search
   typed=$(value_of "$SEARCH_FIELD")
-  check 15 "contacts search, typed at once: the field holds whitfield (it holds '$typed')" test "$typed" = whitfield
+  # Read again later: tells letters that arrive late from letters that never arrive.
+  sleep 7
+  shot 15 contacts-search-later
+  local later
+  later=$(value_of "$SEARCH_FIELD")
+  check 15 "contacts search, typed at once: the field holds whitfield (it holds '$typed' after 3 s, '$later' after 10 s)" \
+    test "$later" = whitfield
   check 15 "the contacts search finds Dana Whitfield" wait_for "$(has_label 'Dana Whitfield')" 5
 }
 
@@ -314,9 +323,11 @@ step_19() {
   from=$(date +%F)
   to=$(date -v+3d +%F)
   lunches() { events_between "$from" "$to" | jq '[.events[] | select(.summary == "Lunch")] | length'; }
+  # A List row reads "<start>, <end>, <title>", then its details where it has any.
+  local row="($LABEL | test(\", Lunch(,|\$)\"))"
   delete_lunch() { # opens Lunch from the List and deletes it from its page's More menu
-    check 19 "Lunch is in the List" wait_for "$(has_label ', Lunch,')" 15
-    tap_on "$(has_label ', Lunch,')"
+    check 19 "Lunch is in the List" wait_for "$row" 15
+    tap_on "$row"
     sleep 3
     tap_bar More "$BAR_TRAILING"
     check 19 "the page's More menu offers Delete event" wait_for "$(is_label 'Delete event')" 5
