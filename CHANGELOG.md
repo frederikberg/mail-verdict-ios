@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.4] - 2026-12-24
+
+### Changed
+
+- Adding an event, from the quick sheet or the full form, and "Show in calendar" select the
+  event's day: the week strip, the month above it and the List always agree. The List shows the
+  event with its day's heading above it, and Day, 3 Days and Week bring it in about an hour below
+  the top.
+- An event added from the full form is said as one added from the quick sheet ("Added: Gym, Tue
+  29 Dec, 19:00"), with Undo while nobody was mailed.
+- Undo is offered for its six seconds counted from the action: closing the quick sheet later
+  offers it only for the time left, or not at all.
+- A refusal stays until you close it; a message arriving meanwhile waits behind it.
+- A phone number with no digit at all is refused at its line and Save stays off; letters beside
+  digits are still fine. A save refused because the contact is gone says so in words.
+- Custom repeat applies the rule it shows as soon as it opens.
+
+### Fixed
+
+- An event added while a month was being read no longer disappears when that read arrives.
+- + after a long press on an empty slot no longer brings that slot's time along.
+
 ## [0.29.3] - 2026-12-24
 
 ### Changed
