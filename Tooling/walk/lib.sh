@@ -158,3 +158,28 @@ events_between() { api "/calendar/events?start=$1&end=$2&tz=Europe%2FBerlin"; }
 
 # link down|up: the forward to the server, so a step can make the server unreachable.
 link() { "$WALK_DIR/connect.sh" "$1"; }
+
+# A search field, as the tree names its type.
+SEARCH_FIELD='.type == "TextField" or .type == "SearchField"'
+
+# type_slowly word: one key at a time, about a person's pace.
+type_slowly() {
+  local i
+  for i in $(seq 0 $((${#1} - 1))); do
+    type_text "${1:$i:1}"
+    sleep 0.3
+  done
+}
+
+# tap_field_under caption: the text field right under a caption. The contact form's fields carry
+# no label of their own; the caption above each is a separate text element.
+tap_field_under() {
+  local at
+  at=$(ax | jq -r --arg c "$1" '
+    ([.[] | select(.AXLabel == $c)][0].frame.y) as $y
+    | [.[] | select(.type == "TextField" and $y != null and .frame.y > $y and .frame.y < $y + 40)][0].frame
+    | select(. != null) | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"' 2> /dev/null)
+  [ -n "$at" ] || return 1
+  # shellcheck disable=SC2086
+  idb ui tap $at --udid "$udid" 2>> "$OUT/idb-errors.log"
+}
