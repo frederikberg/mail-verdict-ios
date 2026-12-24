@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.5] - 2026-12-24
+
+### Changed
+
+- The calendar can be used with the phone on its side: the bar at the bottom becomes a rail at
+  the left, the month stands small in the top bar, and the week strip and the invitations line
+  step aside (the count stays on the Calendar tab and in the menu), so the List shows several
+  rows and Day and Week several hours. Day names its day there, Week keeps its day headers on
+  one line, and Month shows three weeks. Upright nothing changes.
+- A calendar server that cannot be reached says so and offers Sync now; Change password is
+  offered only when the server says the sign-in was refused or did not show the account.
+- Undo is offered for ten seconds from the action, and longer with VoiceOver, which reads each
+  message as it appears.
+- Discard in the full form opened from the quick sheet throws the quick sheet's line away too,
+  and the question says so. Opening the form again with the same line brings back everything
+  typed in it.
+- Deleting a contact says "Contact deleted". The words "All day" in the event form toggle it.
+  The card that says why reminders cannot show stands under the switches, so turning one on
+  moves nothing under your finger.
+
+### Fixed
+
+- Saving an event deleted elsewhere says it is no longer on the server, keeps what you typed and
+  takes it off the List, instead of "Event not found".
+- The sign-in screen after the server ended a sign-in says one sentence and never a code; a
+  turned-off account is said in words.
+- Dragging an event near the top or bottom edge scrolls the hours only while your finger rests
+  there, so a drop aimed near the edge lands where it was drawn.
+- A reminder notification of an event deleted elsewhere goes away at the next refresh.
+- At the end of the List the title names the selected day's month.
+
 ## [0.29.4] - 2026-12-24
 
 ### Changed
