@@ -931,7 +931,7 @@ public struct DavAccountResponse: ContractModel, Codable, Sendable, Equatable, I
     public static let schemaName = "DavAccountResponse"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case id, name, discoveryUrl = "discovery_url", username, isActive = "is_active", state,
-            stateError = "state_error", lastPolledAt = "last_polled_at", collections,
+            stateError = "state_error", stateProblem = "state_problem", lastPolledAt = "last_polled_at", collections,
             createdAt = "created_at", updatedAt = "updated_at"
     }
     public typealias CodingKeys = ContractKeys
@@ -944,6 +944,10 @@ public struct DavAccountResponse: ContractModel, Codable, Sendable, Equatable, I
     /// `created`, `syncing`, `active`, `error` or `disabled`.
     public let state: String
     public let stateError: String?
+    /// What `stateError` says went wrong, as the server reads its words: `sign_in_refused`,
+    /// `account_not_found`, `unreachable` or `unknown`; `nil` while the state is no error, and
+    /// from a server too old to say (`MVCalendarServerError.kind` then reads the words itself).
+    public let stateProblem: String?
     public let lastPolledAt: Date?
     public let collections: [DavCollectionSummary]
     public let createdAt: Date
@@ -951,8 +955,8 @@ public struct DavAccountResponse: ContractModel, Codable, Sendable, Equatable, I
 
     public init(
         id: UUID, name: String, discoveryUrl: String, username: String, isActive: Bool, state: String,
-        stateError: String?, lastPolledAt: Date?, collections: [DavCollectionSummary] = [],
-        createdAt: Date, updatedAt: Date
+        stateError: String?, stateProblem: String? = nil, lastPolledAt: Date?,
+        collections: [DavCollectionSummary] = [], createdAt: Date, updatedAt: Date
     ) {
         self.id = id
         self.name = name
@@ -961,6 +965,7 @@ public struct DavAccountResponse: ContractModel, Codable, Sendable, Equatable, I
         self.isActive = isActive
         self.state = state
         self.stateError = stateError
+        self.stateProblem = stateProblem
         self.lastPolledAt = lastPolledAt
         self.collections = collections
         self.createdAt = createdAt

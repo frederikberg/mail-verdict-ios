@@ -53,7 +53,7 @@ public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
             actions = []
         case "error":
             status = syncedBefore ? .retrying : .failing
-            switch MVCalendarServerError.kind(error) {
+            switch MVCalendarServerError.kind(problem: account.stateProblem, error: error) {
             case .signInRefused:
                 detail = "The server refused the sign-in: \(error ?? "")"
                 actions = [.changePassword]
@@ -91,15 +91,28 @@ public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
     }
 }
 
-/// What a calendar server's error text says went wrong, as far as its words tell. The server hands
-/// its error over as free text, so the sign-in counts as refused only where the text says so: an
-/// HTTP 401 or 403, or the words a refusal is reported in. A network failure is named by the errors
-/// the server's fetch and socket layers write. A server that answers without showing the account
-/// (no principal found) is what a refused sign-in reads as when no status reaches the text, so it
-/// is its own kind. Anything else is unknown, never a password problem.
+/// What went wrong with a calendar server. The server says it (`DavAccountResponse.stateProblem`),
+/// and its answer wins; a kind it names that this phone does not know is unknown. Only a server too
+/// old to say leaves it to the error's own words (`kind(_:)`).
 public enum MVCalendarServerError: Equatable, Sendable {
     case signInRefused, accountNotFound, unreachable, unknown
 
+    static func kind(problem: String?, error: String?) -> MVCalendarServerError {
+        switch problem {
+        case nil: return kind(error)
+        case "sign_in_refused": return .signInRefused
+        case "account_not_found": return .accountNotFound
+        case "unreachable": return .unreachable
+        default: return .unknown
+        }
+    }
+
+    /// The error text read the way the server reads it: the sign-in counts as refused only where
+    /// the text says so, an HTTP 401 or 403 or the words a refusal is reported in. A network
+    /// failure is named by the errors the sync's fetch and socket layers write. A server that
+    /// answers without showing the account (no principal found) is what a refused sign-in reads as
+    /// when no status reaches the text, so it is its own kind. Anything else is unknown, never a
+    /// password problem.
     static func kind(_ error: String?) -> MVCalendarServerError {
         guard let text = error?.lowercased() else { return .unknown }
         if text.range(of: #"\b40[13]\b"#, options: .regularExpression) != nil
