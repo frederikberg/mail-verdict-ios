@@ -738,6 +738,43 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertEqual(eventTitles(reader, on: today), ["Standup", "1:1 with Mira"])
     }
 
+    func testAReadThatLeftBeforeAnEventWasMadeHereDoesNotDropIt() async throws {
+        let inner = server()
+        let held = HeldReadsServer(inner)
+        let reader = MVCalendarStore(
+            backend: held, storage: MVMemoryCalendarStorage(), clock: CalendarFixture.clock,
+            now: { CalendarFixture.now }, saveDelay: .milliseconds(1))
+        await reader.load()
+        await reader.settle()
+        let tomorrow = CalendarFixture.day("2026-12-22")
+
+        // A read leaves the server before the event exists, and is still on its way...
+        await held.hold()
+        reader.retry(CalendarFixture.month(2026, 12))
+        for _ in 0..<500 where await held.waiting == 0 { await Task.yield() }
+        let leftBefore = await held.waiting
+        XCTAssertEqual(leftBefore, 1, "the read never left")
+
+        // ...when the person adds one here.
+        let created = try await reader.create(
+            EventCreateRequest(
+                calendarId: CalendarFixture.personal, summary: "Lunch", dtstart: "2026-12-22T12:30:00",
+                dtend: "2026-12-22T13:30:00", tz: "Europe/Berlin", uid: "lunch@example.com"))
+        XCTAssertEqual(eventTitles(reader, on: tomorrow), ["Lunch"])
+
+        await held.releaseOne()
+        for _ in 0..<500 where reader.loadingMonths.contains(CalendarFixture.month(2026, 12)) { await Task.yield() }
+        XCTAssertEqual(eventTitles(reader, on: tomorrow), ["Lunch"], "the old answer took the new event away")
+
+        // The next read decides: the server no longer has it, so it leaves.
+        await held.releaseAll()
+        await inner.setEvents(CalendarFixture.standardEvents())
+        reader.retry(CalendarFixture.month(2026, 12))
+        await reader.settle()
+        XCTAssertNil(reader.event(created.id))
+        XCTAssertEqual(eventTitles(reader, on: tomorrow), [])
+    }
+
     func testTheFailureLineNamesACopysTimeOnlyForAMonthWhoseOwnReadFailed() async {
         let storage = MVMemoryCalendarStorage()
         let first = makeStore(server(), storage: storage)

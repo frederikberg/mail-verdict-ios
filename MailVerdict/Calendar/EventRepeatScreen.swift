@@ -50,7 +50,9 @@ struct EventRepeatScreen: View {
 
 /// Every n days, weeks on chosen weekdays, months on the day or the nth weekday, or years; ending
 /// never, on a date, or after a number of times. The rule is said in words on top as it is built,
-/// and every change reaches the form at once, so Back keeps it as Done does.
+/// and every change reaches the form at once, so Back keeps it as Done does. Opened on an event
+/// that does not repeat, the rule it shows is the form's at once: the words on top, the rows and
+/// the form's Repeat never disagree.
 private struct EventCustomRepeatScreen: View {
     let store: MVEventFormStore
     let onDone: () -> Void
@@ -113,6 +115,7 @@ private struct EventCustomRepeatScreen: View {
         }
         .navigationTitle("Custom")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if store.form.rrule == nil { apply() } }
         .onChange(of: rule) { _, _ in apply() }
         .onChange(of: monthlyByWeekday) { _, _ in apply() }
         .toolbar {

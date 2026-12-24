@@ -364,6 +364,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         } else {
             openPageOnScreen()
         }
+        followReveal()
     }
 
     /// The page on screen as it opens: today on now a third down, another day with its first
@@ -400,6 +401,7 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.followSelectedDay()
+                self.followReveal()
                 self.followJumpToToday()
                 self.followAllDayLanes(turned: false)
                 self.observeStore()
@@ -412,6 +414,29 @@ final class CalendarGridController: UIViewController, UIScrollViewDelegate, UIGe
         lastJump = jump
         guard jump.reveal == nil, jump.day == store.today, showsToday, hasOpened, lift == nil else { return }
         openPageOnScreen()
+    }
+
+    /// An event brought into view (an add, "Show in calendar"): once the page on its day is
+    /// drawn, the hours move so it stands an hour below the top, unless it shows already with
+    /// room around it; then the store's jump has landed.
+    private func followReveal() {
+        guard let jump = store.jump, let key = jump.reveal, hasOpened, lift == nil else { return }
+        guard !pager.isDragging, !pager.isDecelerating, !vertical.isDragging else { return }
+        let page = MVCalendarGridBuilder.page(
+            firstDay: firstDay, columns: columns, input: MVCalendarGridInput(store: store, placed: moves.placed))
+        guard page.days.contains(jump.day) else { return }
+        let outcome = geometry.reveal(
+            key, on: page, from: Double(vertical.contentOffset.y), viewportHeight: Double(vertical.bounds.height),
+            bottomInset: Double(vertical.contentInset.bottom))
+        switch outcome {
+        case .waiting:
+            return
+        case .inView:
+            break
+        case .scroll(let offset):
+            vertical.setContentOffset(CGPoint(x: 0, y: CGFloat(offset)), animated: false)
+        }
+        store.jumpLanded(jump)
     }
 
     /// A day chosen elsewhere opens as the grid does: on now, or near its first event. A page

@@ -20,8 +20,27 @@ public final class MVEventFormStore {
     /// How a save ended, for the toast after the form closes.
     public enum Outcome: Equatable, Sendable {
         case saved(key: MVEventKey, message: String)
+        /// A new event the server took, said as the quick sheet says an add; `canUndo` while it
+        /// mailed nobody.
+        case added(key: MVEventKey, objectId: UUID, message: String, canUndo: Bool)
         /// Made on this phone without a connection; sent when there is one.
         case queued(uid: String, message: String)
+
+        public var message: String {
+            switch self {
+            case .saved(_, let message), .added(_, _, let message, _), .queued(_, let message): return message
+            }
+        }
+
+        /// A new event can be taken back as the quick sheet's can: deleted mailing nobody, or let
+        /// go from the phone's queue.
+        public var canUndo: Bool {
+            switch self {
+            case .saved: return false
+            case .added(_, _, _, let canUndo): return canUndo
+            case .queued: return true
+            }
+        }
     }
 
     public let mode: Mode
@@ -567,7 +586,14 @@ public final class MVEventFormStore {
                 else { return nil }
                 do {
                     let created = try await calendarStore.create(request)
-                    outcome = .saved(key: created.id, message: MVEventWriteMessage.added(created, mailChosen: notify))
+                    let clock = calendarStore.clock
+                    outcome = .added(
+                        key: created.id, objectId: created.objectId,
+                        message: MVEventWriteMessage.added(
+                            form, answer: created, mailChosen: notify, clock: clock,
+                            today: MVWallClock(now(), in: clock.timeZone).day),
+                        canUndo: MVEventWriteMessage.addedCanUndo(created))
+                    calendarStore.reveal(created.id, on: form.startDay)
                 } catch let error where error.mvIsServerUnreachable {
                     guard form.guests.isEmpty else {
                         saveFailure = MVEventWriteMessage.guestsNeedConnection
@@ -582,6 +608,9 @@ public final class MVEventFormStore {
                             rrule: request.rrule, reminderOffsets: form.reminders.compactMap(\.offsetMinutes),
                             free: form.free, createdAt: now()))
                     outcome = .queued(uid: uid, message: MVEventWriteMessage.queued)
+                    if let queued = calendarStore.queued(uid: uid) {
+                        calendarStore.reveal(queued.key, on: form.startDay)
+                    }
                 }
                 if let calendarId = form.calendarId { calendarStore.calendarPicked(calendarId) }
             case .edit(let key):
@@ -657,6 +686,26 @@ public final class MVEventFormStore {
         let start = MVWallClock(day: shifted.startDay, minutes: shifted.startMinute + minutes)
         let end = start.adding(minutes: form.lengthMinutes)
         return CalendarTimeRules.editTimed(start: start, end: end, timeZone: timeZone)
+    }
+
+    /// Undo of a new event the form added: deleted mailing nobody, or let go from the queue.
+    /// `nil` once done, else the sentence saying it could not be.
+    public static func undo(_ outcome: Outcome, in calendarStore: MVCalendarStore) async -> String? {
+        switch outcome {
+        case .saved:
+            return nil
+        case .queued(let uid, _):
+            await calendarStore.discardQueued(uid: uid)
+            return nil
+        case .added(let key, let objectId, _, let canUndo):
+            guard canUndo else { return nil }
+            do {
+                try await calendarStore.delete(key, objectId: objectId, EventDeleteRequest(notify: false))
+                return nil
+            } catch {
+                return "Could not undo: \(error.mvUserMessage). The event stays in the calendar."
+            }
+        }
     }
 
     /// What the line above the form says: what happened to the input, and no guessed cause.

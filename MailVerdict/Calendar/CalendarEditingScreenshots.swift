@@ -17,7 +17,11 @@ import MailVerdictKit
     /// (c5-time), the event switched to all-day with its reminder fitted and Undo (c5-allday), the
     /// restored draft discarded with Undo (c5-discarded), More opening over an older draft of a new
     /// event (c5-earlier), Repeat set to Never on one occurrence of a series with guests (c7-series),
-    /// and the guest picker over the quick sheet (c4-guests).
+    /// and the guest picker over the quick sheet (c4-guests). An add three days ahead from a sheet
+    /// opened on today, the List behind it on that day with its heading over the new row
+    /// (c4-added-other-day); the same add with the sheet closed, its Undo standing as a toast
+    /// (c4-closed-undo); and an add from the full form, said as the sheet says it with Undo
+    /// (c5-added).
     ///
     /// Which server each state meets is chosen when the store is made
     /// (`CalendarFixtures.backendAndStorage`), and which drafts it starts with by
@@ -125,6 +129,45 @@ import MailVerdictKit
                 form.update { $0.rrule = nil }
                 _ = await form.save()
             },
+            quick("c4-added-other-day") { sheet in
+                sheet.setLine("Gym 19:00")
+                sheet.pickDay(sheet.defaultDay.adding(days: 3))
+                await sheet.add()
+            },
+            quick("c4-closed-undo") { sheet in
+                sheet.setLine("Gym 19:00")
+                sheet.pickDay(sheet.defaultDay.adding(days: 3))
+                await sheet.add()
+                // The sheet slides up before it is closed again.
+                try? await Task.sleep(for: .milliseconds(700))
+                CalendarEditing.shared.quickSheet = nil
+            },
+            MVScreenshotEntry(
+                id: "c5-added", destination: .route(.calendar),
+                prepare: { env, conn in
+                    let store = await CalendarScreenshots.settled(env, conn)
+                    await CalendarScreenshots.landed(store)
+                    CalendarEditing.shared.openQuick(
+                        MVQuickEventStore.Context(day: store.today), connection: conn, serverURL: env.backendURL)
+                    guard let sheet = CalendarEditing.shared.quickSheet?.store else { return }
+                    _ = await CalendarScreenshots.poll { sheet.isOpen ? true : nil }
+                    sheet.setLine("Haircut 17:30")
+                    sheet.pickDay(store.today.adding(days: 2))
+                    CalendarEditing.shared.activeFormStore = nil
+                    try? await Task.sleep(for: .milliseconds(700))
+                    CalendarEditing.shared.quickOpensMore = true
+                    guard
+                        let form = await CalendarScreenshots.poll({
+                            CalendarEditing.shared.activeFormStore?.isOpen == true
+                                ? CalendarEditing.shared.activeFormStore : nil
+                        }), let outcome = await form.save()
+                    else { return }
+                    // What the form's Save does when it closes over the sheet.
+                    await sheet.formSaved()
+                    EventFormToast.show(outcome, calendarStore: store, toasts: env.toasts)
+                    CalendarEditing.shared.quickSheet = nil
+                    try? await Task.sleep(for: .milliseconds(900))
+                }),
             quick("c4-guests") { sheet in
                 sheet.setLine("Workshop tomorrow 10:00 /work")
                 CalendarEditing.shared.quickShowsGuests = true
