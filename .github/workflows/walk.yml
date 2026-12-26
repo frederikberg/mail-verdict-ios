@@ -154,10 +154,9 @@ jobs:
         id: sim
         run: echo "udid=$(Tooling/sim/boot.sh start)" >> "$GITHUB_OUTPUT"
 
-      # fb-idb's client does not run on the newest Python the image ships.
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: "3.15"
 
       - name: Install idb
         run: |
