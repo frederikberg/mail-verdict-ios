@@ -31,8 +31,8 @@ let package = Package(
         .library(name: "PushEnvelope", targets: ["PushEnvelope"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.14.3"),
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.0.3"),
+        .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.15.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
     ],
     targets: [
         .target(
