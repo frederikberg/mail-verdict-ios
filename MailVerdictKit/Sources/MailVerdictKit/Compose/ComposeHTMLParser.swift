@@ -18,7 +18,7 @@ public enum ComposeHTMLParser {
     public static func parse(
         _ html: String, makeContentId: @escaping () -> String = ComposeContentId.make
     ) -> ComposeHTMLParseResult {
-        guard let parsed = try? SwiftSoup.parseBodyFragment(html), let body = parsed.body() else {
+        guard let parsed = BodyHTMLParser.parse(html), let body = parsed.body() else {
             return ComposeHTMLParseResult(document: .empty, images: [])
         }
         let builder = ComposeHTMLBuilder(makeContentId: makeContentId)
@@ -39,7 +39,7 @@ public enum ComposeQuoteSplitter {
     static let wrapperSelector = "div[data-quoted-message=true], div.gmail_quote"
 
     public static func split(_ html: String) -> (body: String, quote: ComposeQuote?) {
-        guard let parsed = try? SwiftSoup.parseBodyFragment(html), let body = parsed.body() else {
+        guard let parsed = BodyHTMLParser.parse(html), let body = parsed.body() else {
             return (html, nil)
         }
         parsed.outputSettings().prettyPrint(pretty: false)
