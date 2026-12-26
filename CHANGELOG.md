@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.9] - 2026-12-26
+
+### Changed
+
+- Messages are read with SwiftSoup 2.15.1, which closes tables, lists and drawings the way browsers
+  do and no longer slows down on markup built to stall it.
+
+### Fixed
+
+- A message or draft with hundreds of elements nested inside each other, as long reply chains and
+  some senders' broken markup produce, keeps its text, links and images; only its deepest layout is
+  left out.
+
 ## [0.29.8] - 2026-12-24
 
 ### Changed

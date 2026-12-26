@@ -102,7 +102,7 @@ enum MessageMarkupWriter {
     static let urlAttributes: Set<String> = ["src", "href", "background"]
 
     static func write(_ html: String, options: MessageMarkupOptions) -> String {
-        guard let document = try? SwiftSoup.parseBodyFragment(html), let body = document.body() else {
+        guard let document = BodyHTMLParser.parse(html), let body = document.body() else {
             return ""
         }
         var writer = Writer(options: options, root: body)
