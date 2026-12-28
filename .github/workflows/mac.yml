@@ -85,12 +85,6 @@ jobs:
             xcode-${{ runner.os }}-${{ hashFiles('MailVerdictKit/Package.swift', 'MailVerdict.xcodeproj/project.pbxproj') }}-
             xcode-${{ runner.os }}-
 
-      # A boot is minutes of waiting, not of work, so it overlaps the build.
-      - name: Start a simulator
-        id: sim
-        if: inputs.run_app
-        run: echo "udid=$(Tooling/sim/boot.sh start)" >> "$GITHUB_OUTPUT"
-
       # Everything else in the package is already green from free-checks, so this builds only the
       # app target — the part that needs an iOS SDK.
       - name: Build the app
@@ -108,6 +102,13 @@ jobs:
         if: failure()
         run: |
           grep -E "error:" /tmp/build.log | head -40 || echo "no compiler errors in the log"
+
+      # After the build, never beside it: a booting simulator takes the cores the compiler needs and makes
+      # the build several times longer. It boots while the bundle is checked.
+      - name: Start a simulator
+        id: sim
+        if: inputs.run_app
+        run: echo "udid=$(Tooling/sim/boot.sh start)" >> "$GITHUB_OUTPUT"
 
       # Catches a dropped `INFOPLIST_FILE` merge or a missing `ASSETCATALOG_COMPILER_APPICON_NAME`
       # before either ships: both fail silently on a device rather than at build time, so asserting
