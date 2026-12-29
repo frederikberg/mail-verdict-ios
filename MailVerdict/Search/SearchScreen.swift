@@ -334,6 +334,7 @@ struct SearchScreen: View {
                     Text(semantic).accessibilityIdentifier("search-semantic-unavailable")
                     if store.semanticState == .notAgreed {
                         Button("Change That") { environment.navigationPath.append(.security) }
+                            .foregroundStyle(.tint)
                     }
                 }
                 if store.isCatchingUp {
