@@ -26,6 +26,24 @@ final class MessageActionSetTests: XCTestCase {
         XCTAssertEqual(actions(groups, in: .respond), [.reply, .replyAll, .forward])
     }
 
+    /// The reader's bar acts on the open mail, so the whole conversation is an entry of its own.
+    func testAConversationIsOfferedAsAWholeWhereItHasSeveralMails() {
+        func offered(
+            _ surface: MVMessageActionSurface = .readerOptionsMenu, mails: Int = 3, archive: Bool = false,
+            trash: Bool = false
+        ) -> [MVMessageUIAction]? {
+            let context = MVMessageContext(
+                surface: surface, source: .list, isRead: true, isStarred: false, isInTrash: trash, isInJunk: false,
+                isInArchive: archive, mailsInConversation: mails)
+            return actions(MessageActionSet.actions(for: context), in: .conversation)
+        }
+        XCTAssertEqual(offered(), [.archiveConversation, .deleteConversation])
+        XCTAssertEqual(offered(archive: true), [.deleteConversation])
+        XCTAssertNil(offered(mails: 1))
+        XCTAssertNil(offered(trash: true))
+        XCTAssertNil(offered(.swipeSheet), "a row in the list is the conversation already")
+    }
+
     func testVerdictGroupIsAbsentWithNoVerdict() {
         let groups = MessageActionSet.actions(for: context(surface: .swipeSheet, verdict: nil))
         XCTAssertNil(actions(groups, in: .verdict))

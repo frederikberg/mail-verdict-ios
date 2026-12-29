@@ -439,6 +439,99 @@ final class ReaderSessionTests: XCTestCase {
             ReaderRouteStub.recorded.contains(actionPath(a)), "the row's own message was archived instead")
     }
 
+    /// A grouped row's page: `older` and `newer` in the inbox, the newer one opened.
+    private func openConversation(
+        olderSeen: Bool = false, toasts: MVToastStore? = nil
+    ) async throws -> (ReaderSession, ReaderTestSource) {
+        for id in [a, b] {
+            ReaderRouteStub.route(
+                "POST", "/api/messages/\(id)/action",
+                json: MessageActionResponse(success: true, action: "ok", messageId: id, message: nil))
+        }
+        let (session, source) = try makeSession(rows: [a, c], opening: a, toasts: toasts)
+        source.groupedFolderIds = [ReaderFixtures.inboxId]
+        ReaderRouteStub.route(
+            "GET", "/api/messages/\(a)/thread",
+            json: ThreadResponse(messages: [message(b, seen: olderSeen), message(a, seen: false)]))
+        session.didSettle(on: a)
+        let read = await waitUntil {
+            session.conversation(for: self.a)?.primary?.isSeen == true
+                && ReaderRouteStub.recorded.contains(self.actionPath(self.a))
+        }
+        XCTAssertTrue(read, "the opened mail was never marked read")
+        return (session, source)
+    }
+
+    /// The other unread mail of a conversation stands unfolded, and is read only once it was on the
+    /// screen; marked unread by hand afterwards, it stays unread however often it is scrolled past.
+    func testAnotherUnreadMailIsUnfoldedAndReadOnlyOnceItWasOnTheScreen() async throws {
+        let (session, _) = try await openConversation()
+        let page = session.document(for: a).html
+        XCTAssertTrue(page.contains(#"id="\#(ConversationDocumentBuilder.messageElementId(b))" open>"#))
+        let alertsAsked = await waitUntil { ReaderRouteStub.recorded.contains("GET /api/alerts") }
+        XCTAssertTrue(alertsAsked)
+        XCTAssertFalse(ReaderRouteStub.recorded.contains(actionPath(b)), "nobody has seen it yet")
+        XCTAssertEqual(session.conversation(for: a)?.messages.first?.isSeen, false)
+
+        var marks: [ReaderPageUpdate] = []
+        session.onPageUpdate = { _, update in marks.append(update) }
+        session.messagesOnScreen([b], for: a)
+        let read = await waitUntil { ReaderRouteStub.recorded.filter { $0 == self.actionPath(self.b) }.count == 1 }
+        XCTAssertTrue(read, "seen, and never marked read")
+        XCTAssertTrue(
+            marks.contains(.setUnread(elementId: ConversationDocumentBuilder.messageElementId(b), false)))
+
+        session.messagesOnScreen([a, b], for: a)
+        session.messagesOnScreen([b], for: a)
+        await Task.yield()
+        XCTAssertEqual(ReaderRouteStub.recorded.filter { $0 == actionPath(b) }.count, 1)
+    }
+
+    /// A neighbour drawn ahead reports what it shows too; that counts once the pager rests on it.
+    func testWhatANeighbourShowsIsReadOnlyOnceThePagerRestsOnIt() async throws {
+        let (session, _) = try await openConversation()
+        ReaderRouteStub.route(
+            "POST", "/api/messages/\(c)/action",
+            json: MessageActionResponse(success: true, action: "ok", messageId: c, message: nil))
+        let loaded = await waitUntil { session.conversation(for: self.c) != nil }
+        XCTAssertTrue(loaded)
+        session.messagesOnScreen([c], for: c)
+        await Task.yield()
+        XCTAssertEqual(session.conversation(for: c)?.primary?.isSeen, false)
+        session.paging.move(.older)
+        session.didSettle(on: c)
+        let read = await waitUntil { ReaderRouteStub.recorded.contains(self.actionPath(self.c)) }
+        XCTAssertTrue(read)
+    }
+
+    /// The bar's Archive takes the open mail and says so; the entry for the conversation takes all of it
+    /// in one request, and says that.
+    func testArchivingOneMailOfAConversationAndAllOfItSayWhichItWas() async throws {
+        let toasts = MVToastStore()
+        let (one, _) = try await openConversation(toasts: toasts)
+        XCTAssertEqual(one.openMailLine, "Open: Alice · 2 mails")
+        XCTAssertEqual(one.optionsContext()?.mailsInConversation, 2)
+        XCTAssertEqual(one.remove(with: .archive), .advance(to: c, direction: .older))
+        XCTAssertEqual(toasts.current?.message, "This mail moved to Archive")
+
+        let path = "/api/accounts/\(ReaderFixtures.accountId)/messages/bulk-action"
+        ReaderRouteStub.route(
+            "POST", path, json: BulkActionResponse(success: true, action: "archive", affectedCount: 2))
+        let (all, _) = try await openConversation(toasts: toasts)
+        XCTAssertEqual(all.removeConversation(with: .archive), .advance(to: c, direction: .older))
+        XCTAssertEqual(toasts.current?.message, "Conversation moved to Archive")
+        XCTAssertEqual(toasts.current?.actionTitle, "Undo")
+        let sent = await waitUntil { ReaderRouteStub.recorded.contains("POST \(path)") }
+        XCTAssertTrue(sent)
+        let body = try XCTUnwrap(ReaderRouteStub.recordedBody("POST", path))
+        let request = try JSONDecoder.mvDefault.decode(BulkActionRequest.self, from: body)
+        XCTAssertEqual(request.ids, [a])
+        XCTAssertTrue(request.expandThreads)
+        XCTAssertGreaterThan(
+            try XCTUnwrap(request.expandThreadsThrough), ReaderFixtures.reference,
+            "the newest mail shown must be among those taken")
+    }
+
     /// A refresh must carry the currently open message forward rather than snapping back to the
     /// row's own — a new reply arriving over SSE, or a cached copy revalidated behind the first
     /// document, both go through the same `refresh(_:)`.

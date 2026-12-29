@@ -19,6 +19,9 @@ public struct ReaderConversation: Sendable, Equatable {
     public var messageIds: [UUID] {
         messages.map(\.id)
     }
+
+    /// The mails of the conversation, a draft not being one yet.
+    public var mailCount: Int { messages.count { !$0.isDraft } }
 }
 
 /// Per-page inputs beyond the conversation itself.
@@ -33,7 +36,7 @@ public struct ReaderDocumentOptions: Sendable, Equatable {
     public var invitationCards: [UUID: String]
     /// Lower-cased sender address → avatar image URL.
     public var avatarSources: [String: String]
-    /// Messages shown expanded; `nil` means only the opened one, as on the web.
+    /// Messages shown expanded; `nil` means only the opened one.
     public var expandedIds: Set<UUID>?
     public var now: Date
 
@@ -55,7 +58,8 @@ public struct ReaderDocumentOptions: Sendable, Equatable {
 /// Builds a reader page: the whole conversation as one HTML document — port of the web's
 /// `reading-pane.tsx` and `thread-message.tsx` layout, drawn to read as native chrome.
 ///
-/// Newest message first; every message but the opened one starts collapsed. Each message is a
+/// Newest message first; which ones start unfolded is `ReaderReadPolicy.unfoldedIds`, and a folded
+/// unread one carries a dot. Each message is a
 /// `<details>` element, so expanding and collapsing needs no script, and a tap on a link inside
 /// the header (an address) never folds it. Each body sits in its own open declarative shadow
 /// root, which isolates the message's CSS from the chrome and from other messages with no script
@@ -65,6 +69,12 @@ public enum ConversationDocumentBuilder {
     public static func messageElementId(_ id: UUID) -> String { "mv-msg-\(id.uuidString.lowercased())" }
     public static func contentElementId(_ id: UUID) -> String { "mv-content-\(id.uuidString.lowercased())" }
     public static func bodyElementId(_ id: UUID) -> String { "mv-body-\(id.uuidString.lowercased())" }
+
+    /// The message a block's element id names.
+    public static func messageId(ofElement elementId: String) -> UUID? {
+        guard elementId.hasPrefix("mv-msg-") else { return nil }
+        return UUID(uuidString: String(elementId.dropFirst("mv-msg-".count)))
+    }
 
     static let calendarContentTypes: Set<String> = ["text/calendar", "application/ics"]
 
@@ -87,7 +97,8 @@ public enum ConversationDocumentBuilder {
         let expanded = options.expandedIds ?? [primary.id]
         let rows = conversation.messages.reversed().map { message in
             messageBlock(
-                message, expanded: expanded.contains(message.id), isPrimary: message.id == primary.id, options: options)
+                message, expanded: expanded.contains(message.id), isPrimary: message.id == primary.id,
+                hasOthers: conversation.mailCount > 1, options: options)
         }
         let subject = escape(primary.subject?.isEmpty == false ? primary.subject! : "(no subject)")
         let body =
@@ -119,33 +130,36 @@ public enum ConversationDocumentBuilder {
     // MARK: Messages
 
     static func messageBlock(
-        _ message: MessageDetail, expanded: Bool, isPrimary: Bool, options: ReaderDocumentOptions
+        _ message: MessageDetail, expanded: Bool, isPrimary: Bool, hasOthers: Bool, options: ReaderDocumentOptions
     ) -> String {
         let id = messageElementId(message.id)
+        let unread = message.isSeen ? "" : " mv-is-unread"
         if message.isDraft && !isPrimary {
             return
-                #"<a class="mv-message mv-draft-row" id="\#(id)" href="\#(MVReaderLink.draft(messageId: message.id).url)">"#
+                #"<a class="mv-message mv-draft-row\#(unread)" id="\#(id)" href="\#(MVReaderLink.draft(messageId: message.id).url)">"#
                 + collapsedRow(message, options: options, isDraft: true) + "</a>"
         }
         let open = expanded ? " open" : ""
-        return #"<details class="mv-message" id="\#(id)"\#(open)><summary class="mv-summary">"#
+        return #"<details class="mv-message\#(unread)" id="\#(id)"\#(open)><summary class="mv-summary">"#
             + collapsedRow(message, options: options, isDraft: false)
-            + expandedHeader(message, isPrimary: isPrimary, options: options)
+            + expandedHeader(message, isPrimary: isPrimary, hasOthers: hasOthers, options: options)
             + "</summary>" + content(message, options: options) + "</details>"
     }
 
     static func collapsedRow(_ message: MessageDetail, options: ReaderDocumentOptions, isDraft: Bool) -> String {
         let sender = extractSenderName(message.fromAddr)
-        let weight = message.isSeen ? "" : " mv-unread"
         let draft = isDraft ? #"<span class="mv-chip mv-chip-draft">Draft</span>"# : ""
         let pending = message.pendingSync ? #"<span class="mv-spinner"></span>"# : ""
         return #"<div class="mv-collapsed">\#(avatar(message, options: options, size: 28))"#
-            + #"<span class="mv-sender\#(weight)">\#(escape(sender))</span>\#(draft)\#(pending)"#
+            + #"<span class="mv-dot" role="img" aria-label="Unread"></span><span class="mv-sender">\#(escape(sender))</span>\#(draft)\#(pending)"#
             + #"<span class="mv-snippet">\#(escape(message.snippet ?? ""))</span>"#
             + #"<span class="mv-date">\#(escape(MVDateFormat.relativeDate(message.receivedAt, now: options.now)))</span></div>"#
     }
 
-    static func expandedHeader(_ message: MessageDetail, isPrimary: Bool, options: ReaderDocumentOptions) -> String {
+    /// With other mails around it, the opened one says that the buttons are for it alone.
+    static func expandedHeader(
+        _ message: MessageDetail, isPrimary: Bool, hasOthers: Bool, options: ReaderDocumentOptions
+    ) -> String {
         let sender = extractSenderName(message.fromAddr)
         let email = extractEmail(message.fromAddr)
         let from =
@@ -157,12 +171,15 @@ public enum ConversationDocumentBuilder {
             isPrimary
             ? ""
             : #"<a class="mv-open-btn" aria-label="Open this message" href="\#(MVReaderLink.openMessage(messageId: message.id).url)">\#(locateGlyph)</a>"#
+        let target =
+            isPrimary && hasOthers
+            ? #"<div class="mv-target">Reply, Archive and Delete act on this mail</div>"# : ""
         return #"<div class="mv-expanded">\#(avatar(message, options: options, size: 40))<div class="mv-header-text">"#
             + from
             + recipientLine("To:", field: .to, addresses: message.toAddrs?.addresses ?? [], messageId: message.id)
             + recipientLine("Cc:", field: .cc, addresses: message.ccAddrs?.addresses ?? [], messageId: message.id)
             + #"<div class="mv-full-date">\#(escape(MVDateFormat.fullDate(message.receivedAt)))\#(clip)\#(pending)\#(openControl)</div>"#
-            + "</div>" + chevronDown + "</div>"
+            + target + "</div>" + chevronDown + "</div>"
     }
 
     static func recipientLine(
@@ -346,7 +363,9 @@ public enum ConversationDocumentBuilder {
         .mv-collapsed { display: flex; align-items: center; gap: 10px; min-height: 36px; }
         .mv-draft-row .mv-collapsed { padding: 10px 16px; }
         .mv-sender { font-weight: 500; white-space: nowrap; }
-        .mv-sender.mv-unread { font-weight: 700; }
+        .mv-dot { display: none; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--unread); }
+        .mv-is-unread .mv-dot { display: block; }
+        .mv-is-unread .mv-sender { font-weight: 700; }
         .mv-snippet { flex: 1; min-width: 0; color: var(--secondary); white-space: nowrap; overflow: hidden;
           text-overflow: ellipsis; font: -apple-system-subheadline; }
         .mv-date { color: var(--secondary); font: -apple-system-footnote; white-space: nowrap; }
@@ -355,6 +374,7 @@ public enum ConversationDocumentBuilder {
         .mv-addr { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
         .mv-from-name { font: -apple-system-headline; }
         .mv-email, .mv-recipients, .mv-full-date { color: var(--secondary); font: -apple-system-subheadline; }
+        .mv-target { color: var(--secondary); font: -apple-system-footnote; }
         .mv-recipients .mv-addr { color: var(--secondary); }
         .mv-full-date { display: flex; align-items: center; gap: 6px; }
         .mv-open-btn { color: var(--tint); padding: 4px; margin: -4px; display: inline-flex; }
@@ -387,7 +407,7 @@ public enum ConversationDocumentBuilder {
         .mv-file-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .mv-file-size { color: var(--secondary); font: -apple-system-footnote; }
         .mv-attachment-share { color: var(--tint); padding: 6px; }
-        .mv-glyph { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
+        .mv-glyph { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
           stroke-linecap: round; stroke-linejoin: round; }
         .mv-chevron { color: var(--secondary); margin-top: 4px; }
         .mv-loading { padding: 20px 16px; display: flex; flex-direction: column; gap: 12px; }

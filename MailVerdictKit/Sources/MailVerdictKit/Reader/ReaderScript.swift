@@ -12,6 +12,7 @@ public enum ReaderScript {
         case clearFind
         case replaceBlock
         case setFlow
+        case setUnread
         case messageOffsets
         case openMessageIds
         case scrollToAnchor
@@ -19,6 +20,9 @@ public enum ReaderScript {
     }
 
     public static let globalName = "mvReader"
+
+    /// The script message `reader.js` posts when a message was folded or unfolded.
+    public static let toggledMessageName = "mvToggled"
 
     public static let source: String = {
         guard let url = Bundle.module.url(forResource: "reader", withExtension: "js"),

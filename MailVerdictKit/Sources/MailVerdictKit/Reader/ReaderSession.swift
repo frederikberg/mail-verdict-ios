@@ -21,6 +21,8 @@ public enum ReaderPageUpdate: Sendable, Equatable {
     /// An adaptive body's host takes another scheme (`--mv-flow`): only colours change, so nothing
     /// moves and find survives.
     case setFlow(elementId: String, scheme: MVCanvas)
+    /// A message became read or unread: the mark on its folded row follows, and nothing else moves.
+    case setUnread(elementId: String, Bool)
 }
 
 /// What the screen does after an action on the current message.
@@ -81,6 +83,17 @@ public final class ReaderSession {
     /// The folder each page's own message was in when the page first showed it.
     @ObservationIgnored private var openedInFolders: [UUID: UUID] = [:]
     @ObservationIgnored private var readRulesApplied: Set<UUID> = []
+    /// The messages each page has unfolded when it is first drawn.
+    @ObservationIgnored private var unfolded: [UUID: Set<UUID>] = [:]
+    /// Messages a drawn page has yet to unfold: the server said unread where a saved copy said read.
+    @ObservationIgnored private var toUnfold: [UUID: Set<UUID>] = [:]
+    /// The unfolded messages each page last had on the screen.
+    @ObservationIgnored private var onScreen: [UUID: Set<UUID>] = [:]
+    /// The messages each page has dealt with once, so one marked unread by hand while it is on the
+    /// screen stays unread.
+    @ObservationIgnored private var readHere: [UUID: Set<UUID>] = [:]
+    /// The unread marks each page shows.
+    @ObservationIgnored private var markedUnread: [UUID: Set<UUID>] = [:]
     /// Pages drawn from a cached copy whose revalidation has not answered yet. Their read rules
     /// wait for it: the copy can say read when the message is not.
     @ObservationIgnored private var awaitingRevalidation: Set<UUID> = []
@@ -176,6 +189,14 @@ public final class ReaderSession {
         folderRoles[message.folderId]
     }
 
+    /// Which mail the buttons are for, where the page shows several: "Open: Bob Keller · 3 mails".
+    public var openMailLine: String? {
+        guard let conversation = conversation(for: currentRowId), let primary = conversation.primary,
+            conversation.mailCount > 1
+        else { return nil }
+        return "Open: \(extractSenderName(primary.fromAddr)) · \(conversation.mailCount) mails"
+    }
+
     public var isCurrentInArchive: Bool {
         currentPrimary.map { folderRole(of: $0) == "archive" } ?? false
     }
@@ -213,7 +234,15 @@ public final class ReaderSession {
             verdict: message.verdict.map { MVMessageVerdictContext(isSpam: $0.isSpam, modelUsed: $0.modelUsed) },
             hasBlockedImages: !message.isTruncated && message.hasBlockedImages && !message.imagesAllowed,
             scheme: schemeContext(of: message), offersCalendarAndContacts: offersCalendarAndContacts,
-            offersNewEvent: offersNewEvent)
+            offersNewEvent: offersNewEvent, isInArchive: role == "archive",
+            mailsInConversation: conversationMembers(in: message.folderId).count)
+    }
+
+    /// The mails of the open conversation in one folder, which is what an action on the conversation takes.
+    private func conversationMembers(in folderId: UUID) -> [MessageDetail] {
+        (conversation(for: currentRowId)?.messages ?? []).filter {
+            $0.folderId == folderId && !$0.isGlacier && !$0.isDraft
+        }
     }
 
     /// What an adaptive body shows in without a choice of its own: dark when the theme is dark and
@@ -251,7 +280,7 @@ public final class ReaderSession {
         ensureLoaded(rowId)
         switch pages[rowId] {
         case .loaded(let conversation):
-            return (ConversationDocumentBuilder.document(for: conversation, options: options(for: rowId)), true)
+            return (draw(conversation, options: options(for: rowId), rowId: rowId), true)
         case .failed(let message):
             return (ConversationDocumentBuilder.errorDocument(message: message, theme: theme), false)
         case .loading, nil:
@@ -266,8 +295,34 @@ public final class ReaderSession {
         let expanded = conversation.messages.filter {
             open.contains(ConversationDocumentBuilder.messageElementId($0.id))
         }
-        options.expandedIds = expanded.isEmpty ? nil : Set(expanded.map(\.id))
+        if !expanded.isEmpty {
+            options.expandedIds = Set(expanded.map(\.id)).union(toUnfold[rowId] ?? [])
+        }
+        toUnfold[rowId] = nil
+        return draw(conversation, options: options, rowId: rowId)
+    }
+
+    /// A page's whole document, noting the unread marks it shows.
+    private func draw(_ conversation: ReaderConversation, options: ReaderDocumentOptions, rowId: UUID) -> String {
+        markedUnread[rowId] = Self.unreadIds(conversation)
         return ConversationDocumentBuilder.document(for: conversation, options: options)
+    }
+
+    private static func unreadIds(_ conversation: ReaderConversation) -> Set<UUID> {
+        Set(conversation.messages.filter { !$0.isSeen }.map(\.id))
+    }
+
+    /// Brings the unread marks a drawn page shows in line with the conversation as it stands.
+    private func updateUnreadMarks(_ rowId: UUID) {
+        guard let shown = markedUnread[rowId], let conversation = conversation(for: rowId) else { return }
+        let unread = Self.unreadIds(conversation)
+        markedUnread[rowId] = unread
+        for message in conversation.messages where unread.contains(message.id) != shown.contains(message.id) {
+            emit(
+                rowId,
+                .setUnread(
+                    elementId: ConversationDocumentBuilder.messageElementId(message.id), unread.contains(message.id)))
+        }
     }
 
     /// Starts loading `rowId` unless it already is. A recent copy in the thread cache, with the
@@ -418,14 +473,19 @@ public final class ReaderSession {
         if openedInFolders[rowId] == nil {
             openedInFolders[rowId] = thread.messages.first { $0.id == rowId }?.folderId
         }
+        unfolded[rowId] = ReaderReadPolicy.unfoldedIds(
+            thread: thread.messages, openedId: rowId, folderIds: groupedFolderIds(for: rowId))
         revision += 1
         emit(
             rowId,
-            .document(
-                html: ConversationDocumentBuilder.document(for: conversation, options: options(for: rowId)),
-                revealsOpened: true))
+            .document(html: draw(conversation, options: options(for: rowId), rowId: rowId), revealsOpened: true))
         loadInvitations(for: conversation, rowId: rowId)
         if rowId == settledRowId { applyReadRules(rowId) }
+    }
+
+    /// The folders a row counts its unread mails in, where rows are whole conversations.
+    private func groupedFolderIds(for rowId: UUID) -> [UUID]? {
+        (source as? any ReaderConversationScopedSource)?.conversationFolderIds(for: rowId)
     }
 
     private func loadFailed(_ rowId: UUID, error: Error) {
@@ -496,7 +556,8 @@ public final class ReaderSession {
 
     private func options(for rowId: UUID) -> ReaderDocumentOptions {
         var options = ReaderDocumentOptions(
-            theme: theme, themeScheme: themeScheme, avatarSources: avatarSources[rowId] ?? [:], now: Date())
+            theme: theme, themeScheme: themeScheme, avatarSources: avatarSources[rowId] ?? [:],
+            expandedIds: unfolded[rowId], now: Date())
         if let conversation = conversation(for: rowId) {
             for message in conversation.messages {
                 if let choice = schemeChoices.choice(for: message.id) { options.schemeChoices[message.id] = choice }
@@ -569,6 +630,11 @@ public final class ReaderSession {
             avatarSources[rowId] = nil
             openedInFolders[rowId] = nil
             readRulesApplied.remove(rowId)
+            unfolded[rowId] = nil
+            toUnfold[rowId] = nil
+            onScreen[rowId] = nil
+            readHere[rowId] = nil
+            markedUnread[rowId] = nil
             awaitingRevalidation.remove(rowId)
             savedCopies[rowId] = nil
         }
@@ -580,21 +646,45 @@ public final class ReaderSession {
             let primary = conversation.primary
         else { return }
         readRulesApplied.insert(rowId)
-        let scopedFolders = (source as? any ReaderConversationScopedSource)?.conversationFolderIds(for: rowId)
+        readHere[rowId, default: []].insert(primary.id)
         Task { [weak self] in
             guard let self else { return }
             await self.markReadIfNeeded(primary)
-            if let scopedFolders {
-                let ids = ReaderReadPolicy.conversationIdsToMarkRead(
-                    thread: conversation.messages, openedId: primary.id, folderIds: scopedFolders)
-                if !ids.isEmpty {
-                    self.ledger.enqueue(
-                        MVIntentRequest(
-                            accountId: primary.accountId, action: .markRead, messageIds: ids,
-                            delivery: .bulk(expandThreads: false)))
-                }
+            self.updateUnreadMarks(rowId)
+            await self.dismissAlerts(for: [primary.id])
+        }
+        readWhatIsOnScreen(rowId)
+    }
+
+    /// A page says which unfolded messages the person has in front of them. They count as read then,
+    /// and not before: one further down, or folded, stays unread.
+    public func messagesOnScreen(_ ids: Set<UUID>, for rowId: UUID) {
+        onScreen[rowId] = ids
+        readWhatIsOnScreen(rowId)
+    }
+
+    private func readWhatIsOnScreen(_ rowId: UUID) {
+        guard rowId == settledRowId, readRulesApplied.contains(rowId), let conversation = conversation(for: rowId)
+        else { return }
+        let new = (onScreen[rowId] ?? []).subtracting(readHere[rowId] ?? [])
+        let messages = conversation.messages.filter { new.contains($0.id) && !$0.isDraft }
+        guard !messages.isEmpty else { return }
+        readHere[rowId, default: []].formUnion(new)
+        Task { [weak self] in
+            guard let self else { return }
+            var unread: [MessageDetail] = []
+            for message in messages {
+                let explicit = await self.tracker.isExplicit(message.id) ? message.id : nil
+                if ReaderReadPolicy.shouldMarkRead(message, explicitlyUnreadId: explicit) { unread.append(message) }
             }
-            await self.dismissAlerts(for: primary.id)
+            if let accountId = unread.first?.accountId {
+                self.ledger.enqueue(
+                    MVIntentRequest(
+                        accountId: accountId, action: .markRead, messageIds: unread.map(\.id),
+                        delivery: unread.count == 1 ? .message : .bulk(expandThreads: false)))
+                self.updateUnreadMarks(rowId)
+            }
+            await self.dismissAlerts(for: new)
         }
     }
 
@@ -609,11 +699,10 @@ public final class ReaderSession {
         }
     }
 
-    /// Dismisses every undismissed alert for one message — shared by settling on a row's own
-    /// primary and by switching to another message of the same conversation.
-    private func dismissAlerts(for messageId: UUID) async {
+    /// Dismisses every undismissed alert for messages that were read here.
+    private func dismissAlerts(for messageIds: Set<UUID>) async {
         guard let alerts = try? await api.listAlerts(limit: 200, unseenOnly: true) else { return }
-        for alert in alerts where alert.messageId == messageId && alert.dismissedAt == nil {
+        for alert in alerts where alert.dismissedAt == nil && alert.messageId.map(messageIds.contains) == true {
             try? await api.dismissAlert(id: alert.id)
         }
     }
@@ -628,17 +717,23 @@ public final class ReaderSession {
         else { return }
         conversation.openedId = id
         pages[rowId] = .loaded(conversation)
+        // What is still unread stays unfolded; the rest folds around the message now open.
+        unfolded[rowId] = ReaderReadPolicy.unfoldedIds(
+            thread: self.conversation(for: rowId)?.messages ?? conversation.messages, openedId: id,
+            folderIds: groupedFolderIds(for: rowId))
+        readHere[rowId, default: []].insert(id)
         revision += 1
         emit(
             rowId,
             .document(
-                html: ConversationDocumentBuilder.document(for: conversation, options: options(for: rowId)),
+                html: draw(self.conversation(for: rowId) ?? conversation, options: options(for: rowId), rowId: rowId),
                 revealsOpened: true))
         if let message = self.conversation(for: rowId)?.messages.first(where: { $0.id == id }) {
             Task { [weak self] in
                 guard let self else { return }
                 await self.markReadIfNeeded(message)
-                await self.dismissAlerts(for: message.id)
+                self.updateUnreadMarks(rowId)
+                await self.dismissAlerts(for: [message.id])
             }
         }
     }
@@ -678,10 +773,35 @@ public final class ReaderSession {
                     variant: .success, message: bulk == .spam ? "Marked as spam" : "Marked as not spam", duration: 3))
             return .stay
         }
-        if let sentence = bulk.movedSentence(targetName: targetName) {
+        // Where the page shows several mails, the message says that it was this one alone.
+        let subject = (conversation(for: rowId)?.mailCount ?? 1) > 1 ? "This mail" : nil
+        if let sentence = bulk.movedSentence(targetName: targetName, subject: subject) {
             if targetIsGlacier { ledger.say(sentence) } else { ledger.showUndo(sentence, for: [intentId]) }
         }
-        guard message.id == rowId else { return .stay }
+        return message.id == rowId ? leave(rowId) : .stay
+    }
+
+    /// Archive Conversation and Delete Conversation: every mail of it in the open mail's folder, as the
+    /// conversation's own row in a grouped list does it. Its replies filed elsewhere stay where they are.
+    public func removeConversation(with action: MVBulkAction) -> ReaderActionOutcome {
+        guard let primary = currentPrimary else { return .stay }
+        let rowId = currentRowId
+        let members = conversationMembers(in: primary.folderId)
+        // Named by the page's own row where it can be, which then leaves the list at once.
+        let anchor = members.first { $0.id == rowId } ?? primary
+        let intentId = ledger.enqueue(
+            MVIntentRequest(
+                accountId: anchor.accountId, action: action, messageIds: [anchor.id],
+                delivery: .bulk(expandThreads: true), originFolderIds: [anchor.id: anchor.folderId],
+                // A mail that arrives before this is sent was never seen. The phone's dates are cut to the
+                // millisecond, so the newest shown needs one more to be included.
+                seenThrough: members.map(\.createdAt).max()?.addingTimeInterval(0.001)))
+        if let sentence = action.movedSentence(subject: "Conversation") { ledger.showUndo(sentence, for: [intentId]) }
+        return anchor.id == rowId ? leave(rowId) : .stay
+    }
+
+    /// The page's own row is gone from the list: on to its neighbour, or back.
+    private func leave(_ rowId: UUID) -> ReaderActionOutcome {
         switch paging.remove(rowId) {
         case .advance(let target, let direction)?: return .advance(to: target, direction: direction)
         case .exhausted?: return .close
@@ -701,6 +821,7 @@ public final class ReaderSession {
         ledger.enqueue(
             MVIntentRequest(
                 accountId: message.accountId, action: read ? .markRead : .markUnread, messageIds: [message.id]))
+        updateUnreadMarks(currentRowId)
     }
 
     public func setStarred(_ starred: Bool) async {
@@ -952,6 +1073,7 @@ public final class ReaderSession {
                 self.pages[rowId] = .loaded(next)
                 self.pageSequences[rowId] = readAt
                 self.revision += 1
+                _ = self.unfoldsMore(next, rowId: rowId)
                 self.emit(rowId, .rebuild)
                 self.loadInvitations(for: next, rowId: rowId)
                 self.savedCopyRevalidated(rowId)
@@ -961,8 +1083,23 @@ public final class ReaderSession {
                 self.replaceMessage(message, in: rowId)
             }
             self.pageSequences[rowId] = readAt
+            if self.unfoldsMore(next, rowId: rowId) { self.emit(rowId, .rebuild) }
+            self.updateUnreadMarks(rowId)
             self.savedCopyRevalidated(rowId)
         }
+    }
+
+    /// A saved copy may have said read where the mail is unread: what it kept folded is to unfold with the
+    /// server's first answer. A mail arriving later stays folded, with its dot, and moves nothing.
+    private func unfoldsMore(_ conversation: ReaderConversation, rowId: UUID) -> Bool {
+        guard awaitingRevalidation.contains(rowId) else { return false }
+        let wanted = ReaderReadPolicy.unfoldedIds(
+            thread: conversation.messages, openedId: conversation.openedId, folderIds: groupedFolderIds(for: rowId))
+        let folded = wanted.subtracting(unfolded[rowId] ?? [])
+        guard !folded.isEmpty else { return false }
+        unfolded[rowId, default: []].formUnion(folded)
+        toUnfold[rowId, default: []].formUnion(folded)
+        return true
     }
 
     /// Swaps one message's model, redrawing its content block only when something the page shows

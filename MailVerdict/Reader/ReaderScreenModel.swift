@@ -262,6 +262,10 @@ final class ReaderScreenModel {
             delete()
         case .deleteForever:
             confirmingDeleteForever = true
+        case .archiveConversation:
+            apply(session.removeConversation(with: .archive))
+        case .deleteConversation:
+            apply(session.removeConversation(with: .trash))
         }
     }
 

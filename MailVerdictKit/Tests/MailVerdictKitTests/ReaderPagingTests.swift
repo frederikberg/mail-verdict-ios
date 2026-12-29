@@ -3,11 +3,13 @@ import XCTest
 @testable import MailVerdictKit
 
 @MainActor
-final class ReaderTestSource: ReaderListSource {
+final class ReaderTestSource: ReaderConversationScopedSource {
     var rowIds: [UUID]
     var hasOlder: Bool
     var hasNewer = false
     var olderPages: [[UUID]]
+    /// Set where the rows are whole conversations.
+    var groupedFolderIds: [UUID]?
 
     init(rowIds: [UUID], olderPages: [[UUID]] = []) {
         self.rowIds = rowIds
@@ -22,6 +24,7 @@ final class ReaderTestSource: ReaderListSource {
     }
 
     func loadNewer() async {}
+    func conversationFolderIds(for messageId: UUID) -> [UUID]? { groupedFolderIds }
 }
 
 /// The ids an intent has hidden, as a test sets them.
@@ -239,7 +242,7 @@ final class ReaderAnchorAndReadPolicyTests: XCTestCase {
         XCTAssertFalse(ReaderReadPolicy.shouldMarkRead(message, explicitlyUnreadId: nil))
     }
 
-    func testReadingAGroupedRowMarksItsUnreadConversationWithinItsFolders() {
+    func testAGroupedRowOpensWithEveryUnreadMailItCountsUnfolded() {
         func make(_ folder: UUID, seen: Bool) -> MessageDetail {
             var m = ReaderFixtures.message(
                 id: UUID(), from: "a@b.c", to: [], subject: "s", html: nil, text: "t", minutesAgo: 1, isSeen: seen)
@@ -256,8 +259,31 @@ final class ReaderAnchorAndReadPolicyTests: XCTestCase {
         let otherUnread = make(inbox, seen: false)
         let elsewhere = make(sent, seen: false)
         let alreadyRead = make(inbox, seen: true)
-        let ids = ReaderReadPolicy.conversationIdsToMarkRead(
-            thread: [opened, otherUnread, elsewhere, alreadyRead], openedId: opened.id, folderIds: [inbox])
-        XCTAssertEqual(ids, [otherUnread.id])
+        let thread = [opened, otherUnread, elsewhere, alreadyRead]
+        XCTAssertEqual(
+            ReaderReadPolicy.unfoldedIds(thread: thread, openedId: opened.id, folderIds: [inbox]),
+            [opened.id, otherUnread.id])
+        XCTAssertEqual(
+            ReaderReadPolicy.unfoldedIds(thread: thread, openedId: opened.id, folderIds: nil), [opened.id],
+            "where a row is one mail, the others have rows of their own")
+    }
+
+    /// In front of the person is all of a mail, or half a screen of a long one: never a folded one, nor
+    /// one whose header shows at the edge.
+    func testAMailCountsAsSeenOnlyOnceItWasInFrontOfThePerson() {
+        let page = [
+            ReaderMessageExtent(elementId: "short", top: 0, height: 200, isUnfolded: true),
+            ReaderMessageExtent(elementId: "folded", top: 200, height: 50, isUnfolded: false),
+            ReaderMessageExtent(elementId: "long", top: 250, height: 2000, isUnfolded: true),
+            ReaderMessageExtent(elementId: "last", top: 2250, height: 100, isUnfolded: true),
+        ]
+        func seen(from top: Double, height: Double = 600, zoom: Double = 1) -> [String] {
+            ReaderMessageExtent.onScreen(page, visibleTop: top, visibleHeight: height, zoomScale: zoom)
+        }
+        XCTAssertEqual(seen(from: 0), ["short", "long"])
+        XCTAssertEqual(seen(from: 0, height: 400), ["short"], "150 points of a long mail are its header")
+        XCTAssertEqual(seen(from: 100), ["long"])
+        XCTAssertEqual(seen(from: 1750), ["long", "last"])
+        XCTAssertEqual(seen(from: 0, zoom: 3), ["short"])
     }
 }

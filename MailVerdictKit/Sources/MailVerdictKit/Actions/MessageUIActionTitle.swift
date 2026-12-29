@@ -36,6 +36,8 @@ extension MVMessageUIAction {
         case .showInFolder: return "Show in Folder"
         case .delete: return "Delete"
         case .deleteForever: return "Delete Forever"
+        case .archiveConversation: return "Archive Conversation"
+        case .deleteConversation: return "Delete Conversation"
         }
     }
 
@@ -70,10 +72,12 @@ extension MVMessageUIAction {
         case .showInFolder: return MVSymbols.showInFolder
         case .delete: return MVSymbols.delete
         case .deleteForever: return MVSymbols.deleteForever
+        case .archiveConversation: return MVSymbols.archive
+        case .deleteConversation: return MVSymbols.delete
         }
     }
 
     public var isDestructive: Bool {
-        self == .delete || self == .deleteForever
+        self == .delete || self == .deleteForever || self == .deleteConversation
     }
 }
