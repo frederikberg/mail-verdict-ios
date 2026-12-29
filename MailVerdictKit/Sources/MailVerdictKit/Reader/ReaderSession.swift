@@ -55,7 +55,7 @@ public final class ReaderSession {
 
     @ObservationIgnored public var onPageUpdate: (@MainActor (_ rowId: UUID, ReaderPageUpdate) -> Void)?
     @ObservationIgnored public var onToast: (@MainActor (MVToast) -> Void)?
-    /// The list dropped the current row, or it no longer exists — the pager slides on or closes.
+    /// The current row turned out not to exist any more — the pager slides on or closes.
     @ObservationIgnored public var onCurrentRemoved: (@MainActor (ReaderRemoval) -> Void)?
 
     @ObservationIgnored public let api: MVApiClient
@@ -78,6 +78,8 @@ public final class ReaderSession {
     @ObservationIgnored private var invitations: [UUID: InvitationStore] = [:]
     @ObservationIgnored private var loadTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var settledRowId: UUID?
+    /// The folder each page's own message was in when the page first showed it.
+    @ObservationIgnored private var openedInFolders: [UUID: UUID] = [:]
     @ObservationIgnored private var readRulesApplied: Set<UUID> = []
     /// Pages drawn from a cached copy whose revalidation has not answered yet. Their read rules
     /// wait for it: the copy can say read when the message is not.
@@ -121,9 +123,7 @@ public final class ReaderSession {
         self.source = source
         self.paging = ReaderPagingStore(
             openedId: context.messageId, source: source, hiddenIds: { [weak ledger] in ledger?.hiddenMessageIds ?? [] })
-        paging.onCurrentRemovedExternally = { [weak self] removal in
-            self?.onCurrentRemoved?(removal)
-        }
+        paging.onCurrentLeft = { [weak self] in self?.sayWhereItWent() }
         paging.startObservingSource()
         ledger.addObserver(self)
     }
@@ -415,6 +415,9 @@ public final class ReaderSession {
         let conversation = ReaderConversation(messages: thread.messages, openedId: rowId)
         pages[rowId] = .loaded(conversation)
         pageSequences[rowId] = readAt
+        if openedInFolders[rowId] == nil {
+            openedInFolders[rowId] = thread.messages.first { $0.id == rowId }?.folderId
+        }
         revision += 1
         emit(
             rowId,
@@ -509,6 +512,33 @@ public final class ReaderSession {
         onPageUpdate?(rowId, update)
     }
 
+    // MARK: Moved by somebody else
+
+    /// The list dropped the open message: another device moved it, or a rule sorted it a moment after it
+    /// came. It stays open, and what became of it is said. A row that only gave its place to a newer
+    /// message of its conversation has moved nowhere, and nothing is said.
+    private func sayWhereItWent() {
+        let rowId = currentRowId
+        guard let before = openedInFolders[rowId] else { return }
+        Task { [weak self, api, lookups] in
+            do {
+                let message = try await api.getMessage(id: rowId)
+                guard message.folderId != before else { return }
+                lookups.invalidateFolders()
+                let folder = await lookups.folders(accountId: message.accountId).first { $0.id == message.folderId }
+                let name = folder.map {
+                    folderDisplayName(imapName: $0.imapName, displayName: $0.displayName, specialUse: $0.specialUse)
+                }
+                self?.onToast?(
+                    MVToast(variant: .info, message: "This mail was moved to \(name ?? "another folder")"))
+            } catch  where error.mvIsNotFound {
+                self?.onToast?(MVToast(variant: .info, message: "This mail was deleted"))
+            } catch {
+                // Without an answer there is nothing certain to say.
+            }
+        }
+    }
+
     // MARK: Settling
 
     /// The pager came to rest on `rowId` — the only moment reading counts: a neighbour loaded in
@@ -537,6 +567,7 @@ public final class ReaderSession {
             pages[rowId] = nil
             pageSequences[rowId] = nil
             avatarSources[rowId] = nil
+            openedInFolders[rowId] = nil
             readRulesApplied.remove(rowId)
             awaitingRevalidation.remove(rowId)
             savedCopies[rowId] = nil
@@ -614,7 +645,8 @@ public final class ReaderSession {
 
     // MARK: Actions leaving the list
 
-    /// Archive, Delete, Delete Forever, Junk, Not Junk and Move (with `targetFolderId`). When the
+    /// Archive, Delete, Delete Forever, a spam or not-spam ruling and Move (with `targetFolderId`, and its
+    /// name for the message saying so). A ruling that moves nothing stays on the page. When the
     /// primary is the row's own message, the page slides on to the neighbour in the direction last
     /// paged straight away — the list it came from has already dropped the row. But `openMessage`
     /// can make the primary a different message than the row — acting on it then only takes that
@@ -622,19 +654,33 @@ public final class ReaderSession {
     /// are, the same as the web, where the conversation row survives and only the message leaves
     /// it. Undo, and a refused request, put the message back wherever it showed.
     public func remove(
-        with action: MVMessageAction, targetFolderId: UUID? = nil, targetIsGlacier: Bool = false
+        with action: MVMessageAction, targetFolderId: UUID? = nil, targetName: String? = nil,
+        targetIsGlacier: Bool = false
     ) -> ReaderActionOutcome {
         guard let message = currentPrimary, let bulk = MVBulkAction(rawValue: action.rawValue) else { return .stay }
         let rowId = currentRowId
-        ledger.enqueue(
+        let stays = bulk.staysInPlace(folderRole: folderRole(of: message))
+        let reread: @MainActor (MVIntentOutcome) -> Void = { [weak self] _ in
+            if stays { self?.refresh(rowId) }
+        }
+        let intentId = ledger.enqueue(
             MVIntentRequest(
                 accountId: message.accountId, action: bulk, targetFolderId: targetFolderId, messageIds: [message.id],
                 originFolderIds: [message.id: message.folderId],
                 // Only ever read server-side for a permanent delete of a message already in the
                 // glacier -- ignored everywhere else, and this action always reaches here from
                 // its own already-confirmed "Delete Forever" alert.
-                confirm: action == .expunge, targetIsGlacier: targetIsGlacier),
-            undoToast: MailActionLabels.undoToast(for: action))
+                confirm: action == .expunge, targetIsGlacier: targetIsGlacier, staysInPlace: stays),
+            onSettled: reread)
+        if stays {
+            onToast?(
+                MVToast(
+                    variant: .success, message: bulk == .spam ? "Marked as spam" : "Marked as not spam", duration: 3))
+            return .stay
+        }
+        if let sentence = bulk.movedSentence(targetName: targetName) {
+            if targetIsGlacier { ledger.say(sentence) } else { ledger.showUndo(sentence, for: [intentId]) }
+        }
         guard message.id == rowId else { return .stay }
         switch paging.remove(rowId) {
         case .advance(let target, let direction)?: return .advance(to: target, direction: direction)
@@ -661,20 +707,6 @@ public final class ReaderSession {
         guard let message = currentPrimary else { return }
         ledger.enqueue(
             MVIntentRequest(accountId: message.accountId, action: starred ? .flag : .unflag, messageIds: [message.id]))
-    }
-
-    /// Not Spam / Spam on a message with a verdict — one feedback call either way, as on the web.
-    /// A ruling can move the message, so the page re-reads its conversation afterwards.
-    public func sendVerdictFeedback(isSpam: Bool) async {
-        guard let message = currentPrimary, message.verdict != nil else { return }
-        do {
-            _ = try await api.submitFeedback(
-                messageId: message.id, accountId: message.accountId, isSpam: isSpam)
-            refresh(currentRowId)
-        } catch {
-            onToast?(
-                MVToast(variant: .error, message: "Could not send feedback: \(error.mvUserMessage)", duration: 0))
-        }
     }
 
     /// "Load for this message". The server restores remote images only for an allowlisted sender,

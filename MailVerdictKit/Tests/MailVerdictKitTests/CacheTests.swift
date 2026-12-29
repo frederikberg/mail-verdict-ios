@@ -188,7 +188,6 @@ private final class CountingReferenceBackend: MVMailListBackend, @unchecked Send
     func fetchSelectionSnapshot(
         accountId: UUID, folderId: UUID, filter: MVSelectionFilter
     ) async throws -> SelectionSnapshotResponse { throw MVError.transport("unused") }
-    func sendVerdictFeedback(messageId: UUID, accountId: UUID, isSpam: Bool) async throws {}
     func requestSync(accountId: UUID) async throws {}
     func fetchFolderOrder(accountId: UUID) async throws -> FolderOrderResponse { FolderOrderResponse(folders: []) }
     func fetchAccounts() async throws -> [AccountResponse] { [] }

@@ -58,14 +58,17 @@ public final class ReaderPagingStore {
     public private(set) var lastDirection: MVAutoAdvanceDirection = .older
 
     /// Called when the list itself dropped the current row (a live delete, a move from another
-    /// client) — the pager then slides on the same way as after its own archive.
-    @ObservationIgnored public var onCurrentRemovedExternally: (@MainActor (ReaderRemoval) -> Void)?
+    /// client). The pager stays: nobody asked for another mail, and one opened by itself would count
+    /// as read. The row keeps its place between its neighbours until the person pages on.
+    @ObservationIgnored public var onCurrentLeft: (@MainActor () -> Void)?
 
     @ObservationIgnored private weak var source: (any ReaderListSource)?
     @ObservationIgnored private let hiddenIds: @MainActor () -> Set<UUID>
     /// Rows the reader removed itself — the list catching up with one is not a second removal.
     @ObservationIgnored private var removedByReader: Set<UUID> = []
     @ObservationIgnored private var knownRows: [UUID]
+    /// The rows as they were when the current one was last among them.
+    @ObservationIgnored private var rowsAroundCurrent: [UUID]
     @ObservationIgnored private var loadingOlder = false
     @ObservationIgnored private var loadingNewer = false
 
@@ -76,7 +79,8 @@ public final class ReaderPagingStore {
         self.source = source
         self.hiddenIds = hiddenIds
         self.knownRows = source?.rowIds ?? []
-        recomputeNeighbours(previousRows: knownRows)
+        self.rowsAroundCurrent = knownRows
+        recomputeNeighbours()
     }
 
     /// What neighbours skip: nothing extra for a list that projects intents itself.
@@ -94,20 +98,14 @@ public final class ReaderPagingStore {
         return nil
     }
 
-    /// Re-reads the source. Returns where to go when the current row has left it.
+    /// Re-reads the source. Returns whether the list just dropped the current row on its own.
     @discardableResult
-    public func refresh() -> ReaderRemoval? {
-        let previous = knownRows
+    public func refresh() -> Bool {
+        let wasThere = knownRows.contains(currentId)
         knownRows = source?.rowIds ?? []
+        recomputeNeighbours()
         // A row the reader removed itself has already been left, or closed on.
-        if source != nil, !knownRows.contains(currentId), previous.contains(currentId),
-            !removedByReader.contains(currentId)
-        {
-            recomputeNeighbours(previousRows: previous)
-            return advanceAway(from: currentId)
-        }
-        recomputeNeighbours(previousRows: previous)
-        return nil
+        return source != nil && wasThere && !knownRows.contains(currentId) && !removedByReader.contains(currentId)
     }
 
     /// The pager settled on a side slot. Returns whether the current row changed.
@@ -116,7 +114,7 @@ public final class ReaderPagingStore {
         guard let target = direction == .older ? olderId : newerId else { return false }
         currentId = target
         lastDirection = direction
-        recomputeNeighbours(previousRows: knownRows)
+        recomputeNeighbours()
         return true
     }
 
@@ -126,7 +124,7 @@ public final class ReaderPagingStore {
     public func remove(_ id: UUID) -> ReaderRemoval? {
         removedByReader.insert(id)
         guard id == currentId else {
-            recomputeNeighbours(previousRows: knownRows)
+            recomputeNeighbours()
             return nil
         }
         return advanceAway(from: id)
@@ -160,9 +158,7 @@ public final class ReaderPagingStore {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if let removal = self.refresh() {
-                    self.onCurrentRemovedExternally?(removal)
-                }
+                if self.refresh() { self.onCurrentLeft?() }
                 self.startObservingSource()
             }
         }
@@ -174,18 +170,19 @@ public final class ReaderPagingStore {
         guard let target else { return .exhausted }
         let direction: MVAutoAdvanceDirection = target == olderId ? .older : .newer
         currentId = target
-        recomputeNeighbours(previousRows: knownRows)
+        recomputeNeighbours()
         return .advance(to: target, direction: direction)
     }
 
-    private func recomputeNeighbours(previousRows: [UUID]) {
+    private func recomputeNeighbours() {
+        if knownRows.contains(currentId) { rowsAroundCurrent = knownRows }
         guard source != nil else {
             older = nil
             newer = nil
             return
         }
         let found = ReaderNeighbourResolver.neighbours(
-            of: currentId, rows: knownRows, previousRows: previousRows, removed: removedIds)
+            of: currentId, rows: knownRows, previousRows: rowsAroundCurrent, removed: removedIds)
         older = found.older.map(ReaderSlot.message) ?? (source?.hasOlder == true ? .loadingMore : nil)
         newer = found.newer.map(ReaderSlot.message) ?? (source?.hasNewer == true ? .loadingMore : nil)
     }

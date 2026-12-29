@@ -9,6 +9,7 @@ import XCTest
 final class ReaderListSyncTests: XCTestCase {
     private let first = testUUID(1)
     private let second = testUUID(2)
+    private var backend: FakeMailListBackend?
 
     override func setUp() async throws {
         ReaderRouteStub.reset()
@@ -41,6 +42,7 @@ final class ReaderListSyncTests: XCTestCase {
         let client = try makeClient()
         let ledger = ledger ?? makeTestLedger(transport: client)
         let backend = FakeMailListBackend()
+        self.backend = backend
         backend.pageHandler = { _, _ in testPage(rows) }
         let scope = ListScope.folder(accountId: testAccount, folderId: testFolder)
         let store = MVMailListStore(
@@ -75,6 +77,36 @@ final class ReaderListSyncTests: XCTestCase {
         XCTAssertEqual(store.rowIds, [], "the list still showed the archived row when the reader closed")
         await waitUntil { store.rowIds == [self.first] }
         XCTAssertEqual(store.rowIds, [first], "a failed archive left the row out of the list")
+    }
+
+    /// Sorted away on the server while it is being read: the page stays, the neighbour is not marked
+    /// read, and where the mail went is said.
+    func testAMailMovedElsewhereStaysOpenAndSaysWhereItWent() async throws {
+        let archive = testUUID(700)
+        let (session, store) = try await makeReader(rows: [testRow(1), testRow(2)], opening: first)
+        ReaderRouteStub.route(
+            "GET", "/api/accounts/\(ReaderFixtures.accountId)/folders",
+            json: [
+                FolderResponse(
+                    id: archive, accountId: ReaderFixtures.accountId, imapName: "Archive", displayName: nil,
+                    specialUse: "archive", mailboxId: nil, backfillTotal: nil, idleStatus: nil, lastSyncedAt: nil,
+                    syncError: nil, createdAt: nil)
+            ])
+        ReaderRouteStub.route(
+            "GET", "/api/messages/\(first)",
+            json: ReaderFixtures.message(
+                id: first, from: "a@example.org", to: [], subject: "s", html: nil, text: "x", minutesAgo: 1,
+                folderId: archive))
+        var said: [String] = []
+        session.onToast = { said.append($0.message) }
+        session.onCurrentRemoved = { _ in XCTFail("the reader went to another mail by itself") }
+
+        backend?.pageHandler = { _, _ in testPage([testRow(2)]) }
+        await store.refresh()
+        await waitUntil { !said.isEmpty }
+        XCTAssertEqual(said, ["This mail was moved to Archive"])
+        XCTAssertEqual(session.currentRowId, first)
+        XCTAssertFalse(ReaderRouteStub.recorded.contains("POST /api/messages/\(second)/action"))
     }
 
     func testStarringFromTheReaderStarsTheListRowAndAFailurePutsItBack() async throws {

@@ -31,7 +31,6 @@ public protocol MVMailListBackend: Sendable {
     func fetchSelectionSnapshot(
         accountId: UUID, folderId: UUID, filter: MVSelectionFilter
     ) async throws -> SelectionSnapshotResponse
-    func sendVerdictFeedback(messageId: UUID, accountId: UUID, isSpam: Bool) async throws
     func requestSync(accountId: UUID) async throws
     func fetchFolders(accountId: UUID) async throws -> [FolderResponse]
     func fetchFolderOrder(accountId: UUID) async throws -> FolderOrderResponse
@@ -102,10 +101,6 @@ extension MVApiClient: MVMailListBackend {
         accountId: UUID, folderId: UUID, filter: MVSelectionFilter
     ) async throws -> SelectionSnapshotResponse {
         try await mintSelection(accountId: accountId, folderId: folderId, filter: filter.rawValue)
-    }
-
-    public func sendVerdictFeedback(messageId: UUID, accountId: UUID, isSpam: Bool) async throws {
-        _ = try await submitFeedback(messageId: messageId, accountId: accountId, isSpam: isSpam)
     }
 
     public func requestSync(accountId: UUID) async throws {

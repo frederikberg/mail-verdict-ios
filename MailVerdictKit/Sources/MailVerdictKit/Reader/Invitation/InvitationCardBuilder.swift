@@ -473,8 +473,8 @@ public enum InvitationCardBuilder {
         .mv-invite-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
         .mv-invite-attendee { display: flex; justify-content: space-between; }
         .mv-invite-note { color: var(--secondary); font-style: italic; }
-        .mv-rsvp { display: flex; gap: 6px; }
-        .mv-rsvp .mv-btn { flex: 1; justify-content: center; }
+        .mv-rsvp { display: flex; flex-wrap: wrap; gap: 6px; }
+        .mv-rsvp .mv-btn { flex: 1 0 auto; max-width: 100%; justify-content: center; }
         .mv-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 18px;
           text-decoration: none; font: -apple-system-subheadline; font-weight: 600; box-sizing: border-box; }
         .mv-btn-primary { background: var(--tint); color: #fff; }

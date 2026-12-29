@@ -57,6 +57,54 @@ final class MVMailListStoreTests: XCTestCase {
         XCTAssertNil(store.consumeLanding())
     }
 
+    /// A verdict on a mail used to turn "Spam" into another act: a thank-you, no Undo, and the row left
+    /// a moment later. It is the move to Junk, whatever the menu line is called.
+    func testSpamSaysTheSameAndIsUndoneWithAndWithoutAVerdict() async {
+        for action in [MVMessageUIAction.spam, .moveToJunk] {
+            let backend = FakeMailListBackend()
+            backend.pageHandler = { _, _ in testPage(testRows(1...2)) }
+            let toasts = MVToastStore()
+            let store = makeStore(backend, toasts: toasts)
+            await store.start()
+            store.perform(action, on: testUUID(1))
+            XCTAssertEqual(toasts.current?.message, "Moved to Junk")
+            XCTAssertEqual(store.rowIds, [testUUID(2)])
+            toasts.current?.action?()
+            await waitUntil { store.rowIds.count == 2 }
+        }
+    }
+
+    func testAMoveNamesTheFolderAndIsUndone() async throws {
+        let backend = FakeMailListBackend()
+        backend.pageHandler = { _, _ in testPage(testRows(1...2)) }
+        let toasts = MVToastStore()
+        let store = makeStore(backend, toasts: toasts)
+        await store.start()
+        let target = MVMoveTarget(
+            folder: FolderOrderItem(
+                folderId: testUUID(42), imapName: "Projects", displayName: nil, specialUse: nil, unreadCount: 0,
+                totalCount: 0), accountId: testAccount)
+        store.perform(.moveTo, on: testUUID(1), target: target)
+        XCTAssertEqual(toasts.current?.message, "Moved to Projects")
+        XCTAssertEqual(toasts.current?.actionTitle, "Undo")
+        store.toggleSelection(of: testUUID(2))
+        await store.performBulk(.move, target: target)
+        XCTAssertEqual(toasts.current?.message, "1 message moved to Projects")
+    }
+
+    /// Not Spam outside Junk moves nothing: the row must not vanish, and nothing is offered back.
+    func testNotSpamOutsideJunkLeavesTheRowWhereItIs() async {
+        let backend = FakeMailListBackend()
+        backend.pageHandler = { _, _ in testPage(testRows(1...2)) }
+        let toasts = MVToastStore()
+        let store = makeStore(backend, toasts: toasts)
+        await store.start()
+        store.perform(.notSpam, on: testUUID(1))
+        XCTAssertEqual(store.rowIds, [testUUID(1), testUUID(2)])
+        XCTAssertEqual(toasts.current?.message, "Marked as not spam")
+        XCTAssertNil(toasts.current?.actionTitle)
+    }
+
     func testAFailedArchivePutsTheRowBackInItsPlace() async {
         let backend = FakeMailListBackend()
         backend.pageHandler = { _, _ in testPage(testRows(1...5)) }
@@ -178,7 +226,7 @@ final class MVMailListStoreTests: XCTestCase {
         store.toggleSelection(of: testUUID(2))
         await store.performBulk(.archive)
         XCTAssertEqual(store.rowIds, [testUUID(3)])
-        XCTAssertEqual(toasts.current?.message, "2 messages archived")
+        XCTAssertEqual(toasts.current?.message, "2 messages moved to Archive")
         toasts.current?.action?()
         await waitUntil { store.rowIds.count == 3 }
         connectivity.isOnline = true
@@ -426,7 +474,7 @@ final class MVMailListStoreTests: XCTestCase {
 
         XCTAssertEqual(store.rowIds, [testUUID(3), testUUID(4)])
         XCTAssertFalse(store.isSelecting)
-        XCTAssertEqual(toasts.current?.message, "2 conversations archived")
+        XCTAssertEqual(toasts.current?.message, "2 conversations moved to Archive")
         await waitUntil { ledger.intents.first?.state == .done }
         XCTAssertEqual(backend.bulkRequests.first?.1.expandThreads, true)
         XCTAssertEqual(backend.bulkRequests.first?.1.ids, [testUUID(1), testUUID(2)])

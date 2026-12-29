@@ -270,6 +270,11 @@ public final class MVIntentLedger {
         return id
     }
 
+    /// Says a move into the glacier, which has no Undo.
+    public func say(_ message: String) {
+        toasts?.show(MVToast(variant: .success, message: message, duration: 4))
+    }
+
     /// Shows `message` with an Undo for `ids`.
     public func showUndo(_ message: String, variant: MVToastVariant = .success, for ids: [UUID]) {
         toasts?.show(
@@ -497,7 +502,7 @@ public final class MVIntentLedger {
                     expectedFolderId: intent.expectedFolderIds?[messageId], idempotencyKey: intent.id,
                     confirm: intent.confirm, timeout: timeout)
                 guard response.success else { return .refused(response.message ?? "The server did not apply it") }
-                guard response.applied else { return .notApplied }
+                guard response.applied || intent.staysInPlace else { return .notApplied }
                 return .delivered(
                     affectedCount: nil, sources: [], filed: response.folderId.map { [messageId: $0] } ?? [:])
             case .bulk(let expandThreads):
@@ -592,7 +597,8 @@ public final class MVIntentLedger {
         } else {
             ids = intent.messageIds
         }
-        guard ids.count <= timing.reconcileLimit else { return nil }
+        // Where a ruling left a message in place, the message shows nothing of it.
+        guard ids.count <= timing.reconcileLimit, !intent.staysInPlace else { return nil }
         let transport = transport
         let timeout = timing.requestTimeout
         do {
@@ -812,7 +818,7 @@ public final class MVIntentLedger {
                     delivery: intent.delivery)
             ]
         }
-        guard intent.action != .expunge, !intent.targetIsGlacier else { return [] }
+        guard intent.action != .expunge, !intent.targetIsGlacier, !intent.staysInPlace else { return [] }
         let moved =
             intent.movedSources.isEmpty
             ? intent.messageIds.compactMap { id in intent.originFolderIds[id].map { (id, $0) } }

@@ -102,11 +102,20 @@ final class ReaderPagingStoreTests: XCTestCase {
         XCTAssertEqual(store.older, .message(c))
     }
 
-    func testTheListDroppingTheCurrentRowMovesTheReaderOn() async {
+    /// Archived on another device while it is being read: the mail stays, between the neighbours it had,
+    /// however much the list changes meanwhile.
+    func testTheListDroppingTheCurrentRowLeavesTheReaderWhereItIs() async {
         let source = ReaderTestSource(rowIds: [a, b, c])
         let store = ReaderPagingStore(openedId: b, source: source)
         source.rowIds = [a, c]
-        XCTAssertEqual(store.refresh(), .advance(to: c, direction: .older))
+        XCTAssertTrue(store.refresh())
+        XCTAssertEqual(store.currentId, b)
+        source.rowIds = [UUID(), a, c]
+        XCTAssertFalse(store.refresh(), "said once")
+        XCTAssertEqual(store.newerId, a)
+        XCTAssertEqual(store.olderId, c)
+        XCTAssertTrue(store.move(.older))
+        XCTAssertEqual(store.newerId, a, "paged back into a mail that is no longer in the list")
     }
 
     /// The list catching up with a removal the reader already closed on is not a second removal —
@@ -118,7 +127,7 @@ final class ReaderPagingStoreTests: XCTestCase {
         hidden.ids = [a]
         XCTAssertEqual(store.remove(a), .exhausted)
         source.rowIds = []
-        XCTAssertNil(store.refresh())
+        XCTAssertFalse(store.refresh())
     }
 
     /// Archived from Inbox, then Archive opened: its list already reflects the archive, and the
