@@ -301,7 +301,7 @@ private struct OrderHeaderSection: View {
                     {
                         Label(day, systemImage: "calendar")
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(MVPalette.calendarWaits)
                     }
                     HStack(spacing: 6) {
                         if order.isFavorite {
@@ -415,14 +415,14 @@ private struct OrderDocumentsSection: View {
                     case .uploading, .analysing:
                         ProgressView()
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(upload.filename).lineLimit(1)
+                            Text(upload.filename).lineLimit(2)
                             Text(upload.state == .uploading ? "Uploading…" : "Analysing…")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     case .failed(let message):
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MVPalette.calendarWaits)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(upload.filename).lineLimit(1)
+                            Text(upload.filename).lineLimit(2)
                             Text(message).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()

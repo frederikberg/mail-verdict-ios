@@ -14,6 +14,7 @@ struct SecurityScreen: View {
     @State private var newName = ""
     @State private var removingAgent: AgentKey?
     @State private var changingLocks = false
+    @State private var askingForNewKey = false
 
     private enum SheetKind: String, Identifiable {
         case check, new
@@ -32,11 +33,25 @@ struct SecurityScreen: View {
             .accessibilityIdentifier("security-screen")
             #if DEBUG
                 .screenshotReady(route: .security, environment: environment, connection: connection)
+                .onChange(of: FixtureStage.shared.question) { _, question in
+                    switch question {
+                    case .newMailKey: askingForNewKey = true
+                    case .newMailKeySheet: sheet = .new
+                    case .checkMailKey: sheet = .check
+                    case .removeDevice: removing = store.devices.first { !$0.current }
+                    case .changeLocks: changingLocks = true
+                    default: break
+                    }
+                }
             #endif
             .task {
                 #if DEBUG
                     SecurityFixtures.activeStore = store
                 #endif
+                store.renamedThisDevice = { name in
+                    await PushCoordinator.shared.renamedInSecurity(
+                        to: name, environment: environment, connection: connection)
+                }
                 store.subscribeToLive(connection.liveEventHub)
                 await store.reload()
                 await connection.aiProviders.load()
@@ -53,6 +68,11 @@ struct SecurityScreen: View {
                 RemovalQuestions(
                     store: store, removing: $removing, removingAgent: $removingAgent, renaming: $renaming,
                     newName: $newName)
+            )
+            .modifier(
+                NewMailKeyQuestion(isAsking: $askingForNewKey) {
+                    Task { if await store.makeMailKey() { sheet = .new } }
+                }
             )
             .modifier(LocksQuestion(environment: environment, store: store, isAsking: $changingLocks))
     }
@@ -87,9 +107,7 @@ struct SecurityScreen: View {
             if store.state?.waysIn?.mailKey == .unproven {
                 Button("Check Your Mail Key") { sheet = .check }.accessibilityIdentifier("security-check-key")
             }
-            Button("Make a New Mail Key") {
-                Task { if await store.makeMailKey() { sheet = .new } }
-            }
+            Button("Make a New Mail Key…") { askingForNewKey = true }
             ProblemLine(text: store.problem)
         } header: {
             Text("Ways Back In")
@@ -107,7 +125,7 @@ struct SecurityScreen: View {
                     HStack {
                         Label(device.shownName, systemImage: "person.badge.key")
                         Spacer()
-                        Text("Wants in").foregroundStyle(.orange)
+                        Text("Wants in").foregroundStyle(MVPalette.calendarWaits)
                     }
                 }
             }
@@ -149,14 +167,14 @@ struct SecurityScreen: View {
     private func earlier(_ parked: [UnlockState.Parked]) -> some View {
         Section {
             ForEach(parked, id: \.id) { mailbox in
-                Button("Set aside \(MVDateFormat.day(mailbox.parkedAt))") {
+                Button("Open the Mailbox Set Aside \(MVDateFormat.day(mailbox.parkedAt))…") {
                     environment.openEarlierMailbox(mailbox)
                 }
             }
         } header: {
             Text("Earlier Mailboxes")
         } footer: {
-            Text("Opens with the Mail Key it had.")
+            Text("It opens with the Mail Key it had, and the one you use now is set aside then.")
         }
     }
 
@@ -266,6 +284,21 @@ private struct RemovalQuestions: ViewModifier {
     }
 }
 
+private struct NewMailKeyQuestion: ViewModifier {
+    @Binding var isAsking: Bool
+    let make: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("Make a new Mail Key?", isPresented: $isAsking, titleVisibility: .visible) {
+                Button("Make a New Mail Key", action: make)
+            } message: {
+                Text(
+                    "The one you have stops working at that moment. Have the place at hand where you keep the new one.")
+            }
+    }
+}
+
 private struct LocksQuestion: ViewModifier {
     let environment: AppEnvironment
     let store: MVSecurityStore
@@ -314,7 +347,9 @@ struct MailKeyCheckSheet: View {
             .navigationTitle("Check Your Mail Key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .hideKeyboardButton()
         }
+        .interactiveDismissDisabled(!typed.isEmpty)
         .onDisappear { store.problem = nil }
     }
 
@@ -330,6 +365,7 @@ private struct NewMailKeySheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var kept = false
+    @State private var typed = ""
     @State private var pdf: MailKeyPDFFile?
 
     var body: some View {
@@ -340,17 +376,31 @@ private struct NewMailKeySheet: View {
                     MailKeyKeeping(
                         mailKey: mailKey, account: account, serverURL: serverURL, onOffered: { kept = true },
                         pdf: $pdf)
+                    MailKeyProof(
+                        account: account, shown: mailKey, isProven: store.newMailKeyIsProven, text: $typed,
+                        check: { Task { await store.checkNewMailKey(typed) } })
+                    ProblemLine(text: store.problem)
+                    if !canLeave {
+                        Section {
+                        } footer: {
+                            Text(MailKeyKeeping.waysOn)
+                        }
+                    }
                 }
             }
             .mailKeyPDFSheet($pdf) { kept = true }
             .navigationTitle("Your New Mail Key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(!kept) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(!canLeave) }
             }
+            .hideKeyboardButton()
         }
-        .interactiveDismissDisabled(!kept)
+        .interactiveDismissDisabled(!canLeave)
+        .onDisappear { store.problem = nil }
     }
+
+    private var canLeave: Bool { kept || store.newMailKeyIsProven }
 }
 
 /// The one card about ways back in, on Mailboxes while only one is proven.

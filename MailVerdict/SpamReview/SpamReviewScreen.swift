@@ -10,7 +10,6 @@ struct SpamReviewScreen: View {
     @State private var store: SpamReviewStore
     @State private var accounts: [AccountResponse] = []
     @State private var pendingBulk: PendingBulk?
-    @State private var isDeciding = false
 
     private enum PendingBulk: Identifiable {
         case notSpam
@@ -21,7 +20,9 @@ struct SpamReviewScreen: View {
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
         self.connection = connection
-        self._store = State(initialValue: SpamReviewStore(apiClient: connection.apiClient))
+        self._store = State(
+            initialValue: SpamReviewStore(
+                apiClient: connection.apiClient, ledger: connection.intentLedger, toasts: environment.toasts))
     }
 
     var body: some View {
@@ -52,14 +53,14 @@ struct SpamReviewScreen: View {
                 switch bulk {
                 case .spam:
                     Alert(
-                        title: Text("Mark \(store.items.count) messages as spam?"),
+                        title: Text("Mark \(MVCount.messages(store.items.count)) as spam?"),
                         message: Text("Rules every message currently listed spam and moves it to Junk."),
                         primaryButton: .default(Text("All Spam")) { Task { await runBulk(isSpam: true) } },
                         secondaryButton: .cancel()
                     )
                 case .notSpam:
                     Alert(
-                        title: Text("Mark \(store.items.count) messages as not spam?"),
+                        title: Text("Mark \(MVCount.messages(store.items.count)) as not spam?"),
                         message: Text(
                             "Rules every message currently listed not spam, and moves any of them sitting in Junk back to the inbox."
                         ),
@@ -112,30 +113,22 @@ struct SpamReviewScreen: View {
     private func row(for item: SpamReviewItem) -> some View {
         SpamReviewRow(
             item: item, accountChip: accounts.count > 1 ? accountName(for: item.accountId) : nil,
-            onNotSpam: { Task { await decide(item, isSpam: false) } },
-            onSpam: { Task { await decide(item, isSpam: true) } }
+            onNotSpam: { store.decide(item, isSpam: false) }, onSpam: { store.decide(item, isSpam: true) }
         )
         .contentShape(Rectangle())
         .onTapGesture {
             environment.navigationPath.append(.reader(ReaderContext(source: .spamReview, messageId: item.messageId)))
         }
-        .disabled(isDeciding)
         .swipeActions(edge: .leading) {
-            Button("Not Spam") { Task { await decide(item, isSpam: false) } }.tint(.green)
+            Button("Not Spam") { store.decide(item, isSpam: false) }.tint(.green)
         }
         .swipeActions(edge: .trailing) {
-            Button("Spam") { Task { await decide(item, isSpam: true) } }.tint(.red)
+            Button("Spam") { store.decide(item, isSpam: true) }.tint(.red)
         }
     }
 
     private func accountName(for accountId: UUID) -> String? {
         accounts.first { $0.id == accountId }?.name
-    }
-
-    private func decide(_ item: SpamReviewItem, isSpam: Bool) async {
-        isDeciding = true
-        try? await store.decide(item, isSpam: isSpam)
-        isDeciding = false
     }
 
     private func runBulk(isSpam: Bool) async {
@@ -151,8 +144,8 @@ struct SpamReviewScreen: View {
         } else {
             toast = MVToast(
                 variant: .success,
-                message: "\(result.succeeded) message\(result.succeeded == 1 ? "" : "s") "
-                    + (isSpam ? "marked as spam" : "marked as not spam")
+                message: MVCount.messages(result.succeeded)
+                    + (isSpam ? " moved to Junk" : " marked as not spam")
             )
         }
         environment.toasts.show(toast)
@@ -168,10 +161,18 @@ private struct SpamReviewRow: View {
     let onNotSpam: () -> Void
     let onSpam: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The sender is the evidence here: at the accessibility sizes it is shown whole, over as many
+    /// lines as it takes, with everything else below it.
+    private var senderLines: Int? { typeSize.isAccessibilitySize ? nil : 1 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(extractSenderName(item.fromAddr)).font(.subheadline).bold().lineLimit(1)
+            let line =
+                typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+            line {
+                Text(extractSenderName(item.fromAddr)).font(.subheadline).bold().lineLimit(senderLines)
                 if item.isJunk {
                     Chip(text: "Junk", tint: .orange)
                 }
@@ -183,9 +184,10 @@ private struct SpamReviewRow: View {
             }
             // The address, and the envelope sender when it differs: a display name alone is
             // exactly what a mail impersonating the account's own domain fakes.
-            Text(extractEmail(item.fromAddr)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(extractEmail(item.fromAddr)).font(.caption).foregroundStyle(.secondary).lineLimit(senderLines)
             if let envelopeSender = distinctEnvelopeSender(item.envelopeSender, from: item.fromAddr) {
-                Text("Envelope sender: \(envelopeSender)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text("Envelope sender: \(envelopeSender)").font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(senderLines)
             }
             if let subject = item.subject {
                 Text(subject).font(.subheadline)
@@ -195,18 +197,19 @@ private struct SpamReviewRow: View {
             }
             HStack {
                 if let modelUsed = item.modelUsed {
-                    Text(modelUsed).font(.caption2).foregroundStyle(.tertiary)
+                    Text(modelUsed).font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(action: onNotSpam) {
-                    Label("Not Spam", mvSymbol: MVSymbols.notSpam).labelStyle(.iconOnly)
+                    Label("Not Spam", mvSymbol: MVSymbols.notSpam)
                 }
-                .buttonStyle(.borderless)
                 Button(action: onSpam) {
-                    Label("Spam", mvSymbol: MVSymbols.spam).labelStyle(.iconOnly)
+                    Label("Spam", mvSymbol: MVSymbols.spam)
                 }
-                .buttonStyle(.borderless)
             }
+            .font(.footnote)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
         }
         .padding(.vertical, 4)
     }

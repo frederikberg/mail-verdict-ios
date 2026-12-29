@@ -135,6 +135,9 @@ final class AppEnvironment {
         /// `nil` in a fixture run, so one screenshot's reads never show in the next.
         let offlineCache: MVOfflineCache?
 
+        /// What the person began to write and has not sent, kept on this phone.
+        let unsent: UnsentMailStore
+
         /// Who is signed in and whether they administer the server; what decides which settings
         /// screens are offered.
         let me: MeStore
@@ -158,14 +161,16 @@ final class AppEnvironment {
         let waysIn: MVWaysInStore
         /// Which AI providers the person's mail may go to.
         let aiProviders: MVAiProvidersStore
-        /// The "Catching up since" line.
+        /// The line about mail still arriving after a restart of the server.
         let catchingUp: MVCatchingUp
 
         /// Whether the server can be reached, as every screen shows it.
         @MainActor var reachability: MVReachability {
             #if DEBUG
                 // Fixture mode has no event stream; its failing one would read as unreachable.
-                if MVFixtureLaunch.isEnabled() { return catchingUp.shown ?? .online }
+                if MVFixtureLaunch.isEnabled() {
+                    return FixtureStage.shared.reachability ?? catchingUp.shown ?? .online
+                }
             #endif
             return MVReachability(
                 pathAvailable: networkStatus.pathAvailable, stream: liveEventHub.visibleConnectionState,
@@ -233,6 +238,8 @@ final class AppEnvironment {
         credentials.write(nil)
         credentials.writeBackendURL(nil)
         connection = nil
+        // Whoever signs in next may be somebody else; an open composer keeps its text on the way out.
+        presentedCompose = nil
         deviceSetup = nil
         deviceAccess = nil
         apiClient = nil
@@ -265,6 +272,7 @@ final class AppEnvironment {
         credentials.write(nil)
         credentials.writeBackendURL(nil)
         connection = nil
+        presentedCompose = nil
         deviceSetup = nil
         deviceAccess = nil
         apiClient = nil
@@ -361,6 +369,9 @@ final class AppEnvironment {
     /// belongs to. With the calendar and contacts areas unreachable this is the path exactly.
     func land(on path: [Route]) {
         navigationPath = shell.land(on: path)
+        if presentedCompose != nil {
+            toasts.show(MVToast(variant: .info, message: "Opened behind this message", duration: 4))
+        }
     }
 
     /// Persists `navigationPath` — called from `RootView`'s own `.onChange`, not automatically
@@ -471,7 +482,7 @@ final class AppEnvironment {
         source.access = access
         guard
             let factory = try? MVRequestFactory(
-                baseURL: backendURL, deviceName: UIDevice.current.name, authProvider: { holder.tokens },
+                baseURL: backendURL, deviceName: MVThisDevice.name(), authProvider: { holder.tokens },
                 deviceSession: { access.session })
         else { return false }
 
@@ -524,7 +535,15 @@ final class AppEnvironment {
             transport: client, persistence: Self.intentPersistence(serverURL: backendURL),
             connectivity: connectivity, toasts: toasts)
         let me = MeStore(apiClient: client)
-        me.onAnswer = { [weak self] answer in self?.serverAnswered(answer) }
+        let unsentFolders = UnsentMailFolders(base: Self.unsentMailBase, serverURL: backendURL)
+        let unsent = UnsentMailStore(
+            recovery: unsentFolders.store(
+                for: (try? deviceKeys.ring(serverOrigin: pushServerOrigin))?.current?.userId))
+        me.onAnswer = { [weak self] answer in
+            self?.serverAnswered(answer)
+            unsentFolders.recognise(userId: answer.userId, email: answer.email)
+            unsent.refresh()
+        }
         me.subscribeToLive(liveEventHub)
         Task { await me.load() }
         let assistant = AssistantStatusStore(apiClient: client)
@@ -555,7 +574,7 @@ final class AppEnvironment {
             placeResolver: MVMessagePlaceResolver(apiClient: client, membershipLookup: membership),
             referenceCache: referenceCache, threadCache: threadCache, intentLedger: intentLedger,
             networkStatus: MVNetworkStatus(connectivity: connectivity),
-            offlineCache: offlineCache, me: me, assistant: assistant, calendarServers: calendarServers,
+            offlineCache: offlineCache, unsent: unsent, me: me, assistant: assistant, calendarServers: calendarServers,
             deviceBadge: deviceBadge, deviceAccess: access, prover: prover, waysIn: waysIn,
             aiProviders: aiProviders, catchingUp: catchingUp)
         lastAuthFailure = nil
@@ -581,7 +600,7 @@ final class AppEnvironment {
         connection = nil
         deviceSetup = MVDeviceSetupStore(
             api: client, keys: deviceKeys, access: access, serverURL: backendURL, serverOrigin: pushServerOrigin,
-            deviceName: UIDevice.current.name)
+            deviceName: MVThisDevice.name())
         lastAuthFailure = nil
         router.gate = .settingUpDevice
     }
@@ -598,6 +617,9 @@ final class AppEnvironment {
         beginDeviceSetup(client: connection.apiClient, access: deviceAccess)
         deviceSetup?.openEarlier(parked)
     }
+
+    /// Back to the mailbox that was open, which nothing has touched so far.
+    func leaveEarlierMailbox() { connect() }
 
     /// What the connection learnt about the server's keys.
     private func deviceAccessChanged(_ event: MVDeviceAccessEvent, from access: MVDeviceAccess?) {
@@ -650,6 +672,21 @@ final class AppEnvironment {
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return MVFileIntentPersistence(directory: directory, serverURL: serverURL)
+    }
+
+    /// Application Support and never a cache: these texts exist nowhere else. They stay on sign-out, for
+    /// the same person's next sign-in.
+    private static var unsentMailBase: URL {
+        #if DEBUG
+            if MVFixtureLaunch.isEnabled() {
+                return FileManager.default.temporaryDirectory
+                    .appendingPathComponent("fixture-unsent-\(ProcessInfo.processInfo.processIdentifier)")
+            }
+        #endif
+        let support =
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return support.appendingPathComponent("unsent-mail", isDirectory: true)
     }
 
     private static var cachesDirectory: URL {

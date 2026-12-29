@@ -108,7 +108,7 @@ struct AssistantChipView: View {
                     }
                 }
                 if chip.missing {
-                    Text("no longer exists").foregroundStyle(.tertiary)
+                    Text("no longer exists").foregroundStyle(.secondary)
                 }
             }
             .font(.footnote)
@@ -704,7 +704,8 @@ struct SendPreviewCard: View {
                         HStack(spacing: 4) {
                             Text(recipient.name.map { "\($0) <\(recipient.address)>" } ?? recipient.address)
                             if !recipient.known {
-                                Text("Not in contacts").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+                                Text("Not in contacts").font(.caption2.weight(.semibold)).foregroundStyle(
+                                    MVPalette.calendarWaits)
                             }
                         }
                     }
@@ -852,7 +853,7 @@ struct SummaryDividerView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let note = divider.note {
-                Text(note).font(.caption2).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                Text(note).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             Button(open ? "Hide Summary" : "Show Summary") { store.toggleUnfolded(item.id) }.font(.caption)
             if open {

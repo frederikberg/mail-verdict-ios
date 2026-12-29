@@ -17,7 +17,7 @@ struct ShellBar: View {
     /// Waiting invitation items, the Calendar tab's amber badge.
     let invitations: Int?
     /// Something waits behind Mailboxes' bell (`MVDeviceBadgeStore.showsMailDot`): the Mail tab's
-    /// dot, in the same amber at the same corner, without a number.
+    /// dot, in the bell's own red, since it stands for the same thing.
     let mailDot: Bool
     var isRail = false
     let search: () -> Void
@@ -182,7 +182,7 @@ private struct ShellTab: View {
         } else if dot {
             // Centred where the number's capsule is centred: its 18 pt height, its offset.
             Circle()
-                .fill(MVPalette.calendarWaits)
+                .fill(.red)
                 .frame(width: 10, height: 10)
                 .padding(4)
                 .offset(x: 10, y: -6)

@@ -117,7 +117,9 @@ struct AccountDetailScreen: View {
                 }
 
                 Section {
-                    Button("Sync Now") { Task { try? await store.triggerSync() } }
+                    Button("Sync Now") {
+                        Task { await environment.toasts.sayingSync { try await store.triggerSync() } }
+                    }
                     Button("Edit…") { showingEditSheet = true }
                     Button("Delete Account…", role: .destructive) { confirmDelete = true }
                 }
@@ -150,7 +152,7 @@ private struct StatusSection: View {
                 }
             }
             if let syncStatus = store.syncStatus {
-                LabeledContent("Sync tier", value: MVAccountDetailStore.syncTierLabel(syncStatus.syncTier))
+                LabeledContent("Sync speed", value: MVAccountDetailStore.syncTierLabel(syncStatus.syncTier))
                 if syncStatus.errorCount > 0 {
                     Text("\(syncStatus.errorCount) errors — \(syncStatus.lastError ?? "")").foregroundStyle(.red)
                 }
@@ -160,7 +162,7 @@ private struct StatusSection: View {
                 if let syncStatus = store.syncStatus {
                     Text(MVAccountDetailStore.syncTierDescription(syncStatus.syncTier))
                 }
-                Text("Real-time sync via IMAP IDLE · periodic fallback every 60 s")
+                Text("New mail arrives at once, and is looked for every minute besides.")
             }
         }
     }

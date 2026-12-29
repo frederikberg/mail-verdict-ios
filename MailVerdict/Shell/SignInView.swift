@@ -36,12 +36,12 @@ struct SignInView: View {
                             Text(MVSignInRejection.sentence(detail))
                         } icon: {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(MVPalette.calendarWaits)
                         }
                     }
                 }
 
-                Section("Backend") {
+                Section("Server Address") {
                     TextField("https://…", text: $url)
                         .textContentType(.URL)
                         .keyboardType(.URL)
@@ -55,7 +55,7 @@ struct SignInView: View {
                         Task { await signInWithServer() }
                     } label: {
                         HStack {
-                            Text("Sign in with Zitadel")
+                            Text("Sign In")
                             if signingIn {
                                 Spacer()
                                 ProgressView()
@@ -76,7 +76,7 @@ struct SignInView: View {
                                 .font(.footnote)
                         } icon: {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(MVPalette.calendarWaits)
                         }
                     }
                 } footer: {
@@ -84,7 +84,7 @@ struct SignInView: View {
                 }
 
                 if failed {
-                    Text("That backend address could not be used. It needs a scheme, http or https.")
+                    Text("That address could not be used. It needs a scheme, http or https.")
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }

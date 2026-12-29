@@ -18,6 +18,12 @@ import MailVerdictKit
     enum SettingsScreenshots {
         static let entries: [MVScreenshotEntry] = [
             MVScreenshotEntry(id: "settings-main", destination: .route(.settings), prepare: prepareSettingsMain),
+            MVScreenshotEntry(id: "settings-sign-out", destination: .route(.settings)) { environment, connection in
+                await prepareSettingsMain(environment, connection)
+                ComposerScreenshots.keepUnsent(connection)
+                FixtureStage.shared.question = .signOut
+                try? await Task.sleep(for: .seconds(1))
+            },
             MVScreenshotEntry(
                 id: "settings-category-ai",
                 destination: .route(.settingsCategory(MVSettingsCategory.ai.rawValue)),

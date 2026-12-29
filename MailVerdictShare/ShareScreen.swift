@@ -47,7 +47,7 @@ struct ShareScreen: View {
     /// read here: signing in, and signing out, belong to the app.
     @MainActor
     private static func client() -> MVApiClient? {
-        MVKeychainCredentialStore().signedInClient(deviceName: UIDevice.current.name)
+        MVKeychainCredentialStore().signedInClient(deviceName: MVThisDevice.name())
     }
 }
 

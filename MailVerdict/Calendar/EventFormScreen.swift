@@ -427,7 +427,12 @@ struct EventFormScreen: View {
         let text = store.whenText
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                Text(label).padding(.leading, 40)
+                // As wide as the longer of the two words, which the decision is made by as well.
+                ZStack(alignment: .leading) {
+                    Text("Starts").hidden().accessibilityHidden(true)
+                    Text(label)
+                }
+                .padding(.leading, 40)
                 Spacer(minLength: 8)
                 ZStack(alignment: .trailing) {
                     widest(text)
@@ -593,7 +598,7 @@ struct EventFormScreen: View {
                     Button {
                         store.removeReminder(at: index)
                     } label: {
-                        Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                        Image(systemName: "minus.circle.fill").foregroundStyle(MVPalette.destructive)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Remove reminder")

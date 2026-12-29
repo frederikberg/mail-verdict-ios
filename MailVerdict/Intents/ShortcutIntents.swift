@@ -134,7 +134,7 @@ struct UnifiedViewEntityQuery: EntityQuery {
 
     @MainActor
     private func allViews() async -> [UnifiedViewEntity] {
-        guard let client = MVKeychainCredentialStore().signedInClient(deviceName: UIDevice.current.name),
+        guard let client = MVKeychainCredentialStore().signedInClient(deviceName: MVThisDevice.name()),
             let views = try? await client.listUnifiedFolders()
         else { return [] }
         return views.map { UnifiedViewEntity(id: $0.id, name: $0.unifiedName, emoji: $0.emoji) }

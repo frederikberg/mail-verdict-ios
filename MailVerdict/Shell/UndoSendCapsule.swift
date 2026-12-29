@@ -5,7 +5,8 @@ import SwiftUI
 /// counting down, with Undo. It sits above the toast overlay. It is also where the composer's
 /// launch-time checks live, since it is the one piece of the composer mounted for as long as the
 /// app is connected: pending sends are fetched on appearance and on every return to the
-/// foreground, and an unsent fresh message left by a crash is offered back.
+/// foreground, the addresses to send from are kept for writing offline, and mail that was cut off is
+/// named.
 struct UndoSendCapsule: View {
     let environment: AppEnvironment
     let connection: AppEnvironment.Connection
@@ -44,9 +45,9 @@ struct UndoSendCapsule: View {
         .task {
             ComposerServices.shared.undoSend = store
             if liveSubscription == nil { liveSubscription = connection.liveEventHub.subscribe(store) }
-            offerRecoveredMessage()
+            nameWhatWasCutOff()
             await store.refresh()
-            let accounts = (try? await connection.apiClient.listAccounts()) ?? []
+            let accounts = await readAddresses()
             accountNames = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.name) })
         }
         .onChange(of: scenePhase) { _, phase in
@@ -92,17 +93,28 @@ struct UndoSendCapsule: View {
         }
     }
 
-    /// A fresh message's snapshot surviving to launch means the app ended while one was being
-    /// written; opening a new composer offers it back through the composer's own Restore banner.
-    private func offerRecoveredMessage() {
-        let key = ComposeRecoveryStore.key(replacesMessageId: nil, inReplyTo: nil)
-        guard ComposerServices.shared.recovery.hasSnapshot(key: key) else { return }
+    private func readAddresses() async -> [AccountResponse] {
+        guard let accounts = try? await connection.apiClient.listAccounts() else { return [] }
+        if let identities = try? await connection.apiClient.listIdentities() {
+            await connection.offlineCache?.saveAddressBook(
+                ComposeAddressBook(accounts: accounts, identities: identities))
+        }
+        return accounts
+    }
+
+    /// Said once per mail; the mail itself stays on Mailboxes until it is opened or removed. With a
+    /// composer coming back by itself, its own text is on screen already.
+    private func nameWhatWasCutOff() {
+        guard environment.presentedCompose == nil, let news = connection.unsent.takeNews() else { return }
         let environment = environment
+        let intent = news.mail.map { connection.unsent.intent(for: $0) }
         environment.toasts.show(
             MVToast(
-                variant: .info, message: "You have an unsent message", duration: 0, actionTitle: "Open",
+                variant: .info, message: news.message, duration: 12, actionTitle: intent == nil ? "Show" : "Open",
                 action: {
-                    Task { @MainActor in environment.presentedCompose = ComposeIntent(kind: .new(accountId: nil)) }
+                    Task { @MainActor in
+                        if let intent { environment.presentedCompose = intent } else { environment.land(on: []) }
+                    }
                 }))
     }
 }

@@ -1,6 +1,18 @@
 import MailVerdictKit
 import SwiftUI
 
+extension MVToastStore {
+    /// Runs a sync somebody asked for: that it began, and why it did not.
+    func sayingSync(_ sync: @MainActor () async throws -> Void) async {
+        do {
+            try await sync()
+            show(MVToast(variant: .info, message: "Syncing…", duration: 3))
+        } catch {
+            show(MVToast(variant: .error, message: "Could not sync: \(error.mvUserMessage)", duration: 0))
+        }
+    }
+}
+
 /// The root toast host — a floating glass capsule above the bottom bar. Reads `MVToastStore` and
 /// renders whatever it currently holds; it never decides what shows, only how. With VoiceOver on
 /// it says each toast as it appears and tells the store, which keeps a toast with Undo longer.
@@ -10,6 +22,7 @@ struct ToastOverlay: View {
     var lift: CGFloat = 0
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack {
@@ -35,7 +48,7 @@ struct ToastOverlay: View {
                 .foregroundStyle(color(for: toast.variant))
             Text(toast.message)
                 .font(.subheadline)
-                .lineLimit(2)
+                .lineLimit(typeSize.isAccessibilitySize ? 5 : 2)
             if let title = toast.actionTitle, let action = toast.action {
                 Button(title) {
                     action()
@@ -53,9 +66,14 @@ struct ToastOverlay: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.thinMaterial, in: Capsule())
+        .background(.thinMaterial, in: shape)
         .shadow(radius: 8)
         .padding(.horizontal)
+    }
+
+    /// A capsule's ends would cut into several large lines.
+    private var shape: AnyShape {
+        typeSize.isAccessibilitySize ? AnyShape(RoundedRectangle(cornerRadius: 22)) : AnyShape(Capsule())
     }
 
     private func icon(for variant: MVToastVariant) -> String {

@@ -45,11 +45,14 @@ struct CalendarGridDensity: Equatable {
     let letterWidth: CGFloat
     /// The height of one line of the title at the text size in use.
     let lineHeight: CGFloat
+    let pointSize: CGFloat
 
     init(columns: Int, dynamicTypeSize: DynamicTypeSize = .large) {
         isNarrow = columns >= 7
         letterWidth = Self.letterWidth(dynamicTypeSize, narrow: columns >= 7)
-        lineHeight = Self.titleUIFont(dynamicTypeSize, narrow: columns >= 7).lineHeight
+        let font = Self.titleUIFont(dynamicTypeSize, narrow: columns >= 7)
+        lineHeight = font.lineHeight
+        pointSize = font.pointSize
     }
 
     var titleFont: Font { isNarrow ? .caption2 : .caption }
@@ -280,10 +283,15 @@ struct CalendarGridBlockView: View {
                 MVCalendarBlockTitle.topPadding(blockHeight: Double(height), lineHeight: Double(density.lineHeight))))
     }
 
-    /// How many whole lines of the title the block holds.
-    private var linesThatFit: Int {
+    /// How many whole lines of the title the block holds: at least one, set smaller where the block of
+    /// a quarter of an hour is lower than a line, since an empty block names nothing.
+    private var linesThatFit: Int { max(wholeLines, 1) }
+
+    private var wholeLines: Int {
         MVCalendarBlockTitle.linesThatFit(blockHeight: Double(height), lineHeight: Double(density.lineHeight))
     }
+
+    private var shrink: CGFloat { wholeLines > 0 ? 1 : max(height / density.lineHeight, 0.5) }
 
     /// The second line, under a title drawn whole, in a block wide enough for it and with a
     /// line left.
@@ -308,7 +316,9 @@ struct CalendarGridBlockView: View {
     }
 
     private var titleFont: Font {
-        density.titleFont.weight(block.style == .free ? .regular : .semibold)
+        let weight: Font.Weight = block.style == .free ? .regular : .semibold
+        return shrink < 1
+            ? .system(size: density.pointSize * shrink, weight: weight) : density.titleFont.weight(weight)
     }
 
     private var titleColor: AnyShapeStyle {
@@ -317,7 +327,7 @@ struct CalendarGridBlockView: View {
 
     /// The title, one line each, in no more lines than the block holds whole.
     private var titleSetting: MVCalendarBlockTitle.Setting {
-        density.titleSetting(block.title, textWidth: textWidth, maxLines: linesThatFit)
+        density.titleSetting(block.title, textWidth: textWidth / shrink, maxLines: linesThatFit)
     }
 
     private var title: some View {

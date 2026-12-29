@@ -12,6 +12,7 @@ struct IdentitiesScreen: View {
     @State private var store: MVIdentitiesStore
     @State private var newAddress = ""
     @State private var newDisplayName = ""
+    @State private var removing: IdentityResponse?
 
     init(accountId: UUID, environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.accountId = accountId
@@ -30,6 +31,25 @@ struct IdentitiesScreen: View {
                 .screenshotReady(route: .identities(accountId), environment: environment, connection: connection)
             #endif
             .task { await store.load() }
+            .hideKeyboardButton()
+            .confirmationDialog(
+                "Remove \(removing?.address ?? "this address")?",
+                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                titleVisibility: .visible, presenting: removing
+            ) { identity in
+                Button("Remove", role: .destructive) { Task { await remove(identity) } }
+            } message: { _ in
+                Text("You can no longer send from it. Mail you sent stays.")
+            }
+    }
+
+    private func remove(_ identity: IdentityResponse) async {
+        do {
+            try await store.delete(id: identity.id)
+        } catch {
+            environment.toasts.show(
+                .init(variant: .error, message: "\(identity.address) was not removed: \(error.mvUserMessage)"))
+        }
     }
 
     @ViewBuilder
@@ -48,12 +68,7 @@ struct IdentitiesScreen: View {
                         ForEach(store.identities) { identity in
                             IdentityRow(store: store, identity: identity)
                         }
-                        .onDelete { offsets in
-                            for index in offsets {
-                                let identity = store.identities[index]
-                                Task { try? await store.delete(id: identity.id) }
-                            }
-                        }
+                        .onDelete { offsets in removing = offsets.first.map { store.identities[$0] } }
                     }
                 }
 

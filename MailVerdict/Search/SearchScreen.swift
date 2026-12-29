@@ -86,6 +86,7 @@ struct SearchScreen: View {
         .searchFocused($isSearchFieldFocused)
         .onChange(of: queryText) { _, newValue in store.queryChanged(newValue) }
         .scrollPosition(id: $scrollTarget, anchor: .top)
+        .hideKeyboardButton()
     }
 
     // MARK: - Chip bar
@@ -95,7 +96,7 @@ struct SearchScreen: View {
             HStack(spacing: 8) {
                 Picker("Mode", selection: modeBinding) {
                     Text("Text").tag(SearchContext.Mode.text)
-                    Text("Semantic").tag(SearchContext.Mode.semantic)
+                    Text("Meaning").tag(SearchContext.Mode.semantic)
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
@@ -178,7 +179,7 @@ struct SearchScreen: View {
 
     private var foldersChipLabel: String {
         guard let folderIds = store.context.folderIds else { return "All Folders" }
-        return folderIds.isEmpty ? "No Folders" : "\(folderIds.count) Folders"
+        return folderIds.isEmpty ? "No Folders" : MVCount.of(folderIds.count, "Folder")
     }
 
     /// Every chip but the query field funnels through here — one place re-runs the search under
@@ -327,7 +328,10 @@ struct SearchScreen: View {
     /// What to know about the answer on screen, an empty one included.
     @ViewBuilder
     private var notices: some View {
-        let semantic = SearchSupport.semanticNotice(store.semanticState)
+        // While the server is catching up that alone is why: one sentence, not two.
+        let semantic =
+            store.isCatchingUp && store.semanticState == .unavailable
+            ? nil : SearchSupport.semanticNotice(store.semanticState)
         if semantic != nil || store.isCatchingUp {
             VStack(alignment: .leading, spacing: 6) {
                 if let semantic {
@@ -356,7 +360,7 @@ struct SearchScreen: View {
             Text("Searching by meaning…")
         case .settled, .unavailable, .notAgreed:
             if let total = store.total {
-                Text("\(total) results")
+                Text(MVCount.of(total, "result"))
             }
         }
     }
@@ -393,6 +397,19 @@ struct SearchScreen: View {
                 }
             } header: {
                 resultsHeader
+            }
+        }
+        .overlay(alignment: .top) {
+            if store.hasNewerResults {
+                Button {
+                    scrollTarget = SearchSupport.rows(for: store.results).first?.id
+                    Task { await store.showNewerResults() }
+                } label: {
+                    Label("New Results", systemImage: "arrow.up").font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+                .padding(.top, 8)
+                .accessibilityIdentifier("search-new-results")
             }
         }
         // The full-text list stands in until the answer by meaning lands; muted, and no motion.

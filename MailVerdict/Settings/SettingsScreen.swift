@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     let connection: AppEnvironment.Connection
 
     @State private var accountOrderStore: MVAccountOrderStore?
+    @State private var askingToSignOut = false
 
     /// The server-wide categories this user may open, in the order the screen lists them; none for
     /// an ordinary user, and none until the server has said who is signed in.
@@ -82,15 +83,17 @@ struct SettingsScreen: View {
                     LabeledContent("Role", value: me.isAdmin ? "Administrator" : "User")
                 }
                 NavigationLink("Access Keys", value: Route.accessKeys)
-                Button("Sign Out", role: .destructive) {
-                    environment.signOut()
-                }
+                Button("Sign Out…", role: .destructive) { askingToSignOut = true }
             }
         }
         .navigationTitle("Settings")
         .accessibilityIdentifier("settings-screen")
+        .modifier(SignOutQuestion(environment: environment, isAsking: $askingToSignOut))
         #if DEBUG
             .screenshotReady(route: .settings, environment: environment, connection: connection)
+            .onChange(of: FixtureStage.shared.question) { _, question in
+                if question == .signOut { askingToSignOut = true }
+            }
         #endif
         .task {
             let store = accountOrderStore ?? MVAccountOrderStore(apiClient: connection.apiClient)

@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Letting another device in asks for Face ID.
 - Settings > Security: your ways back in, your devices, the Mail Key, agent keys, and who unlocked the
   server after a restart. A lost device is removed with all locks changed.
-- While the server catches up, lists show what is saved on the phone and say since when.
+- While the server catches up, lists and Mailboxes show what is saved on the phone and say so:
+  "Mail since 03:02 is still arriving".
 - A set-up begun on another device and never finished can be taken over here.
 - Your mail goes to an AI provider only once you agreed: a switch at set-up, one question on Mailboxes,
   and switches under Settings > Security. Where search by meaning or the assistant is off for that reason,
@@ -24,9 +25,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Security lists devices that are signed in but were never let in, changes all locks, and shows what the
   operator can see.
 - Search says when the server is still catching up, and fills in by itself.
+- Mail you began and did not send is listed on Mailboxes by name, replies and forwards too, until you
+  open or remove it. It belongs to you, not to the phone: nobody else who signs in here sees it.
+- A mail can be written, and a mail answered, without a connection, and kept on the iPhone.
+- A new Mail Key counts once you fill it in, wherever you keep it. The field shows what is typed if you
+  want it to.
 
 ### Changed
 
+- Every move of a mail says where it went and can be undone: "Moved to Projects", "Moved to Junk".
+- A mail moved on another device while you read it stays open, and the app says where it went.
+- Messages stand above the buttons at the bottom, not on them.
+- In a new mail Next goes from To to Subject and on to the text, and the keyboard's bar with the
+  attachment and the hide button is there in every field.
+- Signing out, making a new Mail Key, marking a folder read and removing a sending address ask first.
+- Mailboxes says when it is offline, loading, or could not be read.
+- An iPhone is called by its model until you name it, by one name in every list of devices.
+- "Ask before changes" is a menu that says what on and off mean.
+- Search results no longer jump back to the first page while you read on; New Results is offered instead.
+- Titles in the calendar's grids never break inside a word, and a quarter of an hour carries its name.
+- At the largest text sizes: an invitation can be declined from the mail, the choice to mail guests comes
+  before the button that mails them, tickets show their day, and counts stand under a mailbox's name.
 - The app needs MailVerdict 11 on the server.
 - What you search for, write to or name is sent in the body of a request, never in its address.
 - A mail that may have been sent is called that, never "failed" or "could not be sent".

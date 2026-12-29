@@ -13,6 +13,12 @@ import MailVerdictKit
                 id: "search-with-results", destination: .route(.search(initialQuery: "invoice")),
                 prepare: { _, _ in await loadFixtures() }
             ),
+            MVScreenshotEntry(id: "search-new-results", destination: .route(.search(initialQuery: "invoice"))) { _, _ in
+                await loadFixtures()
+                guard let store = SearchFixtures.activeStore else { return }
+                store.pretendNewerResults()
+                try? await Task.sleep(for: .milliseconds(400))
+            },
             byMeaning("search-catching-up", agreed: true, catchingUp: true),
             byMeaning("search-ai-off", agreed: false, catchingUp: false),
         ]

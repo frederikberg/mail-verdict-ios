@@ -13,6 +13,12 @@
             MVScreenshotEntry(id: "list", destination: .route(route)) { _, _ in
                 _ = await loadedStore()
             },
+            // The message after an action, over the bar whose buttons come next.
+            MVScreenshotEntry(id: "list-undo", destination: .route(route)) { _, _ in
+                guard let store = await loadedStore(), let row = store.rows.first else { return }
+                store.perform(.delete, on: row.id)
+                try? await Task.sleep(for: .milliseconds(700))
+            },
             MVScreenshotEntry(id: "list-select-mode", destination: .route(route)) { _, _ in
                 guard let store = await loadedStore() else { return }
                 store.setSelecting(true)

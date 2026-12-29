@@ -213,10 +213,25 @@ final class PushCoordinator {
                 beginRegistration: { PushCoordinator.shared.beginRegistration() },
                 unregister: { record in
                     try await PushCoordinator.shared.unregister(record, origin: origin, backend: backend)
+                },
+                deviceName: { MVThisDevice.name() },
+                renamed: { name in
+                    MVThisDevice.remember(name)
+                    try? await backend.renameThisSetUpDevice(to: name)
                 }
             ))
         settings = (origin, store)
         return store
+    }
+
+    /// This phone was renamed in Security: the notification devices and everything sent from now on
+    /// call it the same.
+    func renamedInSecurity(to name: String, environment: AppEnvironment, connection: AppEnvironment.Connection) async {
+        MVThisDevice.remember(name)
+        if let subscriptionId = registeredSubscriptionId(for: environment) {
+            _ = try? await connection.apiClient.updateSubscription(id: subscriptionId, .label(name))
+        }
+        await settings?.store.reload()
     }
 
     // MARK: Delivered notifications

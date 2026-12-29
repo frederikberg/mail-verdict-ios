@@ -11,6 +11,7 @@ struct DeviceSetupScreen: View {
     @State private var pdf: MailKeyPDFFile?
     /// Whether this visit set the person up, which is when the ways-in card stays away for a day.
     @State private var showedMailKey = false
+    @State private var askingToSignOut = false
 
     private var account: String { store.account ?? "" }
 
@@ -19,11 +20,17 @@ struct DeviceSetupScreen: View {
             content
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
+                    if opensEarlier {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { environment.leaveEarlierMailbox() }.disabled(store.isBusy)
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
-                        if canLeave { Button("Sign Out") { environment.signOut() } }
+                        if canLeave { Button("Sign Out") { askingToSignOut = true } }
                     }
                 }
         }
+        .modifier(SignOutQuestion(environment: environment, isAsking: $askingToSignOut))
         .task {
             #if DEBUG
                 if MVFixtureLaunch.isEnabled() { return }
@@ -44,7 +51,14 @@ struct DeviceSetupScreen: View {
     /// With the Mail Key on show there is one way on, and it is not out.
     private var canLeave: Bool {
         if case .mailKey = store.step { return false }
+        if opensEarlier { return false }
         return store.step != .checking && store.step != .done
+    }
+
+    /// Asked for from Security, over a mailbox that is open: one can go back to it.
+    private var opensEarlier: Bool {
+        if case .enteringMailKey(earlier: .some) = store.step { return true }
+        return false
     }
 
     @ViewBuilder
@@ -75,7 +89,7 @@ struct DeviceSetupScreen: View {
                 Text(
                     expired
                         ? "The request ended after ten minutes. Ask again when your other device is at hand."
-                        : "The other device said no, or the digits did not match. You can ask again; the digits change."
+                        : "The other device said no, the digits did not match, or the server restarted meanwhile. You can ask again; the digits change."
                 )
             } actions: {
                 Button("Ask Again") { Task { await store.askAnotherDevice() } }.buttonStyle(.borderedProminent)
@@ -98,23 +112,17 @@ struct DeviceSetupScreen: View {
                 Text(
                     "Your mail on this server is encrypted. This key opens it on a new device when no other device is at hand."
                 )
+                if store.replacesShownKey {
+                    Text("This replaces the key you were shown before. That one opens nothing any more.").bold()
+                }
             }
             MailKeyKeeping(
                 mailKey: mailKey, account: account, serverURL: environment.backendURL,
                 onOffered: { store.offeredToPasswords() }, pdf: $pdf)
-            if store.kept == .offeredToPasswords {
-                Section {
-                    MailKeyField(account: account, text: $typed) { Task { await store.check(typed) } }
-                    if !typed.isEmpty { Button("Check") { Task { await store.check(typed) } } }
-                } footer: {
-                    Text(
-                        "Want to be sure it was saved? Fill it in here once. MailVerdict asks again another day otherwise."
-                    )
-                }
-            }
-            if store.kept == .proven {
-                Section { Label("Saved and checked", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
-            }
+            MailKeyProof(
+                account: account, shown: mailKey, isProven: store.kept == .proven, text: $typed,
+                check: { Task { await store.check(typed) } })
+            ProblemLine(text: store.problem)
             if !store.aiProviders.isEmpty {
                 Section {
                     Toggle(isOn: $store.usesAi) {
@@ -126,19 +134,19 @@ struct DeviceSetupScreen: View {
                     Text("You can change this at any time under Settings, Security.")
                 }
             }
-            ProblemLine(text: store.problem)
             Section {
                 CentredButton(title: "Continue", isBusy: store.isBusy) { Task { await store.finishWithMailKey() } }
                     .disabled(!store.canContinue || store.isBusy)
                     .accessibilityIdentifier("mail-key-continue")
             } footer: {
                 if !store.canContinue {
-                    Text("Save it in Passwords or as a PDF to go on. A copy alone is easily lost.")
+                    Text("\(MailKeyKeeping.waysOn) A copy alone is easily lost.")
                 }
             }
         }
         .mailKeyPDFSheet($pdf) { store.savedAsPDF() }
         .navigationTitle("Your Mail Key")
+        .hideKeyboardButton()
         .accessibilityIdentifier("device-setup-mail-key")
     }
 
@@ -177,7 +185,7 @@ struct DeviceSetupScreen: View {
                     .disabled(store.isBusy)
             }
         }
-        .navigationTitle("New on This iPhone")
+        .navigationTitle("New iPhone")
         .accessibilityIdentifier("device-setup-choice")
     }
 
@@ -221,7 +229,7 @@ struct DeviceSetupScreen: View {
             Button("Cancel") { Task { await store.stopWaiting() } }
         }
         .padding(24)
-        .navigationTitle("Let This iPhone In")
+        .navigationTitle("Let It In")
     }
 
     private func entry(_ earlier: UnlockState.Parked?) -> some View {
@@ -233,23 +241,22 @@ struct DeviceSetupScreen: View {
                 Text(
                     earlier == nil
                         ? "From your password app, or from the PDF you saved."
-                        : "The Mail Key of the mailbox you set aside. It comes back as it was, and the one in use now is set aside instead."
+                        : "The Mail Key the mailbox from before \(MVDateFormat.day(earlier!.parkedAt)) had. It comes back as it was, and the one in use now is set aside instead."
                 )
             }
             Section {
                 CentredButton(title: "Continue", isBusy: store.isBusy, action: enter)
                     .disabled(typed.isEmpty || store.isBusy)
             }
-            Section {
-                Button("Other Ways") { if earlier == nil { store.chooseAgain() } else { restart() } }
-                    .disabled(store.isBusy)
+            if earlier == nil {
+                Section { Button("Other Ways") { store.chooseAgain() }.disabled(store.isBusy) }
             }
         }
-        .navigationTitle("Your Mail Key")
+        .navigationTitle(earlier == nil ? "Your Mail Key" : "Earlier Mailbox")
+        .hideKeyboardButton()
     }
 
     private func enter() { Task { await store.enter(mailKey: typed) } }
-    private func restart() { Task { await store.start() } }
 
     // MARK: An earlier mailbox
 
@@ -279,7 +286,7 @@ struct DeviceSetupScreen: View {
             .disabled(store.isBusy)
             ProblemLine(text: store.problem)
         }
-        .navigationTitle("Your Earlier Mailbox")
+        .navigationTitle("Earlier Mailbox")
     }
 }
 

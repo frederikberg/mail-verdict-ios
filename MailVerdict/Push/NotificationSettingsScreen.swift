@@ -57,6 +57,7 @@ private struct NotificationSettingsForm: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .hideKeyboardButton()
         .refreshable { await store.reload() }
         .onChange(of: nameFocused) { _, focused in
             guard !focused else { return }
@@ -130,7 +131,7 @@ private struct NotificationSettingsForm: View {
         } header: {
             Text("This Device's Name")
         } footer: {
-            Text("How this iPhone appears in the device list, here and in the web app.")
+            Text("How this iPhone is called wherever your devices are listed, under Security too.")
         }
     }
 

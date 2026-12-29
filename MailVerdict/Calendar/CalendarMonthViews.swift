@@ -41,7 +41,7 @@ struct CalendarMonthWeekRow: View {
             HStack(alignment: .top, spacing: 0) {
                 Text("\(row.number)")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .frame(width: Self.numberColumn, height: Self.dayHeight)

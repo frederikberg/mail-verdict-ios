@@ -34,7 +34,7 @@ final class OidcSignInCoordinator: NSObject, ASWebAuthenticationPresentationCont
         let config: AuthConfigResponse
         do {
             let factory = try MVRequestFactory(
-                baseURL: base, deviceName: UIDevice.current.name, authProvider: { nil })
+                baseURL: base, deviceName: MVThisDevice.name(), authProvider: { nil })
             config = try await MVApiClient(requestFactory: factory).getAuthConfig()
         } catch {
             throw Failure(message: error.mvUserMessage)

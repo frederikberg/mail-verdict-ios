@@ -274,7 +274,7 @@ private struct AssistantNotesSection: View {
                         ? "These notes changed on another device while you were editing. Saving keeps your version."
                         : "The assistant noted something new while you were editing. Saving keeps your version."
                 )
-                .foregroundStyle(.orange)
+                .foregroundStyle(MVPalette.calendarWaits)
                 Button("Show the New Version") { store.discard() }
             }
             .font(.footnote)

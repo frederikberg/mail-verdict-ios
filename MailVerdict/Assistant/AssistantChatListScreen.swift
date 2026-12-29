@@ -67,7 +67,7 @@ struct AssistantChatListScreen: View {
             } else {
                 List {
                     if let unavailable = status.unavailableText {
-                        Text(unavailable).font(.footnote).foregroundStyle(.orange)
+                        Text(unavailable).font(.footnote).foregroundStyle(MVPalette.calendarWaits)
                     }
                     ForEach(store.sections()) { section in
                         Section(section.title) {
@@ -77,7 +77,7 @@ struct AssistantChatListScreen: View {
                                 }
                                 .swipeActions {
                                     Button(role: .destructive) {
-                                        environment.toasts.show(store.delete(chat.id))
+                                        delete(chat.id)
                                     } label: {
                                         Label("Delete", systemImage: MVSymbols.delete)
                                     }
@@ -90,7 +90,7 @@ struct AssistantChatListScreen: View {
                                         Label("Rename", systemImage: "pencil")
                                     }
                                     Button(role: .destructive) {
-                                        environment.toasts.show(store.delete(chat.id))
+                                        delete(chat.id)
                                     } label: {
                                         Label("Delete", systemImage: MVSymbols.delete)
                                     }
@@ -104,6 +104,12 @@ struct AssistantChatListScreen: View {
                 }
             }
         }
+    }
+
+    private func delete(_ chatId: UUID) {
+        let toasts = environment.toasts
+        store.onDeleteFailed = { toasts.show(MVToast(variant: .error, message: $0, duration: 0)) }
+        toasts.show(store.delete(chatId))
     }
 
     private var newChatBar: some View {
@@ -161,7 +167,7 @@ private struct AssistantChatRow: View {
                 }
                 Text(chat.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 if chat.status == .waiting {
-                    Text("Waiting for you").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                    Text("Waiting for you").font(.caption.weight(.semibold)).foregroundStyle(MVPalette.calendarWaits)
                 } else if chat.status == .running {
                     HStack(spacing: 4) {
                         ProgressView().controlSize(.mini)

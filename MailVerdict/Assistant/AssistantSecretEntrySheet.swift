@@ -90,12 +90,16 @@ struct AssistantSecretEntrySheet: View {
     }
 }
 
-/// The one kind of field a secret is typed into, here and in Keys: hidden by default, the eye
+/// The one kind of field a secret is typed into, here, in Keys and for the Mail Key: hidden by default, the eye
 /// shows it on this screen, Paste puts in what was copied without the system's paste prompt.
-/// Autocorrection and capitalisation are off, so the value is never offered to a dictionary.
+/// Autocorrection is off, so the value is never offered to a dictionary.
 struct AssistantSecretField: View {
     let label: String
     @Binding var value: String
+    /// For a secret that has no small letters.
+    var capitals = false
+    var identifier = "secret-field"
+    var submit: () -> Void = {}
 
     @State private var revealed = false
     @FocusState private var focused: Bool
@@ -110,10 +114,12 @@ struct AssistantSecretField: View {
                 }
             }
             .textContentType(.password)
-            .textInputAutocapitalization(.never)
+            .textInputAutocapitalization(capitals ? .characters : .never)
             .autocorrectionDisabled()
             .submitLabel(.done)
+            .onSubmit(submit)
             .focused($focused)
+            .accessibilityIdentifier(identifier)
             Button {
                 let wasFocused = focused
                 revealed.toggle()
