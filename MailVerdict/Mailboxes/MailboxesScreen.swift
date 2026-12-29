@@ -134,6 +134,7 @@ struct MailboxesScreen: View {
                     DeadOutboxBannerRow(text: bannerText) { environment.navigationPath.append(.accounts) }
                 }
 
+                WaysInCard(environment: environment, waysIn: connection.waysIn)
                 assistantSection
                 calendarSetupSection
                 unifiedSection
@@ -144,8 +145,19 @@ struct MailboxesScreen: View {
             }
             .scrollPosition(id: $scrollTarget, anchor: .top)
             .refreshable { await store.load() }
+            .safeAreaInset(edge: .top, spacing: 0) { catchingUpLine }
         } else {
             FirstOpenView(environment: environment, connection: connection)
+        }
+    }
+
+    /// The overview shows the numbers it last had while the server is catching up, and says since when.
+    @ViewBuilder
+    private var catchingUpLine: some View {
+        if case .catchingUp = connection.reachability,
+            let notice = MVOfflineNotice.make(reachability: connection.reachability, savedAt: nil)
+        {
+            OfflineCapsule(notice: notice).accessibilityIdentifier("mailboxes-catching-up")
         }
     }
 

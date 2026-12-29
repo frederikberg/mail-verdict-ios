@@ -3,7 +3,7 @@
     import Foundation
     import MailVerdictKit
 
-    /// `POST /session/sign-in`, `GET /session/state` and `POST /session/home`, for a walk against a
+    /// `POST /session/sign-in`, `POST /session/set-up`, `GET /session/state` and `POST /session/home`, for a walk against a
     /// real server (`Tooling/walk/`); each answers 404 unless the app was launched with `-MVWalk`.
     ///
     /// The sign-in is the app's own: the sign-in coordinator reads the server's sign-in config,
@@ -15,6 +15,7 @@
     ///
     ///     curl -X POST 127.0.0.1:8765/session/sign-in \
     ///       -d '{"backendURL":"http://127.0.0.1:18310","user":"owner"}'
+    ///     curl -X POST 127.0.0.1:8765/session/set-up
     ///     curl 127.0.0.1:8765/session/state
     ///     curl -X POST 127.0.0.1:8765/session/home
     enum SessionDebugRoutes {
@@ -30,6 +31,19 @@
                 }
                 DispatchQueue.main.sync { MainActor.assumeIsolated { SessionDebugState.startSignIn(body) } }
                 return .message("signing in; /session/state reports the outcome")
+            }
+            // A person who is new gets a Mail Key to keep, which the walk has nowhere to keep: it goes on
+            // as though the PDF had been saved.
+            router.register("POST", "/session/set-up") { _ in
+                guard MVWalkLaunch.isEnabled() else { return notAWalk }
+                let isDone = DispatchQueue.main.sync {
+                    MainActor.assumeIsolated {
+                        AppEnvironment.shared.deviceSetup?.savedAsPDF()
+                        AppEnvironment.shared.deviceSetup?.finishWithMailKey()
+                        return AppEnvironment.shared.deviceSetup.map { $0.step == .done } ?? true
+                    }
+                }
+                return .message(isDone ? "set up" : "still at the set-up; ask again", status: isDone ? 200 : 409)
             }
             // Back to the area's root, so each step of a walk starts where a person would start it
             // and one step's leftover screen never becomes the next step's.

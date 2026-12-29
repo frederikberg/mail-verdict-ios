@@ -102,12 +102,21 @@ final class PushCoordinator {
     }
 
     /// The server's silent read-sync push, which the server also sends when an event with a
-    /// reminder in the next two days changed.
+    /// reminder in the next two days changed, and the first step after a restart that locked it. The
+    /// push says nothing about which, and unlocking a server that does not need it changes nothing, so
+    /// that comes first every time.
     func backgroundWake() async {
+        let environment = attachedEnvironment ?? makeBackgroundEnvironment()
+        if case .unlocked = await environment.connection?.deviceAccess.unlock() { serverWasUnlocked() }
         await reconcile()
         // A wake that launched the app has no shell yet: the calendar is read with the stand-in.
         if attachedEnvironment == nil { CalendarNotifications.shared.attach(makeBackgroundEnvironment()) }
         await CalendarNotifications.shared.refresh(readServer: true)
+    }
+
+    /// Takes back the notice that asked for this phone: it is settled.
+    func serverWasUnlocked() {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [UnlockWake.collapseId])
     }
 
     // MARK: Registration

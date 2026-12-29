@@ -4,10 +4,13 @@
 <dict>
 	<!-- The app's own group: the extension reads the signed-in credential and backend address the
 	     app keeps there instead of holding a second copy. A Keychain access group needs only a
-	     shared team, so no App Group is involved. -->
+	     shared team, so no App Group is involved. The second group holds this phone's way in, whose
+	     session every request carries and whose secret unlocks the server when a share finds it
+	     locked. -->
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)com.frederikberg.mailverdict</string>
+		<string>$(AppIdentifierPrefix)com.frederikberg.mailverdict.push</string>
 	</array>
 </dict>
 </plist>

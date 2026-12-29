@@ -40,6 +40,24 @@ per-account spam and orders switches; new rules are described to the assistant a
 stays on the web. Adding an account offers Gmail and iCloud presets that need only the address and an
 app password.
 
+## Your devices and your Mail Key
+
+Your mailbox on the server is locked with keys that open only through something you hold. This iPhone
+is one of those things, and most of the time you notice nothing of it.
+
+- **The first time** the app shows your Mail Key. Save it in Passwords or as a PDF: you need it only to
+  set up a new device when no other device is at hand. It counts as a way back in once you have filled
+  it in, which the app asks for on another day.
+- **A new iPhone** is let in from a device you already use: it shows two digits, you type them there
+  and confirm with Face ID. Or use the Mail Key.
+- **After a restart of the server** the first of your devices unlocks it: this one does so when the app
+  opens, or in the background on a push, without asking you anything. Until then lists show what is
+  saved on the phone, under "Catching up since 03:02".
+- **Settings > Security** lists your devices and the ways back in. For a lost phone choose *Remove and
+  Change All Locks*.
+
+What this phone holds stays in its Keychain, on this device only, and is in no backup.
+
 ## Reading offline
 
 Mail you have opened and the lists you have visited stay readable without the server: on a plane,

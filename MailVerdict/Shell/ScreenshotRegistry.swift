@@ -16,6 +16,8 @@ import SwiftUI
             case area(MVRootArea)
             case route(Route)
             case compose(ComposeIntent)
+            /// The screens between the sign-in and the mailbox, which take the shell's place.
+            case deviceSetup
         }
 
         let id: String
@@ -85,6 +87,7 @@ import SwiftUI
             + CalendarGridScreenshots.entries
             + ShellScreenshots.entries
             + CalendarEditingScreenshots.entries
+            + SecurityScreenshots.entries
 
         static func entry(id: String) -> MVScreenshotEntry? {
             all.first { $0.id == id }
@@ -121,6 +124,19 @@ import SwiftUI
             task {
                 guard MVFixtureLaunch.isEnabled(), let targetId = MVFixtureLaunch.targetScreenId(),
                     let entry = ScreenshotRegistry.entry(id: targetId), entry.isRoot
+                else { return }
+                await entry.prepare?(environment, connection)
+                ScreenshotReporter.shared.report(entry.id)
+            }
+        }
+
+        /// Applied by the set-up screen, which has no connection of its own to show; the fixture run's
+        /// stays underneath.
+        func screenshotReadyDeviceSetup(environment: AppEnvironment) -> some View {
+            task {
+                guard MVFixtureLaunch.isEnabled(), let targetId = MVFixtureLaunch.targetScreenId(),
+                    let entry = ScreenshotRegistry.entry(id: targetId), entry.destination == .deviceSetup,
+                    let connection = environment.connection
                 else { return }
                 await entry.prepare?(environment, connection)
                 ScreenshotReporter.shared.report(entry.id)

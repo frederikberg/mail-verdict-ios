@@ -8,9 +8,18 @@ import UserNotifications
 ///
 /// Links `PushEnvelope` alone: an extension runs under a small memory budget, and the rest of the
 /// app's package would count against it.
-final class NotificationService: UNNotificationServiceExtension {
+///
+/// The one push without an envelope asks for this phone's keys after the server restarted
+/// (`UnlockWake`): the extension unlocks it and says in the notification how that went.
+final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var bestAttemptContent: UNMutableNotificationContent?
+    private var unlocking: Task<Void, Never>?
+    private let deliverLock = NSLock()
+
+    /// The system ends an extension after about thirty seconds. Its own end comes well before, so what
+    /// shows is always a sentence written for the outcome.
+    private static let unlockWithin: TimeInterval = 18
 
     override func didReceive(
         _ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
@@ -18,6 +27,11 @@ final class NotificationService: UNNotificationServiceExtension {
         self.contentHandler = contentHandler
         let content = (request.content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         bestAttemptContent = content
+
+        if let wake = PushEnvelope.blob(fromUserInfo: request.content.userInfo).flatMap(UnlockWake.init(blob:)) {
+            unlock(wake, content)
+            return
+        }
 
         // No key (turned off, or never registered on this server), a blob that does not
         // authenticate, an unknown version: all of them deliver the relay's generic banner as it
@@ -60,12 +74,46 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     override func serviceExtensionTimeWillExpire() {
+        unlocking?.cancel()
         if let bestAttemptContent { deliver(bestAttemptContent) }
     }
 
+    /// Hands the notification back once, whoever comes first: the work, its own end, or the system's.
     private func deliver(_ content: UNNotificationContent) {
-        contentHandler?(content)
+        deliverLock.lock()
+        let handler = contentHandler
         contentHandler = nil
+        deliverLock.unlock()
+        handler?(content)
+    }
+
+    /// Unlocks the server with what the Keychain holds and writes into the notification how that went.
+    /// The words for "not settled" stand from the start, so running out of time says something true.
+    private func unlock(_ wake: UnlockWake, _ content: UNMutableNotificationContent) {
+        Self.write(wake.notice(after: nil), into: content)
+        let settled = Settled(content: content)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.waitsForConnectivity = false
+        let unlocker = KeyUnlocker(urlSession: URLSession(configuration: configuration))
+        unlocking = Task { [weak self] in
+            let outcome = await UnlockWake.unlockAll(DeviceKeychain(), unlocker: unlocker, timeout: 8)
+            Self.write(wake.notice(after: outcome), into: settled.content)
+            self?.deliver(settled.content)
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.unlockWithin) { [weak self] in
+            guard let self else { return }
+            self.unlocking?.cancel()
+            let late = UNMutableNotificationContent()
+            Self.write(wake.notice(after: .unavailable), into: late)
+            self.deliver(late)
+        }
+    }
+
+    private static func write(_ notice: UnlockNotice, into content: UNMutableNotificationContent) {
+        content.title = notice.title
+        content.body = notice.body
+        content.sound = notice.isQuiet ? nil : .default
+        content.interruptionLevel = notice.isQuiet ? .passive : .active
     }
 
     /// Tries every server's installation this phone holds; the one the blob authenticates under is
@@ -128,6 +176,11 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         _ = done.wait(timeout: .now() + 2)
     }
+}
+
+/// Hands the notification's content to the task that finishes it; nothing else writes it meanwhile.
+private struct Settled: @unchecked Sendable {
+    let content: UNMutableNotificationContent
 }
 
 /// Carries the pending identifiers across from the notification centre's own queue.

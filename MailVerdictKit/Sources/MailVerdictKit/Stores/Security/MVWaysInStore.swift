@@ -68,6 +68,9 @@ public final class MVWaysInStore {
     /// The device the app asks about by itself.
     public var asking: WaitingDevice? { waiting.first { !putOff.contains($0.id) } }
 
+    /// Asked for from the Security page.
+    public func askAgain(_ device: WaitingDevice) { putOff.remove(device.id) }
+
     public func putOff(_ device: WaitingDevice) { putOff.insert(device.id) }
 
     public enum LettingIn: Equatable, Sendable {

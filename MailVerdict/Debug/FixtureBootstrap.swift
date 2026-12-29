@@ -1,11 +1,12 @@
 import Foundation
 import MailVerdictKit
+import PushEnvelope
 
 #if DEBUG
 
     /// Turns fixture mode on for this launch, if `-MVFixtureMode` asked for it.
     ///
-    /// Five things have to happen before `RootView` is ever built, and all five happen here
+    /// Six things have to happen before `RootView` is ever built, and all six happen here
     /// rather than in `AppEnvironment` or `RootView` themselves, so neither needs to know fixture
     /// mode exists:
     /// - clear this app's own `UserDefaults` domain, so nothing a previous fixture launch in the
@@ -18,6 +19,7 @@ import MailVerdictKit
     ///   silently leaves the gate at `.needsConfiguration`, sign-in screen and all
     /// - plant a credential in the Keychain, so `AppEnvironment.init()` finds one already there
     ///   and connects on its own — exactly the path a real sign-in takes, just pre-seeded
+    /// - give the phone a way in, held in memory, so the run starts past the set-up
     /// - register the shell-level baseline (`registerShellBaseline`) every screenshot needs
     ///   answered regardless of which one is on top
     ///
@@ -46,11 +48,16 @@ import MailVerdictKit
             URLProtocol.registerClass(MVFixtureURLProtocol.self)
             UserDefaults.standard.set(placeholderBackendURL, forKey: AppEnvironment.backendURLKey)
             MVKeychainCredentialStore().write(placeholderCredential)
+            // Set up already, so a run opens where a person's phone does every day.
+            var key = DeviceKey.generate(userId: personId, serverURL: placeholderBackendURL, stage: .ready)
+            key.session = "fixture-device-session"
+            try? MVDeviceKeyStores.fixture.save(DeviceKeyRing(current: key), serverOrigin: placeholderBackendURL)
             registerShellBaseline()
         }
 
         // MARK: - Shell-level baseline
 
+        private static let personId = UUID(uuidString: "00000000-0000-0000-0000-0000000a0001")!
         private static let accountId1 = UUID(uuidString: "00000000-0000-0000-0000-0000000b0001")!
         private static let accountId2 = UUID(uuidString: "00000000-0000-0000-0000-0000000b0002")!
 
@@ -133,8 +140,19 @@ import MailVerdictKit
             register(
                 .get, "/api/me",
                 MeResponse(
-                    userId: UUID(uuidString: "00000000-0000-0000-0000-0000000a0001")!, email: "me@posteo.de",
+                    userId: personId, email: "me@posteo.de",
                     displayName: "Fixture Admin", role: .admin, disabled: false))
+            // Two proven ways in and nobody waiting: neither the card nor a sheet shows.
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/unlock/state") {
+                Data(
+                    #"""
+                    {"user_id":"00000000-0000-0000-0000-0000000a0001","person":"set_up","locked":false,
+                     "wanted":false,"locked_since":null,"device":null,
+                     "ways_in":{"devices":2,"mail_key":"proven","agent_keys":0,"proven":3,"custody":false},
+                     "parked":[]}
+                    """#.utf8)
+            }
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/unlock/approvals") { Data("[]".utf8) }
             register(.get, "/api/accounts", accounts)
             register(.get, "/api/accounts/\(accountId1)/folder-order", folders1)
             register(.get, "/api/accounts/\(accountId2)/folder-order", folders2)

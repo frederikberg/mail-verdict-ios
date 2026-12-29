@@ -2,6 +2,7 @@ import Foundation
 import MailVerdictKit
 import Observation
 import Push
+import PushEnvelope
 import SwiftUI
 import UIKit
 
@@ -31,6 +32,13 @@ final class AppEnvironment {
     private(set) var connection: Connection?
     /// The token set the connection sends, kept so a sign-out can revoke it as it is by then.
     private var tokenHolder: MVOidcTokenHolder?
+    /// The way from the sign-in to a phone that has its own way in; there while the gate is
+    /// `.settingUpDevice`.
+    private(set) var deviceSetup: MVDeviceSetupStore?
+    /// The second proof of the connection in use, or of the one being set up. An event from another
+    /// one is about a connection that is gone.
+    private var deviceAccess: MVDeviceAccess?
+    private let deviceKeys: any DeviceKeyStoring
 
     /// Set when the backend refused the stored credential, so the shell can offer a way back that
     /// is distinct from first launch.
@@ -140,14 +148,24 @@ final class AppEnvironment {
         /// The number behind Mailboxes' bell, which the Mail tab's dot reads too.
         let deviceBadge: MVDeviceBadgeStore
 
+        /// This phone's device session, and the unlocking behind every request.
+        let deviceAccess: MVDeviceAccess
+        /// Shows this phone's secret again, after Face ID, for the steps that could let somebody in.
+        let prover: MVDeviceProver
+        /// The person's ways in as the whole app needs them: a device waiting to be let in, the card.
+        let waysIn: MVWaysInStore
+        /// The "Catching up since" line.
+        let catchingUp: MVCatchingUp
+
         /// Whether the server can be reached, as every screen shows it.
         @MainActor var reachability: MVReachability {
             #if DEBUG
                 // Fixture mode has no event stream; its failing one would read as unreachable.
-                if MVFixtureLaunch.isEnabled() { return .online }
+                if MVFixtureLaunch.isEnabled() { return catchingUp.shown ?? .online }
             #endif
             return MVReachability(
-                pathAvailable: networkStatus.pathAvailable, stream: liveEventHub.visibleConnectionState)
+                pathAvailable: networkStatus.pathAvailable, stream: liveEventHub.visibleConnectionState,
+                catchingUp: catchingUp.shown)
         }
     }
 
@@ -161,10 +179,12 @@ final class AppEnvironment {
 
     init(
         defaults: UserDefaults = .standard,
-        credentials: MVKeychainCredentialStore = MVKeychainCredentialStore()
+        credentials: MVKeychainCredentialStore = MVKeychainCredentialStore(),
+        deviceKeys: any DeviceKeyStoring = MVDeviceKeyStores.standard()
     ) {
         self.defaults = defaults
         self.credentials = credentials
+        self.deviceKeys = deviceKeys
         self.backendURL = defaults.string(forKey: Self.backendURLKey) ?? ""
         self.colorScheme = Self.colorScheme(from: defaults.string(forKey: Self.colorSchemeKey))
         self.darkensMail = defaults.object(forKey: Self.darkensMailKey) as? Bool ?? true
@@ -192,7 +212,7 @@ final class AppEnvironment {
     func signIn(backendURL url: String, tokens: MVOidcTokens) -> Bool {
         backendURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard credentials.write(tokens) else { return false }
-        return connect()
+        return connect(afterSignIn: true)
     }
 
     /// Called when a request comes back 401 or 403 — the stored credential cannot be used as-is,
@@ -209,6 +229,8 @@ final class AppEnvironment {
         credentials.write(nil)
         credentials.writeBackendURL(nil)
         connection = nil
+        deviceSetup = nil
+        deviceAccess = nil
         tokenHolder = nil
         finishSignOut(holder: holder, server: nil, subscriptionId: nil)
         lastAuthFailure = detail
@@ -233,9 +255,13 @@ final class AppEnvironment {
         CalendarNotifications.shared.signedOut()
         shell.signedOut()
         clearPushLocally()
+        // The way in stays on the phone for the next sign-in; only the session ends.
+        try? deviceKeys.update(serverOrigin: pushServerOrigin) { $0.putAway() }
         credentials.write(nil)
         credentials.writeBackendURL(nil)
         connection = nil
+        deviceSetup = nil
+        deviceAccess = nil
         tokenHolder = nil
         finishSignOut(holder: holder, server: server, subscriptionId: subscriptionId)
         lastAuthFailure = nil
@@ -352,6 +378,8 @@ final class AppEnvironment {
             connection?.intentLedger.resume()
             // A role change announces nothing on the stream.
             if let me = connection?.me { Task { await me.load() } }
+            // Neither does a server that would like the keys, or a device that asked meanwhile.
+            if let waysIn = connection?.waysIn { Task { await waysIn.load() } }
             Task { await self.sendLeftoverDeletes() }
         default: break
         }
@@ -398,6 +426,11 @@ final class AppEnvironment {
         }
     }
 
+    @MainActor
+    private final class DeviceAccessSource {
+        weak var access: MVDeviceAccess?
+    }
+
     /// One background task, ended exactly once — by the ledger going idle or by iOS's own deadline.
     @MainActor
     private final class BackgroundAssertion {
@@ -410,8 +443,11 @@ final class AppEnvironment {
         }
     }
 
+    /// With `afterSignIn` the person may be another one than before, so whose way in this phone holds is
+    /// asked before anything else. A launch takes the one in use as it is: nothing is asked and
+    /// nothing waits.
     @discardableResult
-    private func connect() -> Bool {
+    private func connect(afterSignIn: Bool = false) -> Bool {
         // The token set lives in one holder the request factory reads at send time, so a renewed
         // access token reaches the next request without a Keychain lookup; the refresher stores
         // each renewal and is shared by the API client and the live stream.
@@ -419,9 +455,18 @@ final class AppEnvironment {
         let holder = MVOidcTokenHolder(tokens)
         tokenHolder = holder
         let refresher = credentials.tokenRefresher(holder: holder)
+        // Which connection an event is about, known only once the access exists.
+        let source = DeviceAccessSource()
+        let access = MVDeviceAccess(
+            serverOrigin: pushServerOrigin, store: deviceKeys, unlocker: KeyUnlocker(urlSession: .mvDefault),
+            onEvent: { [weak self, source] event in
+                Task { @MainActor [weak self] in self?.deviceAccessChanged(event, from: source.access) }
+            })
+        source.access = access
         guard
             let factory = try? MVRequestFactory(
-                baseURL: backendURL, deviceName: UIDevice.current.name, authProvider: { holder.tokens })
+                baseURL: backendURL, deviceName: UIDevice.current.name, authProvider: { holder.tokens },
+                deviceSession: { access.session })
         else { return false }
 
         // Weak, and hopped to the main actor: the callback fires from whatever task made the
@@ -434,13 +479,20 @@ final class AppEnvironment {
                     self?.handleAuthenticationFailure(detail: error.userMessage)
                 }
             },
-            credentialRefresher: refresher)
+            credentialRefresher: refresher, deviceAccess: access)
+        deviceAccess = access
+
+        if afterSignIn || needsDeviceSetup {
+            beginDeviceSetup(client: client, access: access)
+            return true
+        }
+        deviceSetup = nil
 
         let liveEventHub = LiveEventHub(
             requestFactory: factory, credentialRefresher: refresher,
             onAuthenticationFailure: { [weak self] in
                 self?.handleStreamRefusal()
-            })
+            }, deviceAccess: access)
         liveEventHub.connect()
 
         let membership = MailboxesUnifiedMembership()
@@ -479,6 +531,14 @@ final class AppEnvironment {
             })
         deviceBadge.subscribeToLive(liveEventHub)
         Task { await deviceBadge.load() }
+        let prover = MVDeviceProver(
+            api: client, store: deviceKeys, serverOrigin: pushServerOrigin, confirm: PresenceCheck.confirm)
+        let waysIn = MVWaysInStore(
+            api: client, prover: prover, access: access, serverOrigin: pushServerOrigin, defaults: defaults)
+        waysIn.subscribeToLive(liveEventHub)
+        Task { await waysIn.load() }
+        let catchingUp = MVCatchingUp()
+        liveEventHub.subscribe(catchingUp)
         connection = Connection(
             requestFactory: factory, apiClient: client, liveEventHub: liveEventHub,
             imageLoader: MVAuthenticatedImageLoader(apiClient: client), membership: membership,
@@ -486,7 +546,8 @@ final class AppEnvironment {
             referenceCache: referenceCache, threadCache: threadCache, intentLedger: intentLedger,
             networkStatus: MVNetworkStatus(connectivity: connectivity),
             offlineCache: offlineCache, me: me, assistant: assistant, calendarServers: calendarServers,
-            deviceBadge: deviceBadge)
+            deviceBadge: deviceBadge, deviceAccess: access, prover: prover, waysIn: waysIn,
+            catchingUp: catchingUp)
         lastAuthFailure = nil
         // Every launch with a stored credential comes through here, so an install that predates
         // the share extension publishes its address on first launch after the update.
@@ -494,6 +555,66 @@ final class AppEnvironment {
         router.gate = .ready
         return true
     }
+
+    /// Whether the way in this phone holds is anything but in use. A Keychain that does not answer is no
+    /// reason to set anybody up: the requests find out by themselves.
+    private var needsDeviceSetup: Bool {
+        guard let ring = try? deviceKeys.ring(serverOrigin: pushServerOrigin) else { return false }
+        return ring.current?.stage != .ready
+    }
+
+    /// Puts the set-up in front. What is on the phone stays: saved mail, waiting actions and the place
+    /// the person was at are theirs again as soon as this phone is let in.
+    private func beginDeviceSetup(client: MVApiClient, access: MVDeviceAccess) {
+        connection?.liveEventHub.disconnect()
+        connection?.intentLedger.stop()
+        connection = nil
+        deviceSetup = MVDeviceSetupStore(
+            api: client, keys: deviceKeys, access: access, serverURL: backendURL, serverOrigin: pushServerOrigin,
+            deviceName: UIDevice.current.name)
+        lastAuthFailure = nil
+        router.gate = .settingUpDevice
+    }
+
+    /// This phone is let in: the mailbox opens.
+    func deviceSetupFinished(newlySetUp: Bool) {
+        connect()
+        if newlySetUp { connection?.waysIn.wasJustSetUp() }
+    }
+
+    /// Opens a mailbox set aside earlier with its Mail Key, from the Security page.
+    func openEarlierMailbox(_ parked: UnlockState.Parked) {
+        guard let connection, let deviceAccess else { return }
+        beginDeviceSetup(client: connection.apiClient, access: deviceAccess)
+        deviceSetup?.openEarlier(parked)
+    }
+
+    /// What the connection learnt about the server's keys.
+    private func deviceAccessChanged(_ event: MVDeviceAccessEvent, from access: MVDeviceAccess?) {
+        guard let access, access === deviceAccess, let connection else { return }
+        switch event {
+        case .locked, .unlocked:
+            Task { await connection.catchingUp.follow(event, api: connection.apiClient) }
+            if event == .unlocked {
+                connection.liveEventHub.readEverythingAgain()
+                PushCoordinator.shared.serverWasUnlocked()
+            }
+        case .refused:
+            // Removed from another device. The sign-in is fine, so nobody is signed out.
+            beginDeviceSetup(client: connection.apiClient, access: access)
+        }
+    }
+
+    #if DEBUG
+        /// A fixture run's way to the set-up screens, over a connection that stays.
+        func showDeviceSetupForScreenshot() {
+            guard let connection else { return }
+            deviceSetup = MVDeviceSetupStore(
+                api: connection.apiClient, keys: deviceKeys, access: connection.deviceAccess, serverURL: backendURL,
+                serverOrigin: pushServerOrigin, deviceName: "iPhone")
+            router.gate = .settingUpDevice
+        }
+    #endif
 
     /// The shell remembers its area and what this phone was told in the app's own defaults. A
     /// fixture run starts from nothing each launch, so one screenshot's area never opens the next,

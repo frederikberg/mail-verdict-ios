@@ -1,11 +1,14 @@
 import Observation
 
-/// Which of the app's three connection states the shell is in.
+/// Which of the app's connection states the shell is in.
 public enum AppGate: Sendable, Equatable {
     /// No backend URL and token saved yet.
     case needsConfiguration
     /// A saved token was refused by the backend; `SignInView` shows why.
     case tokenRejected
+    /// Signed in, but this phone is not known to have a way in yet: `MVDeviceSetupStore` finds out,
+    /// mostly without the person noticing.
+    case settingUpDevice
     /// Connected — whatever screen comes next is not this type's concern.
     case ready
 }

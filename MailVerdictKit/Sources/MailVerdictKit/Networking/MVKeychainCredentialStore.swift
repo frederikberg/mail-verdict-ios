@@ -1,5 +1,6 @@
 #if canImport(Security)
     import Foundation
+    import PushEnvelope
     import Security
 
     /// Where the backend's credential lives: the token set of a Zitadel sign-in, encoded as JSON
@@ -169,15 +170,21 @@
         /// A client for the connection the app signed in with, for code running outside the app's
         /// own connection: the share extension, and the Shortcuts app asking for a list to pick
         /// from. `nil` when signed out. An OIDC sign-in comes back with a client that renews its own
-        /// access token, so an extension launched long after the app last ran still gets through.
+        /// access token, so an extension launched long after the app last ran still gets through. It
+        /// unlocks a locked server too, with the app's device session, which it never replaces.
         public func signedInClient(deviceName: String) -> MVApiClient? {
             guard let url = readBackendURL(), let tokens = read() else { return nil }
             let holder = MVOidcTokenHolder(tokens)
+            let access = MVDeviceAccess(
+                serverOrigin: ServerOrigin.of(url) ?? url, store: MVDeviceKeyStores.standard(),
+                unlocker: KeyUnlocker(urlSession: .mvDefault), renewsSession: false)
             guard
                 let factory = try? MVRequestFactory(
-                    baseURL: url, deviceName: deviceName, authProvider: { holder.tokens })
+                    baseURL: url, deviceName: deviceName, authProvider: { holder.tokens },
+                    deviceSession: { access.session })
             else { return nil }
-            return MVApiClient(requestFactory: factory, credentialRefresher: tokenRefresher(holder: holder))
+            return MVApiClient(
+                requestFactory: factory, credentialRefresher: tokenRefresher(holder: holder), deviceAccess: access)
         }
 
         /// The one renewer of an OIDC sign-in, for the app and every extension alike: it stores each

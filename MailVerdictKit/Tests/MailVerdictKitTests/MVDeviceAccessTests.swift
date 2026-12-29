@@ -21,10 +21,9 @@ final class MVDeviceAccessTests: XCTestCase {
         let rig = try UnlockRig(key: UnlockRig.key())
         rig.unlocks()
         rig.answer("/api/me", Self.me)
-        MVStubURLProtocol.queue = [UnlockRig.locked]
+        MVStubURLProtocol.answerNext("/api/me", with: [UnlockRig.locked])
         _ = try await rig.api.getMe()
-        XCTAssertEqual(
-            MVStubURLProtocol.capturedPaths, ["/api/me", "/api/unlock/transport", "/api/unlock", "/api/me"])
+        XCTAssertEqual(UnlockRig.sent("/api/me").count, 2)
         // The extension and the app share one session: unlocking alone never asks for another.
         XCTAssertEqual(UnlockRig.body(UnlockRig.sent("/api/unlock").first)["session"] as? Bool, false)
         XCTAssertNil(UnlockRig.sent("/api/unlock").first?.value(forHTTPHeaderField: "Authorization"))
@@ -35,7 +34,7 @@ final class MVDeviceAccessTests: XCTestCase {
         let rig = try UnlockRig(key: UnlockRig.key())
         rig.unlocks()
         rig.answer("/api/unlock/sign-out", "{}")
-        MVStubURLProtocol.queue = [UnlockRig.locked]
+        MVStubURLProtocol.answerNext("/api/unlock/sign-out", with: [UnlockRig.locked])
         try await rig.api.endDeviceSession()
         XCTAssertEqual(UnlockRig.sent("/api/unlock/sign-out").count, 2)
     }
@@ -44,7 +43,7 @@ final class MVDeviceAccessTests: XCTestCase {
         let rig = try UnlockRig(key: UnlockRig.key())
         rig.unlocks(session: "new")
         rig.answer("/api/me", Self.me)
-        MVStubURLProtocol.queue = [UnlockRig.deviceRequired]
+        MVStubURLProtocol.answerNext("/api/me", with: [UnlockRig.deviceRequired])
         _ = try await rig.api.getMe()
         XCTAssertEqual(
             UnlockRig.sent("/api/me").map { $0.value(forHTTPHeaderField: "X-Device-Session") }, ["old", "new"])
@@ -90,9 +89,8 @@ final class MVDeviceAccessTests: XCTestCase {
     func testARestartedKeyServiceIsSealedToAgain() async throws {
         let rig = try UnlockRig(key: UnlockRig.key())
         rig.unlocks()
-        MVStubURLProtocol.queue = [
-            UnlockRig.transport, MVOidcFixtures.jsonError(status: 409, detail: "transport_changed"),
-        ]
+        MVStubURLProtocol.answerNext(
+            "/api/unlock", with: [MVOidcFixtures.jsonError(status: 409, detail: "transport_changed")])
         let outcome = await rig.access.unlock()
         XCTAssertEqual(outcome, .unlocked(session: nil))
         XCTAssertEqual(UnlockRig.sent("/api/unlock/transport").count, 2)
