@@ -53,6 +53,9 @@ public struct MVMailIntent: Codable, Sendable, Equatable, Identifiable {
     /// next live-triggered refetch instead, the same way opening the message from anywhere else
     /// already picks up the new id from the server's own response body.
     public let targetIsGlacier: Bool
+    /// A ruling that leaves its messages in their folder (`MVBulkAction.staysInPlace`): it hides nothing,
+    /// and the opposite ruling is what takes it back.
+    public let staysInPlace: Bool
     public let createdAt: Date
     public internal(set) var state: Phase
     public internal(set) var attempts: Int
@@ -102,6 +105,7 @@ public struct MVMailIntent: Codable, Sendable, Equatable, Identifiable {
         self.undoes = undoes
         self.confirm = request.confirm
         self.targetIsGlacier = request.targetIsGlacier
+        self.staysInPlace = request.staysInPlace
         self.createdAt = createdAt
         self.state = .pending
         self.attempts = 0
@@ -129,6 +133,7 @@ public struct MVMailIntent: Codable, Sendable, Equatable, Identifiable {
         undoes = try container.decodeIfPresent(UUID.self, forKey: .undoes)
         confirm = try container.decodeIfPresent(Bool.self, forKey: .confirm) ?? false
         targetIsGlacier = try container.decodeIfPresent(Bool.self, forKey: .targetIsGlacier) ?? false
+        staysInPlace = try container.decodeIfPresent(Bool.self, forKey: .staysInPlace) ?? false
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         state = try container.decode(Phase.self, forKey: .state)
         attempts = try container.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
@@ -152,7 +157,7 @@ public struct MVMailIntent: Codable, Sendable, Equatable, Identifiable {
     /// Outstanding: not yet known to the server.
     public var isOpen: Bool { state == .pending || state == .sending }
 
-    public var leavesFolder: Bool { action.removesFromList }
+    public var leavesFolder: Bool { action.removesFromList && !staysInPlace }
 
     /// The folder each message is expected in when sent, for actions that must not follow a
     /// message somewhere it has been filed since. Read and star changes follow it anywhere.
@@ -182,12 +187,13 @@ public struct MVIntentRequest: Sendable, Equatable {
     /// Set from `MVMoveTarget.isGlacier` at the point a move is enqueued — see the same property
     /// on `MVMailIntent` for why the projection needs it.
     public var targetIsGlacier: Bool
+    public var staysInPlace: Bool
 
     public init(
         accountId: UUID, action: MVBulkAction, targetFolderId: UUID? = nil, messageIds: [UUID],
         delivery: MVMailIntent.Delivery = .message, originFolderIds: [UUID: UUID] = [:],
         snapshots: [MessageSummary] = [], seenThrough: Date? = nil, confirm: Bool = false,
-        targetIsGlacier: Bool = false
+        targetIsGlacier: Bool = false, staysInPlace: Bool = false
     ) {
         self.accountId = accountId
         self.action = action
@@ -199,6 +205,7 @@ public struct MVIntentRequest: Sendable, Equatable {
         self.seenThrough = seenThrough
         self.confirm = confirm
         self.targetIsGlacier = targetIsGlacier
+        self.staysInPlace = staysInPlace
     }
 }
 

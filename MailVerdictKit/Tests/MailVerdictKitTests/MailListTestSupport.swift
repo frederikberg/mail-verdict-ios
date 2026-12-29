@@ -219,7 +219,6 @@ final class FakeMailListBackend: MVMailListBackend, MVIntentTransport, @unchecke
         return SelectionSnapshotResponse(snapshotAt: testReceivedBase, count: 42)
     }
 
-    func sendVerdictFeedback(messageId: UUID, accountId: UUID, isSpam: Bool) async throws {}
     func requestSync(accountId: UUID) async throws {}
     /// What `fetchFolders(accountId:)` answers, and how often it was asked.
     var folderList: [FolderResponse] {

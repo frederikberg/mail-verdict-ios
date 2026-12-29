@@ -41,7 +41,7 @@ final class MVIntentGuardTests: XCTestCase {
 
         XCTAssertEqual(outcome, .notApplied)
         XCTAssertTrue(ledger.intents.isEmpty)
-        XCTAssertEqual(toasts.current?.message, "Did not move to trash — the message had already moved")
+        XCTAssertEqual(toasts.current?.message, "Did not move to Trash — the message had already moved")
         XCTAssertNil(toasts.current?.actionTitle, "a guard miss offered a retry")
         XCTAssertEqual(
             ledger.project(testRows(1...2), scope: scope).map(\.id), [testUUID(1), testUUID(2)])

@@ -30,10 +30,14 @@ public final class SpamReviewStore {
     private var nextCursor: String?
 
     private let apiClient: MVApiClient
+    private let ledger: MVIntentLedger
+    private let toasts: MVToastStore?
     private var liveSubscriptionToken: MVSubscriptionToken?
 
-    public init(apiClient: MVApiClient) {
+    public init(apiClient: MVApiClient, ledger: MVIntentLedger, toasts: MVToastStore?) {
         self.apiClient = apiClient
+        self.ledger = ledger
+        self.toasts = toasts
     }
 
     public func load() async {
@@ -65,14 +69,30 @@ public final class SpamReviewStore {
         reportDebugState()
     }
 
-    /// Rules the message spam or not spam — one call does both the record and the move
-    /// regardless of where the message currently sits (a message the pipeline never moved is
-    /// already in the inbox, so not spam there is a no-op move, not a special case to route
-    /// around). Removes the row on success either way.
-    public func decide(_ item: SpamReviewItem, isSpam: Bool) async throws {
-        _ = try await apiClient.submitFeedback(messageId: item.messageId, accountId: item.accountId, isSpam: isSpam)
+    /// Rules the message spam or not spam, which also moves it to match, and says where it went. The row
+    /// goes at once; a refused ruling (the ledger says why) and Undo read the queue again.
+    public func decide(_ item: SpamReviewItem, isSpam: Bool) {
+        let action: MVBulkAction = isSpam ? .spam : .notSpam
+        let stays = action.staysInPlace(folderRole: item.isJunk ? "junk" : nil)
         items.removeAll { $0.messageId == item.messageId }
         reportDebugState()
+        let id = ledger.enqueue(
+            MVIntentRequest(
+                accountId: item.accountId, action: action, messageIds: [item.messageId],
+                originFolderIds: [item.messageId: item.folderId], staysInPlace: stays),
+            onSettled: { [weak self] outcome in
+                switch outcome {
+                case .failed, .cancelled: Task { await self?.load() }
+                case .done, .gone, .notApplied: break
+                }
+            })
+        if stays {
+            toasts?.show(
+                MVToast(
+                    variant: .success, message: isSpam ? "Marked as spam" : "Marked as not spam", duration: 3))
+        } else if let sentence = action.movedSentence() {
+            ledger.showUndo(sentence, for: [id])
+        }
     }
 
     /// "Everything currently listed" — the loaded batch, not the whole matching set: verdicts are
@@ -81,21 +101,23 @@ public final class SpamReviewStore {
     public func decideAll(isSpam: Bool) async -> MVSpamReviewBulkResult {
         let batch = items
         isBulkRunning = true
-        var succeeded = 0
-        await withTaskGroup(of: Bool.self) { group in
+        var ruled: Set<UUID> = []
+        await withTaskGroup(of: UUID?.self) { group in
             for item in batch {
                 group.addTask { [apiClient] in
                     (try? await apiClient.submitFeedback(
                         messageId: item.messageId, accountId: item.accountId, isSpam: isSpam
-                    )) != nil
+                    )).map { _ in item.messageId }
                 }
             }
-            for await ok in group where ok { succeeded += 1 }
+            for await id in group { if let id { ruled.insert(id) } }
         }
-        items.removeAll { item in batch.contains { $0.messageId == item.messageId } }
+        // One that could not be ruled on stays in the queue.
+        items.removeAll { ruled.contains($0.messageId) }
         isBulkRunning = false
         reportDebugState()
-        return MVSpamReviewBulkResult(succeeded: succeeded, failed: batch.count - succeeded, attempted: batch.count)
+        return MVSpamReviewBulkResult(
+            succeeded: ruled.count, failed: batch.count - ruled.count, attempted: batch.count)
     }
 
     private func reportDebugState() {

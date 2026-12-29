@@ -81,7 +81,7 @@ final class MailListLiveEchoTests: XCTestCase {
             unreadCount: unread, totalCount: total)
     }
 
-    /// The title the reader shows ("{N} Messages") and the destructive confirmations read the
+    /// The title the reader shows ("Inbox · 5") and the destructive confirmations read the
     /// folder's counts from the context, which used to be read once and left.
     func testTheFolderCountsFollowMailEvents() async {
         let backend = FakeMailListBackend()
@@ -89,12 +89,12 @@ final class MailListLiveEchoTests: XCTestCase {
         backend.folderList = [inbox(unread: 2, total: 5)]
         let store = makeStore(backend, ledger: makeTestLedger(transport: backend))
         await store.start()
-        XCTAssertEqual(store.readerTitle, "5 Messages")
+        XCTAssertEqual(store.readerTitle, "Inbox · 5")
 
         backend.folderList = [inbox(unread: 3, total: 6)]
         store.apply([.mailNew(accountId: testAccount, folderId: testFolder, messageId: testUUID(9))])
 
-        await waitUntil { store.readerTitle == "6 Messages" }
+        await waitUntil { store.readerTitle == "Inbox · 6" }
     }
 
     func testEventsInOtherFoldersAndFlagChangesLeaveTheCountsAlone() async {

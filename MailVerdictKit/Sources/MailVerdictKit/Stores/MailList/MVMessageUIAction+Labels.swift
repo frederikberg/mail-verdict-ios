@@ -11,30 +11,40 @@ extension MVBulkAction {
         case .unflag: return "unstar"
         case .move: return "move"
         case .archive: return "archive"
-        case .trash: return "move to trash"
+        case .trash: return "move to Trash"
         case .expunge: return "delete forever"
-        case .spam: return "mark as spam"
+        case .spam: return "move to Junk"
         case .notSpam: return "mark as not spam"
         }
     }
 
-    /// The success toast of an undoable single-message action (the web's `UNDO_TOAST_LABELS`).
-    var undoToastTitle: String? {
+    /// Where the action puts a message, in the words the person sees; `targetName` is the folder picked
+    /// for a move. `nil` for an action that puts it nowhere.
+    func destination(targetName: String? = nil) -> String? {
         switch self {
-        case .trash: return "Moved to trash"
-        case .archive: return "Archived"
-        case .spam: return "Marked as spam"
-        default: return nil
+        case .trash: return "Trash"
+        case .archive: return "Archive"
+        case .spam: return "Junk"
+        case .notSpam: return "Inbox"
+        case .move: return targetName
+        case .expunge, .markRead, .markUnread, .flag, .unflag: return nil
         }
     }
 
-    /// The same, for a bulk action's "N messages …" toast (the web's `BULK_UNDO_PHRASING`).
-    var bulkUndoPhrase: String? {
+    /// "Moved to Projects": what every way of moving a mail says, one mail or many
+    /// ("3 conversations moved to Junk").
+    public func movedSentence(targetName: String? = nil, subject: String? = nil) -> String? {
+        guard let destination = destination(targetName: targetName) else { return nil }
+        return subject.map { "\($0) moved to \(destination)" } ?? "Moved to \(destination)"
+    }
+
+    /// Whether a ruling leaves the message where it is, as the server decides it: spam files it in Junk
+    /// unless it is there, not spam only takes it out of Junk.
+    public func staysInPlace(folderRole: String?) -> Bool {
         switch self {
-        case .trash: return "moved to trash"
-        case .archive: return "archived"
-        case .spam: return "marked as spam"
-        default: return nil
+        case .spam: return folderRole == "junk"
+        case .notSpam: return folderRole != "junk"
+        default: return false
         }
     }
 

@@ -48,8 +48,8 @@ public enum MailActionService {
         case .star: return .flag
         case .unstar: return .unflag
         case .archive: return .archive
-        case .moveToJunk: return .spam
-        case .notJunk: return .notSpam
+        case .moveToJunk, .spam: return .spam
+        case .notJunk, .notSpam: return .notSpam
         case .delete: return .trash
         case .deleteForever: return .expunge
         case .moveTo: return targetFolderId != nil ? .move : nil

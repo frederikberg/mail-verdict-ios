@@ -226,17 +226,22 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         await page(.newer)
     }
 
-    /// "{N} Messages": the folder's or unified view's total, or its unread count while only
-    /// unread mail is listed. `nil` until that count has loaded.
+    /// "Inbox · 5": the folder or unified view with its total, or its unread count while only unread
+    /// mail is listed. The name says what the number counts: it stands above one conversation. `nil`
+    /// until that count has loaded.
     public var readerTitle: String? {
-        let count: Int?
         switch scope {
         case .folder(_, let folderId):
-            count = context.folders[folderId].map { unreadOnly ? $0.unreadCount : $0.totalCount }
+            return context.folders[folderId].map {
+                let name = folderDisplayName(
+                    imapName: $0.imapName, displayName: $0.displayName, specialUse: $0.specialUse)
+                return "\(name) · \(unreadOnly ? $0.unreadCount : $0.totalCount)"
+            }
         case .unified:
-            count = context.unifiedView.map { unreadOnly ? $0.unreadCount : $0.totalCount }
+            return context.unifiedView.map {
+                "\($0.unifiedName) · \(unreadOnly ? $0.unreadCount : $0.totalCount)"
+            }
         }
-        return count.map { "\($0) \($0 == 1 ? "Message" : "Messages")" }
     }
 
     /// Rows are projected through the ledger, so a reader paging this list needs no other record of
@@ -1128,10 +1133,6 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
     public func perform(_ action: MVMessageUIAction, on rowId: UUID, target: MVMoveTarget? = nil) {
         guard let row = row(id: rowId) else { return }
         switch action {
-        case .notSpam, .spam:
-            guard row.verdictIsSpam != nil else { return }
-            sendVerdictFeedback(row, isSpam: action == .spam)
-            return
         case .archive where isInArchive(row):
             toasts?.show(MVToast(variant: .info, message: "Already in Archive", duration: 3))
             return
@@ -1147,8 +1148,9 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         if bulk == .markUnread { Task { await MVExplicitUnreadTracker.shared.markExplicit(rowId) } }
         // A conversation row stands for every message of its conversation in this folder, so
         // taking it out of the list takes all of them, as a ticked one does in `performBulk`.
-        let expands = identity.threaded && bulk.removesFromList
-        ledger.enqueue(
+        let stays = bulk.staysInPlace(folderRole: specialUse(of: row))
+        let expands = identity.threaded && bulk.removesFromList && !stays
+        let intentId = ledger.enqueue(
             MVIntentRequest(
                 accountId: row.accountId, action: bulk, targetFolderId: targetFolderId, messageIds: [rowId],
                 delivery: expands ? .bulk(expandThreads: true) : .message,
@@ -1157,8 +1159,25 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
                 // Only ever read server-side for a permanent delete of a message already in the
                 // glacier -- ignored everywhere else, and this action always reaches here from
                 // its own already-confirmed "Delete Forever" alert.
-                confirm: action == .deleteForever, targetIsGlacier: target?.isGlacier ?? false),
-            undoToast: bulk.undoToastTitle)
+                confirm: action == .deleteForever, targetIsGlacier: target?.isGlacier ?? false, staysInPlace: stays))
+        sayWhatHappened(bulk, target: target, subject: nil, stays: stays, intentIds: [intentId])
+    }
+
+    /// Where the mail went, with Undo; or that it was ruled on and stays where it is.
+    private func sayWhatHappened(
+        _ action: MVBulkAction, target: MVMoveTarget?, subject: String?, stays: Bool, intentIds: [UUID]
+    ) {
+        if stays {
+            let ruled = action == .spam ? "marked as spam" : "marked as not spam"
+            let message = subject.map { "\($0) \(ruled)" } ?? ruled.prefix(1).uppercased() + ruled.dropFirst()
+            toasts?.show(MVToast(variant: .success, message: message, duration: 3))
+        } else if let sentence = action.movedSentence(targetName: target?.name, subject: subject) {
+            if target?.isGlacier == true {
+                ledger.say(sentence)
+            } else {
+                ledger.showUndo(sentence, for: intentIds)
+            }
+        }
     }
 
     /// Reading a conversation row clears every unread message it counts, not only the newest one
@@ -1169,20 +1188,6 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
             MVIntentRequest(
                 accountId: row.accountId, action: .markRead, messageIds: [row.id],
                 delivery: .conversationRead(folderIds: scopeFolderIds), originFolderIds: [row.id: row.folderId]))
-    }
-
-    private func sendVerdictFeedback(_ row: MessageSummary, isSpam: Bool) {
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.backend.sendVerdictFeedback(messageId: row.id, accountId: row.accountId, isSpam: isSpam)
-                self.toasts?.show(MVToast(variant: .success, message: "Thanks — feedback recorded", duration: 3))
-            } catch {
-                self.showError("Could not send feedback: \(error.mvUserMessage)")
-            }
-            // A ruling can move the message.
-            self.requestRefresh()
-        }
     }
 
     /// A conversation row counting unread messages besides its own.
@@ -1273,7 +1278,8 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         if current.predicate != nil {
             toasts?.show(
                 MVToast(
-                    variant: .info, message: "Applying \(action.phrase) to \(count) messages — this can take a while",
+                    variant: .info,
+                    message: "Applying \(action.phrase) to \(MVCount.messages(count)) — this can take a while",
                     duration: 6
                 )
             )
@@ -1314,14 +1320,15 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
                     seenThrough: plan.request.expandThreads ? conversationBound(for: planOriginals) : nil,
                     confirm: confirmed, targetIsGlacier: target?.isGlacier ?? false))
         }
-        if let phrase = action.bulkUndoPhrase, !intentIds.isEmpty {
+        if !intentIds.isEmpty {
             // Offered at once, like a single action's: undoing what has not been sent yet simply
             // cancels it. A conversation row counts as one conversation, whatever it expands to.
             let count = ids.count
             let noun =
                 identity.threaded
                 ? (count == 1 ? "conversation" : "conversations") : (count == 1 ? "message" : "messages")
-            ledger.showUndo("\(count) \(noun) \(phrase)", for: intentIds)
+            sayWhatHappened(
+                action, target: target, subject: "\(count) \(noun)", stays: false, intentIds: intentIds)
         }
     }
 
@@ -1355,7 +1362,9 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
             let unread = context.folders[folderId]?.unreadCount ?? 0
             if unread > 0 {
                 toasts?.show(
-                    MVToast(variant: .info, message: "Marking \(unread) messages — this can take a while", duration: 5)
+                    MVToast(
+                        variant: .info, message: "Marking \(MVCount.messages(unread)) — this can take a while",
+                        duration: 5)
                 )
             }
             _ = try await backend.sendBulkAction(
