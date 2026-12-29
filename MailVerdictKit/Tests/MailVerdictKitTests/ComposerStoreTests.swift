@@ -156,6 +156,38 @@ final class ComposerStoreTests: XCTestCase {
         XCTAssertEqual(store.phase, .loadFailed("The cancelled message could not be found."))
     }
 
+    /// Undo after Send, and the composer closed before it has even loaded: the mail exists nowhere else, so
+    /// it stands on the phone at once.
+    func testAnUndoneSendIsKeptBeforeTheComposerHasLoaded() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recovery = ComposeRecoveryStore(directory: directory)
+        let row = PendingSendResponse(
+            id: UUID(), accountId: accountId, sendAfter: Date(), createdAt: Date(), fromAddr: "me@example.com",
+            to: ["ann@example.com"], cc: nil, bcc: nil, subject: "Lunch", bodyHtml: "<p>At one?</p>", inReplyTo: nil,
+            references: nil, replacesMessageId: nil)
+        var waiting = dependencies(recorder: Recorder(), recovery: recovery)
+        waiting.listAccounts = {
+            try await Task.sleep(for: .seconds(3600))
+            return []
+        }
+        let store = ComposerStore(
+            intent: ComposeIntent(kind: .undoRestore(pendingSendId: row.id)), dependencies: waiting,
+            undoRestoration: UndoSendRestoration.build(row: row, fetched: []))
+        let loading = Task { await store.load() }
+        await waitUntil { !recovery.all().isEmpty }
+        XCTAssertEqual(store.phase, .loading, "closed before it loaded is the moment in question")
+        loading.cancel()
+        XCTAssertEqual(recovery.all().map(\.title), ["Message to ann@example.com"])
+
+        let loaded = ComposerStore(
+            intent: ComposeIntent(kind: .undoRestore(pendingSendId: row.id)),
+            dependencies: dependencies(recorder: Recorder(), recovery: recovery),
+            undoRestoration: UndoSendRestoration.build(row: row, fetched: []))
+        await loaded.load()
+        XCTAssertTrue(loaded.isDirty, "closing asks")
+    }
+
     /// A reopened draft asks the quote for its own inline images and downloads the attachment each
     /// `cid:` reference names, so the image goes out again as an inline attachment.
     func testReopenedDraftCarriesItsInlineImagesBack() async {

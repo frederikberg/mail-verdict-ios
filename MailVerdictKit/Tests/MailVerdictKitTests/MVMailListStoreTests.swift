@@ -404,6 +404,31 @@ final class MVMailListStoreTests: XCTestCase {
         XCTAssertFalse(segments.contains { $0.text.contains("**") })
     }
 
+    /// In Sent and Drafts every mail is from the same person, so a row says whom it goes to.
+    func testSentAndDraftsNameTheRecipient() async {
+        let backend = FakeMailListBackend()
+        let store = makeStore(backend)
+        func name(draft: Bool, to: [String]) -> String {
+            store.rowData(
+                for: MessageSummary(
+                    id: UUID(), accountId: testAccount, folderId: testUUID(702), threadId: UUID(), subject: "Lunch",
+                    fromAddr: "Me <me@example.org>", toAddrs: .array(to), receivedAt: testReceivedBase, isDraft: draft,
+                    snippet: nil, mirroredAt: testReceivedBase)
+            ).senderName
+        }
+        XCTAssertEqual(name(draft: false, to: ["anna@example.org"]), "Me", "any other folder shows who wrote")
+        backend.folderList = [
+            FolderResponse(
+                id: testUUID(702), accountId: testAccount, imapName: "Sent", displayName: nil, specialUse: "sent",
+                mailboxId: nil, backfillTotal: nil, idleStatus: nil, lastSyncedAt: nil, syncError: nil, createdAt: nil)
+        ]
+        await store.start()
+        XCTAssertEqual(name(draft: false, to: ["Anna Mueller <anna@example.org>"]), "To: Anna Mueller")
+        XCTAssertEqual(name(draft: false, to: ["a@x.org", "B <b@x.org>", "c@x.org"]), "To: a@x.org, B +1")
+        XCTAssertEqual(name(draft: false, to: []), "Hidden recipients")
+        XCTAssertEqual(name(draft: true, to: []), "No recipient yet")
+    }
+
     /// An arrival never enters a window that does not start at the newest message; it is
     /// counted for the capsule, and the jump replaces the window with the newest page.
     func testArrivalsAboveAWindowAwayFromTheNewestEdgeAreCountedNotAdded() async {

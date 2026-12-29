@@ -1097,15 +1097,31 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         rows.first { $0.id == id }
     }
 
+    /// The person a row is about: who wrote a mail, and in Sent and Drafts who it goes to, since every
+    /// mail there is from the same person.
+    private func counterpart(of row: MessageSummary) -> (name: String, address: String?) {
+        guard isDraft(row) || specialUse(of: row) == "sent" else {
+            return (extractSenderName(row.fromAddr), row.fromAddr)
+        }
+        let recipients = row.toAddrs?.addresses ?? []
+        guard let first = recipients.first else {
+            return (isDraft(row) ? "No recipient yet" : "Hidden recipients", row.fromAddr)
+        }
+        let names = recipients.prefix(2).map { $0.contains("<") ? extractSenderName($0) : $0 }
+        let more = recipients.count > 2 ? " +\(recipients.count - 2)" : ""
+        return ("To: \(names.joined(separator: ", "))\(more)", first)
+    }
+
     public func rowData(for row: MessageSummary, now: Date = Date()) -> MVMailRowData {
-        .plain(
-            id: row.id, isUnread: Self.isRowUnread(row), senderName: extractSenderName(row.fromAddr),
+        let shown = counterpart(of: row)
+        return .plain(
+            id: row.id, isUnread: Self.isRowUnread(row), senderName: shown.name,
             dateText: MVDateFormat.relativeDate(row.receivedAt, now: now), pendingSync: row.pendingSync,
             subject: row.subject ?? "(no subject)", threadCount: identity.threaded ? row.threadCount : nil,
             isAnswered: row.isAnswered, hasAttachments: row.hasAttachments, verdictIsSpam: row.verdictIsSpam == true,
             isStarred: row.isFlagged, snippet: row.snippet, snippetMarksMatches: isFilterActive,
-            avatarIdentity: row.fromAddr.map(extractEmail) ?? extractSenderName(row.fromAddr),
-            avatarPhoto: context.avatarPhotos[extractEmail(row.fromAddr).lowercased()],
+            avatarIdentity: shown.address.map(extractEmail) ?? shown.name,
+            avatarPhoto: context.avatarPhotos[extractEmail(shown.address).lowercased()],
             unifiedAccountEmoji: isUnified ? context.accounts[row.accountId]?.emoji : nil,
             actionState: ledger.rowState(for: row.id)
         )

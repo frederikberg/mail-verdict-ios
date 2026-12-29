@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - "Ask before changes" is a menu that says what on and off mean.
 - Search results no longer jump back to the first page while you read on; New Results is offered instead.
 - Titles in the calendar's grids never break inside a word, and a quarter of an hour carries its name.
+- Sent and Drafts show whom a mail goes to instead of your own name.
 - Editing an account names every field.
 - At the largest text sizes: an invitation can be declined from the mail, the choice to mail guests comes
   before the button that mails them, tickets show their day, counts stand under a mailbox's name, and
@@ -69,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   earlier mailbox back or to set up the new one.
 - Signing out also ends the sign-in on the server, from the set-up screens too.
 - The buttons on the assistant's cards show their words, also where you approve a change or a mail.
+- A mail taken back with Undo is kept on the phone at once, also when the composer is closed before it has
+  loaded.
 - The card about a single way in shows after the server was found locked.
 - An address book read that was cut short starts over when the server no longer knows where it stopped.
 

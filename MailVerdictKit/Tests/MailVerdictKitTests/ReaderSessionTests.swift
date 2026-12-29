@@ -463,7 +463,7 @@ final class ReaderSessionTests: XCTestCase {
     }
 
     /// The other unread mail of a conversation stands unfolded, and is read only once it was on the
-    /// screen; marked unread by hand afterwards, it stays unread however often it is scrolled past.
+    /// screen; one marked unread by hand stays unread however often it is scrolled past.
     func testAnotherUnreadMailIsUnfoldedAndReadOnlyOnceItWasOnTheScreen() async throws {
         let (session, _) = try await openConversation()
         let page = session.document(for: a).html
@@ -481,9 +481,17 @@ final class ReaderSessionTests: XCTestCase {
         XCTAssertTrue(
             marks.contains(.setUnread(elementId: ConversationDocumentBuilder.messageElementId(b), false)))
 
+        // The open mail, marked unread by hand while it stands there, stays unread.
+        let before = ReaderRouteStub.recorded.filter { $0 == actionPath(a) }.count
+        await session.setRead(false)
+        let unread = await waitUntil {
+            ReaderRouteStub.recorded.filter { $0 == self.actionPath(self.a) }.count == before + 1
+        }
+        XCTAssertTrue(unread)
         session.messagesOnScreen([a, b], for: a)
         session.messagesOnScreen([b], for: a)
         await Task.yield()
+        XCTAssertEqual(session.currentPrimary?.isSeen, false)
         XCTAssertEqual(ReaderRouteStub.recorded.filter { $0 == actionPath(b) }.count, 1)
     }
 

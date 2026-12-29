@@ -219,6 +219,14 @@ final class CalendarGridTests: XCTestCase {
         XCTAssertEqual(conference.map { [$0.startColumn, $0.endColumn] }, [0, 1])
     }
 
+    /// Half an hour over midnight stands in both days' columns, never as a bar over two days.
+    func testAShortEventOverMidnightIsNoAllDayBar() async {
+        let store = await makeStore([CalendarFixture.timed(7, "Call", "2026-12-22T23:48", "2026-12-23T00:18")])
+        let week = page(store, from: CalendarFixture.day("2026-12-22"), columns: 3)
+        XCTAssertTrue(week.allDay.isEmpty)
+        XCTAssertEqual(week.columns.map { $0.blocks.map(\.title) }, [["Call"], ["Call"], []])
+    }
+
     // MARK: - The all-day area
 
     /// Midnight UTC of `day` to midnight UTC `days` later: an all-day event on the wire.
