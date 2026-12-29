@@ -22,15 +22,15 @@
 
         /// The page with a message over it, shown for as long as the picture takes.
         private static func message(_ id: String, _ text: String, undo: Bool) -> MVScreenshotEntry {
-            MVScreenshotEntry(id: id, destination: .route(conversation)) { environment, _ in
+            let toast = MVToast(
+                variant: undo ? .success : .info, message: text, duration: 120, actionTitle: undo ? "Undo" : nil,
+                action: undo ? { @Sendable () -> Void in } : nil)
+            return MVScreenshotEntry(id: id, destination: .route(conversation)) { environment, _ in
                 guard await ReaderDebugHook.waitUntilLoaded() else {
                     await neverReady()
                     return
                 }
-                environment.toasts.show(
-                    MVToast(
-                        variant: undo ? .success : .info, message: text, duration: 120,
-                        actionTitle: undo ? "Undo" : nil, action: undo ? {} : nil))
+                environment.toasts.show(toast)
                 try? await Task.sleep(nanoseconds: 600_000_000)
             }
         }
