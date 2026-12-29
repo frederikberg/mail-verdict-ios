@@ -14,15 +14,23 @@ struct MailKeyKeeping: View {
     let onOffered: () -> Void
     @Binding var pdf: MailKeyPDFFile?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var copied = false
     @State private var problem: String?
 
+    /// Whole at every text size: on two lines, broken between two groups, where one is too narrow.
+    private var shownKey: String {
+        guard typeSize.isAccessibilitySize else { return mailKey.text }
+        let groups = mailKey.text.split(separator: "-")
+        return groups.prefix(3).joined(separator: "-") + "-\n" + groups.dropFirst(3).joined(separator: "-")
+    }
+
     var body: some View {
         Section {
-            Text(mailKey.text)
+            Text(shownKey)
                 .font(.system(.title3, design: .monospaced).weight(.semibold))
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .privacySensitive()
