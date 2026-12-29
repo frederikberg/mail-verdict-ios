@@ -5,7 +5,7 @@ import SwiftUI
 /// pause; the rest is `MVDeviceSetupStore`'s steps, one plain screen each.
 struct DeviceSetupScreen: View {
     let environment: AppEnvironment
-    let store: MVDeviceSetupStore
+    @Bindable var store: MVDeviceSetupStore
 
     @State private var typed = ""
     @State private var pdf: MailKeyPDFFile?
@@ -64,6 +64,8 @@ struct DeviceSetupScreen: View {
             mailKeyForm(mailKey)
         case .choosing:
             choice
+        case .unfinished:
+            unfinished
         case .waiting(let request):
             waiting(request)
         case .notLetIn(let expired):
@@ -94,7 +96,7 @@ struct DeviceSetupScreen: View {
         Form {
             Section {
                 Text(
-                    "Your mail on this server is locked with a key only you hold. You need it only to set up a new device when no other device is at hand."
+                    "Your mail on this server is encrypted. This key opens it on a new device when no other device is at hand."
                 )
             }
             MailKeyKeeping(
@@ -113,15 +115,22 @@ struct DeviceSetupScreen: View {
             if store.kept == .proven {
                 Section { Label("Saved and checked", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
             }
+            if !store.aiProviders.isEmpty {
+                Section {
+                    Toggle(isOn: $store.usesAi) {
+                        Text(
+                            "Use AI features: my mail may be sent to \(MVAiProviderWords.usesText(store.aiProviders)).")
+                    }
+                    .accessibilityIdentifier("setup-ai-providers")
+                } footer: {
+                    Text("You can change this at any time under Settings, Security.")
+                }
+            }
             ProblemLine(text: store.problem)
             Section {
-                Button {
-                    store.finishWithMailKey()
-                } label: {
-                    Text("Continue").bold().frame(maxWidth: .infinity)
-                }
-                .disabled(!store.canContinue || store.isBusy)
-                .accessibilityIdentifier("mail-key-continue")
+                CentredButton(title: "Continue", isBusy: store.isBusy) { Task { await store.finishWithMailKey() } }
+                    .disabled(!store.canContinue || store.isBusy)
+                    .accessibilityIdentifier("mail-key-continue")
             } footer: {
                 if !store.canContinue {
                     Text("Save it in Passwords or as a PDF to go on. A copy alone is easily lost.")
@@ -172,6 +181,25 @@ struct DeviceSetupScreen: View {
         .accessibilityIdentifier("device-setup-choice")
     }
 
+    private var unfinished: some View {
+        Form {
+            Section {
+                Text(
+                    "Setting up your mailbox was begun in another browser or on another device, and never finished. Finish it there, or set it up here instead."
+                )
+            }
+            ProblemLine(text: store.problem)
+            Section {
+                CentredButton(title: "Set Up Here", isBusy: store.isBusy) { Task { await store.setUpHere() } }
+                    .disabled(store.isBusy)
+                    .accessibilityIdentifier("device-setup-here")
+            } footer: {
+                Text("A Mail Key you saw there opens nothing any more once you set it up here.")
+            }
+        }
+        .navigationTitle("Set Up Here?")
+    }
+
     private func waiting(_ request: DeviceApprovalRequest) -> some View {
         VStack(spacing: 24) {
             Spacer()
@@ -180,11 +208,13 @@ struct DeviceSetupScreen: View {
                 .monospacedDigit()
                 .accessibilityLabel(request.digits.map(String.init).joined(separator: " "))
                 .accessibilityIdentifier("device-setup-digits")
-            Text("Open MailVerdict on your other device and type these two digits there.")
-                .multilineTextAlignment(.center)
+            Text(
+                "Open MailVerdict on another device that is set up, and type these two digits there. It asks by itself."
+            )
+            .multilineTextAlignment(.center)
             HStack(spacing: 8) {
                 ProgressView()
-                Text("Waiting until \(request.expiresAt, format: .dateTime.hour().minute())")
+                Text("Waiting until \(MVDateFormat.time(request.expiresAt))")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -207,14 +237,10 @@ struct DeviceSetupScreen: View {
                 )
             }
             Section {
-                Button(action: enter) {
-                    HStack {
-                        Spacer()
-                        if store.isBusy { ProgressView() } else { Text("Continue").bold() }
-                        Spacer()
-                    }
-                }
-                .disabled(typed.isEmpty || store.isBusy)
+                CentredButton(title: "Continue", isBusy: store.isBusy, action: enter)
+                    .disabled(typed.isEmpty || store.isBusy)
+            }
+            Section {
                 Button("Other Ways") { if earlier == nil { store.chooseAgain() } else { restart() } }
                     .disabled(store.isBusy)
             }
@@ -231,7 +257,7 @@ struct DeviceSetupScreen: View {
         Form {
             Section {
                 Text(
-                    "You started over on \(parked.parkedAt, format: .dateTime.day().month(.wide).year()), and your earlier mailbox was set aside. This iPhone still opens it."
+                    "Your earlier mailbox was set aside on \(MVDateFormat.day(parked.parkedAt)). This iPhone still opens it."
                 )
                 Button {
                     Task { await store.reopen() }
@@ -284,11 +310,17 @@ private struct StartOverView: View {
         Form {
             Section {
                 Text(
-                    "Without another device or your Mail Key nobody can open this mailbox, not even whoever runs the server. You can start over with an empty one."
+                    "Without another device or your Mail Key, this mailbox stays locked. You can start over with an empty one."
                 )
             }
-            Section("Comes Back") {
-                Label(summary.staysLine, systemImage: "checkmark.circle").foregroundStyle(.primary)
+            if summary.accounts > 0 {
+                Section {
+                    Label(summary.staysLine, systemImage: "checkmark.circle").foregroundStyle(.primary)
+                } header: {
+                    Text("Comes Back")
+                } footer: {
+                    Text("From your mail provider, once you add your accounts again.")
+                }
             }
             if !summary.setAsideLines.isEmpty {
                 Section {
@@ -313,6 +345,23 @@ private struct StartOverView: View {
             Button("Start Over", role: .destructive) { Task { await store.startOver() } }
         } message: {
             Text("You add your mail accounts again afterwards. The old mailbox is set aside, not deleted.")
+        }
+    }
+}
+
+/// A form's one way on. It stands in a section of its own: a list insets the line under a centred label
+/// from the label, which beside a button that starts at the edge looks broken.
+struct CentredButton: View {
+    let title: String
+    var isBusy = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if isBusy { ProgressView() } else { Text(title).bold() }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 }

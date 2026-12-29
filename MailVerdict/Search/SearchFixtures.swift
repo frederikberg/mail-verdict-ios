@@ -10,11 +10,13 @@ import MailVerdictKit
         /// reach into a screen's `@State`, so this is how it finds the instance to reload once
         /// fixture routes exist. Weak: a screen that goes away must not keep its store alive.
         @MainActor static weak var activeStore: SearchStore?
+        /// Whether the server says it has not looked at all the mail yet.
+        nonisolated(unsafe) static var isCatchingUp = false
 
         static func registerIfNeeded() {
             guard MVFixtureLaunch.isEnabled() else { return }
 
-            register(.get, "/api/search", response)
+            register(.post, "/api/search", response)
         }
 
         private static var response: SearchResponse {
@@ -39,11 +41,11 @@ import MailVerdictKit
                         mirroredAt: Date(timeIntervalSinceNow: -7200), hasAttachments: false, verdictIsSpam: false
                     ),
                 ],
-                hasMore: false, nextCursor: nil, query: "invoice", total: 2
+                hasMore: false, nextCursor: nil, query: "invoice", total: 2, catchingUp: isCatchingUp
             )
         }
 
-        private enum Method: String { case get = "GET" }
+        private enum Method: String { case post = "POST" }
 
         /// Encodes eagerly and captures the resulting `Data`, not `value` itself — `T: Encodable`
         /// says nothing about `Sendable`, and the fixture body closure is `@Sendable`. Caught only

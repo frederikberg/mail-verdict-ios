@@ -77,6 +77,7 @@ struct SearchScreen: View {
     private var searchContent: some View {
         VStack(spacing: 0) {
             chipBar
+            notices
             resultsArea
         }
         .navigationTitle("Search")
@@ -315,9 +316,34 @@ struct SearchScreen: View {
         case .error(let message):
             ErrorStateView(message: message) { Task { await store.runSearch() } }
         case .noResults:
-            EmptyStateView(systemImage: "magnifyingglass", message: "No results found")
+            EmptyStateView(
+                systemImage: "magnifyingglass", message: SearchSupport.noResultsText(catchingUp: store.isCatchingUp))
         case .results:
             resultsList
+        }
+    }
+
+    /// What to know about the answer on screen, an empty one included.
+    @ViewBuilder
+    private var notices: some View {
+        let isUnavailable = store.hasSearched && store.semanticState == .unavailable
+        if isUnavailable || store.isCatchingUp {
+            VStack(alignment: .leading, spacing: 6) {
+                if isUnavailable {
+                    let isOff = connection.aiProviders.isOff("search")
+                    Text(SearchSupport.semanticNotice(isOff: isOff))
+                        .accessibilityIdentifier("search-semantic-unavailable")
+                    if isOff { Button("Change That") { environment.navigationPath.append(.security) } }
+                }
+                if store.isCatchingUp {
+                    Text(SearchSupport.catchingUpNotice).accessibilityIdentifier("search-catching-up")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.bottom, 8)
         }
     }
 
@@ -326,9 +352,7 @@ struct SearchScreen: View {
         switch store.semanticState {
         case .pending:
             Text("Searching by meaning…")
-        case .unavailable:
-            Text("Semantic search is unavailable right now")
-        case .settled:
+        case .settled, .unavailable:
             if let total = store.total {
                 Text("\(total) results")
             }

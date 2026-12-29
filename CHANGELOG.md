@@ -17,10 +17,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Settings > Security: your ways back in, your devices, the Mail Key, agent keys, and who unlocked the
   server after a restart. A lost device is removed with all locks changed.
 - While the server catches up, lists show what is saved on the phone and say since when.
+- A set-up begun on another device and never finished can be taken over here.
+- Your mail goes to an AI provider only once you agreed: a switch at set-up, one question on Mailboxes,
+  and switches under Settings > Security. Where search by meaning or the assistant is off for that reason,
+  it says so and offers the way back.
+- Security lists devices that are signed in but were never let in, changes all locks, and shows what the
+  operator can see.
+- Search says when the server is still catching up, and fills in by itself.
 
 ### Changed
 
 - The app needs MailVerdict 11 on the server.
+- What you search for, write to or name is sent in the body of a request, never in its address.
+- A mail that may have been sent is called that, never "failed" or "could not be sent".
+- An event can be moved only to calendars of its own calendar account; the server refuses the others.
+
+### Fixed
+
+- A mailbox started over on another device no longer leaves this iPhone stuck: it offers to bring the
+  earlier mailbox back or to set up the new one.
+- Signing out also ends the sign-in on the server, from the set-up screens too.
+- The card about a single way in shows after the server was found locked.
+- An address book read that was cut short starts over when the server no longer knows where it stopped.
 
 ## [0.29.9] - 2026-12-26
 

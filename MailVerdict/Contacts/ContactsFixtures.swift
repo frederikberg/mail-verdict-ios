@@ -59,13 +59,13 @@ import UIKit
                     lastExchangedAt: Date().addingTimeInterval(-9 * 24 * 60 * 60)),
             ]
             let recentData = (try? encoder.encode(recent)) ?? Data()
-            MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/search") { recentData }
+            MVFixtureURLProtocol.register(method: "POST", path: "/api/contacts/search") { recentData }
             // Each person's page shows their own mail: Lena's two addresses each find theirs, and
             // anyone else's finds none.
             let mailByAddress = mailWithLena().mapValues { (try? encoder.encode($0)) ?? Data() }
             let noMail = (try? encoder.encode(searchResponse([], query: "", total: 0))) ?? Data()
-            MVFixtureURLProtocol.registerAnswering(method: "GET", path: "/api/search") { url in
-                queryValues(url, "q").lazy.compactMap { mailByAddress[$0.lowercased()] }.first ?? noMail
+            MVFixtureURLProtocol.registerAnswering(method: "POST", path: "/api/search") { sent in
+                asked(sent, "q").lazy.compactMap { mailByAddress[$0.lowercased()] }.first ?? noMail
             }
             // The row of faces: the contacts last mailed with, newest first.
             let corpus = CalendarContactsFixtureCorpus.make()
@@ -84,20 +84,18 @@ import UIKit
             MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/recent") { recentContactsData }
             let eventsData = (try? encoder.encode(eventsWithLena(corpus))) ?? Data()
             let noEvents = (try? encoder.encode(EventSearchResponse(hits: []))) ?? Data()
-            MVFixtureURLProtocol.registerAnswering(method: "GET", path: "/api/calendar/events/search") { url in
-                let asked = Set(queryValues(url, "attendee").map { $0.lowercased() })
-                return asked.isDisjoint(with: lenasAddresses) ? noEvents : eventsData
+            MVFixtureURLProtocol.registerAnswering(method: "POST", path: "/api/calendar/events/search") { sent in
+                let people = Set(asked(sent, "attendee").map { $0.lowercased() })
+                return people.isDisjoint(with: lenasAddresses) ? noEvents : eventsData
             }
         }
 
         static let lenasAddresses: Set<String> = ["lena.hofmann@example.com", "lena@studio-kaltwasser.example.org"]
 
-        /// Every value of one query parameter of a request.
-        private static func queryValues(_ url: URL?, _ name: String) -> [String] {
-            guard let url, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
-                return []
-            }
-            return items.filter { $0.name == name }.compactMap(\.value)
+        /// What a request's body asks under one name: a word, or a list of them.
+        private static func asked(_ sent: Data, _ name: String) -> [String] {
+            let body = (try? JSONSerialization.jsonObject(with: sent)) as? [String: Any]
+            return body?[name] as? [String] ?? (body?[name] as? String).map { [$0] } ?? []
         }
 
         /// The person's next events as the server's search finds them: a lunch tomorrow and the

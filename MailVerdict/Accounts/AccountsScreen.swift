@@ -33,7 +33,7 @@ struct AccountsScreen: View {
                 }
             }
             .sheet(isPresented: $showingAddSheet) {
-                AccountFormView(mode: .create, notice: connection.assistant.setupUnavailableText) { input in
+                AccountFormView(mode: .create, notice: connection.assistant.formOnlyText) { input in
                     try await store.createAccount(input)
                 }
             }

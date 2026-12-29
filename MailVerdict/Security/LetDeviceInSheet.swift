@@ -30,7 +30,8 @@ struct LetDeviceInSheet: View {
                     }
                 } else {
                     Section {
-                        TextField("Two digits", text: $digits)
+                        // A prompt as large as the digits themselves would read as a headline.
+                        TextField("The two digits it shows", text: $digits, prompt: Text("– –"))
                             .font(.system(size: 44, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .multilineTextAlignment(.center)
@@ -48,17 +49,11 @@ struct LetDeviceInSheet: View {
                         Text("The Digits It Shows")
                     }
                     Section {
-                        Button {
-                            Task { await letIn() }
-                        } label: {
-                            HStack {
-                                Spacer()
-                                if isBusy { ProgressView() } else { Text("Let It In").bold() }
-                                Spacer()
-                            }
-                        }
-                        .disabled(digits.count != 2 || isBusy)
-                        .accessibilityIdentifier("let-in-confirm")
+                        CentredButton(title: "Let It In", isBusy: isBusy) { Task { await letIn() } }
+                            .disabled(digits.count != 2 || isBusy)
+                            .accessibilityIdentifier("let-in-confirm")
+                    }
+                    Section {
                         Button("No, That Is Not Mine", role: .destructive) {
                             Task {
                                 await waysIn.refuse(device)

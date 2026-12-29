@@ -38,13 +38,6 @@ struct AssistantChatListScreen: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .alert("Before your first chat", isPresented: showsProviderNotice) {
-                Button("OK") { Task { await status.acknowledgeProviderNotice() } }
-            } message: {
-                Text(
-                    "What you ask, and the mail the assistant reads to answer, is sent to "
-                        + "\(status.state?.provider ?? "the AI provider") to produce the answer.")
-            }
             .refreshable { await store.load() }
             .task {
                 store.subscribeToLive(connection.liveEventHub)
@@ -69,7 +62,7 @@ struct AssistantChatListScreen: View {
                 EmptyStateView(
                     systemImage: AssistantSymbols.assistant,
                     message: store.query.isEmpty ? "No chats yet" : "No chat matches",
-                    actionTitle: store.query.isEmpty ? "Start one" : nil
+                    actionTitle: store.query.isEmpty && !status.waitsForAgreement ? "Start one" : nil
                 ) { newChat() }
             } else {
                 List {
@@ -114,19 +107,26 @@ struct AssistantChatListScreen: View {
     }
 
     private var newChatBar: some View {
-        Button(action: newChat) {
-            HStack {
-                if creating { ProgressView() } else { Image(systemName: AssistantSymbols.newChat) }
-                Text("New Chat")
+        VStack(spacing: 12) {
+            if status.waitsForAgreement {
+                AssistantProviderNotice(status: status, providers: connection.aiProviders)
+                    .padding()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
-            .frame(maxWidth: .infinity)
+            Button(action: newChat) {
+                HStack {
+                    if creating { ProgressView() } else { Image(systemName: AssistantSymbols.newChat) }
+                    Text("New Chat")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(creating || !status.isAvailable || status.waitsForAgreement)
+            .accessibilityIdentifier("assistant-new-chat")
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .disabled(creating || !status.isAvailable)
         .padding(.horizontal)
         .padding(.bottom, 8)
-        .accessibilityIdentifier("assistant-new-chat")
     }
 
     private func newChat() {
@@ -142,10 +142,6 @@ struct AssistantChatListScreen: View {
         Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
     }
 
-    private var showsProviderNotice: Binding<Bool> {
-        Binding(
-            get: { status.showsProviderNotice }, set: { _ in })
-    }
 }
 
 private struct AssistantChatRow: View {
@@ -160,7 +156,7 @@ private struct AssistantChatRow: View {
                 HStack {
                     Text(chat.title).font(.body.weight(.medium)).lineLimit(1)
                     Spacer()
-                    Text(chat.updatedAt, format: .dateTime.hour().minute())
+                    Text(MVDateFormat.relativeDate(chat.updatedAt))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text(chat.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)

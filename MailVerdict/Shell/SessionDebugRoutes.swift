@@ -38,9 +38,12 @@
                 guard MVWalkLaunch.isEnabled() else { return notAWalk }
                 let isDone = DispatchQueue.main.sync {
                     MainActor.assumeIsolated {
-                        AppEnvironment.shared.deviceSetup?.savedAsPDF()
-                        AppEnvironment.shared.deviceSetup?.finishWithMailKey()
-                        return AppEnvironment.shared.deviceSetup.map { $0.step == .done } ?? true
+                        guard let setup = AppEnvironment.shared.deviceSetup else {
+                            return AppEnvironment.shared.connection != nil
+                        }
+                        setup.savedAsPDF()
+                        Task { await setup.finishWithMailKey() }
+                        return false
                     }
                 }
                 return .message(isDone ? "set up" : "still at the set-up; ask again", status: isDone ? 200 : 409)

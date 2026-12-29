@@ -50,6 +50,15 @@ step_0() {
   check 00 "the Keychain kept the sign-in (status $(field "$OUT/00-session-after.json" .credential.lastKeychainWriteStatus))" \
     test "$(field "$OUT/00-session-after.json" .credential.lastKeychainWriteStatus)" = 0
 
+  # A new person meets their Mail Key first; the mailbox opens once it was kept.
+  local set_up=""
+  for _ in $(seq 1 20); do
+    set_up=$(bridge /session/set-up -X POST -o /dev/null -w '%{http_code}' 2> /dev/null)
+    [ "$set_up" = 200 ] && break
+    sleep 2
+  done
+  check 00 "the set-up leads to the mailbox ($set_up)" test "$set_up" = 200
+
   sleep 8
   shot 01 after-sign-in
   state 01 shell /shell/state

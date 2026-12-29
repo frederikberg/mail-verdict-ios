@@ -11,7 +11,22 @@ import MailVerdictKit
             MVScreenshotEntry(
                 id: "search-with-results", destination: .route(.search(initialQuery: "invoice")),
                 prepare: { _, _ in await loadFixtures() }
-            )
+            ),
+            MVScreenshotEntry(
+                id: "search-catching-up", destination: .route(.search(initialQuery: "invoice")),
+                prepare: { _, connection in
+                    MVFixtureURLProtocol.register(method: "POST", path: "/api/embeddings/search", status: 503) {
+                        Data(#"{"detail":"semantic_unavailable"}"#.utf8)
+                    }
+                    connection.aiProviders.show([
+                        AiProvider(address: "api.openai.com", name: "OpenAI", purposes: ["search"], agreed: false)
+                    ])
+                    SearchFixtures.isCatchingUp = true
+                    await loadFixtures()
+                    guard let store = SearchFixtures.activeStore else { return }
+                    await store.updateContext(SearchContext(mode: .semantic, query: "invoice"))
+                }
+            ),
         ]
 
         @MainActor

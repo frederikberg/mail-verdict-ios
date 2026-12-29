@@ -114,9 +114,9 @@ struct MailKeyPDFFile: Identifiable {
                 code.draw(in: CGRect(x: left, y: 180, width: 180, height: 180))
             }
             let words = """
-                Your mail on \(serverURL) is locked with a key only you hold.
+                Your mail on \(serverURL) is encrypted. This key opens it on a new device when no other \
+                device of yours is at hand.
 
-                You need this one only to set up a new device when no other device of yours is at hand. \
                 Sign in as \(account), choose "Use your Mail Key", and type it or scan the code.
 
                 Keep this page where you keep important papers. If it is lost, make a new Mail Key in \

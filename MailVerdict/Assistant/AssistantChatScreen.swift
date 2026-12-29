@@ -138,7 +138,7 @@ struct AssistantChatScreen: View {
                     }
                 #endif
                 AssistantComposer(
-                    store: store, status: status, focused: $composerFocused,
+                    store: store, status: status, providers: connection.aiProviders, focused: $composerFocused,
                     openKeys: { sheet = .keys },
                     openOrigin: { chip in itemActions.openChip(chip) }
                 )
@@ -394,6 +394,7 @@ enum AssistantChatSheet: Identifiable {
 struct AssistantComposer: View {
     @Bindable var store: AssistantChatStore
     let status: AssistantStatusStore
+    let providers: MVAiProvidersStore
     var focused: FocusState<Bool>.Binding
     let openKeys: @MainActor () -> Void
     let openOrigin: @MainActor (AssistantChip) -> Void
@@ -406,6 +407,7 @@ struct AssistantComposer: View {
             if let unavailable = status.unavailableText {
                 Text(unavailable).font(.footnote).foregroundStyle(.orange)
             }
+            AssistantProviderNotice(status: status, providers: providers)
             if let origin = store.originChip {
                 HStack(spacing: 6) {
                     Text("About").font(.footnote).foregroundStyle(.secondary)
@@ -464,7 +466,7 @@ struct AssistantComposer: View {
                             Image(systemName: AssistantSymbols.send).font(.title2)
                         }
                     }
-                    .disabled(!store.canSend || !status.isAvailable)
+                    .disabled(!store.canSend || !status.isAvailable || status.waitsForAgreement)
                     .accessibilityLabel("Send")
                 }
             }

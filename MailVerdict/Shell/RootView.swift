@@ -200,6 +200,8 @@ private struct ConnectedShell: View {
             RulesScreen(environment: environment, connection: connection)
         case .security:
             SecurityScreen(environment: environment, connection: connection)
+        case .operatorView:
+            OperatorViewScreen(environment: environment, connection: connection)
         case .accessKeys:
             AccessKeysScreen(environment: environment, connection: connection)
         case .assistant:
