@@ -134,7 +134,12 @@ struct MailboxesScreen: View {
                     DeadOutboxBannerRow(text: bannerText) { environment.navigationPath.append(.accounts) }
                 }
 
-                WaysInCard(environment: environment, waysIn: connection.waysIn)
+                // One thing at a time: the question about AI providers goes first.
+                if connection.aiProviders.open.isEmpty {
+                    WaysInCard(environment: environment, waysIn: connection.waysIn)
+                } else {
+                    Section { AiProviderQuestion(store: connection.aiProviders) }
+                }
                 assistantSection
                 calendarSetupSection
                 unifiedSection
@@ -157,7 +162,10 @@ struct MailboxesScreen: View {
         if case .catchingUp = connection.reachability,
             let notice = MVOfflineNotice.make(reachability: connection.reachability, savedAt: nil)
         {
-            OfflineCapsule(notice: notice).accessibilityIdentifier("mailboxes-catching-up")
+            OfflineCapsule(notice: notice)
+                // Clear of the first row, which it stands above here rather than over.
+                .padding(.bottom, 12)
+                .accessibilityIdentifier("mailboxes-catching-up")
         }
     }
 

@@ -66,15 +66,14 @@ struct AssistantSetupScreen: View {
                     }
                 }
                 .disabled(
-                    form.problem != nil || starting || !connection.assistant.isAvailable
-                        || connection.assistant.setupUnavailableText != nil)
+                    form.problem != nil || starting || connection.assistant.formOnlyText != nil)
                 if let problem = form.problem, form.kind == .calendarAndContacts || !form.email.isEmpty {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let failure {
                     Text(failure).font(.footnote).foregroundStyle(.red)
                 }
-                if let unavailable = connection.assistant.unavailableText ?? connection.assistant.setupUnavailableText {
+                if let unavailable = connection.assistant.formOnlyText {
                     Text(unavailable).font(.footnote).foregroundStyle(.orange)
                 }
                 if form.kind == .mail {
@@ -102,7 +101,7 @@ struct AssistantSetupScreen: View {
     }
 
     private func start() {
-        guard !starting, connection.assistant.isAvailable, connection.assistant.setupUnavailableText == nil,
+        guard !starting, connection.assistant.formOnlyText == nil,
             let request = form.request(timezone: TimeZone.current.identifier, clientId: clientId)
         else { return }
         starting = true

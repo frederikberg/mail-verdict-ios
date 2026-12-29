@@ -156,6 +156,8 @@ final class AppEnvironment {
         let prover: MVDeviceProver
         /// The person's ways in as the whole app needs them: a device waiting to be let in, the card.
         let waysIn: MVWaysInStore
+        /// Which AI providers the person's mail may go to.
+        let aiProviders: MVAiProvidersStore
         /// The "Catching up since" line.
         let catchingUp: MVCatchingUp
 
@@ -542,6 +544,9 @@ final class AppEnvironment {
             api: client, prover: prover, access: access, serverOrigin: pushServerOrigin, defaults: defaults)
         waysIn.subscribeToLive(liveEventHub)
         Task { await waysIn.load() }
+        let aiProviders = MVAiProvidersStore(api: client) { await assistant.loadState() }
+        aiProviders.subscribeToLive(liveEventHub)
+        Task { await aiProviders.load() }
         let catchingUp = MVCatchingUp()
         liveEventHub.subscribe(catchingUp)
         connection = Connection(
@@ -552,7 +557,7 @@ final class AppEnvironment {
             networkStatus: MVNetworkStatus(connectivity: connectivity),
             offlineCache: offlineCache, me: me, assistant: assistant, calendarServers: calendarServers,
             deviceBadge: deviceBadge, deviceAccess: access, prover: prover, waysIn: waysIn,
-            catchingUp: catchingUp)
+            aiProviders: aiProviders, catchingUp: catchingUp)
         lastAuthFailure = nil
         // Every launch with a stored credential comes through here, so an install that predates
         // the share extension publishes its address on first launch after the update.

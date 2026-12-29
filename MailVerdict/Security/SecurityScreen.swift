@@ -13,6 +13,7 @@ struct SecurityScreen: View {
     @State private var renaming: SetUpDevice?
     @State private var newName = ""
     @State private var removingAgent: AgentKey?
+    @State private var changingLocks = false
 
     private enum SheetKind: String, Identifiable {
         case check, new
@@ -38,6 +39,7 @@ struct SecurityScreen: View {
                 #endif
                 store.subscribeToLive(connection.liveEventHub)
                 await store.reload()
+                await connection.aiProviders.load()
             }
             .onDisappear { store.unsubscribeFromLive(connection.liveEventHub) }
             .refreshable { await store.reload() }
@@ -50,7 +52,9 @@ struct SecurityScreen: View {
             .modifier(
                 RemovalQuestions(
                     store: store, removing: $removing, removingAgent: $removingAgent, renaming: $renaming,
-                    newName: $newName))
+                    newName: $newName)
+            )
+            .modifier(LocksQuestion(environment: environment, store: store, isAsking: $changingLocks))
     }
 
     private var account: String { connection.me.me?.email ?? connection.me.me?.displayName ?? "" }
@@ -64,9 +68,11 @@ struct SecurityScreen: View {
             List {
                 waysBack
                 devices
+                AiProviderSwitches(store: connection.aiProviders)
                 if !store.agentKeys.isEmpty { agents }
                 if let parked = store.state?.parked, !parked.isEmpty { earlier(parked) }
                 if !store.restarts.isEmpty { restarts }
+                rare
             }
             .disabled(store.isBusy)
         }
@@ -116,7 +122,9 @@ struct SecurityScreen: View {
         } header: {
             Text("Devices")
         } footer: {
-            Text("Each of them opens your mailbox and unlocks the server after a restart. To add one, sign in there.")
+            Text(
+                "Each device that is let in opens your mailbox and unlocks the server after a restart. To add one, sign in there."
+            )
         }
     }
 
@@ -141,7 +149,7 @@ struct SecurityScreen: View {
     private func earlier(_ parked: [UnlockState.Parked]) -> some View {
         Section {
             ForEach(parked, id: \.id) { mailbox in
-                Button("Set aside \(mailbox.parkedAt, format: .dateTime.day().month().year())") {
+                Button("Set aside \(MVDateFormat.day(mailbox.parkedAt))") {
                     environment.openEarlierMailbox(mailbox)
                 }
             }
@@ -149,6 +157,20 @@ struct SecurityScreen: View {
             Text("Earlier Mailboxes")
         } footer: {
             Text("Opens with the Mail Key it had.")
+        }
+    }
+
+    /// What is needed once in a while, at the end of the page.
+    private var rare: some View {
+        Section {
+            NavigationLink("What the Operator Can See", value: Route.operatorView)
+                .accessibilityIdentifier("security-operator-view")
+            Button("Change All Locks…") { changingLocks = true }
+                .accessibilityIdentifier("security-change-locks")
+        } footer: {
+            Text(
+                "Change all locks when somebody may have got hold of a copy of the server or of a key. Everything is encrypted with new keys; your devices and your Mail Key go on working. A lost device is removed in the list above, which changes the locks too."
+            )
         }
     }
 
@@ -184,7 +206,7 @@ private struct DeviceRow: View {
             }
             Spacer()
             Menu {
-                Button("Rename…", action: rename)
+                if device.setUp { Button("Rename…", action: rename) }
                 if !device.current { Button("Remove…", role: .destructive, action: remove) }
             } label: {
                 Image(systemName: "ellipsis.circle").accessibilityLabel("Options for \(device.shownName)")
@@ -209,14 +231,20 @@ private struct RemovalQuestions: ViewModifier {
                 "Remove \(removing?.shownName ?? "this device")?", isPresented: isPresented($removing),
                 titleVisibility: .visible, presenting: removing
             ) { device in
-                Button("I Still Have It: Remove", role: .destructive) { Task { await store.remove(device) } }
-                Button("Lost or Stolen: Remove and Change All Locks", role: .destructive) {
-                    Task { await store.removeLost(device) }
+                Button(device.setUp ? "I Still Have It: Remove" : "Remove", role: .destructive) {
+                    Task { await store.remove(device) }
                 }
-            } message: { _ in
+                if device.setUp {
+                    Button("Lost or Stolen: Remove and Change All Locks", role: .destructive) {
+                        Task { await store.removeLost(device) }
+                    }
+                }
+            } message: { device in
                 Text(
-                    "It is out at once. For a lost one the locks are changed too, so what it knew opens nothing here any more. Copies of the server made before still open with it."
-                )
+                    "It is out at once and signed out. To use it again, sign in there and let it in."
+                        + (device.setUp
+                            ? " If it is lost or stolen, change the locks too: what it knew then opens nothing here any more. Copies of the server made before still open with it."
+                            : ""))
             }
             .confirmationDialog(
                 "Remove this agent key?", isPresented: isPresented($removingAgent), titleVisibility: .visible,
@@ -238,6 +266,29 @@ private struct RemovalQuestions: ViewModifier {
     }
 }
 
+private struct LocksQuestion: ViewModifier {
+    let environment: AppEnvironment
+    let store: MVSecurityStore
+    @Binding var isAsking: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("Change all locks?", isPresented: $isAsking, titleVisibility: .visible) {
+                Button("Change All Locks") {
+                    Task {
+                        if await store.changeAllLocks() {
+                            environment.toasts.show(MVToast(variant: .success, message: "All locks are changed"))
+                        }
+                    }
+                }
+            } message: {
+                Text(
+                    "Your mail is encrypted anew in the background, which takes a while and which you do not notice. Copies of the server made before still open with the ways in of that time."
+                )
+            }
+    }
+}
+
 /// The saved Mail Key filled in once, which makes it count.
 struct MailKeyCheckSheet: View {
     let store: MVSecurityStore
@@ -256,14 +307,8 @@ struct MailKeyCheckSheet: View {
                     Text("Fill in the Mail Key you saved. From then on it is a way back in you can count on.")
                 }
                 Section {
-                    Button(action: check) {
-                        HStack {
-                            Spacer()
-                            if store.isBusy { ProgressView() } else { Text("Check").bold() }
-                            Spacer()
-                        }
-                    }
-                    .disabled(typed.isEmpty || store.isBusy)
+                    CentredButton(title: "Check", isBusy: store.isBusy, action: check)
+                        .disabled(typed.isEmpty || store.isBusy)
                 }
             }
             .navigationTitle("Check Your Mail Key")
@@ -319,10 +364,8 @@ struct WaysInCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("One way in so far", systemImage: "key")
                         .font(.headline)
-                    Text(
-                        "If you lose this iPhone, nobody can open your mailbox. Check your Mail Key once, or set up a second device."
-                    )
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    Text(waysIn.cardText)
+                        .font(.subheadline).foregroundStyle(.secondary)
                     HStack(spacing: 20) {
                         Button("Open Security") { environment.navigationPath.append(.security) }.bold()
                         Button("Later") { waysIn.later() }.foregroundStyle(.secondary)

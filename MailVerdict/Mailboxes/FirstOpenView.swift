@@ -23,11 +23,14 @@ struct FirstOpenView: View {
 
     var body: some View {
         Form {
+            if !connection.aiProviders.open.isEmpty {
+                Section { AiProviderQuestion(store: connection.aiProviders) }
+            }
             if needsForm {
                 Section {
                     Button("Add Your Mail Account") { showingManualForm = true }
                 } footer: {
-                    Text(assistant.unavailableText ?? assistant.setupUnavailableText ?? "")
+                    Text(assistant.formOnlyText ?? "")
                 }
             } else {
                 Section {
@@ -68,7 +71,7 @@ struct FirstOpenView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $showingManualForm) {
-            AccountFormView(mode: .create, notice: assistant.setupUnavailableText) { input in
+            AccountFormView(mode: .create, notice: assistant.formOnlyText) { input in
                 try await MVAccountsListStore(apiClient: connection.apiClient).createAccount(input)
             }
         }

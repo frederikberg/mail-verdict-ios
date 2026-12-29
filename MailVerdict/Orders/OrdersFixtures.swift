@@ -162,7 +162,8 @@ import UIKit
                 [packageListItem, listItem(ticketSeeds[6]), subscriptionListItem]
                 + ticketSeeds.filter { $0.id != ticketOrderId }.prefix(6).map(listItem)
             encodeAndRegister(
-                path: "/api/orders", value: OrderListResponse(items: items, hasMore: false, nextCursor: nil))
+                path: "/api/orders/list", method: "POST",
+                value: OrderListResponse(items: items, hasMore: false, nextCursor: nil))
         }
 
         /// The ticket timeline: only tickets, as the server's `kind=ticket&sort=event` answers.
@@ -171,7 +172,7 @@ import UIKit
             MailboxesFixtures.registerIfNeeded()
             registerDetails()
             encodeAndRegister(
-                path: "/api/orders",
+                path: "/api/orders/list", method: "POST",
                 value: OrderListResponse(items: ticketSeeds.reversed().map(listItem), hasMore: false, nextCursor: nil))
         }
 
@@ -179,20 +180,21 @@ import UIKit
             guard MVFixtureLaunch.isEnabled() else { return }
             MailboxesFixtures.registerIfNeeded()
             encodeAndRegister(
-                path: "/api/orders", value: OrderListResponse(items: [], hasMore: false, nextCursor: nil))
+                path: "/api/orders/list", method: "POST",
+                value: OrderListResponse(items: [], hasMore: false, nextCursor: nil))
         }
 
         static func registerLoadingList() {
             guard MVFixtureLaunch.isEnabled() else { return }
             MailboxesFixtures.registerIfNeeded()
-            MVFixtureURLProtocol.register(method: "GET", path: "/api/orders", keepOpen: true) { Data() }
+            MVFixtureURLProtocol.register(method: "POST", path: "/api/orders/list", keepOpen: true) { Data() }
         }
 
         /// A server that cannot be reached, as a gateway reports it: what the saved copy stands in for.
         static func registerUnreachable(order orderId: UUID? = nil) {
             guard MVFixtureLaunch.isEnabled() else { return }
             let body: @Sendable () -> Data = { Data(#"{"detail":"Service unavailable"}"#.utf8) }
-            MVFixtureURLProtocol.register(method: "GET", path: "/api/orders", status: 503, body: body)
+            MVFixtureURLProtocol.register(method: "POST", path: "/api/orders/list", status: 503, body: body)
             if let orderId {
                 MVFixtureURLProtocol.register(method: "GET", path: "/api/orders/\(orderId)", status: 503, body: body)
                 for fact in [aztecFactId, qrFactId] {
@@ -220,9 +222,9 @@ import UIKit
 
         /// Encoded eagerly, outside the closure: these response types are not `Sendable`, and the
         /// fixture body closure is `@Sendable` -- caught only on a Mac compile.
-        private static func encodeAndRegister<T: Encodable>(path: String, value: T) {
+        private static func encodeAndRegister<T: Encodable>(path: String, method: String = "GET", value: T) {
             let data = (try? JSONEncoder.mvDefault.encode(value)) ?? Data("{}".utf8)
-            MVFixtureURLProtocol.register(method: "GET", path: path) { data }
+            MVFixtureURLProtocol.register(method: method, path: path) { data }
         }
 
         /// Every detail the list can lead to: opening a ticket, and the ahead-of-time copy of the

@@ -36,7 +36,13 @@ import MailVerdictKit
                     id: 1, accountId: MailboxesFixtures.accountId, action: "move", messageId: UUID(), folderId: nil,
                     outboxId: nil, error: "IMAP server timed out", detail: nil, acknowledgedAt: nil,
                     revertedAt: nil, createdAt: Date(timeIntervalSinceNow: -600)
-                )
+                ),
+                NotificationResponse(
+                    id: 2, accountId: MailboxesFixtures.accountId, action: "send", messageId: nil, folderId: nil,
+                    outboxId: UUID(), error: "The connection was lost while the mail server took the message.",
+                    detail: nil, acknowledgedAt: nil, revertedAt: nil, createdAt: Date(timeIntervalSinceNow: -900),
+                    errorClass: "unconfirmed", headline: "May have been sent"
+                ),
             ]
         }
 

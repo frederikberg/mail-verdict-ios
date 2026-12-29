@@ -1,6 +1,7 @@
 import Foundation
 import MailVerdictKit
 import PushEnvelope
+import UIKit
 
 #if DEBUG
 
@@ -15,6 +16,12 @@ import PushEnvelope
             setup("setup-mail-key") { $0.show(.mailKey(mailKey)) },
             setup("setup-mail-key-offered") { $0.show(.mailKey(mailKey), kept: .offeredToPasswords) },
             setup("setup-mail-key-proven") { $0.show(.mailKey(mailKey), kept: .proven) },
+            setup("setup-mail-key-ai") {
+                $0.show(
+                    .mailKey(mailKey), kept: .savedAsPDF,
+                    aiProviders: decode(providersJSON(openAi: "null", anthropic: "null")))
+            },
+            setup("setup-unfinished") { $0.show(.unfinished) },
             setup("setup-choice") { $0.show(.choosing) },
             setup("setup-digits") { $0.show(.waiting(decode(waitingJSON))) },
             setup("setup-not-let-in") { $0.show(.notLetIn(expired: false)) },
@@ -37,14 +44,38 @@ import PushEnvelope
             MVScreenshotEntry(id: "security-custody", destination: .route(.security)) { _, _ in
                 await showSecurity(waysIn: custody)
             },
+            MVScreenshotEntry(id: "security-rest", destination: .route(.security)) { _, _ in
+                await showSecurity(waysIn: provenWaysIn)
+                scrollToEnd()
+                try? await Task.sleep(for: .milliseconds(500))
+            },
+            MVScreenshotEntry(id: "operator-view", destination: .route(.operatorView)) { _, _ in
+                // The page opens on its answer: `FixtureBootstrap` registers it at launch.
+                try? await Task.sleep(for: .milliseconds(500))
+            },
             MVScreenshotEntry(id: "let-device-in", destination: .root) { _, connection in
-                connection.waysIn.show(state: nil, waiting: decode(waitingDevicesJSON))
+                serve("/api/unlock/approvals", waitingDevicesJSON)
+                await connection.waysIn.load()
                 try? await Task.sleep(for: .seconds(1))
             },
             MVScreenshotEntry(id: "mailboxes-ways-in-card", destination: .root) { _, connection in
-                await untilLoaded(connection)
-                connection.waysIn.show(state: decode(stateJSON(waysIn: oneWayIn)))
+                // Answered by the server rather than laid over the store: the app reads the state again
+                // whenever it comes to the front, and that answer would replace this one.
+                serve("/api/unlock/state", stateJSON(waysIn: oneWayIn))
+                while !connection.waysIn.showsCard {
+                    await connection.waysIn.load()
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
                 try? await Task.sleep(for: .seconds(0.5))
+            },
+            MVScreenshotEntry(id: "mailboxes-ai-question", destination: .root) { _, connection in
+                await ask(connection, openAi: "null", anthropic: "null")
+            },
+            MVScreenshotEntry(id: "assistant-ai-question", destination: .route(.assistant)) { _, connection in
+                await ask(connection, openAi: "true", anthropic: "null")
+            },
+            MVScreenshotEntry(id: "assistant-ai-off", destination: .route(.assistant)) { _, connection in
+                await ask(connection, openAi: "true", anthropic: "false")
             },
             MVScreenshotEntry(id: "mailboxes-catching-up", destination: .root) { _, connection in
                 await untilLoaded(connection)
@@ -55,6 +86,26 @@ import PushEnvelope
                 try? await Task.sleep(for: .milliseconds(300))
             },
         ]
+
+        /// What the server answers while the person has not agreed to the providers named "null" or "false".
+        @MainActor
+        private static func ask(_ connection: AppEnvironment.Connection, openAi: String, anthropic: String) async {
+            serve("/api/me/ai-providers", providersJSON(openAi: openAi, anthropic: anthropic))
+            serve("/api/assistant", AssistantFixtureCorpus.stateWaitingForAgreement)
+            await connection.aiProviders.load()
+            await connection.assistant.loadState()
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+
+        @MainActor
+        private static func scrollToEnd() {
+            func lists(_ view: UIView) -> [UIScrollView] {
+                (view as? UICollectionView).map { [$0] } ?? view.subviews.flatMap(lists)
+            }
+            guard let window = UIApplication.shared.mvKeyWindow, let list = lists(window).last else { return }
+            let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+            list.setContentOffset(CGPoint(x: 0, y: max(end, -list.adjustedContentInset.top)), animated: false)
+        }
 
         /// Mailboxes' own first load reads the state too, and would lay its answer over this one.
         @MainActor
@@ -102,18 +153,18 @@ import PushEnvelope
 
         private static func stateJSON(waysIn: String) -> String {
             """
-            {"user_id":"00000000-0000-0000-0000-0000000a0001","person":"set_up","locked":false,"wanted":false,
-             "locked_since":null,"device":null,"ways_in":\(waysIn),
+            {"user_id":"00000000-0000-0000-0000-0000000a0001","person":"set_up","unfinished":false,"locked":false,
+             "wanted":false,"ai_providers":null,"locked_since":null,"device":null,"ways_in":\(waysIn),
              "parked":[{"id":"00000000-0000-0000-0000-0000000a0009","parked_at":"2025-11-02T09:00:00+00:00"}]}
             """
         }
 
         private static let waitingJSON =
-            #"{"id":"00000000-0000-0000-0000-0000000c0001","digits":"47","copy":"c","expires_at":"2026-01-02T15:12:00+00:00"}"#
+            #"{"id":"00000000-0000-0000-0000-0000000c0001","digits":"47","copy":"00000000000000c1","expires_at":"2026-01-02T15:12:00+00:00"}"#
 
         private static let waitingDevicesJSON = """
             [{"id":"00000000-0000-0000-0000-0000000c0001","kind":"browser","label":"Firefox on the laptop",
-              "visit":false,"copy":"c","created_at":"2026-01-02T15:02:00+00:00"}]
+              "visit":false,"copy":"00000000000000c1","created_at":"2026-01-02T15:02:00+00:00"}]
             """
 
         private static let startOverJSON = """
@@ -122,15 +173,40 @@ import PushEnvelope
             """
 
         private static let devicesJSON = """
-            [{"id":"00000000-0000-0000-0000-0000000d0001","kind":"phone","label":"Mum's iPhone","visit":false,
+            [{"id":"00000000-0000-0000-0000-0000000d0001","kind":"phone","label":"Mum's iPhone","set_up":true,"signed_in":true,"visit":false,
               "current":true,"created_at":"2025-11-02T09:00:00+00:00","last_used_at":"2026-01-02T15:00:00+00:00",
               "proven_at":"2026-01-01T09:00:00+00:00","expires_at":null},
              {"id":"00000000-0000-0000-0000-0000000d0002","kind":"browser","label":"Firefox on the laptop",
-              "visit":false,"current":false,"created_at":"2025-11-03T09:00:00+00:00",
+              "set_up":true,"signed_in":false,"visit":false,"current":false,"created_at":"2025-11-03T09:00:00+00:00",
               "last_used_at":"2026-01-01T18:20:00+00:00","proven_at":"2026-01-01T09:00:00+00:00","expires_at":null},
-             {"id":"00000000-0000-0000-0000-0000000d0003","kind":"browser","label":"Library computer","visit":true,
+             {"id":"00000000-0000-0000-0000-0000000d0003","kind":"browser","label":"Library computer","set_up":true,"signed_in":true,"visit":true,
               "current":false,"created_at":"2026-01-02T12:00:00+00:00","last_used_at":"2026-01-02T12:30:00+00:00",
-              "proven_at":null,"expires_at":"2026-01-03T00:00:00+00:00"}]
+              "proven_at":null,"expires_at":"2026-01-03T00:00:00+00:00"},
+             {"id":"00000000-0000-0000-0000-0000000d0004","kind":"phone","label":"Old phone","set_up":false,
+              "signed_in":true,"visit":false,"current":false,"created_at":"2025-12-20T12:00:00+00:00",
+              "last_used_at":"2025-12-20T12:30:00+00:00","proven_at":null,"expires_at":null}]
+            """
+
+        private static func providersJSON(openAi: String, anthropic: String) -> String {
+            """
+            [{"address":"api.openai.com","name":"OpenAI","purposes":["spam","search"],"agreed":\(openAi)},
+             {"address":"api.anthropic.com","name":"Anthropic","purposes":["assistant"],"agreed":\(anthropic)}]
+            """
+        }
+
+        static let operatorViewJSON = """
+            {"summary":"Whoever runs this server can see that you have mail and when it comes, but not what it says while it is encrypted.",
+             "now":null,
+             "parts":[{"id":"mail","title":"Your mail","locked":"Senders, recipients, subjects, text and attachments.",
+               "seen":"How many mails you have, when each one arrived and how large it is.",
+               "details":[{"about":"Each mail","visible":["When the message arrived.","How large it is."]}],
+               "compares":true,"can_open":[]},
+              {"id":"calendar","title":"Your calendar and contacts","locked":"Titles, places, guests and notes.",
+               "seen":"When each event takes place.","details":[],"compares":false,"can_open":[]}],
+             "compares_means":"Equal values can be recognised as equal without being read.",
+             "can_open_means":"The server can open these by itself:",
+             "beyond":["They could put a changed version of MailVerdict on the server that keeps your key.",
+               "They could read the server's memory while it works for you."]}
             """
 
         private static let agentKeysJSON = """

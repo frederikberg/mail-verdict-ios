@@ -197,14 +197,14 @@ private struct SystemNotificationRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text("\(NotificationsSupport.actionLabel(for: notification.action)) failed").font(.subheadline)
+                Text(NotificationsSupport.title(of: notification)).font(.subheadline)
                 Spacer()
                 Text(MVDateFormat.relativeDate(notification.createdAt)).font(.caption).foregroundStyle(.secondary)
             }
             if let error = notification.error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).font(.caption).foregroundStyle(notification.headline == nil ? .red : .secondary)
             }
-            if notification.revertedAt == nil {
+            if NotificationsSupport.showsUnappliedNote(for: notification) {
                 Text("Our value is still shown as applied — the server never got it.")
                     .font(.caption).foregroundStyle(.secondary)
             }

@@ -146,13 +146,24 @@ import PushEnvelope
             MVFixtureURLProtocol.register(method: "GET", path: "/api/unlock/state") {
                 Data(
                     #"""
-                    {"user_id":"00000000-0000-0000-0000-0000000a0001","person":"set_up","locked":false,
+                    {"user_id":"00000000-0000-0000-0000-0000000a0001","person":"set_up","unfinished":false,"locked":false,
                      "wanted":false,"locked_since":null,"device":null,
                      "ways_in":{"devices":2,"mail_key":"proven","agent_keys":0,"proven":3,"custody":false},
-                     "parked":[]}
+                     "parked":[],"ai_providers":null}
+                    """#.utf8)
+            }
+            // Every provider in use was agreed to, so nothing is asked.
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/me/ai-providers") {
+                Data(
+                    #"""
+                    [{"address":"api.openai.com","name":"OpenAI","purposes":["spam","search"],"agreed":true},
+                     {"address":"api.anthropic.com","name":"Anthropic","purposes":["assistant"],"agreed":true}]
                     """#.utf8)
             }
             MVFixtureURLProtocol.register(method: "GET", path: "/api/unlock/approvals") { Data("[]".utf8) }
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/unlock/operator-view") {
+                Data(SecurityScreenshots.operatorViewJSON.utf8)
+            }
             register(.get, "/api/accounts", accounts)
             register(.get, "/api/accounts/\(accountId1)/folder-order", folders1)
             register(.get, "/api/accounts/\(accountId2)/folder-order", folders2)
