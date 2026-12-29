@@ -95,6 +95,7 @@ public actor MVOfflineCache {
     private let listsURL: URL
     private let resourcesURL: URL
     private let folderRolesURL: URL
+    private let addressBookURL: URL
     private let ordersURL: URL
     private let orderListsURL: URL
     private let orderCodesURL: URL
@@ -111,6 +112,7 @@ public actor MVOfflineCache {
         listsURL = directory.appendingPathComponent("lists", isDirectory: true)
         resourcesURL = directory.appendingPathComponent("resources", isDirectory: true)
         folderRolesURL = directory.appendingPathComponent("folder-roles.json")
+        addressBookURL = directory.appendingPathComponent("sending-addresses.json")
         ordersURL = directory.appendingPathComponent("orders", isDirectory: true)
         orderListsURL = directory.appendingPathComponent("order-lists", isDirectory: true)
         orderCodesURL = directory.appendingPathComponent("order-codes", isDirectory: true)
@@ -148,6 +150,24 @@ public actor MVOfflineCache {
     public func conversation(for rowId: UUID) -> MVOfflineConversation? {
         read(MVOfflineConversation.self, from: conversationsURL.appendingPathComponent(Self.fileName(rowId)))
     }
+
+    /// One message of any saved conversation, for answering a mail without a connection.
+    public func message(id: UUID) -> MessageDetail? {
+        if let found = conversation(for: id)?.thread.messages.first(where: { $0.id == id }) { return found }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: conversationsURL.path)) ?? []
+        for name in names {
+            guard let rowId = UUID(uuidString: String(name.prefix(36))),
+                let found = conversation(for: rowId)?.thread.messages.first(where: { $0.id == id })
+            else { continue }
+            return found
+        }
+        return nil
+    }
+
+    // MARK: Sending addresses
+
+    public func saveAddressBook(_ book: ComposeAddressBook) { write(book, to: addressBookURL) }
+    public func addressBook() -> ComposeAddressBook? { read(ComposeAddressBook.self, from: addressBookURL) }
 
     // MARK: Orders and tickets
 

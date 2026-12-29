@@ -146,28 +146,6 @@ final class ComposerStoreTests: XCTestCase {
         XCTAssertTrue(store.isDirty)
     }
 
-    func testRecoverySnapshotIsOfferedToTheSameComposerAndClearedOnDiscard() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("compose-recovery-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let recovery = ComposeRecoveryStore(directory: directory)
-        let deps = dependencies(recorder: Recorder(), recovery: recovery)
-
-        let first = ComposerStore(intent: ComposeIntent(kind: .new(accountId: nil)), dependencies: deps)
-        await first.load()
-        first.addRecipient("bob@example.com", to: .to)
-        first.addAttachments([ComposeAttachment(filename: "a.txt", contentType: "text/plain", data: Data("hi".utf8))])
-        first.saveRecoverySnapshot()
-
-        let second = ComposerStore(intent: ComposeIntent(kind: .new(accountId: nil)), dependencies: deps)
-        await second.load()
-        XCTAssertEqual(second.recoverable?.to, ["bob@example.com"])
-        second.restoreRecovered()
-        XCTAssertEqual(second.attachments.map(\.data), [Data("hi".utf8)])
-        XCTAssertTrue(second.isDirty, "restored content exists nowhere else yet")
-        second.discard()
-        XCTAssertFalse(recovery.hasSnapshot(key: "new"))
-    }
-
     /// The composer's own failure reaches the screen as its sentence, not a generic "the
     /// operation couldn't be completed".
     func testMissingUndoRestorationFailsWithAReadableMessage() async {

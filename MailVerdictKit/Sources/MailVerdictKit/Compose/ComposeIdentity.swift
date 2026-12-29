@@ -4,7 +4,7 @@ import Foundation
 /// — a stand-in for the address it sends with anyway (`imap_user`, the server's own fallback).
 /// The stand-in has no `identityId` and must never be sent as `identity_id`, since it names no
 /// row that exists.
-public struct ComposeFromAddress: Identifiable, Hashable, Sendable {
+public struct ComposeFromAddress: Identifiable, Hashable, Codable, Sendable {
     public var id: String { key }
     public let key: String
     public let accountId: UUID
@@ -30,6 +30,18 @@ public struct ComposeFromAddress: Identifiable, Hashable, Sendable {
     public var label: String {
         guard let displayName, !displayName.isEmpty else { return address }
         return "\(displayName) <\(address)>"
+    }
+}
+
+/// The addresses a mail may be sent from as the server last listed them, kept so one can be written
+/// without a connection.
+public struct ComposeAddressBook: Codable, Sendable, Equatable {
+    public let accounts: [AccountResponse]
+    public let identities: [IdentityResponse]
+
+    public init(accounts: [AccountResponse], identities: [IdentityResponse]) {
+        self.accounts = accounts
+        self.identities = identities
     }
 }
 
