@@ -179,7 +179,7 @@ public struct MVApiClient: Sendable {
         path: String, method: String, query: [URLQueryItem], body: Data?, contentType: String?,
         timeout: TimeInterval? = nil
     ) async throws -> (Data, URLResponse) {
-        let session = deviceAccess?.session
+        var session = deviceAccess?.session
         func attempt() async throws -> (Data, URLResponse) {
             try await signedSend(
                 path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout)
@@ -193,9 +193,17 @@ public struct MVApiClient: Sendable {
 
         var answer = try await attempt()
         guard let deviceAccess else { return answer }
-        if refusal(answer)?.isDeviceRequired == true {
+        var renewals = 0
+        while refusal(answer)?.isDeviceRequired == true {
+            guard renewals < MVDeviceAccess.renewals else {
+                await deviceAccess.sessionsDoNotCount()
+                return answer
+            }
+            renewals += 1
             switch await deviceAccess.renewSession(afterRefusalOf: session) {
-            case .unlocked: answer = try await attempt()
+            case .unlocked:
+                session = deviceAccess.session
+                answer = try await attempt()
             case .refused: return answer
             case .unavailable: throw MVError.catchingUp
             }

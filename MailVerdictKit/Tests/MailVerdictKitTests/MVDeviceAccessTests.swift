@@ -51,6 +51,21 @@ final class MVDeviceAccessTests: XCTestCase {
         XCTAssertTrue(rig.signedOut.all.isEmpty)
     }
 
+    /// Started over on another device: this phone's way in still opens the mailbox that was set aside,
+    /// so it gets sessions for as long as it asks, and none of them counts for the one in use.
+    func testAPhoneOfAMailboxStartedOverElsewhereIsSentToSetUp() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key())
+        rig.unlocks(session: "for the mailbox set aside")
+        rig.refuse("/api/me", 403, "device_required")
+        do {
+            _ = try await rig.api.getMe()
+            XCTFail("answered")
+        } catch { XCTAssertEqual((error as? MVError)?.isDeviceRequired, true) }
+        XCTAssertEqual(rig.events.all, ["refused"])
+        XCTAssertNotNil(rig.ring.current, "it still opens the mailbox set aside")
+        XCTAssertTrue(rig.signedOut.all.isEmpty)
+    }
+
     /// An extension that asked for a session would end the app's.
     func testAnExtensionNeverAsksForASession() async throws {
         let rig = try UnlockRig(key: UnlockRig.key(), renewsSession: false)
@@ -173,6 +188,18 @@ final class MVDeviceAccessTests: XCTestCase {
             }, timeout: 10)
         hub.disconnect()
         XCTAssertTrue(signedOut.all.isEmpty)
+    }
+
+    /// With nothing but the stream open, it is what notices.
+    func testAStreamOfAMailboxStartedOverElsewhereSendsThePhoneToSetUp() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key())
+        rig.unlocks(session: "for the mailbox set aside")
+        MVStubURLProtocol.stubsByPath["/api/events"] = UnlockRig.deviceRequired
+        let hub = try stream(rig, signedOut: MVCallLog())
+        hub.connect()
+        await waitUntil({ rig.events.all.contains("refused") }, timeout: 15)
+        hub.disconnect()
+        XCTAssertEqual(rig.events.all.first, "refused")
     }
 
     func testAStreamRefusedForItsTokenStillEndsTheSession() async throws {
