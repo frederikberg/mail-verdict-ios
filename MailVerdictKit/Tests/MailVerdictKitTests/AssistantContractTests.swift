@@ -145,7 +145,8 @@ final class AssistantContractTests: XCTestCase {
         XCTAssertEqual(Set(input?.keys ?? [:].keys), Self.properties(Self.schemas["SecretInput"]))
         let set =
             try JSONSerialization.jsonObject(
-                with: JSONEncoder.mvDefault.encode(SecretSetRequest(value: "s3cret"))) as? [String: Any]
+                with: JSONEncoder.mvDefault.encode(SecretSetRequest(name: "password", value: "s3cret")))
+            as? [String: Any]
         XCTAssertEqual(Set(set?.keys ?? [:].keys), Self.properties(Self.schemas["SecretSetRequest"]))
         XCTAssertEqual(set?["value"] as? String, "s3cret")
     }
@@ -171,7 +172,7 @@ final class AssistantContractTests: XCTestCase {
     func testASecretsValueAppearsInItsRequestBodyAndInNoDescription() throws {
         let sentinel = "zq-7f3a-SENTINEL"
         let input = SecretInput(name: "password", value: sentinel)
-        let set = SecretSetRequest(value: sentinel)
+        let set = SecretSetRequest(name: "password", value: sentinel)
         let request = ChatCreateRequest(
             starter: .blank, text: "Set up a@example.com", secrets: [input], timezone: nil, clientId: nil)
         for described in [

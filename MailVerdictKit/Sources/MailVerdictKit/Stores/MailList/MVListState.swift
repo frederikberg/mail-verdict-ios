@@ -135,8 +135,8 @@ public struct MVListContext: Equatable, Sendable {
     /// Set when the list's account is in error and has never completed a full sync — the web's
     /// `never_connected` state, shown in place of the list.
     public var neverConnectedError: String?
-    public var deadOutboxCount = 0
-    public var deadOutboxAccountNames: [String] = []
+    /// The line about mail of these accounts that did not go out.
+    public var deadOutboxBanner: String?
     /// Contact photos by lower-cased sender address, from each account's photo index.
     public var avatarPhotos: [String: MVAvatarPhotoSource] = [:]
 

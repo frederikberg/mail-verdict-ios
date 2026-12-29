@@ -83,7 +83,8 @@ public struct OutboxResponse: ContractModel, Codable, Sendable, Equatable, Ident
     public static let schemaName = "OutboxResponse"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case id, accountId = "account_id", kind, status, fromAddr = "from_addr", to, cc, bcc,
-            subject, error, attachments, createdAt = "created_at", updatedAt = "updated_at"
+            subject, error, attachments, createdAt = "created_at", updatedAt = "updated_at",
+            errorClass = "error_class", headline
     }
     public typealias CodingKeys = ContractKeys
 
@@ -100,11 +101,16 @@ public struct OutboxResponse: ContractModel, Codable, Sendable, Equatable, Ident
     @MVDefaulted<MVDefaultEmptyArray<OutboxAttachmentSummary>> public var attachments: [OutboxAttachmentSummary]
     public let createdAt: Date
     public let updatedAt: Date
+    /// The kind of failure `error` is; `unconfirmed` on a dead row that may have been sent all the same.
+    public let errorClass: String?
+    /// What to call the outcome where "failed" would be wrong: "May have been sent". `nil` otherwise.
+    public let headline: String?
 
     public init(
         id: UUID, accountId: UUID, kind: String, status: String, fromAddr: String?,
         to: [String] = [], cc: [String]?, bcc: [String]?, subject: String?, error: String?,
-        attachments: [OutboxAttachmentSummary] = [], createdAt: Date, updatedAt: Date
+        attachments: [OutboxAttachmentSummary] = [], createdAt: Date, updatedAt: Date,
+        errorClass: String? = nil, headline: String? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -119,6 +125,8 @@ public struct OutboxResponse: ContractModel, Codable, Sendable, Equatable, Ident
         self.attachments = attachments
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.errorClass = errorClass
+        self.headline = headline
     }
 }
 

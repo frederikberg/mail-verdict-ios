@@ -64,6 +64,9 @@ public struct UnlockState: Decodable, Sendable, Equatable {
 
     public let userId: UUID
     public let person: Person
+    /// Set up, and no device ever came back after it: somebody stopped half-way, so there may be no
+    /// other device to ask, and the person may be set up anew from here.
+    public let unfinished: Bool
     public let locked: Bool
     /// The server would like the keys from a device now, locked or not.
     public let wanted: Bool
@@ -71,24 +74,30 @@ public struct UnlockState: Decodable, Sendable, Equatable {
     public let device: Device?
     public let waysIn: WaysIn?
     public let parked: [Parked]
+    /// The AI providers in use, for somebody who is about to be set up; `nil` for everybody else.
+    public let aiProviders: [AiProvider]?
 
     enum CodingKeys: String, CodingKey {
-        case userId = "user_id", person, locked, wanted, lockedSince = "locked_since", device, waysIn = "ways_in",
-            parked
+        case userId = "user_id", person, unfinished, locked, wanted, lockedSince = "locked_since", device, waysIn =
+            "ways_in",
+            parked, aiProviders = "ai_providers"
     }
 
     public init(
-        userId: UUID, person: Person, locked: Bool = false, wanted: Bool = false, lockedSince: Date? = nil,
-        device: Device? = nil, waysIn: WaysIn? = nil, parked: [Parked] = []
+        userId: UUID, person: Person, unfinished: Bool = false, locked: Bool = false, wanted: Bool = false,
+        lockedSince: Date? = nil, device: Device? = nil, waysIn: WaysIn? = nil, parked: [Parked] = [],
+        aiProviders: [AiProvider]? = nil
     ) {
         self.userId = userId
         self.person = person
+        self.unfinished = unfinished
         self.locked = locked
         self.wanted = wanted
         self.lockedSince = lockedSince
         self.device = device
         self.waysIn = waysIn
         self.parked = parked
+        self.aiProviders = aiProviders
     }
 }
 
@@ -128,11 +137,15 @@ public struct WaitingDevice: Decodable, Sendable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey { case id, kind, label, visit, copy, createdAt = "created_at" }
 }
 
-/// One of the person's set-up phones and browsers.
+/// One of the person's phones and browsers: the one list of everything that is signed in or set up.
 public struct SetUpDevice: Decodable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let kind: String
     public let label: String?
+    /// Whether it was let in. One that is only signed in reads nothing.
+    public let setUp: Bool
+    /// Whether the person is signed in there; one that is not unlocks again at its next sign-in.
+    public let signedIn: Bool
     public let visit: Bool
     public let current: Bool
     public let createdAt: Date
@@ -140,7 +153,8 @@ public struct SetUpDevice: Decodable, Sendable, Equatable, Identifiable {
     public let expiresAt: Date?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, label, visit, current, createdAt = "created_at", lastUsedAt = "last_used_at",
+        case id, kind, label, setUp = "set_up", signedIn = "signed_in", visit, current, createdAt = "created_at",
+            lastUsedAt = "last_used_at",
             expiresAt = "expires_at"
     }
 }
@@ -165,6 +179,55 @@ public struct UnlockHistoryEntry: Decodable, Sendable, Equatable {
     public let lockedSince: Date?
 
     enum CodingKeys: String, CodingKey { case at, cause, kind, openerId = "opener_id", lockedSince = "locked_since" }
+}
+
+/// `GET /api/unlock/operator-view`: what whoever runs the server can see, in the server's own words.
+/// They follow from what each column of its database holds, so the app shows them as they come.
+public struct OperatorView: Decodable, Sendable, Equatable {
+    public struct Part: Decodable, Sendable, Equatable, Identifiable {
+        public struct Detail: Decodable, Sendable, Equatable {
+            public let about: String
+            public let visible: [String]
+        }
+
+        public let id: String
+        public let title: String
+        public let locked: String?
+        public let seen: String
+        public let details: [Detail]
+        public let compares: Bool
+        public let canOpen: [String]
+
+        enum CodingKeys: String, CodingKey { case id, title, locked, seen, details, compares, canOpen = "can_open" }
+
+        /// A part this app does not know is shown like any other.
+        public var symbol: String {
+            switch id {
+            case "mail": return "envelope"
+            case "sending": return "paperplane"
+            case "calendar": return "calendar"
+            case "orders": return "shippingbox"
+            case "sorting": return "line.3.horizontal.decrease.circle"
+            case "assistant": return "sparkles"
+            case "alerts": return "bell"
+            case "devices": return "laptopcomputer.and.iphone"
+            case "service": return "gearshape"
+            default: return "square.on.circle"
+            }
+        }
+    }
+
+    public let summary: String
+    /// Set while the server itself holds a key to this person's mail.
+    public let now: String?
+    public let parts: [Part]
+    public let comparesMeans: String
+    public let canOpenMeans: String
+    public let beyond: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case summary, now, parts, comparesMeans = "compares_means", canOpenMeans = "can_open_means", beyond
+    }
 }
 
 /// What starting over means, in numbers.

@@ -11,14 +11,14 @@ extension MVApiClient {
         state: String = "all", favorites: Bool = false, kind: String = "all", sort: String = "activity",
         query: String? = nil, before: UUID? = nil, limit: Int = 50
     ) async throws -> OrderListResponse {
-        var items: [URLQueryItem] = [
-            URLQueryItem(name: "state", value: state), URLQueryItem(name: "limit", value: String(limit)),
-            URLQueryItem(name: "kind", value: kind), URLQueryItem(name: "sort", value: sort),
-        ]
-        if favorites { items.append(URLQueryItem(name: "favorites", value: "true")) }
-        if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
-        if let before { items.append(URLQueryItem(name: "before", value: before.uuidString)) }
-        return try await send(path: "/api/orders", query: items)
+        struct Question: Encodable {
+            let state: String, favorites: Bool, kind: String, sort: String, q: String?, before: UUID?, limit: Int
+        }
+        return try await ask(
+            "/api/orders/list",
+            Question(
+                state: state, favorites: favorites, kind: kind, sort: sort, q: query?.isEmpty == true ? nil : query,
+                before: before, limit: limit))
     }
 
     public func getOrder(id: UUID) async throws -> OrderDetail {

@@ -666,8 +666,7 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         if let dead {
             let scopedIds = Set(accountIds)
             let scoped = dead.filter { scopedIds.contains($0.accountId) }
-            next.deadOutboxCount = scoped.count
-            next.deadOutboxAccountNames = Set(scoped.map(\.accountId)).compactMap { next.accounts[$0]?.name }.sorted()
+            next.deadOutboxBanner = MailboxesSupport.deadOutboxBannerText(scoped) { next.accounts[$0]?.name }
         }
         if !photoIndexes.isEmpty || accountIds.isEmpty {
             next.avatarPhotos = Self.avatarPhotos(Array(photoIndexes.values))
@@ -1052,14 +1051,7 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         return isUnified ? "No messages in this view" : "No messages in this folder"
     }
 
-    /// "N messages could not be sent — check SMTP settings on …", or `nil` with nothing dead.
-    public var deadOutboxBanner: String? {
-        guard context.deadOutboxCount > 0 else { return nil }
-        let count = context.deadOutboxCount
-        let noun = count == 1 ? "message" : "messages"
-        let accounts = context.deadOutboxAccountNames.joined(separator: ", ")
-        return "\(count) \(noun) could not be sent — check SMTP settings on \(accounts)"
-    }
+    public var deadOutboxBanner: String? { context.deadOutboxBanner }
 
     public var newMessagesCapsuleCount: Int {
         hasNewer ? pendingArrivalCount : newRowsAboveCount

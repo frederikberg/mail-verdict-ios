@@ -614,10 +614,11 @@ import Foundation
             answer("GET", "/api/addressbooks", corpus.addressbooks)
             answer("POST", "/api/addressbooks", corpus.addressbooks[0])
             answer(
-                "GET", "/api/contacts", ContactListResponse(contacts: corpus.contacts, hasMore: false, nextCursor: nil))
+                "POST", "/api/contacts/list",
+                ContactListResponse(contacts: corpus.contacts, hasMore: false, nextCursor: nil))
             answer("POST", "/api/contacts", corpus.contacts[0])
             answer("GET", "/api/contacts/groups", ContactGroupsResponse(groups: corpus.groups))
-            MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/resolve") { Data("null".utf8) }
+            MVFixtureURLProtocol.register(method: "POST", path: "/api/contacts/resolve") { Data("null".utf8) }
             for contact in corpus.contacts {
                 let path = "/api/contacts/\(contact.id)"
                 answer("GET", path, contact)

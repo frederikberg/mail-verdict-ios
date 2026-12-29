@@ -394,6 +394,8 @@ public final class LiveEventHub {
             return .deviceAsksToBeLetIn(json.uuid("id"))
         case .devicesChanged:
             return .devicesChanged
+        case .aiProvidersChanged:
+            return .aiProvidersChanged
         case .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
             return .ignored(name)
         }

@@ -95,6 +95,8 @@ public enum Route: Hashable, Codable, Sendable {
     case accessKeys
     /// The ways back in, the devices and the Mail Key.
     case security
+    /// What whoever runs the server can see.
+    case operatorView
     /// The person's rules: what happens to mail as it arrives.
     case rules
     /// The assistant's chat list.
@@ -139,7 +141,8 @@ extension Route {
             return true
         case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
             .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,
-            .folderOrder, .imageExceptions, .identities, .accessKeys, .security, .rules, .assistant, .assistantChat,
+            .folderOrder, .imageExceptions, .identities, .accessKeys, .security, .operatorView, .rules, .assistant,
+            .assistantChat,
             .assistantSetup, .assistantSettings, .mailSearch:
             return false
         }

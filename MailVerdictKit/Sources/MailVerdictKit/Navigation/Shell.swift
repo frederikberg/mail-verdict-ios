@@ -44,7 +44,8 @@ extension Route {
             return .contacts
         case .list, .reader, .search, .spamReview, .orders, .order, .notifications, .settings,
             .settingsCategory, .unifiedViews, .accountOrder, .notificationSettings, .accounts, .account,
-            .folderOrder, .imageExceptions, .identities, .accessKeys, .security, .rules, .assistant, .assistantChat,
+            .folderOrder, .imageExceptions, .identities, .accessKeys, .security, .operatorView, .rules, .assistant,
+            .assistantChat,
             .assistantSetup, .assistantSettings, .calendarSetup, .mailSearch:
             return .mail
         }

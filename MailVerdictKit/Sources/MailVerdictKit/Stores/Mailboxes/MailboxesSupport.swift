@@ -159,16 +159,7 @@ public enum MailboxesSupport {
         return result
     }
 
-    /// Distinct account names among a set of dead-outbox rows, in first-seen order — port of the
-    /// web's `Array.from(new Set(dead.map(...))).map(...).filter(...)` in `outbox-dead-banner.tsx`,
-    /// silently skipping an id with no matching account the same way.
-    public static func distinctAccountNames(
-        forAccountIds accountIds: [UUID], accounts: [AccountResponse]
-    ) -> [String] {
-        distinctAccountNames(forAccountIds: accountIds) { id in accounts.first { $0.id == id }?.name }
-    }
-
-    /// The same for a caller that holds names rather than whole accounts.
+    /// The names of the accounts behind a set of rows, each once and in the order first seen.
     public static func distinctAccountNames(
         forAccountIds accountIds: [UUID], name: (UUID) -> String?
     ) -> [String] {
@@ -182,14 +173,24 @@ public enum MailboxesSupport {
         return names
     }
 
-    /// The dead-outbox banner text, or `nil` when there is nothing to show — port of
-    /// `outbox-dead-banner.tsx`. Pass an empty `accountNames` from a scope that is already known
-    /// to be one account, where naming "this account" reads better than repeating its name.
-    public static func deadOutboxBannerText(messageCount: Int, accountNames: [String]) -> String? {
-        guard messageCount > 0 else { return nil }
-        let plural = messageCount > 1 ? "s" : ""
-        let target = accountNames.isEmpty ? "this account" : accountNames.joined(separator: ", ")
-        return "\(messageCount) message\(plural) could not be sent — check SMTP settings on \(target)."
+    /// The line about mail that did not go out, above every list it concerns, or `nil`. A mail that may
+    /// have been sent all the same is never called unsent: sending it again would send it twice.
+    public static func deadOutboxBannerText(
+        _ dead: [OutboxResponse], accountName: (UUID) -> String?
+    ) -> String? {
+        let failed = dead.filter { $0.headline == nil }
+        guard failed.isEmpty else {
+            let names = distinctAccountNames(forAccountIds: failed.map(\.accountId), name: accountName)
+            let target = names.isEmpty ? "this account" : names.joined(separator: ", ")
+            return "\(failed.count) message\(failed.count > 1 ? "s" : "") could not be sent — check SMTP settings on "
+                + "\(target)."
+        }
+        switch dead.count {
+        case 0: return nil
+        case 1: return "A message may have been sent. Check with the recipient before sending it again."
+        default:
+            return "\(dead.count) messages may have been sent. Check with the recipients before sending them again."
+        }
     }
 
     /// What a batch of live invalidations makes stale on this screen, and nothing more. A mail

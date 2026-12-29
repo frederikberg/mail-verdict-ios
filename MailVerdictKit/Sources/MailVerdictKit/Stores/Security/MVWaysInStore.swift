@@ -51,7 +51,9 @@ public final class MVWaysInStore {
         guard let answer = try? await api.getUnlockState() else { return }
         state = answer
         if answer.wanted || answer.locked { await access.unlock(noticedLocked: answer.locked) }
-        if let device = answer.device, device.proofDue {
+        // A locked server cannot say which ways in there are.
+        if answer.locked, let unlocked = try? await api.getUnlockState() { state = unlocked }
+        if let device = state?.device, device.proofDue {
             try? await prover.prove(nil) { [api] in try await api.drill(proof: $0) }
         }
         await loadWaiting()
@@ -111,7 +113,14 @@ public final class MVWaysInStore {
 
     // MARK: The card
 
-    /// Shown while only one way in is proven: this phone lost would mean the mailbox lost.
+    /// What the card says; whoever runs the server is named only where they hold a key themselves.
+    public var cardText: String {
+        state?.waysIn?.custody == true
+            ? "Your mailbox is not protected yet: whoever runs this server can still open it. Check your Mail Key once to change that."
+            : "This iPhone is your only sure way into your mailbox. Check your Mail Key once, or set up a second device."
+    }
+
+    /// Shown while only one way in is proven: with this phone lost there would be no sure way back.
     public var showsCard: Bool {
         guard let waysIn = state?.waysIn, waysIn.proven < 2 else { return false }
         return cardHiddenUntil.map { now() >= $0 } ?? true
@@ -157,14 +166,16 @@ extension SetUpDevice {
 
     public var symbol: String { kind == "phone" ? "iphone" : "laptopcomputer" }
 
-    /// "This iPhone", "Last used today, 14:02" or "Just this visit, until 18:30".
+    /// "This iPhone", "Last used 14:02", "Last used Sun 20:10. Signed out" or "Just this visit, until 18:30".
     public func activityLine(now: Date = Date(), calendar: Calendar = .current) -> String {
         if current { return "This iPhone" }
         if visit, let expiresAt {
             return "Just this visit, until \(MVDateFormat.since(expiresAt, now: now, calendar: calendar))"
         }
-        guard let lastUsedAt else { return "Not used yet" }
-        return "Last used \(MVDateFormat.since(lastUsedAt, now: now, calendar: calendar))"
+        let used =
+            lastUsedAt.map { "Last used \(MVDateFormat.since($0, now: now, calendar: calendar))" } ?? "Not used yet"
+        if !setUp { return "\(used). Signed in, not let in: it reads nothing" }
+        return signedIn ? used : "\(used). Signed out"
     }
 }
 

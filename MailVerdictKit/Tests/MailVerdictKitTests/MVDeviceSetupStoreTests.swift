@@ -61,10 +61,10 @@ final class MVDeviceSetupStoreTests: XCTestCase {
         await store.start()
         XCTAssertNotNil(shownKey(store))
         XCTAssertFalse(store.canContinue)
-        store.finishWithMailKey()
+        await store.finishWithMailKey()
         XCTAssertNotNil(shownKey(store), "nothing leads on before the key was put somewhere")
         store.savedAsPDF()
-        store.finishWithMailKey()
+        await store.finishWithMailKey()
         XCTAssertEqual(store.step, .done)
         XCTAssertEqual(rig.ring.current?.stage, .ready)
     }
@@ -124,7 +124,7 @@ final class MVDeviceSetupStoreTests: XCTestCase {
         let id = UUID()
         rig.answer(
             "/api/unlock/approvals",
-            #"{"id":"\#(id)","digits":"47","copy":"copy-1","expires_at":"2030-01-01T00:00:00+00:00"}"#)
+            #"{"id":"\#(id)","digits":"47","copy":"00000000000000c1","expires_at":"2030-01-01T00:00:00+00:00"}"#)
         rig.answer("/api/unlock/approvals/\(id.uuidString.lowercased())", #"{"state":"waiting"}"#)
         let store = store(rig)
         await store.start()
@@ -142,13 +142,65 @@ final class MVDeviceSetupStoreTests: XCTestCase {
         XCTAssertEqual(rig.ring.current?.session, "s3")
     }
 
+    /// Somebody began the set-up elsewhere and left: there may be no other device to ask, so the person is
+    /// offered to be set up here instead of being sent to one.
+    func testASetUpNobodyFinishedIsTakenOverHere() async throws {
+        let rig = try UnlockRig(key: nil)
+        rig.state("set_up", unfinished: true)
+        rig.answer("/api/unlock/mail-key", #"{"mail_key":"\#(UnlockRig.mailKey)"}"#)
+        let store = store(rig)
+        await store.start()
+        XCTAssertEqual(store.step, .unfinished)
+        rig.answer("/api/unlock/setup", issued(rig, mailKey: UnlockRig.mailKey))
+        await store.setUpHere()
+        XCTAssertNotNil(shownKey(store))
+        XCTAssertEqual(UnlockRig.sent("/api/unlock/setup").count, 1)
+    }
+
+    /// The one switch beside the Mail Key says what may happen to the person's mail; its answer reaches
+    /// the server before the mailbox opens.
+    func testTheAnswerAboutAiProvidersIsSentWhenThePersonGoesOn() async throws {
+        for uses in [true, false] {
+            let rig = try UnlockRig(key: nil)
+            rig.state(
+                "new",
+                aiProviders: #"[{"address":"api.openai.com","name":"OpenAI","purposes":["spam"],"agreed":null}]"#)
+            rig.answer("/api/unlock/setup", issued(rig, mailKey: UnlockRig.mailKey))
+            rig.answer("/api/me/ai-providers", "[]")
+            let store = store(rig)
+            await store.start()
+            XCTAssertEqual(store.aiProviders.map(\.address), ["api.openai.com"])
+            XCTAssertTrue(store.usesAi)
+            store.usesAi = uses
+            store.savedAsPDF()
+            await store.finishWithMailKey()
+            XCTAssertEqual(store.step, .done)
+            let sent = UnlockRig.body(UnlockRig.sent("/api/me/ai-providers").first)
+            XCTAssertEqual(sent["answers"] as? [String: Bool], ["api.openai.com": uses])
+            MVStubURLProtocol.reset()
+        }
+    }
+
+    /// An answer lost on the way holds nobody up: the question comes back above the mail.
+    func testALostAnswerAboutAiProvidersStillOpensTheMailbox() async throws {
+        let rig = try UnlockRig(key: nil)
+        rig.state("new", aiProviders: #"[{"address":"a.example","name":null,"purposes":["spam"],"agreed":null}]"#)
+        rig.answer("/api/unlock/setup", issued(rig, mailKey: UnlockRig.mailKey))
+        rig.refuse("/api/me/ai-providers", 409, "provider_changed")
+        let store = store(rig)
+        await store.start()
+        store.savedAsPDF()
+        await store.finishWithMailKey()
+        XCTAssertEqual(store.step, .done)
+    }
+
     func testARefusedPhoneKeepsNothing() async throws {
         let rig = try UnlockRig(key: nil)
         rig.state("set_up")
         let id = UUID()
         rig.answer(
             "/api/unlock/approvals",
-            #"{"id":"\#(id)","digits":"47","copy":"copy-1","expires_at":"2030-01-01T00:00:00+00:00"}"#)
+            #"{"id":"\#(id)","digits":"47","copy":"00000000000000c1","expires_at":"2030-01-01T00:00:00+00:00"}"#)
         rig.answer("/api/unlock/approvals/\(id.uuidString.lowercased())", #"{"state":"refused"}"#)
         let store = store(rig)
         await store.askAnotherDevice()

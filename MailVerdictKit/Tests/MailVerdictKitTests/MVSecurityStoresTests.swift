@@ -32,7 +32,7 @@ final class MVSecurityStoresTests: XCTestCase {
     private static let waitingId = UUID(uuidString: "00000000-0000-4000-8000-0000000000aa")!
     private static let waitingPath = "/api/unlock/approvals/00000000-0000-4000-8000-0000000000aa/approve"
     private static let waitingList = """
-        [{"id":"\(waitingId)","kind":"browser","label":"Firefox on the laptop","visit":false,"copy":"copy-7",
+        [{"id":"\(waitingId)","kind":"browser","label":"Firefox on the laptop","visit":false,"copy":"00000000000000c7",
         "created_at":"2026-01-01T00:00:00+00:00"}]
         """
 
@@ -49,7 +49,7 @@ final class MVSecurityStoresTests: XCTestCase {
         let outcome = await store.letIn(device, digits: "47")
         XCTAssertEqual(outcome, .letIn)
         XCTAssertEqual(asked.all.count, 1)
-        XCTAssertEqual(UnlockRig.sent("/api/unlock/transport").last?.url?.query, "copy=copy-7")
+        XCTAssertEqual(UnlockRig.sent("/api/unlock/transport").last?.url?.query, "copy=00000000000000c7")
         let body = UnlockRig.body(UnlockRig.sent(Self.waitingPath).first)
         XCTAssertEqual(body["digits"] as? String, "47")
         XCTAssertNotNil((body["proof"] as? [String: Any])?["secret"])
@@ -116,20 +116,49 @@ final class MVSecurityStoresTests: XCTestCase {
         rig.answer(
             "/api/unlock/state",
             """
-            {"user_id":"\(UnlockRig.person)","person":"set_up","locked":false,"wanted":true,"locked_since":null,
-            "device":null,"ways_in":null,"parked":[]}
+            {"user_id":"\(UnlockRig.person)","person":"set_up","unfinished":false,"locked":false,"wanted":true,
+            "locked_since":null,"device":null,"ways_in":null,"parked":[],"ai_providers":null}
             """)
         await waysIn(rig).load()
         XCTAssertEqual(UnlockRig.sent("/api/unlock").count, 1)
         XCTAssertTrue(rig.events.all.isEmpty)
     }
 
+    /// A locked server cannot name the ways in. Read only then, the card stayed away until the app was
+    /// next brought to the front.
+    func testTheCardShowsAfterTheServerWasFoundLocked() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key())
+        rig.unlocks()
+        rig.answer("/api/unlock/approvals", "[]")
+        rig.state("set_up", locked: true)
+        let locked = try XCTUnwrap(MVStubURLProtocol.stubsByPath["/api/unlock/state"])
+        rig.state("set_up", waysIn: #"{"devices":1,"mail_key":"unproven","agent_keys":0,"proven":1,"custody":false}"#)
+        MVStubURLProtocol.answerNext("/api/unlock/state", with: [locked])
+        let store = waysIn(rig)
+        await store.load()
+        XCTAssertTrue(store.showsCard)
+    }
+
+    /// Everything is locked anew and nobody is put out.
+    func testChangingAllLocksRemovesNobodyAndAsksThePerson() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key())
+        rig.securityPage()
+        rig.answer("/api/unlock/locks/change", "{}")
+        let asked = MVCallLog()
+        let store = MVSecurityStore(api: rig.api, prover: prover(rig, asked: asked))
+        _ = await store.changeAllLocks()
+        XCTAssertEqual(
+            UnlockRig.body(UnlockRig.sent("/api/unlock/locks/change").first)["remove"] as? [String], [])
+        XCTAssertEqual(asked.all.count, 1)
+    }
+
     func testRemovingALostPhoneChangesTheLocksAndTheLastWayInIsKept() async throws {
         let rig = try UnlockRig(key: UnlockRig.key())
+        rig.securityPage()
         rig.answer("/api/unlock/locks/change", "{}")
         let lost = SetUpDevice(
-            id: UUID(), kind: "phone", label: "Old iPhone", visit: false, current: false, createdAt: Date(),
-            lastUsedAt: nil, expiresAt: nil)
+            id: UUID(), kind: "phone", label: "Old iPhone", setUp: true, signedIn: true, visit: false, current: false,
+            createdAt: Date(), lastUsedAt: nil, expiresAt: nil)
         let asked = MVCallLog()
         let store = MVSecurityStore(api: rig.api, prover: prover(rig, asked: asked))
         await store.removeLost(lost)

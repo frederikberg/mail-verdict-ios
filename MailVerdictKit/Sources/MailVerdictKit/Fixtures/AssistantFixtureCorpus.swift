@@ -104,7 +104,7 @@ import Foundation
         }
 
         public static var settings: String {
-            #"{"ask_before_changes":false,"show_technical_details":true,"provider_notice_acknowledged_provider":"Example AI"}"#
+            #"{"ask_before_changes":false,"show_technical_details":true}"#
         }
 
         public static var contact: String {
@@ -115,12 +115,18 @@ import Foundation
             #"{"body":"The work calendar is read-only: never add events to it.\nReplies to the heater company go out in German.","updated_at":"2026-12-10T18:00:00Z"}"#
         }
 
+        /// `state` for a person who has not agreed to the assistant's provider.
+        public static var stateWaitingForAgreement: String {
+            state.replacingOccurrences(
+                of: #""provider_notice_pending":false"#, with: #""provider_notice_pending":true"#)
+        }
+
         /// Answers every route the assistant's screens ask in a fixture run.
         public static func register() {
             let routes: [(String, String, String)] = [
                 ("GET", "/api/assistant", state),
                 ("GET", "/api/settings/assistant", settings),
-                ("GET", "/api/assistant/chats", chatList),
+                ("POST", "/api/assistant/chats/list", chatList),
                 ("GET", "/api/assistant/chats/\(chatId.uuidString)", chatDetail),
                 ("GET", "/api/assistant/chats/\(chatId.uuidString)/items", itemsPage),
                 ("GET", "/api/contacts/\(contactId.uuidString)", contact),

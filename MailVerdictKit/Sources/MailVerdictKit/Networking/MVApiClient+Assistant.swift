@@ -11,10 +11,10 @@ extension MVApiClient {
 
     /// Newest activity first; `query` keeps the chats whose title contains it.
     public func listChats(query: String? = nil, cursor: String? = nil, limit: Int = 50) async throws -> ChatList {
-        var items = [URLQueryItem(name: "limit", value: String(limit))]
-        if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
-        if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
-        return try await send(path: "/api/assistant/chats", query: items)
+        struct Question: Encodable { let q: String?, cursor: String?, limit: Int }
+        return try await ask(
+            "/api/assistant/chats/list",
+            Question(q: query?.isEmpty == true ? nil : query, cursor: cursor, limit: limit))
     }
 
     public func createChat(_ request: ChatCreateRequest) async throws -> ChatDetail {
@@ -78,13 +78,14 @@ extension MVApiClient {
     /// Stores a value under `name` for this chat. The answer names the secret and its state only.
     public func setChatSecret(chatId: UUID, name: String, value: String) async throws -> ChatSecret {
         try await send(
-            path: "/api/assistant/chats/\(chatId)/secrets/\(Self.pathSegment(name))", method: "PUT",
-            body: try Self.encodeBody(SecretSetRequest(value: value)))
+            path: "/api/assistant/chats/\(chatId)/secrets", method: "PUT",
+            body: try Self.encodeBody(SecretSetRequest(name: name, value: value)))
     }
 
     public func removeChatSecret(chatId: UUID, name: String) async throws {
         try await sendNoContent(
-            path: "/api/assistant/chats/\(chatId)/secrets/\(Self.pathSegment(name))", method: "DELETE")
+            path: "/api/assistant/chats/\(chatId)/secrets/remove", method: "POST",
+            body: try Self.encodeBody(["name": name]))
     }
 
     /// Uploads an image or a PDF to name in a later message's `attachmentIds`. A `413` is larger

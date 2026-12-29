@@ -72,7 +72,7 @@ public final class MVSecurityStore {
         switch state?.waysIn?.mailKey {
         case .proven: return "Saved and checked"
         case .unproven: return "Not checked yet"
-        case nil, .some(.none): return "None"
+        case nil, .some(.none): return "None yet"
         }
     }
 
@@ -85,8 +85,9 @@ public final class MVSecurityStore {
                 + "of your own: this iPhone, and your Mail Key or a second device."
         }
         if waysIn.proven < 2 {
-            return "If you lose this iPhone now, nobody can open this mailbox. Check your Mail Key or set up a second "
-                + "device."
+            return
+                "If this iPhone is lost, there is no sure way back into this mailbox. Check your Mail Key, or set up "
+                + "a second device."
         }
         return "You have \(waysIn.proven) ways in. Losing one of them loses nothing."
     }
@@ -101,7 +102,7 @@ public final class MVSecurityStore {
             do {
                 try await api.proveMailKey(given.text)
             } catch let error as MVError where error.hasDetail("wrong_mail_key") {
-                throw Said("This is not your current Mail Key. If you no longer have it, make a new one.")
+                throw Said("This is another Mail Key. Only the newest one counts.")
             }
         }
     }
@@ -126,11 +127,7 @@ public final class MVSecurityStore {
     /// For a device the person still has, or gave away in good order.
     public func remove(_ device: SetUpDevice) async {
         _ = await busy {
-            do {
-                try await api.removeSetUpDevice(id: device.id)
-            } catch let error as MVError where error.hasDetail("last_way_in") {
-                throw Said("This is your last way in. Check your Mail Key or set up another device first.")
-            }
+            try await api.removeSetUpDevice(id: device.id)
         }
     }
 
@@ -140,6 +137,16 @@ public final class MVSecurityStore {
         _ = await busy {
             try await prover.prove("Remove \(device.shownName) and change all locks.") { [api] in
                 try await api.changeAllLocks(ProvenBody(proof: $0, remove: [device.id]))
+            }
+        }
+    }
+
+    /// For when somebody may have got hold of a copy of the server or of a key. Every device and the Mail
+    /// Key go on working.
+    public func changeAllLocks() async -> Bool {
+        await busy {
+            try await prover.prove("Change all locks.") { [api] in
+                try await api.changeAllLocks(ProvenBody(proof: $0, remove: []))
             }
         }
     }

@@ -25,13 +25,6 @@ final class MVSignInsTests: XCTestCase {
         "last_seen_at":"2026-01-02T00:00:00Z","revoked_at":null,"current":true}
         """
 
-    func testTheCurrentSignInIsTheOneMarkedCurrent() async throws {
-        MVStubURLProtocol.stub = MVOidcFixtures.ok("[\(row)]")
-        let signIns = try await client().listOwnSignIns()
-        XCTAssertEqual(signIns.first { $0.current }?.name, "iPhone")
-        XCTAssertEqual(MVStubURLProtocol.capturedRequest?.url?.path, "/api/me/sign-ins")
-    }
-
     func testRevokingPostsToTheSignInsRevokeRoute() async throws {
         MVStubURLProtocol.stub = MVOidcFixtures.ok(row)
         let id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!

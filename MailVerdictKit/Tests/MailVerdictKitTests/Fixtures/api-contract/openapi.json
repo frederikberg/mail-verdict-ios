@@ -1088,9 +1088,21 @@
         "title": "AddressbookSummaryResponse",
         "type": "object"
       },
-      "AdminAccountResponse": {
-        "description": "A mail or DAV account as an admin sees it: its name and owner.",
+      "AdminAccountState": {
+        "description": "How one mail or calendar account is doing, as an admin sees it.",
         "properties": {
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of failure (sign-in refused, host unreachable, ...), for state `error`.",
+            "title": "Error Class"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1100,21 +1112,13 @@
             "title": "Is Active",
             "type": "boolean"
           },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "owner_user_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "kind": {
+            "enum": [
+              "mail",
+              "dav"
             ],
-            "title": "Owner User Id"
+            "title": "Kind",
+            "type": "string"
           },
           "state": {
             "title": "State",
@@ -1123,12 +1127,12 @@
         },
         "required": [
           "id",
-          "name",
-          "owner_user_id",
+          "kind",
           "is_active",
-          "state"
+          "state",
+          "error_class"
         ],
-        "title": "AdminAccountResponse",
+        "title": "AdminAccountState",
         "type": "object"
       },
       "AdminAssistantUser": {
@@ -1246,23 +1250,44 @@
         "title": "AdminAssistantUserUpdate",
         "type": "object"
       },
-      "AdminOwnerRequest": {
-        "description": "The user an account is given to.",
+      "AdminPersonAccounts": {
+        "description": "The accounts of one person, by state.",
         "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAccountState"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "locked": {
+            "description": "Their mail waits for one of their devices to unlock it.",
+            "title": "Locked",
+            "type": "boolean"
+          },
           "user_id": {
-            "format": "uuid",
-            "title": "User Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           }
         },
         "required": [
-          "user_id"
+          "user_id",
+          "locked",
+          "accounts"
         ],
-        "title": "AdminOwnerRequest",
+        "title": "AdminPersonAccounts",
         "type": "object"
       },
       "AdminPipelineUserOut": {
-        "description": "One user's pipeline document as counts -- never a rule, a condition or\na folder name.",
+        "description": "What can be said about somebody's rules without opening them.",
         "properties": {
           "changed_at": {
             "anyOf": [
@@ -1280,21 +1305,6 @@
             "title": "Display Name",
             "type": "string"
           },
-          "enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Enabled"
-          },
-          "enabled_stages": {
-            "title": "Enabled Stages",
-            "type": "integer"
-          },
           "failed_runs": {
             "title": "Failed Runs",
             "type": "integer"
@@ -1310,10 +1320,6 @@
             ],
             "title": "Revision"
           },
-          "stages": {
-            "title": "Stages",
-            "type": "integer"
-          },
           "user_id": {
             "format": "uuid",
             "title": "User Id",
@@ -1324,9 +1330,6 @@
           "user_id",
           "display_name",
           "revision",
-          "enabled",
-          "stages",
-          "enabled_stages",
           "changed_at",
           "failed_runs"
         ],
@@ -1454,7 +1457,7 @@
         "type": "object"
       },
       "AdminUserResponse": {
-        "description": "A user as an admin sees them: who, which subjects sign in as them, and\nhow many accounts they own -- nothing inside those accounts.",
+        "description": "A user as an admin sees them: who, which subjects sign in as them, and\nhow many accounts they own -- nothing inside those accounts. `parked_for`\nmarks a mailbox that person set aside when they started over: nobody signs\nin to it, and it goes with them.",
         "properties": {
           "account_count": {
             "title": "Account Count",
@@ -1509,6 +1512,30 @@
             ],
             "title": "Last Seen At"
           },
+          "parked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parked At"
+          },
+          "parked_for": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parked For"
+          },
           "role": {
             "enum": [
               "admin",
@@ -1536,7 +1563,9 @@
           "account_count",
           "dav_account_count",
           "created_at",
-          "last_seen_at"
+          "last_seen_at",
+          "parked_for",
+          "parked_at"
         ],
         "title": "AdminUserResponse",
         "type": "object"
@@ -1608,6 +1637,142 @@
           "subject"
         ],
         "title": "AgentKeyRequest",
+        "type": "object"
+      },
+      "AiProviderAnswers": {
+        "description": "What the person says to each address they were shown.",
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 20,
+            "minProperties": 1,
+            "propertyNames": {
+              "maxLength": 300
+            },
+            "title": "Answers",
+            "type": "object"
+          }
+        },
+        "required": [
+          "answers"
+        ],
+        "title": "AiProviderAnswers",
+        "type": "object"
+      },
+      "AiProviderOut": {
+        "description": "An address mail is sent to. `name` is the company behind it where it is\na known one; `agreed` is null while the person has not answered.",
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "agreed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "purposes": {
+            "items": {
+              "enum": [
+                "spam",
+                "search",
+                "orders",
+                "assistant"
+              ],
+              "type": "string"
+            },
+            "title": "Purposes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "address",
+          "name",
+          "purposes"
+        ],
+        "title": "AiProviderOut",
+        "type": "object"
+      },
+      "AiProviderPreview": {
+        "description": "Settings as they would be saved: changed keys by category.",
+        "properties": {
+          "changes": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Changes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "AiProviderPreview",
+        "type": "object"
+      },
+      "AiProviderUsage": {
+        "description": "An address mail is sent to, and how many people have not answered.",
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "purposes": {
+            "items": {
+              "enum": [
+                "spam",
+                "search",
+                "orders",
+                "assistant"
+              ],
+              "type": "string"
+            },
+            "title": "Purposes",
+            "type": "array"
+          },
+          "unanswered": {
+            "title": "Unanswered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "address",
+          "name",
+          "purposes",
+          "unanswered"
+        ],
+        "title": "AiProviderUsage",
         "type": "object"
       },
       "AlertBadgeResponse": {
@@ -1860,7 +2025,7 @@
         "type": "object"
       },
       "AssistantKeyStatus": {
-        "description": "The person's own Anthropic key, never the key itself: whether one is\nstored and its last four characters (null when it is stored but no\nlonger readable, `own_key_unreadable`). `used_eur` is what chats billed\nto it cost this month, priced as AssistantAllowance.used_eur.\n`applies` false means this server's assistant runs on another provider\nthan Anthropic: a stored key is kept but not used, the allowance\napplies, and no key can be added.",
+        "description": "The person's own Anthropic key, never the key itself: whether one is\nstored and its last four characters. `used_eur` is what chats billed\nto it cost this month, priced as AssistantAllowance.used_eur.\n`applies` false means this server's assistant runs on another provider\nthan Anthropic: a stored key is kept but not used, the allowance\napplies, and no key can be added.",
         "properties": {
           "applies": {
             "title": "Applies",
@@ -1984,28 +2149,8 @@
         "title": "AssistantNotesUpdate",
         "type": "object"
       },
-      "AssistantSetupUnavailable": {
-        "description": "Why accounts cannot be added through the assistant on this server\nalthough it answers otherwise. `text` is the notice to show, written\nfor the caller: an admin is told which setting is missing.",
-        "properties": {
-          "reason": {
-            "const": "no_encryption_key",
-            "title": "Reason",
-            "type": "string"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason",
-          "text"
-        ],
-        "title": "AssistantSetupUnavailable",
-        "type": "object"
-      },
       "AssistantState": {
-        "description": "What a client needs before it shows the assistant at all.\n\n`available` false means it cannot answer; `unavailable_reason` says\nwhy, and adding an account falls back to the form. `setup_unavailable`\nset means it answers but cannot add or fix accounts, so adding an\naccount falls back to the form as well. `provider` is the\nname of the company the person's words and mail are sent to, for the\nnotice shown before the first chat. `provider_notice_pending` true means\nthat notice is to be shown: the person has not yet acknowledged this\nprovider (the name last acknowledged is the setting\n`provider_notice_acknowledged_provider`, which a client sets to\n`provider` when the person confirms); always false while `provider` is\nnull. `waiting_chats` counts chats with\nan item waiting for the person. `own_key` is the person's own key.",
+        "description": "What a client needs before it shows the assistant at all.\n\n`available` false means it cannot answer; `unavailable_reason` says\nwhy, and adding an account falls back to the form. `provider` is the\nname of the company the person's words and mail are sent to, for the\nnotice shown before the first chat. `provider_notice_pending` true means\nthat notice is to be shown: the assistant answers once the person agreed\nto this provider, and a message is refused with 409 `provider_not_agreed`\nuntil then. A client agrees through PUT /api/me/ai-providers; writing\n`provider` to the setting `provider_notice_acknowledged_provider` says the\nsame for this one provider. `waiting_chats` counts chats with\nan item waiting for the person. `own_key` is the person's own key.",
         "properties": {
           "allowance": {
             "$ref": "#/components/schemas/AssistantAllowance"
@@ -2043,24 +2188,13 @@
             "title": "Provider Notice Pending",
             "type": "boolean"
           },
-          "setup_unavailable": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AssistantSetupUnavailable"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "unavailable_reason": {
             "anyOf": [
               {
                 "enum": [
                   "no_provider_key",
                   "provider_unsupported",
-                  "disabled_for_user",
-                  "own_key_unreadable"
+                  "disabled_for_user"
                 ],
                 "type": "string"
               },
@@ -2341,6 +2475,384 @@
           "file"
         ],
         "title": "Body_add_file_orders_files_post",
+        "type": "object"
+      },
+      "Body_check_image_exception_accounts__account_id__image_exceptions_check_post": {
+        "properties": {
+          "sender": {
+            "description": "Sender email address to check",
+            "title": "Sender",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sender"
+        ],
+        "title": "Body_check_image_exception_accounts__account_id__image_exceptions_check_post",
+        "type": "object"
+      },
+      "Body_list_chats_assistant_chats_list_post": {
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          }
+        },
+        "title": "Body_list_chats_assistant_chats_list_post",
+        "type": "object"
+      },
+      "Body_list_contacts_contacts_list_post": {
+        "properties": {
+          "addressbook_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addressbook Id"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          }
+        },
+        "title": "Body_list_contacts_contacts_list_post",
+        "type": "object"
+      },
+      "Body_list_orders_orders_list_post": {
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "favorites": {
+            "default": false,
+            "title": "Favorites",
+            "type": "boolean"
+          },
+          "kind": {
+            "default": "all",
+            "pattern": "^(all|ticket|order|other)$",
+            "title": "Kind",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          },
+          "sort": {
+            "default": "activity",
+            "pattern": "^(activity|event)$",
+            "title": "Sort",
+            "type": "string"
+          },
+          "state": {
+            "default": "all",
+            "pattern": "^(all|open)$",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "title": "Body_list_orders_orders_list_post",
+        "type": "object"
+      },
+      "Body_list_unified_messages_unified_mails_post": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cursor: UUID of first message in previous page -- fetches newer",
+            "title": "After"
+          },
+          "around": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Centre a fresh page on this message -- see the account list",
+            "title": "Around"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cursor: UUID of last message in previous page -- fetches older",
+            "title": "Before"
+          },
+          "folder_name": {
+            "description": "Name of the unified view to list",
+            "title": "Folder Name",
+            "type": "string"
+          },
+          "is_seen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only read, or only unread",
+            "title": "Is Seen"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Rows per page. The ceiling is high enough for a client to re-read everything it has loaded in one request rather than page by page.",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "threaded": {
+            "default": false,
+            "description": "One row per conversation",
+            "title": "Threaded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folder_name"
+        ],
+        "title": "Body_list_unified_messages_unified_mails_post",
+        "type": "object"
+      },
+      "Body_resolve_contact_by_email_contacts_resolve_post": {
+        "properties": {
+          "email": {
+            "minLength": 1,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "Body_resolve_contact_by_email_contacts_resolve_post",
+        "type": "object"
+      },
+      "Body_search_contacts_contacts_search_post": {
+        "properties": {
+          "q": {
+            "minLength": 1,
+            "title": "Q",
+            "type": "string"
+          },
+          "recent": {
+            "default": false,
+            "title": "Recent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "title": "Body_search_contacts_contacts_search_post",
+        "type": "object"
+      },
+      "Body_search_events_calendar_events_search_post": {
+        "properties": {
+          "attendee": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendee"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "limit": {
+            "default": 25,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          },
+          "tz": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tz"
+          }
+        },
+        "title": "Body_search_events_calendar_events_search_post",
         "type": "object"
       },
       "Body_upload_attachment_assistant_chats__chat_id__attachments_post": {
@@ -2638,6 +3150,7 @@
           "color": {
             "anyOf": [
               {
+                "pattern": "^#[0-9A-Fa-f]{3,8}$",
                 "type": "string"
               },
               {
@@ -2955,6 +3468,7 @@
           "color_override": {
             "anyOf": [
               {
+                "pattern": "^#[0-9A-Fa-f]{3,8}$",
                 "type": "string"
               },
               {
@@ -3088,12 +3602,12 @@
         "type": "object"
       },
       "ChatCreateRequest": {
-        "description": "Open a chat. With `text` the assistant starts answering at once;\n`secrets` are stored before it does. A setup chat (`setup_mail`,\n`setup_dav`, `fix_account`) starts at once without `text` too: the\nassistant speaks first, so one request is the whole of \"Add account\".\n`timezone` is the device's IANA zone, which the assistant reads dates\nin. `client_id` is any string unique to this attempt: repeating the\nrequest with it answers with the chat the first one made.",
+        "description": "Open a chat. With `text` the assistant starts answering at once;\n`secrets` are stored before it does. A setup chat (`setup_mail`,\n`setup_dav`, `fix_account`) starts at once without `text` too: the\nassistant speaks first, so one request is the whole of \"Add account\".\n`timezone` is the device's IANA zone, which the assistant reads dates\nin. `client_id` is any id unique to this attempt, a UUID say: repeating\nthe request with it answers with the chat the first one made.",
         "properties": {
           "client_id": {
             "anyOf": [
               {
-                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]{1,64}$",
                 "type": "string"
               },
               {
@@ -5220,6 +5734,7 @@
               "created",
               "syncing",
               "active",
+              "locked",
               "error",
               "disabled"
             ],
@@ -5252,7 +5767,7 @@
                 "type": "null"
               }
             ],
-            "description": "What `state_error` says went wrong, as far as its words tell; null unless `state` is error",
+            "description": "What went wrong, as the kind of failure the sync names; null unless `state` is error",
             "title": "State Problem"
           },
           "updated_at": {
@@ -8599,7 +9114,7 @@
           "client_id": {
             "anyOf": [
               {
-                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]{1,64}$",
                 "type": "string"
               },
               {
@@ -9340,6 +9855,7 @@
           "copy": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{16}$",
                 "type": "string"
               },
               {
@@ -9545,7 +10061,7 @@
         "type": "object"
       },
       "NotificationResponse": {
-        "description": "One sync_notifications row -- a write that never reached the server.",
+        "description": "One sync_notifications row -- a write that never reached the server,\nor a mail that did not reach everybody.",
         "properties": {
           "account_id": {
             "format": "uuid",
@@ -9596,6 +10112,17 @@
             ],
             "title": "Error"
           },
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Class"
+          },
           "folder_id": {
             "anyOf": [
               {
@@ -9607,6 +10134,18 @@
               }
             ],
             "title": "Folder Id"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to call it where 'failed' would be wrong: 'Sent, but not to x@example.com', 'May have been sent', 'Sent, but not filed in Sent'. Null for a write that did fail.",
+            "title": "Headline"
           },
           "id": {
             "title": "Id",
@@ -9676,6 +10215,7 @@
           "copy": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{16}$",
                 "type": "string"
               },
               {
@@ -10904,6 +11444,18 @@
             ],
             "title": "Error"
           },
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What kind of failure `error` is. `unconfirmed` on a dead row: the connection was lost at the moment the mail server took the message, so it may have been sent, and it is not sent again by itself.",
+            "title": "Error Class"
+          },
           "from_addr": {
             "anyOf": [
               {
@@ -10915,6 +11467,18 @@
             ],
             "description": "The address this row was actually written with. None means the identity resolution found no override -- PostIMAP falls back to accounts.imap_user.",
             "title": "From Addr"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to call the outcome where 'failed' would be wrong: 'May have been sent'. Null otherwise.",
+            "title": "Headline"
           },
           "id": {
             "format": "uuid",
@@ -12729,6 +13293,7 @@
           "copy": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{16}$",
                 "type": "string"
               },
               {
@@ -12764,9 +13329,138 @@
         "title": "SealedFields",
         "type": "object"
       },
+      "SearchRequest": {
+        "additionalProperties": false,
+        "description": "A text search.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cursor: `next_cursor` of the previous page",
+            "title": "Before"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "subject",
+                    "from",
+                    "to",
+                    "body"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which parts to search; omit for all four",
+            "title": "Fields"
+          },
+          "folder_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Restrict to these folders; omit for no restriction",
+            "title": "Folder Ids"
+          },
+          "is_seen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only read (true) or only unread (false) messages",
+            "title": "Is Seen"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "q": {
+            "minLength": 1,
+            "title": "Q",
+            "type": "string"
+          },
+          "received_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only messages received at or after this instant",
+            "title": "Received After"
+          },
+          "received_before": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only messages received at or before this instant",
+            "title": "Received Before"
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "title": "SearchRequest",
+        "type": "object"
+      },
       "SearchResponse": {
         "description": "Paginated fulltext search results, ranked by field tier then\nnewest first.",
         "properties": {
+          "catching_up": {
+            "default": false,
+            "description": "The search file does not hold everything yet, as after a longer outage: mail can be missing from the results, older mail first. A client says so beside them.",
+            "title": "Catching Up",
+            "type": "boolean"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -12808,7 +13502,7 @@
         "type": "object"
       },
       "SearchResult": {
-        "description": "One search hit: MessageSummary's full shape (so a result carries\nthe same row actions a mail-list row does -- flag, archive, spam,\ntrash, not just read/flagged display) plus how the query matched it.\n\nShared by both search endpoints: GET /api/search (match_tier\nmeaningful -- see MessageRepository's _match_tier for what each value\nmeans, and FALLBACK_MATCH_TIER for the trigram stage's own) and GET\n/api/embeddings/search (match_tier always its default -- a semantic\nhit has no field-tier concept of its own; see SemanticSearchHit).",
+        "description": "One search hit: MessageSummary's full shape (so a result carries\nthe same row actions a mail-list row does -- flag, archive, spam,\ntrash, not just read/flagged display) plus how the query matched it.\n\nShared by both search endpoints: POST /api/search (match_tier\nmeaningful -- search/words.py says what each value means) and POST\n/api/embeddings/search (match_tier always its default -- a semantic\nhit has no field-tier concept of its own; see SemanticSearchHit).",
         "properties": {
           "account_id": {
             "format": "uuid",
@@ -13019,6 +13713,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -13030,6 +13729,7 @@
           }
         },
         "required": [
+          "id",
           "name",
           "created_at",
           "updated_at"
@@ -13037,8 +13737,23 @@
         "title": "SecretOut",
         "type": "object"
       },
+      "SecretRemoveRequest": {
+        "description": "Which secret of a chat to forget.",
+        "properties": {
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SecretRemoveRequest",
+        "type": "object"
+      },
       "SecretRequestItem": {
-        "description": "The assistant needs a value only the person has. The client shows\n`prompt`, a masked field labelled `field_label` and Save, which is `PUT\n.../secrets/{secret_name}`; the item then turns `filled` by itself and\nthe assistant carries on. Action: `cancel`.",
+        "description": "The assistant needs a value only the person has. The client shows\n`prompt`, a masked field labelled `field_label` and Save, which is `PUT\n.../secrets` with `secret_name`; the item then turns `filled` by itself and\nthe assistant carries on. Action: `cancel`.",
         "properties": {
           "actions": {
             "default": [],
@@ -13161,6 +13876,11 @@
       "SecretSetRequest": {
         "description": "The value for a named secret of a chat.",
         "properties": {
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Name",
+            "type": "string"
+          },
           "value": {
             "format": "password",
             "maxLength": 4096,
@@ -13171,6 +13891,7 @@
           }
         },
         "required": [
+          "name",
           "value"
         ],
         "title": "SecretSetRequest",
@@ -13179,12 +13900,17 @@
       "SecretWrite": {
         "description": "The one place a value travels, inbound only. Validated in the\nhandler rather than by the model, because a 422 response echoes the\nrejected input.",
         "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
           "value": {
             "title": "Value",
             "type": "string"
           }
         },
         "required": [
+          "name",
           "value"
         ],
         "title": "SecretWrite",
@@ -13416,9 +14142,85 @@
         "title": "SemanticSearchHit",
         "type": "object"
       },
+      "SemanticSearchRequest": {
+        "additionalProperties": false,
+        "description": "A search by meaning.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "folder_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Restrict to these folders; omit for no restriction",
+            "title": "Folder Ids"
+          },
+          "q": {
+            "minLength": 1,
+            "title": "Q",
+            "type": "string"
+          },
+          "received_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only messages received at or after this instant",
+            "title": "Received After"
+          },
+          "received_before": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only messages received at or before this instant",
+            "title": "Received Before"
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "title": "SemanticSearchRequest",
+        "type": "object"
+      },
       "SemanticSearchResponse": {
         "description": "Semantic search results: tier 1 then tier 2, each newest first.\nSingle-page: the tiering (see embeddings/search.py) bounds the result\nset naturally, so there is no further page to fetch.",
         "properties": {
+          "catching_up": {
+            "default": false,
+            "description": "The search file does not hold everything yet, as after a longer outage: mail can be missing from the results, older mail first. A client says so beside them.",
+            "title": "Catching Up",
+            "type": "boolean"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -14943,6 +15745,7 @@
           "copy": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{16}$",
                 "type": "string"
               },
               {
@@ -15297,6 +16100,10 @@
             "title": "Limit",
             "type": "integer"
           },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
           "since": {
             "format": "date-time",
             "title": "Since",
@@ -15316,6 +16123,7 @@
           }
         },
         "required": [
+          "name",
           "since"
         ],
         "title": "WebhookBackfillRequest",
@@ -15364,6 +16172,42 @@
           "next_cursor"
         ],
         "title": "WebhookBackfillResponse",
+        "type": "object"
+      },
+      "WebhookDeliveriesRequest": {
+        "description": "Which deliveries to list; every one without a name and a status.",
+        "properties": {
+          "limit": {
+            "default": 100,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "WebhookDeliveriesRequest",
         "type": "object"
       },
       "WebhookDeliveryOut": {
@@ -15467,6 +16311,20 @@
           "created_at"
         ],
         "title": "WebhookDeliveryOut",
+        "type": "object"
+      },
+      "WebhookNamed": {
+        "description": "The webhook meant, by the name it has in the caller's rules.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "WebhookNamed",
         "type": "object"
       },
       "WeeklyTrendPoint": {
@@ -15612,7 +16470,7 @@
         ]
       },
       "post": {
-        "description": "Create a new IMAP account, owned by the caller.\n\nCredentials are written in the contract's consumer format (plaintext,\n0x00-prefixed) via postimap/actions.py; PostIMAP re-encrypts them\nitself once it picks the account up. The owner row is written in the\nsame transaction, so the account is never visible without one.",
+        "description": "Create a new IMAP account, owned by the caller.\n\nIts keys and its owner row are written in the same transaction, so the\naccount is never visible without them.",
         "operationId": "create_account_accounts_post",
         "requestBody": {
           "content": {
@@ -15731,7 +16589,7 @@
         ]
       },
       "patch": {
-        "description": "Update an existing account. Passwords are re-formatted if provided.",
+        "description": "Update an existing account. PostIMAP reconnects it when its connection changes.",
         "operationId": "update_account_accounts__account_id__patch",
         "parameters": [
           {
@@ -16145,9 +17003,9 @@
       }
     },
     "/accounts/{account_id}/image-exceptions/check": {
-      "get": {
+      "post": {
         "description": "Check if a sender's images are allowed by exceptions.",
-        "operationId": "check_image_exception_accounts__account_id__image_exceptions_check_get",
+        "operationId": "check_image_exception_accounts__account_id__image_exceptions_check_post",
         "parameters": [
           {
             "in": "path",
@@ -16158,19 +17016,18 @@
               "title": "Account Id",
               "type": "string"
             }
-          },
-          {
-            "description": "Sender email address to check",
-            "in": "query",
-            "name": "sender",
-            "required": true,
-            "schema": {
-              "description": "Sender email address to check",
-              "title": "Sender",
-              "type": "string"
-            }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_check_image_exception_accounts__account_id__image_exceptions_check_post"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -16189,7 +17046,7 @@
                       }
                     ]
                   },
-                  "title": "Response Check Image Exception Accounts  Account Id  Image Exceptions Check Get",
+                  "title": "Response Check Image Exception Accounts  Account Id  Image Exceptions Check Post",
                   "type": "object"
                 }
               }
@@ -16971,7 +17828,7 @@
     },
     "/admin/accounts": {
       "get": {
-        "description": "Every mail account, by display name, with its owner.",
+        "description": "Per person, how their mail and calendar accounts are doing: how many,\nin which state, and the kind of failure. What an account is called, which\nserver it is on and what that server said are sealed and stay with the\nperson. Accounts nobody owns come last, with no user.",
         "operationId": "list_accounts_admin_accounts_get",
         "responses": {
           "200": {
@@ -16979,7 +17836,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/AdminAccountResponse"
+                    "$ref": "#/components/schemas/AdminPersonAccounts"
                   },
                   "title": "Response List Accounts Admin Accounts Get",
                   "type": "array"
@@ -16995,27 +17852,41 @@
         ]
       }
     },
-    "/admin/accounts/{account_id}/owner": {
-      "put": {
-        "description": "Give a mail account to another user. Its stored name moves into the\nnew owner's namespace in the same transaction; 409 if they already have\nan account by that name. Its orders (orders/ownership.py) and its alerts\n(alerts/audience.py) follow, and its folders leave the previous owner's unified\nviews.",
-        "operationId": "set_owner_admin_accounts__account_id__owner_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "account_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Account Id",
-              "type": "string"
-            }
+    "/admin/ai-providers": {
+      "get": {
+        "description": "Where everybody's mail goes, and how many have not answered.",
+        "operationId": "ai_provider_usage_admin_ai_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AiProviderUsage"
+                  },
+                  "title": "Response Ai Provider Usage Admin Ai Providers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
           }
-        ],
+        },
+        "summary": "Ai Provider Usage",
+        "tags": [
+          "ai-providers"
+        ]
+      }
+    },
+    "/admin/ai-providers/preview": {
+      "post": {
+        "description": "What saving these settings would mean, before they are saved. An\naddress counts here whether or not its key is stored yet.",
+        "operationId": "preview_ai_provider_usage_admin_ai_providers_preview_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AdminOwnerRequest"
+                "$ref": "#/components/schemas/AiProviderPreview"
               }
             }
           },
@@ -17026,7 +17897,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdminAccountResponse"
+                  "items": {
+                    "$ref": "#/components/schemas/AiProviderUsage"
+                  },
+                  "title": "Response Preview Ai Provider Usage Admin Ai Providers Preview Post",
+                  "type": "array"
                 }
               }
             },
@@ -17043,9 +17918,9 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Set Owner",
+        "summary": "Preview Ai Provider Usage",
         "tags": [
-          "admin"
+          "ai-providers"
         ]
       }
     },
@@ -17129,89 +18004,9 @@
         ]
       }
     },
-    "/admin/dav-accounts": {
-      "get": {
-        "description": "Every CalDAV/CardDAV account, by display name, with its owner.",
-        "operationId": "list_dav_accounts_admin_dav_accounts_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/AdminAccountResponse"
-                  },
-                  "title": "Response List Dav Accounts Admin Dav Accounts Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Dav Accounts",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
-    "/admin/dav-accounts/{dav_account_id}/owner": {
-      "put": {
-        "description": "Give a CalDAV/CardDAV account to another user, as set_owner does for mail.",
-        "operationId": "set_dav_owner_admin_dav_accounts__dav_account_id__owner_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "dav_account_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Dav Account Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminOwnerRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminAccountResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Dav Owner",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/admin/pipeline/overview": {
       "get": {
-        "description": "Every user's document as counts, with how many pipeline runs on that\nuser's accounts ended failed. A user whose document does not exist yet\n(they have not used rules) appears with a null revision.",
+        "description": "Every user's current revision and how many of their pipeline runs\nfailed. A user whose document does not exist yet (they have not used rules)\nappears with a null revision.",
         "operationId": "pipeline_overview_admin_pipeline_overview_get",
         "responses": {
           "200": {
@@ -17450,7 +18245,7 @@
     },
     "/admin/users/{user_id}": {
       "delete": {
-        "description": "Remove a user completely, in one transaction: their mail accounts (as\ndeleting each one does: its orders, then the account and its mirrored\nmailbox), their calendar and contact accounts, and then every row that\nnames them -- orders, files, rules, views, settings, alerts, push\ndevices, sign-ins and subjects -- and the user. Nothing on any mail or\nDAV server is touched. Their tokens are refused from then on, as an\nunknown subject's (with auth.auto_provision on, a later sign-in starts\nan empty new user).\n\n400 for the owner or the caller themselves; 409 while the glacier holds\nmail of one of their accounts; 501 if PostIMAP cannot delete what they\nown.",
+        "description": "Remove a user completely, in one transaction: their mail accounts (as\ndeleting each one does: its orders, then the account and its mirrored\nmailbox), their calendar and contact accounts, and then every row that\nnames them -- orders, files, rules, views, settings, alerts, push\ndevices, sign-ins and subjects -- their ways in and keys, and the user.\nThe mailboxes they set aside when they started over go with them. Nothing\non any mail or DAV server is touched. The keeper drops their key at once,\nso nothing stored for them opens any more; only a backup made earlier\ntogether with one of their devices or their Mail Key does. Their tokens\nare refused from then on, as an unknown subject's (with\nauth.auto_provision on, a later sign-in starts an empty new user).\n\n400 for the owner or the caller themselves; 409 while the glacier holds\nmail of one of their accounts, which exists only here, unless\n`with_archive` says that it goes too; 501 if PostIMAP cannot delete what they\nown.",
         "operationId": "remove_user_admin_users__user_id__delete",
         "parameters": [
           {
@@ -17461,6 +18256,16 @@
               "format": "uuid",
               "title": "User Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "with_archive",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "With Archive",
+              "type": "boolean"
             }
           }
         ],
@@ -18433,86 +19238,8 @@
       }
     },
     "/assistant/chats": {
-      "get": {
-        "description": "The caller's chats, newest activity first. `q` keeps those whose\ntitle contains it.",
-        "operationId": "list_chats_assistant_chats_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatList"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Chats",
-        "tags": [
-          "assistant"
-        ]
-      },
       "post": {
-        "description": "Open a chat from a starter. With `text`, the message is stored and\nthe assistant starts on it; a setup chat starts without one, the\nassistant speaking first. The refusals above apply only when the\nassistant starts, except a setup chat's `no_encryption_key`.",
+        "description": "Open a chat from a starter. With `text`, the message is stored and\nthe assistant starts on it; a setup chat starts without one, the\nassistant speaking first. The refusals above apply only when the\nassistant starts.",
         "operationId": "create_chat_assistant_chats_post",
         "requestBody": {
           "content": {
@@ -18552,10 +19279,51 @@
             "description": "`allowance_exhausted`: this month's allowance is used up (for a setup chat only once the caller's free setup runs of the day are used)"
           },
           "503": {
-            "description": "`assistant_unavailable`: no usable model provider; `no_encryption_key`: a setup chat on a server without an encryption key (`setup_unavailable` in the state)"
+            "description": "`assistant_unavailable`: no usable model provider"
           }
         },
         "summary": "Create Chat",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/assistant/chats/list": {
+      "post": {
+        "description": "The caller's chats, newest activity first. `q` keeps those whose\ntitle contains it.",
+        "operationId": "list_chats_assistant_chats_list_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_list_chats_assistant_chats_list_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chats",
         "tags": [
           "assistant"
         ]
@@ -19340,57 +20108,10 @@
         "tags": [
           "assistant"
         ]
-      }
-    },
-    "/assistant/chats/{chat_id}/secrets/{name}": {
-      "delete": {
-        "description": "Forget a secret's value. An account already using it keeps its own\ncopy.",
-        "operationId": "delete_secret_assistant_chats__chat_id__secrets__name__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "chat_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Chat Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Secret",
-        "tags": [
-          "assistant"
-        ]
       },
       "put": {
         "description": "Store a secret's value, replacing an earlier one of that name. A\nsecret request waiting for this name turns `filled` and the assistant\ncarries on.",
-        "operationId": "set_secret_assistant_chats__chat_id__secrets__name__put",
+        "operationId": "set_secret_assistant_chats__chat_id__secrets_put",
         "parameters": [
           {
             "in": "path",
@@ -19399,16 +20120,6 @@
             "schema": {
               "format": "uuid",
               "title": "Chat Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-              "title": "Name",
               "type": "string"
             }
           }
@@ -19443,12 +20154,56 @@
               }
             },
             "description": "Validation Error"
-          },
-          "503": {
-            "description": "the server has no encryption key to store a secret with"
           }
         },
         "summary": "Set Secret",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/assistant/chats/{chat_id}/secrets/remove": {
+      "post": {
+        "description": "Forget a secret's value. An account already using it keeps its own\ncopy.",
+        "operationId": "delete_secret_assistant_chats__chat_id__secrets_remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretRemoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Secret",
         "tags": [
           "assistant"
         ]
@@ -19783,125 +20538,18 @@
       }
     },
     "/calendar/events/search": {
-      "get": {
-        "description": "Events of every calendar the event list covers, hidden ones included\nand marked, in every year: `q` in a title, place, notes, a guest's or\nthe organizer's name or address -- matched on the stored text with its\nfolded lines joined and its escapes undone, case and runs of\nwhitespace ignored -- and, given `attendee` (repeatable), one of those\naddresses as a guest or the organizer; at least one of the two. `from`\nand `to` (days, read in `tz` as the list reads them) bound which\noccurrences count. One hit per event (EventSearchHitOut), ordered as\nEventSearchResponse says; `cursor` is the previous page's\n`next_cursor`.\n\nEach event's searchable text is read once per write and kept\n(calendar/search.py), so a search scans short texts; only the series\namong the matches, and the events of the page shown, are read in full.",
-        "operationId": "search_events_calendar_events_search_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "query",
-            "name": "attendee",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Attendee"
-            }
-          },
-          {
-            "in": "query",
-            "name": "from",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "From"
-            }
-          },
-          {
-            "in": "query",
-            "name": "to",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "To"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tz",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Tz"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 25,
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
+      "post": {
+        "description": "Events of every calendar the event list covers, hidden ones included\nand marked, in every year: `q` in a title, place, notes, a guest's or\nthe organizer's name or address -- matched on the stored text with its\nfolded lines joined and its escapes undone, case and runs of\nwhitespace ignored -- and, given `attendee`, one of those\naddresses as a guest or the organizer; at least one of the two. `from`\nand `to` (days, read in `tz` as the list reads them) bound which\noccurrences count. One hit per event (EventSearchHitOut), ordered as\nEventSearchResponse says; `cursor` is the previous page's\n`next_cursor`.\n\nEach event's searchable text is read once per write and kept\n(calendar/search.py), so a search scans short texts; only the series\namong the matches, and the events of the page shown, are read in full.",
+        "operationId": "search_events_calendar_events_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_search_events_calendar_events_search_post"
+              }
             }
           }
-        ],
+        },
         "responses": {
           "200": {
             "content": {
@@ -20661,115 +21309,6 @@
       }
     },
     "/contacts": {
-      "get": {
-        "description": "List contacts, paged -- never an unpaged fetch, an address book can\nhold thousands of rows.\n\nOrdered by summary, then id; the cursor names the last row read, so a\ncontact added or deleted between two pages shifts nothing on the next\none. The first page also carries `total` and `sync_token`\n(ContactListResponse).\n\n`group` is one of the `id`s `GET /contacts/groups` hands back.\n`group_card:<id>` resolves to that card's own member uids and narrows\nin SQL, the same way `addressbook_id` already does. `category:<name>`\ncannot: CATEGORIES is not a column PostIMAP parses, so it is checked\nper card during the same drop-and-refill pass that already removes\ngroup cards from the page below -- a card failing either check is\ndropped, and the loop reads on rather than handing back a short page.\n\nGroup cards are dropped after the database has already applied the\nlimit, so a page can come back short of what was asked for; it is\nrefilled by reading on from where the last batch ended rather than\nby returning fewer rows than requested.",
-        "operationId": "list_contacts_contacts_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "addressbook_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Addressbook Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "query",
-            "name": "group",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Group"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ContactListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Contacts",
-        "tags": [
-          "contacts"
-        ]
-      },
       "post": {
         "description": "Create a contact in an address book.",
         "operationId": "create_contact_contacts_post",
@@ -20857,7 +21396,7 @@
     },
     "/contacts/groups": {
       "get": {
-        "description": "Every group an address book's own contacts are actually in, for\nthe groups filter beside the address-book filter -- an address book\ngroups people two ways and a real one uses both, so both are offered\nrather than one being treated as the only kind that exists. `id` on\neach entry is what `list_contacts`'s own `group` param takes back.\n\nScoped to `addressbook_id` when given; the whole mirror otherwise,\nthe same default `GET /contacts/photo-index` already uses. `partial`\ncarries the same meaning as that endpoint's: the scan ran out of\nbudget, so an address book with more groups than shown may still\nhave them.",
+        "description": "Every group an address book's own contacts are actually in, for\nthe groups filter beside the address-book filter -- an address book\ngroups people two ways and a real one uses both, so both are offered\nrather than one being treated as the only kind that exists. `id` on\neach entry is what `list_contacts`'s own `group` param takes back.\n\nScoped to `addressbook_id` when given; every address book of the\ncaller's otherwise. Read from the search file, which no card has to be\nopened for; `partial` says that it does not hold every contact yet.",
         "operationId": "get_contact_groups_contacts_groups_get",
         "parameters": [
           {
@@ -20906,9 +21445,50 @@
         ]
       }
     },
+    "/contacts/list": {
+      "post": {
+        "description": "List contacts, paged -- never an unpaged fetch, an address book can\nhold thousands of rows.\n\nOrdered by name, accents and case set aside, then by id; the cursor names\nthe last row read, so a contact added or deleted between two pages shifts\nnothing on the next one. The first page also carries `total` and `sync_token`\n(ContactListResponse).\n\n`group` is one of the `id`s `GET /contacts/groups` hands back.\n`group_card:<id>` resolves to that card's own members. `category:<name>`\nis in the cards alone, so those are read until the page is full.",
+        "operationId": "list_contacts_contacts_list_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_list_contacts_contacts_list_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Contacts",
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
     "/contacts/photo-index": {
       "get": {
-        "description": "The whole address book's sender-avatar photos, by lower-cased email\n-- one request for a mail or search list to cache (a long staleTime,\nread synchronously as rows render) and never repeat per row or per\nsender scrolled into view; a virtualized list over many thousand\nmessages cannot afford a network call tied to a row entering the\nviewport.\n\nNo photo bytes travel here regardless of how large or how numerous\nthe address book's own photos are: an embedded photo's `photo_url`\nis this application's own `GET /contacts/:id/photo`, which a caller\nonly ever fetches for a contact actually rendered on screen, and the\nbrowser caches after that. A `kind=\"url\"` photo is included only\nonce `account_id` is given and `is_sender_image_allowed` says that\naddress is on its allowlist -- the identical rule and the identical\ncheck a message's own remote images are gated by; omitted otherwise,\nthe same as a contact with no photo at all.\n\nThe address book is read whole -- there is no cheaper affordance\nupstream to page it with -- but scanning it for photos runs off the\nevent loop with a bounded budget (`_scan_photos`), so a large one\nslows this request rather than every request the server is\ncurrently handling. A scan that runs out of budget returns the part\nof the book it did read and says so in `partial`, because a caller\ncannot otherwise tell an address book with no photos from one whose\nphotos were never looked at.",
+        "description": "The whole address book's sender-avatar photos, by lower-cased email\n-- one request for a mail or search list to cache (a long staleTime,\nread synchronously as rows render) and never repeat per row or per\nsender scrolled into view; a virtualized list over many thousand\nmessages cannot afford a network call tied to a row entering the\nviewport.\n\nNo photo bytes travel here regardless of how large or how numerous\nthe address book's own photos are: an embedded photo's `photo_url`\nis this application's own `GET /contacts/:id/photo`, which a caller\nonly ever fetches for a contact actually rendered on screen, and the\nbrowser caches after that. A `kind=\"url\"` photo is included only\nonce `account_id` is given and `is_sender_image_allowed` says that\naddress is on its allowlist -- the identical rule and the identical\ncheck a message's own remote images are gated by; omitted otherwise,\nthe same as a contact with no photo at all.\n\nRead from the search file, which knows where each contact's photo is\nwithout any card being opened. `partial` says that it does not hold every\ncontact yet, because a caller cannot otherwise tell an address book with\nno photos from one whose photos are not known yet.",
         "operationId": "get_photo_index_contacts_photo_index_get",
         "parameters": [
           {
@@ -21004,21 +21584,19 @@
       }
     },
     "/contacts/resolve": {
-      "get": {
+      "post": {
         "description": "The one contact carrying this address, or none -- what a sender's\navatar/name lookup resolves against. `None` (204-less null body) is\nthe ordinary \"no match\" outcome, not an error.",
-        "operationId": "resolve_contact_by_email_contacts_resolve_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "email",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "title": "Email",
-              "type": "string"
+        "operationId": "resolve_contact_by_email_contacts_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_resolve_contact_by_email_contacts_resolve_post"
+              }
             }
-          }
-        ],
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -21032,7 +21610,7 @@
                       "type": "null"
                     }
                   ],
-                  "title": "Response Resolve Contact By Email Contacts Resolve Get"
+                  "title": "Response Resolve Contact By Email Contacts Resolve Post"
                 }
               }
             },
@@ -21056,31 +21634,19 @@
       }
     },
     "/contacts/search": {
-      "get": {
+      "post": {
         "description": "One row per email address -- a contact with three addresses is\nthree choices in the compose autocomplete. With `recent`, the\naddress-book hits are followed by people the caller's mail accounts\nhave exchanged mail with who are not among them (source \"recent\",\nno contact_id); a client asks for those explicitly, since an older\none requires every hit to name a contact.",
-        "operationId": "search_contacts_contacts_search_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "title": "Q",
-              "type": "string"
+        "operationId": "search_contacts_contacts_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_search_contacts_contacts_search_post"
+              }
             }
           },
-          {
-            "in": "query",
-            "name": "recent",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Recent",
-              "type": "boolean"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -21089,7 +21655,7 @@
                   "items": {
                     "$ref": "#/components/schemas/ContactSearchHitOut"
                   },
-                  "title": "Response Search Contacts Contacts Search Get",
+                  "title": "Response Search Contacts Contacts Search Post",
                   "type": "array"
                 }
               }
@@ -21599,98 +22165,19 @@
       }
     },
     "/embeddings/search": {
-      "get": {
-        "description": "Semantic search: the messages closest in meaning to the query text,\nin two tiers -- likely hits first, then less likely ones, each newest\nfirst (see embeddings/search.py for how the tiers are drawn). The\nreceived_after/received_before window narrows the candidates before\ntiering. Single-page: the tiering bounds the result set naturally.\n\nComplements full-text search (GET /api/search) rather than replacing\nit -- literal search wins for a known sender or an exact phrase,\nthis wins for a half-remembered topic with no exact words in common.\n\nOnly the caller's own accounts are searched; `account_id` narrows to one\nof them, and one that is not theirs matches nothing.",
-        "operationId": "search_embeddings_search_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "title": "Q",
-              "type": "string"
+      "post": {
+        "description": "Semantic search: the messages closest in meaning to the query text,\nin two tiers -- likely hits first, then less likely ones, each newest\nfirst (see embeddings/search.py for how the tiers are drawn). The\nreceived_after/received_before window narrows the candidates before\ntiering. Single-page: the tiering bounds the result set naturally.\n\nComplements full-text search (POST /api/search) rather than replacing\nit -- literal search wins for a known sender or an exact phrase,\nthis wins for a half-remembered topic with no exact words in common.\n\nOnly the caller's own accounts are searched; `account_id` narrows to one\nof them, and one that is not theirs matches nothing.",
+        "operationId": "search_embeddings_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemanticSearchRequest"
+              }
             }
           },
-          {
-            "in": "query",
-            "name": "account_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Account Id"
-            }
-          },
-          {
-            "description": "Restrict to these folders; omit for no restriction",
-            "in": "query",
-            "name": "folder_ids",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Restrict to these folders; omit for no restriction",
-              "title": "Folder Ids"
-            }
-          },
-          {
-            "description": "Only messages received at or after this instant",
-            "in": "query",
-            "name": "received_after",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only messages received at or after this instant",
-              "title": "Received After"
-            }
-          },
-          {
-            "description": "Only messages received at or before this instant",
-            "in": "query",
-            "name": "received_before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only messages received at or before this instant",
-              "title": "Received Before"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -22311,6 +22798,76 @@
         ]
       }
     },
+    "/me/ai-providers": {
+      "get": {
+        "description": "Where the caller's mail goes, or would go once they agree.",
+        "operationId": "list_ai_providers_me_ai_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AiProviderOut"
+                  },
+                  "title": "Response List Ai Providers Me Ai Providers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Ai Providers",
+        "tags": [
+          "ai-providers"
+        ]
+      },
+      "put": {
+        "description": "Agree to addresses, or say no. Either can be changed at any time. An\nagent has no say here: 403 `person_only`.",
+        "operationId": "answer_ai_providers_me_ai_providers_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiProviderAnswers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AiProviderOut"
+                  },
+                  "title": "Response Answer Ai Providers Me Ai Providers Put",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Ai Providers",
+        "tags": [
+          "ai-providers"
+        ]
+      }
+    },
     "/me/assistant-key": {
       "delete": {
         "description": "Remove the caller's own key: their chats go back to this instance's\nkey and their monthly allowance.",
@@ -22333,7 +22890,7 @@
         ]
       },
       "put": {
-        "description": "Store the caller's own Anthropic key: their chats are billed to it\nand the monthly allowance no longer applies to them. Anthropic is asked\nfirst whether the key may use the assistant's model; a refused key is\nnot stored (422 `key_refused`, the provider's words in `provider_said`;\na key containing whitespace or a control character is refused the same\nway, `provider_said` null, without asking). 429 `rate_limited` past\n`assistant.own_key_checks_per_minute` checks in a minute. 409\n`own_key_not_used` while the assistant runs on a provider that does not\nuse one (AssistantKeyStatus.applies). 503 `no_encryption_key` without\nthe server's encryption key.",
+        "description": "Store the caller's own Anthropic key: their chats are billed to it\nand the monthly allowance no longer applies to them. Anthropic is asked\nfirst whether the key may use the assistant's model; a refused key is\nnot stored (422 `key_refused`, the provider's words in `provider_said`;\na key containing whitespace or a control character is refused the same\nway, `provider_said` null, without asking). 429 `rate_limited` past\n`assistant.own_key_checks_per_minute` checks in a minute. 409\n`own_key_not_used` while the assistant runs on a provider that does not\nuse one (AssistantKeyStatus.applies).",
         "operationId": "put_assistant_key_me_assistant_key_put",
         "requestBody": {
           "content": {
@@ -22423,7 +22980,7 @@
     },
     "/me/sign-ins/{sign_in_id}/revoke": {
       "post": {
-        "description": "Revoke one of the caller's sign-ins -- the current one included,\nwhose next request is then refused. 403 for someone else's.",
+        "description": "Revoke one of the caller's sign-ins and remove the device it belongs\nto; its next request is refused. Naming the current one is a sign-out: the\ndevice stays set up. 403 for someone else's; 409 `last_way_in` if the\ndevice is the only way in.",
         "operationId": "revoke_own_sign_in_me_sign_ins__sign_in_id__revoke_post",
         "parameters": [
           {
@@ -22645,7 +23202,7 @@
     },
     "/messages/{message_id}/location": {
       "get": {
-        "description": "Where a message is now -- account, folder and thread, without the body.\n\nA message moved through this API keeps its id, so that is simply its\nown row. One moved in another mail client is a different row: PostIMAP\nmirrors that as an expunge in the source folder plus an insert in the\ndestination, the pair sharing only the Message-ID header (see the\nconsumer contract). So an expunged row resolves to the live row\ncarrying the same header on the same account, when there is one. 404\nwhen there is not -- the message is gone, not merely elsewhere.",
+        "description": "Where a message is now -- account, folder and thread, without the body.\n\nA message moved through this API keeps its id, so that is simply its\nown row. One moved in another mail client is a different row: PostIMAP\nmirrors that as an expunge in the source folder plus an insert in the\ndestination, the pair sharing only `msg_key` (see the consumer\ncontract). So an expunged row resolves to the live row with the same\nkey on the same account, when there is one. 404\nwhen there is not -- the message is gone, not merely elsewhere.",
         "operationId": "locate_message_messages__message_id__location_get",
         "parameters": [
           {
@@ -22915,129 +23472,6 @@
         ]
       }
     },
-    "/orders": {
-      "get": {
-        "description": "The caller's orders across every one of their accounts that has the\nfeature on, newest first.\n\n`sort=activity` (default) orders by last activity (a mail or a file);\n`sort=event` by `timeline_date` -- the event date of a ticket, else the\ndate of its first activity -- newest date first. `before` is the id of\nthe last entry of the previous page and continues in the same sort.\n`kind` keeps one kind. `favorites` keeps only favorites, in any state.\n`q` keeps orders where every token of it (any order, typo-tolerant)\nmatches the merchant, subject, status or summary -- the same tokenizer\nand per-token predicate as the mail search's fallback tier.",
-        "operationId": "list_orders_orders_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "state",
-            "required": false,
-            "schema": {
-              "default": "all",
-              "pattern": "^(all|open)$",
-              "title": "State",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Before"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "favorites",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Favorites",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "query",
-            "name": "kind",
-            "required": false,
-            "schema": {
-              "default": "all",
-              "pattern": "^(all|ticket|order|other)$",
-              "title": "Kind",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "default": "activity",
-              "pattern": "^(activity|event)$",
-              "title": "Sort",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Orders",
-        "tags": [
-          "orders"
-        ]
-      }
-    },
     "/orders/catch-up": {
       "post": {
         "description": "Sweep recent mail of one of the caller's accounts, under their own\nfilter patterns.",
@@ -23160,6 +23594,47 @@
           }
         },
         "summary": "Get File Status",
+        "tags": [
+          "orders"
+        ]
+      }
+    },
+    "/orders/list": {
+      "post": {
+        "description": "The caller's orders across every one of their accounts that has the\nfeature on, newest first.\n\n`sort=activity` (default) orders by last activity (a mail or a file);\n`sort=event` by `timeline_date` -- the event date of a ticket, else the\ndate of its first activity -- newest date first. `before` is the id of\nthe last entry of the previous page and continues in the same sort.\n`kind` keeps one kind. `favorites` keeps only favorites, in any state.\n`q` keeps orders where every token of it (any order, typo-tolerant)\nmatches the merchant, subject, status or summary -- the same tokenizer\nand per-token predicate as the mail search's fallback tier.",
+        "operationId": "list_orders_orders_list_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_list_orders_orders_list_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Orders",
         "tags": [
           "orders"
         ]
@@ -24626,174 +25101,19 @@
       }
     },
     "/search": {
-      "get": {
-        "description": "Search the caller's mail.\n\nreceived_after/received_before are named distinctly from `before` (the\npagination cursor) deliberately -- both are dates, but one bounds the\nsearch and the other continues it, and the two must never be confused.\n\nOnly the caller's own accounts are searched: `account_id` narrows to one\nof them, and one that is not theirs matches nothing -- as does a\n`folder_ids` or `before` naming another account's folder or message.",
-        "operationId": "search_messages_search_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "title": "Q",
-              "type": "string"
+      "post": {
+        "description": "Search the caller's mail by its words: the ones matching best first\n(`match_tier`, search/words.py), then newest first. A first page that finds\nnothing tolerates typos in subject and sender instead.\n\nOnly the caller's own accounts are searched: `account_id` narrows to one\nof them, and one that is not theirs matches nothing -- as does a\n`folder_ids` naming another account's folder.\n\n`catching_up` says that the search file does not hold everything yet, so\nmail can be missing from the answer.",
+        "operationId": "search_messages_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
             }
           },
-          {
-            "in": "query",
-            "name": "account_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Account Id"
-            }
-          },
-          {
-            "description": "Restrict to these folders; omit for no restriction",
-            "in": "query",
-            "name": "folder_ids",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Restrict to these folders; omit for no restriction",
-              "title": "Folder Ids"
-            }
-          },
-          {
-            "description": "Which parts to search; omit for all four",
-            "in": "query",
-            "name": "fields",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "enum": [
-                      "subject",
-                      "from",
-                      "to",
-                      "body"
-                    ],
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Which parts to search; omit for all four",
-              "title": "Fields"
-            }
-          },
-          {
-            "description": "Cursor: id of the last result in the previous page",
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Cursor: id of the last result in the previous page",
-              "title": "Before"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Only messages received at or after this instant",
-            "in": "query",
-            "name": "received_after",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only messages received at or after this instant",
-              "title": "Received After"
-            }
-          },
-          {
-            "description": "Only messages received at or before this instant",
-            "in": "query",
-            "name": "received_before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only messages received at or before this instant",
-              "title": "Received Before"
-            }
-          },
-          {
-            "description": "Only read (true) or only unread (false) messages",
-            "in": "query",
-            "name": "is_seen",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only read (true) or only unread (false) messages",
-              "title": "Is Seen"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -24824,7 +25144,7 @@
     },
     "/secrets": {
       "get": {
-        "description": "Every stored secret's name and timestamps, by name.",
+        "description": "The caller's stored secrets, name and timestamps, by name.",
         "operationId": "list_secrets_secrets_get",
         "responses": {
           "200": {
@@ -24846,57 +25166,10 @@
         "tags": [
           "secrets"
         ]
-      }
-    },
-    "/secrets/{name}": {
-      "delete": {
-        "description": "Remove a secret.",
-        "operationId": "delete_secret_secrets__name__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Secret",
-        "tags": [
-          "secrets"
-        ]
       },
       "put": {
         "description": "Create a secret or replace its value.",
-        "operationId": "put_secret_secrets__name__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "put_secret_secrets_put",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24930,6 +25203,43 @@
           }
         },
         "summary": "Put Secret",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/secrets/{secret_id}": {
+      "delete": {
+        "description": "Remove a secret.",
+        "operationId": "delete_secret_secrets__secret_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "secret_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Secret Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Secret",
         "tags": [
           "secrets"
         ]
@@ -25301,140 +25611,19 @@
       }
     },
     "/unified/mails": {
-      "get": {
+      "post": {
         "description": "One of the caller's views' messages, newest first, across every member\nfolder and account of theirs. Pages, threads (a conversation spanning\ntwo member folders is one row) and filters exactly as GET\n/accounts/{id}/messages does -- both go through the same list code. 404\nfor a view name the caller does not have.",
-        "operationId": "list_unified_messages_unified_mails_get",
-        "parameters": [
-          {
-            "description": "Name of the unified view to list",
-            "in": "query",
-            "name": "folder_name",
-            "required": true,
-            "schema": {
-              "description": "Name of the unified view to list",
-              "title": "Folder Name",
-              "type": "string"
+        "operationId": "list_unified_messages_unified_mails_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_list_unified_messages_unified_mails_post"
+              }
             }
           },
-          {
-            "description": "Cursor: UUID of last message in previous page -- fetches older",
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Cursor: UUID of last message in previous page -- fetches older",
-              "title": "Before"
-            }
-          },
-          {
-            "description": "Rows per page. The ceiling is high enough for a client to re-read everything it has loaded in one request rather than page by page.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "Rows per page. The ceiling is high enough for a client to re-read everything it has loaded in one request rather than page by page.",
-              "maximum": 1000,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "One row per conversation",
-            "in": "query",
-            "name": "threaded",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "One row per conversation",
-              "title": "Threaded",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Only read, or only unread",
-            "in": "query",
-            "name": "is_seen",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only read, or only unread",
-              "title": "Is Seen"
-            }
-          },
-          {
-            "description": "Cursor: UUID of first message in previous page -- fetches newer",
-            "in": "query",
-            "name": "after",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Cursor: UUID of first message in previous page -- fetches newer",
-              "title": "After"
-            }
-          },
-          {
-            "description": "Centre a fresh page on this message -- see the account list",
-            "in": "query",
-            "name": "around",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Centre a fresh page on this message -- see the account list",
-              "title": "Around"
-            }
-          },
-          {
-            "in": "query",
-            "name": "since",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Since"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -25982,7 +26171,7 @@
     },
     "/unlock/devices": {
       "get": {
-        "description": "The person's set-up phones and browsers.",
+        "description": "The person's phones and browsers: the set-up ones, then those that are\nsigned in and were never set up.",
         "operationId": "devices_unlock_devices_get",
         "responses": {
           "200": {
@@ -26051,7 +26240,7 @@
     },
     "/unlock/devices/{opener_id}": {
       "delete": {
-        "description": "Remove a device; its session ends at once.",
+        "description": "Remove an entry of the list: a set-up device with its session and its\nsign-in, or a sign-in that was never set up.",
         "operationId": "remove_device_unlock_devices__opener_id__delete",
         "parameters": [
           {
@@ -26280,6 +26469,30 @@
           }
         },
         "summary": "Prove Mail Key",
+        "tags": [
+          "unlock"
+        ]
+      }
+    },
+    "/unlock/operator-view": {
+      "get": {
+        "description": "What whoever runs the server can still see, in plain words.",
+        "operationId": "what_the_operator_sees_unlock_operator_view_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response What The Operator Sees Unlock Operator View Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "What The Operator Sees",
         "tags": [
           "unlock"
         ]
@@ -26737,56 +26950,62 @@
         ]
       }
     },
-    "/webhooks/deliveries": {
-      "get": {
-        "description": "List deliveries of the caller's mail, newest first.",
-        "operationId": "list_deliveries_webhooks_deliveries_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Name"
+    "/webhooks/backfill": {
+      "post": {
+        "description": "Queue the named webhook for existing mail its rule matches, oldest\nfirst, skipping mail that already has a delivery.",
+        "operationId": "backfill_webhooks_backfill_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookBackfillRequest"
+              }
             }
           },
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookBackfillResponse"
                 }
-              ],
-              "title": "Status"
-            }
+              }
+            },
+            "description": "Successful Response"
           },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 100,
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
-        ],
+        },
+        "summary": "Backfill",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/webhooks/deliveries": {
+      "post": {
+        "description": "List deliveries of the caller's mail, newest first.",
+        "operationId": "list_deliveries_webhooks_deliveries_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookDeliveriesRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -26795,7 +27014,7 @@
                   "items": {
                     "$ref": "#/components/schemas/WebhookDeliveryOut"
                   },
-                  "title": "Response List Deliveries Webhooks Deliveries Get",
+                  "title": "Response List Deliveries Webhooks Deliveries Post",
                   "type": "array"
                 }
               }
@@ -26867,74 +27086,20 @@
         ]
       }
     },
-    "/webhooks/{name}/backfill": {
+    "/webhooks/retry-failed": {
       "post": {
-        "description": "Queue the named webhook for existing mail its rule matches, oldest\nfirst, skipping mail that already has a delivery.",
-        "operationId": "backfill_webhooks__name__backfill_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
+        "description": "Re-queue every failed delivery of one webhook for the caller's mail,\nas the single retry does for one. Returns how many moved.",
+        "operationId": "retry_failed_webhooks_retry_failed_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WebhookBackfillRequest"
+                "$ref": "#/components/schemas/WebhookNamed"
               }
             }
           },
           "required": true
         },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WebhookBackfillResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Backfill",
-        "tags": [
-          "webhooks"
-        ]
-      }
-    },
-    "/webhooks/{name}/retry-failed": {
-      "post": {
-        "description": "Re-queue every failed delivery of one webhook for the caller's mail,\nas the single retry does for one. Returns how many moved.",
-        "operationId": "retry_failed_webhooks__name__retry_failed_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
         "responses": {
           "202": {
             "content": {
@@ -26943,7 +27108,7 @@
                   "additionalProperties": {
                     "type": "integer"
                   },
-                  "title": "Response Retry Failed Webhooks  Name  Retry Failed Post",
+                  "title": "Response Retry Failed Webhooks Retry Failed Post",
                   "type": "object"
                 }
               }

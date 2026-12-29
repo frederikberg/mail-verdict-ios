@@ -6,7 +6,7 @@ import Foundation
     import FoundationNetworking
 #endif
 
-/// How `MVApiClient` asks again when a read (`GET`) fails for a reason that passes in a moment —
+/// How `MVApiClient` asks again when a read (a `GET`, or a question asked in a body) fails for a reason that passes in a moment —
 /// a phone switching networks, a keep-alive connection the server already closed, a proxy
 /// answering for a backend that is restarting. Only reads: they change nothing on the server, so
 /// asking twice is harmless. Writes go through the intent ledger, which retries with its own

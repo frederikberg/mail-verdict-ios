@@ -226,12 +226,9 @@ public final class MailboxesStore {
             hasAnyAccount = !accountList.isEmpty
             membership.update(from: unifiedList)
 
-            let accountNames = MailboxesSupport.distinctAccountNames(
-                forAccountIds: deadList.map(\.accountId), accounts: accountList
-            )
-            deadOutboxBannerText = MailboxesSupport.deadOutboxBannerText(
-                messageCount: deadList.count, accountNames: accountNames
-            )
+            deadOutboxBannerText = MailboxesSupport.deadOutboxBannerText(deadList) { id in
+                accountList.first { $0.id == id }?.name
+            }
 
             unifiedRows = unifiedList.map { view in
                 MailboxesUnifiedRow(
@@ -313,10 +310,7 @@ public final class MailboxesStore {
 
     private func reloadDeadOutbox() async {
         guard let dead = try? await apiClient.listOutbox(status: "dead") else { return }
-        let names = MailboxesSupport.distinctAccountNames(forAccountIds: dead.map(\.accountId)) { id in
-            accountSections.first { $0.id == id }?.name
-        }
-        let text = MailboxesSupport.deadOutboxBannerText(messageCount: dead.count, accountNames: names)
+        let text = MailboxesSupport.deadOutboxBannerText(dead) { id in accountSections.first { $0.id == id }?.name }
         if text != deadOutboxBannerText { deadOutboxBannerText = text }
     }
 

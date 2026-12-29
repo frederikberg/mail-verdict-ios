@@ -63,7 +63,7 @@
         override public func startLoading() {
             let method = request.httpMethod ?? "GET"
             let path = request.url?.path ?? ""
-            let match = Self.route(method: method, path: path, url: request.url)
+            let match = Self.route(method: method, path: path, sent: Self.body(of: request))
 
             let response = HTTPURLResponse(
                 url: request.url ?? URL(string: "https://fixture.invalid")!,
@@ -85,6 +85,20 @@
 
         override public func stopLoading() {}
 
+        /// A request's body reaches a protocol as a stream, whichever way it was set.
+        private static func body(of request: URLRequest) -> Data {
+            if let body = request.httpBody { return body }
+            guard let stream = request.httpBodyStream else { return Data() }
+            stream.open()
+            defer { stream.close() }
+            var body = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 {
+                body.append(contentsOf: buffer[..<count])
+            }
+            return body
+        }
+
         // MARK: - Route table
 
         public struct Match: Sendable {
@@ -98,8 +112,8 @@
             let path: String
             let status: Int
             let keepOpen: Bool
-            /// Handed the request's URL, for a route whose answer depends on its query.
-            let body: @Sendable (URL?) -> Data
+            /// Handed the request's body, for a route whose answer depends on what is asked.
+            let body: @Sendable (Data) -> Data
         }
 
         private static let lock = NSLock()
@@ -128,11 +142,11 @@
                 })
         }
 
-        /// `register` for a route whose answer depends on the request's query (a search for one
-        /// person's address answering with that person's mail); `body` is handed the request's URL.
+        /// `register` for a route whose answer depends on what is asked (a search for one person's
+        /// address answering with that person's mail); `body` is handed the request's body.
         /// The same method and path registered either way replace each other.
         public static func registerAnswering(
-            method: String, path: String, status: Int = 200, body: @escaping @Sendable (URL?) -> Data
+            method: String, path: String, status: Int = 200, body: @escaping @Sendable (Data) -> Data
         ) {
             lock.lock()
             defer { lock.unlock() }
@@ -176,7 +190,7 @@
         /// test can assert on it directly without going through a real `URLRequest`. Every miss
         /// also lands in `misses`, so a silently-broken fixture screen shows up on `/fixtures/misses`
         /// instead of only as a blank or error state someone has to notice by eye.
-        static func route(method: String, path: String, url: URL? = nil) -> Match {
+        static func route(method: String, path: String, sent: Data = Data()) -> Match {
             lock.lock()
             let found =
                 routes.first { $0.method == method.uppercased() && $0.path == path }
@@ -190,7 +204,7 @@
                 return Match(status: 404, body: { Data("{\"detail\":\"\(detail)\"}".utf8) }, keepOpen: false)
             }
             let body = fixture.body
-            return Match(status: fixture.status, body: { body(url) }, keepOpen: fixture.keepOpen)
+            return Match(status: fixture.status, body: { body(sent) }, keepOpen: fixture.keepOpen)
         }
 
         // MARK: - Misses

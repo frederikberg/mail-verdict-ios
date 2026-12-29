@@ -129,9 +129,7 @@ final class SearchStoreTests: XCTestCase {
 
         for path in ["/api/embeddings/search", "/api/search"] {
             let request = try XCTUnwrap(MVStubURLProtocol.capturedRequests.first { $0.url?.path == path })
-            let url = try XCTUnwrap(request.url)
-            let names = Set(
-                (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map(\.name))
+            let names = Set(UnlockRig.body(request).keys)
             XCTAssertTrue(names.isSuperset(of: ["q", "received_after", "received_before"]), path)
             XCTAssertTrue(names.isDisjoint(with: ["strictness", "sort"]), path)
         }
@@ -144,10 +142,48 @@ final class SearchStoreTests: XCTestCase {
         let store = makeStore(defaults: makeDefaults())
         await store.updateContext(SearchContext(mode: .text, query: "xx"))
 
-        let url = try XCTUnwrap(MVStubURLProtocol.capturedRequest?.url)
-        let names = (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map(\.name)
+        let names = UnlockRig.body(MVStubURLProtocol.capturedRequest).keys
         XCTAssertFalse(names.contains("sort"))
         XCTAssertFalse(names.contains("received_after"))
+    }
+
+    // MARK: A server still catching up
+
+    private func answer(total: Int, catchingUp: Bool) -> MVStubURLProtocol.Stub {
+        MVOidcFixtures.ok(
+            #"{"results":[],"has_more":false,"next_cursor":null,"query":"xx","total":\#(total),"catching_up":\#(catchingUp)}"#
+        )
+    }
+
+    /// After a restart the server may not have looked at all the mail yet. An empty answer is then not
+    /// "nothing", and the screen fills by itself once the server is through.
+    func testASearchThatIsCatchingUpSaysSoAndAsksAgainUntilItIsThrough() async throws {
+        let factory = try MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        let hub = LiveEventHub(requestFactory: factory, urlSessionConfiguration: MVStubURLProtocol.makeConfiguration())
+        let store = SearchStore(
+            apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()),
+            persistence: SearchPersistence(defaults: makeDefaults()), catchUpInterval: .milliseconds(50))
+        store.subscribeToLive(hub)
+        MVStubURLProtocol.answerNext(
+            "/api/search", with: [answer(total: 0, catchingUp: true), answer(total: 0, catchingUp: true)])
+        MVStubURLProtocol.stubsByPath["/api/search"] = answer(total: 0, catchingUp: false)
+        await store.updateContext(SearchContext(mode: .text, query: "xx"))
+        XCTAssertTrue(store.isCatchingUp)
+        XCTAssertEqual(store.resultsState, .noResults)
+        XCTAssertNotEqual(
+            SearchSupport.noResultsText(catchingUp: true), SearchSupport.noResultsText(catchingUp: false))
+        await waitUntil { !store.isCatchingUp }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(UnlockRig.sent("/api/search").count, 3, "not asked again once it is through")
+    }
+
+    func testNoSearchProcessIsSaidInWords() async {
+        MVStubURLProtocol.stub = MVOidcFixtures.jsonError(status: 503, detail: "search_unavailable")
+        let store = makeStore(defaults: makeDefaults())
+        await store.updateContext(SearchContext(mode: .text, query: "xx"))
+        guard case .error(let text) = store.resultsState else { return XCTFail("\(store.resultsState)") }
+        XCTAssertFalse(text.contains("_"), text)
     }
 
     func testASemanticResultKeepsItsTierFromTheWire() async throws {

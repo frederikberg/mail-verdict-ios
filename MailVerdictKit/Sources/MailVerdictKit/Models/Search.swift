@@ -82,7 +82,7 @@ public struct SearchResult: ContractModel, Codable, Sendable, Equatable, Identif
 public struct SearchResponse: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "SearchResponse"
     public enum ContractKeys: String, CodingKey, CaseIterable {
-        case results, hasMore = "has_more", nextCursor = "next_cursor", query, total
+        case results, hasMore = "has_more", nextCursor = "next_cursor", query, total, catchingUp = "catching_up"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -91,13 +91,19 @@ public struct SearchResponse: ContractModel, Codable, Sendable, Equatable {
     public let nextCursor: String?
     public let query: String
     public let total: Int
+    /// The person's search file is behind their mail: what is not here may still turn up.
+    @MVDefaulted<MVDefaultFalse> public var catchingUp: Bool
 
-    public init(results: [SearchResult], hasMore: Bool, nextCursor: String?, query: String, total: Int) {
+    public init(
+        results: [SearchResult], hasMore: Bool, nextCursor: String?, query: String, total: Int,
+        catchingUp: Bool = false
+    ) {
         self.results = results
         self.hasMore = hasMore
         self.nextCursor = nextCursor
         self.query = query
         self.total = total
+        self.catchingUp = catchingUp
     }
 }
 
@@ -140,16 +146,20 @@ public struct SemanticSearchHit: ContractModel, Codable, Sendable, Equatable {
 
 public struct SemanticSearchResponse: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "SemanticSearchResponse"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case results, query, model }
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case results, query, model, catchingUp = "catching_up"
+    }
     public typealias CodingKeys = ContractKeys
 
     public let results: [SemanticSearchHit]
     public let query: String
     public let model: String
+    @MVDefaulted<MVDefaultFalse> public var catchingUp: Bool
 
-    public init(results: [SemanticSearchHit], query: String, model: String) {
+    public init(results: [SemanticSearchHit], query: String, model: String, catchingUp: Bool = false) {
         self.results = results
         self.query = query
         self.model = model
+        self.catchingUp = catchingUp
     }
 }

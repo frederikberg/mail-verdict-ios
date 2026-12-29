@@ -31,7 +31,7 @@
             }
             route("/api/outbox") { [OutboxResponse]() }
             route("/api/unified/folders") { [UnifiedFolderResponse]() }
-            route("/api/search") {
+            route("/api/search", method: "POST") {
                 SearchResponse(results: [], hasMore: false, nextCursor: nil, query: "", total: 0)
             }
             // The list fetches the conversations on screen ahead of a tap.
@@ -56,8 +56,10 @@
             ])
         }
 
-        private static func route<T: Encodable & Sendable>(_ path: String, _ body: @escaping @Sendable () -> T) {
-            MVFixtureURLProtocol.register(method: "GET", path: path) {
+        private static func route<T: Encodable & Sendable>(
+            _ path: String, method: String = "GET", _ body: @escaping @Sendable () -> T
+        ) {
+            MVFixtureURLProtocol.register(method: method, path: path) {
                 (try? JSONEncoder.mvDefault.encode(body())) ?? Data("{}".utf8)
             }
         }
