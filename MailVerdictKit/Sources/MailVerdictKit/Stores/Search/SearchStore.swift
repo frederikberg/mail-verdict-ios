@@ -206,6 +206,8 @@ public final class SearchStore {
         catchUpTask = Task { [weak self, catchUpInterval] in
             try? await Task.sleep(for: catchUpInterval)
             guard !Task.isCancelled, let self, !self.isLoading, !self.isLoadingMore, !self.hasReadOn else { return }
+            // The new run ends a waiting task: this one waits no longer, and would end itself.
+            self.catchUpTask = nil
             await self.reloadInPlace()
         }
     }

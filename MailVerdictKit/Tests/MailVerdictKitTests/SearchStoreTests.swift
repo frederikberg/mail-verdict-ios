@@ -234,6 +234,28 @@ final class SearchStoreTests: XCTestCase {
         XCTAssertEqual(UnlockRig.sent("/api/search").count, 3, "not asked again once it is through")
     }
 
+    /// Asking again is itself a new search, which ends whatever waited to ask: it must not end itself.
+    func testAskingAgainWithoutSearchByMeaningKeepsTheResultsByWords() async throws {
+        let factory = try MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        let hub = LiveEventHub(requestFactory: factory, urlSessionConfiguration: MVStubURLProtocol.makeConfiguration())
+        let store = SearchStore(
+            apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()),
+            persistence: SearchPersistence(defaults: makeDefaults()), catchUpInterval: .milliseconds(50))
+        store.subscribeToLive(hub)
+        var byWords = answer(total: 0, catchingUp: true)
+        byWords.delay = 0.05
+        MVStubURLProtocol.stubsByPath = [
+            "/api/search": byWords, "/api/embeddings/search": unavailableStub(),
+        ]
+        await store.updateContext(SearchContext(mode: .semantic, query: "xx"))
+        await waitUntil { UnlockRig.sent("/api/embeddings/search").count >= 3 && !store.isLoading }
+        XCTAssertNil(store.errorMessage)
+        XCTAssertTrue(store.isCatchingUp)
+        XCTAssertEqual(store.semanticState, .unavailable)
+        store.unsubscribeFromLive(hub)
+    }
+
     func testNoSearchProcessIsSaidInWords() async {
         MVStubURLProtocol.stub = MVOidcFixtures.jsonError(status: 503, detail: "search_unavailable")
         let store = makeStore(defaults: makeDefaults())
