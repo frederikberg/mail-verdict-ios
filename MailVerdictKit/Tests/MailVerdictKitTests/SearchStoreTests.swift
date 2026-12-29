@@ -203,6 +203,52 @@ final class SearchStoreTests: XCTestCase {
         XCTAssertEqual(store.semanticState, .unavailable)
     }
 
+    /// A no this phone knows of is not asked about: nobody waits for a search that cannot come.
+    func testASearchByMeaningKnownToBeOffAsksOnlyForTheWords() async throws {
+        let factory = try MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        let api = MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession())
+        MVStubURLProtocol.stubsByPath = [
+            "/api/search": fullTextStub([UUID()]), "/api/embeddings/search": semanticStub([(UUID(), 1)]),
+            "/api/me/ai-providers": providers(agreed: "false"),
+        ]
+        let aiProviders = MVAiProvidersStore(api: api)
+        await aiProviders.load()
+        let store = SearchStore(
+            apiClient: api, persistence: SearchPersistence(defaults: makeDefaults()), aiProviders: aiProviders)
+        await store.updateContext(SearchContext(mode: .semantic, query: "invoice"))
+        XCTAssertEqual(store.semanticState, .notAgreed)
+        XCTAssertEqual(store.results.count, 1)
+        XCTAssertTrue(UnlockRig.sent("/api/embeddings/search").isEmpty)
+    }
+
+    /// Nobody answers searches: said once, asked again by itself, and what was found before stays.
+    func testASearchNobodyAnswersIsAskedAgainUntilItIs() async throws {
+        let factory = try MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        let hub = LiveEventHub(requestFactory: factory, urlSessionConfiguration: MVStubURLProtocol.makeConfiguration())
+        let store = SearchStore(
+            apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()),
+            persistence: SearchPersistence(defaults: makeDefaults()), catchUpInterval: .milliseconds(50))
+        store.subscribeToLive(hub)
+        let down = MVOidcFixtures.jsonError(status: 503, detail: "search_unavailable")
+        let found = UUID()
+        MVStubURLProtocol.answerNext("/api/search", with: [down, down])
+        MVStubURLProtocol.stubsByPath["/api/search"] = fullTextStub([found])
+        await store.updateContext(SearchContext(mode: .text, query: "xx"))
+        XCTAssertEqual(store.resultsState, .error(SearchSupport.isDownText))
+        await waitUntil { store.results.map(\.id) == [found] && !store.isLoading }
+        XCTAssertNil(store.errorMessage)
+
+        MVStubURLProtocol.answerNext("/api/search", with: [down, down])
+        let before = UnlockRig.sent("/api/search").count
+        store.apply([.mailNew(accountId: nil, folderId: nil, messageId: nil)])
+        await waitUntil { UnlockRig.sent("/api/search").count > before && !store.isLoading }
+        XCTAssertEqual(store.results.map(\.id), [found], "an outage takes nothing off the screen")
+        XCTAssertEqual(store.resultsState, .results)
+        store.unsubscribeFromLive(hub)
+    }
+
     // MARK: A server still catching up
 
     private func answer(total: Int, catchingUp: Bool) -> MVStubURLProtocol.Stub {

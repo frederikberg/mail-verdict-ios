@@ -195,36 +195,45 @@ final class MailboxesSupportContributingAccountsTests: XCTestCase {
     }
 }
 
-final class MailboxesSupportDeadOutboxBannerTests: XCTestCase {
+final class MVUnsentNoticeTests: XCTestCase {
 
-    private let work = UUID(), personal = UUID()
-
-    private func dead(_ account: UUID, headline: String? = nil) -> OutboxResponse {
-        OutboxResponse(
-            id: UUID(), accountId: account, kind: "send", status: "dead", fromAddr: nil, cc: nil, bcc: nil,
-            subject: nil,
-            error: "e", createdAt: Date(), updatedAt: Date(), errorClass: headline == nil ? "auth" : "unconfirmed",
+    private func entry(
+        _ id: Int, action: String = "send", outbox: UUID? = UUID(), subject: String? = nil, to: [String] = [],
+        error: String? = "Mailbox full", errorClass: String = "auth", headline: String? = nil
+    ) -> NotificationResponse {
+        var detail: [String: MVAnyJSON] = ["to": .array(to.map { .string($0) })]
+        if let subject { detail["subject"] = .string(subject) }
+        return NotificationResponse(
+            id: id, accountId: UUID(), action: action, messageId: nil, folderId: nil, outboxId: outbox, error: error,
+            detail: detail, acknowledgedAt: nil, revertedAt: nil, createdAt: Date(), errorClass: errorClass,
             headline: headline)
     }
 
-    private func line(_ rows: [OutboxResponse]) -> String? {
-        MailboxesSupport.deadOutboxBannerText(rows) { [work: "Work", personal: "Personal"][$0] }
-    }
-
-    func testUnsentMailNamesEachAccountOnceInTheOrderSeen() {
-        XCTAssertNil(line([]))
+    func testOneUnsentMailIsNamedWithItsReason() {
+        let notices = MVUnsentNotice.notices([entry(1, subject: "Lunch", to: ["anna@example.org"])])
+        XCTAssertEqual(notices.map(\.text), ["“Lunch” to anna@example.org was not sent: Mailbox full"])
+        XCTAssertEqual(notices.first?.pointsToAccounts, true)
         XCTAssertEqual(
-            line([dead(personal), dead(work), dead(personal)]),
-            "3 messages could not be sent — check SMTP settings on Personal, Work.")
-        XCTAssertEqual(line([dead(UUID())]), "1 message could not be sent — check SMTP settings on this account.")
+            MVUnsentNotice.notices([entry(1, action: "draft", subject: "Lunch", error: nil)]).map(\.text),
+            ["The draft “Lunch” was not saved."])
+        XCTAssertEqual(
+            MVUnsentNotice.notices([entry(1, errorClass: "server_refused")]).first?.pointsToAccounts, false,
+            "the account's settings have nothing to do with a refused message")
     }
 
     /// Told that such a mail was not sent, a person sends it again, and it arrives twice.
     func testAMailThatMayHaveBeenSentIsNeverCalledUnsent() {
-        let unsure = dead(work, headline: "May have been sent")
-        XCTAssertEqual(line([unsure])?.contains("may have been sent"), true)
-        XCTAssertEqual(line([unsure, unsure])?.contains("could not"), false)
-        XCTAssertEqual(line([unsure, dead(personal)])?.hasPrefix("1 message could not be sent"), true)
+        let unsure = entry(1, subject: "Lunch", headline: "May have been sent")
+        XCTAssertEqual(
+            MVUnsentNotice.notices([unsure]).map(\.text),
+            ["“Lunch” may have been sent. Check with the recipient before sending it again."])
+        let both = MVUnsentNotice.notices([unsure, entry(2), entry(3)])
+        XCTAssertEqual(both.map(\.kind), [.failed, .unsure])
+        XCTAssertEqual(both.map { $0.entries.map(\.id) }, [[2, 3], [1]], "each is put away on its own")
+    }
+
+    func testOtherFailuresStayInTheBell() {
+        XCTAssertTrue(MVUnsentNotice.notices([entry(1, action: "move"), entry(2, outbox: nil)]).isEmpty)
     }
 }
 
@@ -291,8 +300,9 @@ final class MailboxesSupportReloadPlanTests: XCTestCase {
     /// for them.
     func testAlertAndOutboxEventsReloadOnlyTheirOwnPiece() {
         XCTAssertTrue(plan([.alertsChanged]).isEmpty)
-        XCTAssertTrue(plan([.notificationsChanged]).isEmpty)
-        XCTAssertEqual(plan([.outboxUpdated(MVOutboxEventPayload(id: nil))]), MailboxesReloadPlan(deadOutbox: true))
+        for event in [MVLiveInvalidation.notificationsChanged, .outboxUpdated(MVOutboxEventPayload(id: nil))] {
+            XCTAssertEqual(plan([event]), MailboxesReloadPlan(unsentNotices: true))
+        }
     }
 
     func testPlansMerge() {

@@ -241,7 +241,8 @@ final class FakeMailListBackend: MVMailListBackend, MVIntentTransport, @unchecke
         throw MVError.detail("unused", statusCode: 404)
     }
     func fetchUnifiedViews() async throws -> [UnifiedFolderResponse] { [] }
-    func fetchDeadOutbox() async throws -> [OutboxResponse] { [] }
+    func fetchUnreadNotifications() async throws -> [NotificationResponse] { [] }
+    func putAway(_ notice: MVUnsentNotice) async {}
     func fetchContactPhotoIndex(accountId: UUID) async throws -> ContactPhotoIndexResponse {
         ContactPhotoIndexResponse(byEmail: [:])
     }

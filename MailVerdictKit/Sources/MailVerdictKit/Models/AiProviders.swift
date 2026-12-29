@@ -53,15 +53,11 @@ public enum MVAiProviderWords {
         "This server uses \(usesText(providers)). May your mail be sent there for that?"
     }
 
-    /// What the page about the operator says of AI providers, or `nil` while no mail goes to one and none
-    /// waits for an answer.
-    public static func operatorLine(_ providers: [AiProvider]) -> String? {
-        let agreed = providers.filter { $0.agreed == true }
-        if !agreed.isEmpty { return "Your mail also goes to \(usesText(agreed)), as you agreed." }
-        guard providers.contains(where: { $0.agreed == nil }) else { return nil }
-        return "Once you have agreed, the text of your mail also goes to the AI provider the operator chose, whenever "
-            + "MailVerdict sorts, searches or answers with AI."
-    }
+    /// What the page about the operator says of AI providers, whatever the person answered: their own
+    /// answer per provider stands in Security.
+    public static let operatorLine =
+        "Once you have agreed, the text of your mail also goes to the AI provider the operator chose, whenever "
+        + "MailVerdict sorts, searches or answers with AI."
 
     public static let untilThen = "Until you say yes, your mail works without it."
 }

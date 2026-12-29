@@ -18,6 +18,25 @@ import MailVerdictKit
             register(.get, "/api/notifications", notifications)
         }
 
+        /// The bell's entries behind the notices above the mail.
+        static func registerUnsent() {
+            func entry(_ id: Int, _ subject: String, _ to: String, error: String?, headline: String? = nil)
+                -> NotificationResponse
+            {
+                NotificationResponse(
+                    id: id, accountId: MailboxesFixtures.accountId, action: "send", messageId: nil, folderId: nil,
+                    outboxId: UUID(), error: error, detail: ["subject": .string(subject), "to": .array([.string(to)])],
+                    acknowledgedAt: nil, revertedAt: nil, createdAt: Date(timeIntervalSinceNow: -600),
+                    errorClass: "auth", headline: headline)
+            }
+            register(
+                .get, "/api/notifications",
+                [
+                    entry(11, "Lunch on Friday", "anna@example.org", error: "The mail server refused the sign-in."),
+                    entry(12, "Offer", "jonas@example.com", error: nil, headline: "May have been sent"),
+                ])
+        }
+
         private static var alerts: [AlertResponse] {
             [
                 AlertResponse(

@@ -37,7 +37,8 @@ public protocol MVMailListBackend: Sendable {
     func fetchAccounts() async throws -> [AccountResponse]
     func fetchSyncStatus(accountId: UUID) async throws -> SyncStatusResponse
     func fetchUnifiedViews() async throws -> [UnifiedFolderResponse]
-    func fetchDeadOutbox() async throws -> [OutboxResponse]
+    func fetchUnreadNotifications() async throws -> [NotificationResponse]
+    func putAway(_ notice: MVUnsentNotice) async
     func fetchContactPhotoIndex(accountId: UUID) async throws -> ContactPhotoIndexResponse
 }
 
@@ -127,7 +128,7 @@ extension MVApiClient: MVMailListBackend {
         try await listUnifiedFolders()
     }
 
-    public func fetchDeadOutbox() async throws -> [OutboxResponse] {
-        try await listOutbox(status: "dead")
+    public func fetchUnreadNotifications() async throws -> [NotificationResponse] {
+        try await listAllNotifications(unacknowledgedOnly: true)
     }
 }

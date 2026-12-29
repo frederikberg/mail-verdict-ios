@@ -97,7 +97,10 @@ public enum SearchSupport {
         }
     }
 
-    public static let catchingUpNotice = "Search is still catching up. Older mail may be missing."
+    public static let catchingUpNotice = "Search is still catching up. Some mail may be missing."
+
+    /// Said when nobody at the server answers searches, which is asked again without a tap.
+    static let isDownText = "Search is not answering right now. It is tried again every few seconds."
 
     /// Never "nothing" while the server has not looked at all the mail yet.
     public static func noResultsText(catchingUp: Bool) -> String {

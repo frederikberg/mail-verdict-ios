@@ -633,11 +633,11 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
     }
 
     /// Every part of the context read at once — accounts, the view, each account's folders and
-    /// photo index, the dead outbox — rather than one request after another. A part whose
+    /// photo index, the bell's unread entries — rather than one request after another. A part whose
     /// request fails keeps what the context already had.
     private func loadContext() async {
         async let accountsLoad = freshAccounts()
-        async let deadLoad = try? backend.fetchDeadOutbox()
+        async let unreadLoad = try? backend.fetchUnreadNotifications()
         var unifiedView = context.unifiedView
         if case .unified(let viewId, _) = scope, let views = await freshUnifiedViews() {
             unifiedView = views.first { $0.id == viewId }
@@ -649,7 +649,7 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         }
         async let foldersLoad = freshFolders(accountIds)
         async let photosLoad = freshPhotoIndexes(accountIds)
-        let (accounts, dead, folders, photoIndexes) = await (accountsLoad, deadLoad, foldersLoad, photosLoad)
+        let (accounts, unread, folders, photoIndexes) = await (accountsLoad, unreadLoad, foldersLoad, photosLoad)
 
         var next = context
         if let accounts { next.accounts = Self.byId(accounts) }
@@ -668,11 +668,7 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
                 next.neverConnectedError = account.stateError ?? "This account has never connected"
             }
         }
-        if let dead {
-            let scopedIds = Set(accountIds)
-            let scoped = dead.filter { scopedIds.contains($0.accountId) }
-            next.deadOutboxBanner = MailboxesSupport.deadOutboxBannerText(scoped) { next.accounts[$0]?.name }
-        }
+        if let unread { next.unsentNotices = MVUnsentNotice.notices(unread) }
         if !photoIndexes.isEmpty || accountIds.isEmpty {
             next.avatarPhotos = Self.avatarPhotos(Array(photoIndexes.values))
         }
@@ -793,6 +789,7 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
     public func apply(_ events: [MVLiveEvent]) {
         var needsRefresh = false
         var needsContext = false
+        var needsNotices = false
         var needsCounts = false
         for event in events {
             switch event.invalidation {
@@ -831,7 +828,9 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
                 if messageId.map(containsRow) ?? false { needsRefresh = true }
             case .outboxUpdated(let payload):
                 if payload.status == "sent" { needsRefresh = true }
-                if payload.status == "dead" { needsContext = true }
+                if payload.status == "dead" { needsNotices = true }
+            case .notificationsChanged:
+                needsNotices = true
             case .foldersChanged, .accountsChanged:
                 needsContext = true
             default:
@@ -839,6 +838,7 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
             }
         }
         if needsRefresh { requestRefresh() }
+        if needsNotices, !needsContext { Task { [weak self] in await self?.reloadUnsentNotices() } }
         if needsContext {
             Task { [weak self] in await self?.loadContext() }
         } else if needsCounts {
@@ -1056,7 +1056,20 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         return isUnified ? "No messages in this view" : "No messages in this folder"
     }
 
-    public var deadOutboxBanner: String? { context.deadOutboxBanner }
+    public var unsentNotices: [MVUnsentNotice] { context.unsentNotices }
+
+    /// "Put Away": gone at once, and on every device once the server has it.
+    public func putAway(_ notice: MVUnsentNotice) async {
+        context.unsentNotices.removeAll { $0.id == notice.id }
+        await backend.putAway(notice)
+        await reloadUnsentNotices()
+    }
+
+    private func reloadUnsentNotices() async {
+        guard let unread = try? await backend.fetchUnreadNotifications() else { return }
+        let notices = MVUnsentNotice.notices(unread)
+        if notices != context.unsentNotices { context.unsentNotices = notices }
+    }
 
     public var newMessagesCapsuleCount: Int {
         hasNewer ? pendingArrivalCount : newRowsAboveCount

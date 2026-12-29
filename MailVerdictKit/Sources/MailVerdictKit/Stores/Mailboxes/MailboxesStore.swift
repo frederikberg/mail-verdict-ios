@@ -62,7 +62,7 @@ public struct MailboxesUnifiedRow: Identifiable, Sendable, Equatable {
 }
 
 /// Everything the Mailboxes screen (overview) needs: unified views plus one collapsible section
-/// per account, the dead-outbox banner, the bell badge, and scroll/collapse restoration across
+/// per account, the notices about unsent mail, the bell badge, and scroll/collapse restoration across
 /// relaunch. `membership` is what `MVMessagePlaceResolver` takes as its
 /// `MVUnifiedViewMembershipLookup` — see that type's own doc comment for why it is not this class
 /// itself.
@@ -71,7 +71,7 @@ public struct MailboxesUnifiedRow: Identifiable, Sendable, Equatable {
 public final class MailboxesStore {
     public private(set) var unifiedRows: [MailboxesUnifiedRow] = []
     public private(set) var accountSections: [MailboxesAccountSection] = []
-    public private(set) var deadOutboxBannerText: String?
+    public private(set) var unsentNotices: [MVUnsentNotice] = []
     /// The bell's number, read from the one count the app holds for it (`MVDeviceBadgeStore`).
     public var bellBadgeCount: Int { deviceBadge?.count ?? 0 }
     /// The person's `mail.show_folder_totals` setting: rows show their total beside the unread
@@ -163,7 +163,7 @@ public final class MailboxesStore {
                     accountCollapsed: accountSections.map { isCollapsed($0.collapseKey) },
                     topVisibleRowId: topVisibleRowId ?? "", unifiedRowCount: unifiedRows.count,
                     accountSectionCount: accountSections.count, bellBadgeCount: bellBadgeCount,
-                    hasDeadOutboxBanner: deadOutboxBannerText != nil
+                    hasDeadOutboxBanner: !unsentNotices.isEmpty
                 )
             )
         #endif
@@ -205,9 +205,9 @@ public final class MailboxesStore {
         }
         async let countsApplied = plan.counts ? reloadCounts(plan) : true
         async let totalsSetting: Void = plan.settings ? reloadFolderTotalsSetting() : ()
-        async let deadOutbox: Void = plan.deadOutbox ? reloadDeadOutbox() : ()
+        async let notices: Void = plan.unsentNotices ? reloadUnsentNotices() : ()
         let applied = await countsApplied
-        await deadOutbox
+        await notices
         await totalsSetting
         // Counts for a screen not fully loaded yet, or an account it does not show, need the rest.
         if !applied { await loadEverything() }
@@ -221,20 +221,18 @@ public final class MailboxesStore {
         do {
             async let accounts = apiClient.listAccounts()
             async let unified = apiClient.listUnifiedFolders()
-            async let deadOutbox = apiClient.listOutbox(status: "dead")
+            async let notifications = apiClient.listAllNotifications(unacknowledgedOnly: true)
             async let badge: Void = deviceBadge?.load() ?? ()
             async let totalsSetting: Void = reloadFolderTotalsSetting()
 
-            let (accountList, unifiedList, deadList) = try await (accounts, unified, deadOutbox)
+            let (accountList, unifiedList, unread) = try await (accounts, unified, notifications)
             await totalsSetting
             await badge
 
             hasAnyAccount = !accountList.isEmpty
             membership.update(from: unifiedList)
 
-            deadOutboxBannerText = MailboxesSupport.deadOutboxBannerText(deadList) { id in
-                accountList.first { $0.id == id }?.name
-            }
+            unsentNotices = MVUnsentNotice.notices(unread)
 
             unifiedRows = unifiedList.map { view in
                 MailboxesUnifiedRow(
@@ -327,10 +325,17 @@ public final class MailboxesStore {
         if shown != showFolderTotals { showFolderTotals = shown }
     }
 
-    private func reloadDeadOutbox() async {
-        guard let dead = try? await apiClient.listOutbox(status: "dead") else { return }
-        let text = MailboxesSupport.deadOutboxBannerText(dead) { id in accountSections.first { $0.id == id }?.name }
-        if text != deadOutboxBannerText { deadOutboxBannerText = text }
+    private func reloadUnsentNotices() async {
+        guard let unread = try? await apiClient.listAllNotifications(unacknowledgedOnly: true) else { return }
+        let notices = MVUnsentNotice.notices(unread)
+        if notices != unsentNotices { unsentNotices = notices }
+    }
+
+    /// "Put Away": gone at once, and on every device once the server has it.
+    public func putAway(_ notice: MVUnsentNotice) async {
+        unsentNotices.removeAll { $0.id == notice.id }
+        await apiClient.putAway(notice)
+        await reloadUnsentNotices()
     }
 
     private func loadAccountSections(accounts: [AccountResponse]) async throws -> [MailboxesAccountSection] {

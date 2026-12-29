@@ -2,7 +2,7 @@ import MailVerdictKit
 import SwiftUI
 
 /// The app's root screen, one tap away from everything else. The Assistant, unified views plus
-/// one collapsible section per account, the dead-outbox banner, and entry rows to Spam Review,
+/// one collapsible section per account, the notices about unsent mail, and entry rows to Spam Review,
 /// Accounts and Settings.
 struct MailboxesScreen: View {
     let environment: AppEnvironment
@@ -142,8 +142,12 @@ struct MailboxesScreen: View {
     private var content: some View {
         if store.hasAnyAccount {
             List {
-                if let bannerText = store.deadOutboxBannerText {
-                    DeadOutboxBannerRow(text: bannerText) { environment.navigationPath.append(.accounts) }
+                ForEach(store.unsentNotices) { notice in
+                    UnsentNoticeView(
+                        notice: notice, openAccounts: { environment.navigationPath.append(.accounts) },
+                        putAway: { Task { await store.putAway(notice) } }
+                    )
+                    .listRowBackground(UnsentNoticeView.background(notice))
                 }
 
                 unsentSection
@@ -216,9 +220,9 @@ struct MailboxesScreen: View {
         if assistant.state?.unavailableReason != .disabledForUser {
             Section {
                 NavigationLink(value: Route.assistant) {
-                    HStack {
+                    CountedRow {
                         Label("Assistant", systemImage: AssistantSymbols.assistant)
-                        Spacer()
+                    } counts: {
                         if assistant.waitingChats > 0 {
                             Text("\(assistant.waitingChats) waiting")
                                 .font(.caption.weight(.semibold))
@@ -530,7 +534,8 @@ private struct UnsentMailRow: View {
         HStack {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(mail.title).foregroundStyle(.primary)
+                    // An address breaks after its "@" and its dots, never with a hyphen it does not have.
+                    Text(MVAddressBreaks.wrappable(mail.title)).foregroundStyle(.primary)
                     Text(
                         [mail.detail, MVDateFormat.relativeDate(mail.savedAt)].filter { !$0.isEmpty }
                             .joined(separator: " · ")
@@ -688,23 +693,6 @@ private struct FolderTotalText: View {
             .fixedSize()
             .frame(minWidth: 34, alignment: .trailing)
             .accessibilityLabel("\(count) messages")
-    }
-}
-
-private struct DeadOutboxBannerRow: View {
-    let text: String
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(alignment: .top) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                Text(text)
-                Spacer()
-            }
-        }
-        .listRowBackground(MVPalette.deadBannerBackground)
-        .foregroundStyle(MVPalette.deadBannerText)
     }
 }
 
