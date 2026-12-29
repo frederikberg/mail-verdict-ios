@@ -93,10 +93,16 @@ struct AccountFormView: View {
     @ViewBuilder
     private var serverSections: some View {
         Section {
-            TextField("imap.example.com", text: $input.imapHost).disabled(isEditing).typedExactly(.URL)
-            TextField("Port", text: $input.imapPort).keyboardType(.numberPad).disabled(isEditing)
-            TextField("user@example.com", text: $input.imapUser).typedExactly(.emailAddress)
-            SecureField(isEditing ? "(unchanged)" : "Password", text: $input.imapPassword)
+            NamedField("Server") {
+                TextField("imap.example.com", text: $input.imapHost).disabled(isEditing).typedExactly(.URL)
+            }
+            NamedField("Port") {
+                TextField("993", text: $input.imapPort).keyboardType(.numberPad).disabled(isEditing)
+            }
+            NamedField("User") { TextField("user@example.com", text: $input.imapUser).typedExactly(.emailAddress) }
+            NamedField("Password") {
+                SecureField(isEditing ? "Unchanged" : "Required", text: $input.imapPassword)
+            }
         } header: {
             Text("IMAP")
         } footer: {
@@ -108,10 +114,12 @@ struct AccountFormView: View {
         }
 
         Section("SMTP") {
-            TextField("smtp.example.com", text: $input.smtpHost).typedExactly(.URL)
-            TextField("Port", text: $input.smtpPort).keyboardType(.numberPad)
-            TextField("SMTP user", text: $input.smtpUser).typedExactly(.emailAddress)
-            SecureField(isEditing ? "(unchanged)" : "Password", text: $input.smtpPassword)
+            NamedField("Server") { TextField("smtp.example.com", text: $input.smtpHost).typedExactly(.URL) }
+            NamedField("Port") { TextField("587", text: $input.smtpPort).keyboardType(.numberPad) }
+            NamedField("User") { TextField("user@example.com", text: $input.smtpUser).typedExactly(.emailAddress) }
+            NamedField("Password") {
+                SecureField(isEditing ? "Unchanged" : "Needed to send", text: $input.smtpPassword)
+            }
         }
     }
 
@@ -251,6 +259,31 @@ struct AccountFormView: View {
         case MVAccountFormError.invalidGlacierAutoDays:
             return "The automatic sweep must be at least 1 day, or left blank for manual only."
         default: return error.mvUserMessage
+        }
+    }
+}
+
+/// A field beside its name, which stays when the field is filled; under it at the accessibility sizes.
+private struct NamedField<Field: View>: View {
+    let name: String
+    @ViewBuilder let field: Field
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ name: String, @ViewBuilder field: () -> Field) {
+        self.name = name
+        self.field = field()
+    }
+
+    var body: some View {
+        let layout =
+            typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            Text(name).foregroundStyle(.secondary).accessibilityHidden(true)
+            field
+                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                .accessibilityLabel(name)
         }
     }
 }

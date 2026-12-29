@@ -628,7 +628,10 @@ struct ContactsSectionHeader: View {
         Text(title)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
-            .lineLimit(2)
+            // One line, smaller for the one long title at the largest text: a second line's room under every
+            // letter tore the letters from their names.
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -660,6 +663,8 @@ struct ContactsListHeader: View {
             if !content.faces.isEmpty { RecentlyMailedRow(faces: content.faces, open: open) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The letter index lies along the edge.
+        .padding(.trailing, 20)
     }
 }
 

@@ -124,7 +124,9 @@ struct AssistantChatScreen: View {
                         Button {
                             follow.jumpToEnd()
                         } label: {
+                            // On a ground of its own, so no line of text reads through it.
                             Image(systemName: "arrow.down.circle.fill").font(.title)
+                                .background(Circle().fill(Color(uiColor: .systemBackground)))
                         }
                         .padding(12)
                         .accessibilityLabel("Jump to the newest")

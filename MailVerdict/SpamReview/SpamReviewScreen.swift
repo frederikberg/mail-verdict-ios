@@ -174,7 +174,7 @@ private struct SpamReviewRow: View {
             line {
                 Text(extractSenderName(item.fromAddr)).font(.subheadline).bold().lineLimit(senderLines)
                 if item.isJunk {
-                    Chip(text: "Junk", tint: .orange)
+                    Chip(text: "Junk", tint: MVPalette.calendarWaits)
                 }
                 if let accountChip {
                     Chip(text: accountChip, tint: .secondary)
@@ -195,16 +195,16 @@ private struct SpamReviewRow: View {
             if let reasoning = item.reasoning {
                 Text(reasoning).font(.caption).italic().foregroundStyle(.secondary).lineLimit(2)
             }
-            HStack {
-                if let modelUsed = item.modelUsed {
-                    Text(modelUsed).font(.caption2).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(action: onNotSpam) {
-                    Label("Not Spam", mvSymbol: MVSymbols.notSpam)
-                }
-                Button(action: onSpam) {
-                    Label("Spam", mvSymbol: MVSymbols.spam)
+            Group {
+                if typeSize.isAccessibilitySize {
+                    model
+                    FlowLayout(spacing: 8) { rulings }
+                } else {
+                    HStack {
+                        model
+                        Spacer()
+                        rulings
+                    }
                 }
             }
             .font(.footnote)
@@ -212,5 +212,18 @@ private struct SpamReviewRow: View {
             .buttonBorderShape(.capsule)
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var model: some View {
+        if let modelUsed = item.modelUsed {
+            Text(modelUsed).font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var rulings: some View {
+        Button(action: onNotSpam) { Label("Not Spam", mvSymbol: MVSymbols.notSpam).lineLimit(1) }
+        Button(action: onSpam) { Label("Spam", mvSymbol: MVSymbols.spam).lineLimit(1) }
     }
 }
