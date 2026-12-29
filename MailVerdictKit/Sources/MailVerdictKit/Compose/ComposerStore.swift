@@ -14,6 +14,10 @@ public struct ComposerDependencies: Sendable {
         )
     public var createOutbox:
         @Sendable (OutboxCreateRequest, [MVOutboxAttachmentUpload]) async throws -> MVOutboxCreateResult
+    /// The sending addresses as last read, for writing without a connection, and where a fresh reading
+    /// of them is kept.
+    public var savedAddresses: @Sendable () async -> ComposeAddressBook?
+    public var saveAddresses: @Sendable (ComposeAddressBook) async -> Void
     public var recovery: ComposeRecoveryStore?
 
     public init(
@@ -28,6 +32,8 @@ public struct ComposerDependencies: Sendable {
         createOutbox:
             @escaping @Sendable (OutboxCreateRequest, [MVOutboxAttachmentUpload]) async throws ->
             MVOutboxCreateResult,
+        savedAddresses: @escaping @Sendable () async -> ComposeAddressBook? = { nil },
+        saveAddresses: @escaping @Sendable (ComposeAddressBook) async -> Void = { _ in },
         recovery: ComposeRecoveryStore?
     ) {
         self.listAccounts = listAccounts
@@ -36,17 +42,30 @@ public struct ComposerDependencies: Sendable {
         self.getQuote = getQuote
         self.getAttachment = getAttachment
         self.createOutbox = createOutbox
+        self.savedAddresses = savedAddresses
+        self.saveAddresses = saveAddresses
         self.recovery = recovery
     }
 
-    public static func live(client: MVApiClient, recovery: ComposeRecoveryStore?) -> ComposerDependencies {
+    /// `offlineCache` stands in while the server cannot be reached: the message being answered, and the
+    /// addresses to send from.
+    public static func live(
+        client: MVApiClient, offlineCache: MVOfflineCache?, recovery: ComposeRecoveryStore?
+    ) -> ComposerDependencies {
         ComposerDependencies(
             listAccounts: { try await client.listAccounts() },
             listIdentities: { try await client.listIdentities() },
-            getMessage: { try await client.getMessage(id: $0) },
+            getMessage: { id in
+                do { return try await client.getMessage(id: id) } catch {
+                    if error.mvIsServerUnreachable, let saved = await offlineCache?.message(id: id) { return saved }
+                    throw error
+                }
+            },
             getQuote: { try await client.getMessageQuote(id: $0, keepInlineImages: $1) },
             getAttachment: { try await client.getAttachment(messageId: $0, attachmentId: $1) },
             createOutbox: { try await client.createOutbox($0, attachments: $1) },
+            savedAddresses: { await offlineCache?.addressBook() },
+            saveAddresses: { await offlineCache?.saveAddressBook($0) },
             recovery: recovery)
     }
 }
@@ -100,8 +119,11 @@ public final class ComposerStore {
     public private(set) var sendHint: String?
     /// Files a reopened composer should have carried and could not get back.
     public private(set) var unrestoredAttachments: [String] = []
-    /// A crash-recovery snapshot for this same composer, offered until restored or dismissed.
-    public private(set) var recoverable: ComposeRecoveryContent?
+    /// An unsent mail begun from the same original (another reply to this message), offered until it is
+    /// taken up or waved away. Waving it away leaves it where it is.
+    public private(set) var recoverable: UnsentMail?
+    /// The original's quote could not be read without a connection; it is added when the mail is sent.
+    public private(set) var owedQuote: ComposeOwedQuote?
 
     public private(set) var quotedText = ""
     public private(set) var inReplyTo: String?
@@ -114,10 +136,21 @@ public final class ComposerStore {
     private var holdsUnsavedRestore = false
     private var submitting = false
     private var completed = false
-    // One per kind for the composer's lifetime: the server answers a repeat of either with the row
-    // the first one created, and a draft save and a send are never the same request.
-    private let sendIdempotencyKey = UUID()
-    private let draftIdempotencyKey = UUID()
+    /// Which of the mails kept on the phone this composer writes.
+    private var keptId: UUID
+    private var hasKept = false
+    private var lastKept: Snapshot?
+    private var origin: ComposeOrigin
+    private var names: [String: String] = [:]
+    private var fromRule = FromRule.any(preferring: [])
+    /// The addresses to send from are the last known ones, or none: read again before anything is sent.
+    private var owesAddresses = false
+    // One for the mail's lifetime: the server answers a repeat with the message the first one created.
+    private var sendIdempotencyKey = UUID()
+    // One per content: a repeated save of the same text is one draft, and a save of a changed text never
+    // comes back as the draft from before the change.
+    private var draftIdempotencyKey = UUID()
+    private var lastDraft: Snapshot?
     private let dependencies: ComposerDependencies
     private let undoRestoration: UndoSendRestoration?
     private let preferredAccountId: UUID?
@@ -128,6 +161,14 @@ public final class ComposerStore {
         var document = ComposeDocument.empty
         var attachmentIds: [UUID] = []
         var quote: ComposeQuote?
+        var recipientText: [ComposeRecipientField: String] = [:]
+        var owedQuote: ComposeOwedQuote?
+    }
+
+    /// Which addresses a mail may be sent from, and which one of them unless the person picks.
+    private enum FromRule {
+        case any(preferring: [UUID?])
+        case account(UUID, addressedTo: [String?])
     }
 
     /// `preferredAccountId` is the account a fresh message defaults to when its intent names
@@ -140,6 +181,13 @@ public final class ComposerStore {
         self.dependencies = dependencies
         self.undoRestoration = undoRestoration
         self.preferredAccountId = preferredAccountId
+        keptId = intent.id
+        switch intent.kind {
+        case .new, .mailto, .undoRestore, .unsent: origin = .new
+        case .reply(let id), .replyAll(let id): origin = .reply(messageId: id)
+        case .forward(let id): origin = .forward(messageId: id)
+        case .draft(let id): origin = .draft(messageId: id)
+        }
     }
 
     // MARK: - Derived
@@ -156,7 +204,7 @@ public final class ComposerStore {
     public var showsFromPicker: Bool { fromOptions.count > 1 }
 
     public var title: String {
-        if case .draft = intent.kind { return "Draft" }
+        if replacesMessageId != nil { return "Draft" }
         let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "New Message" : trimmed
     }
@@ -166,10 +214,6 @@ public final class ComposerStore {
         return holdsUnsavedRestore || currentSnapshot() != baseline
     }
 
-    public var recoveryKey: String {
-        ComposeRecoveryStore.key(replacesMessageId: replacesMessageId, inReplyTo: inReplyTo)
-    }
-
     public func accountName(for accountId: UUID) -> String? {
         accounts.first { $0.id == accountId }?.name
     }
@@ -177,88 +221,158 @@ public final class ComposerStore {
     private func currentSnapshot() -> Snapshot {
         Snapshot(
             recipients: recipients.filter { !$0.value.isEmpty }, subject: subject, document: document,
-            attachmentIds: attachments.map(\.id), quote: quote)
+            attachmentIds: attachments.map(\.id), quote: quote,
+            recipientText: recipientText.compactMapValues {
+                let typed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                return typed.isEmpty ? nil : typed
+            }, owedQuote: owedQuote)
     }
 
     // MARK: - Loading
 
     public func load() async {
         phase = .loading
-        do {
-            async let accountsResult = dependencies.listAccounts()
-            async let identitiesResult = dependencies.listIdentities()
-            let (accounts, identities) = try await (accountsResult, identitiesResult)
-            self.accounts = accounts
-            try await apply(intent.kind, accounts: accounts, identities: identities)
-            showsCcBcc = !recipients(.cc).isEmpty || !recipients(.bcc).isEmpty
-            baseline = currentSnapshot()
-            recoverable = dependencies.recovery?.read(key: recoveryKey)
+        // The composer's own text first: this is the mail being opened again, or the same sheet coming
+        // back after another screen stood in front of it.
+        if let kept = dependencies.recovery?.read(id: keptId) {
+            adopt(kept)
+            await loadAddresses()
             documentRevision += 1
             phase = .editing
+            return
+        }
+        do {
+            if case .unsent = intent.kind { throw ComposerError.notKept }
+            let read = try await readAddresses()
+            accounts = read.accounts
+            try await apply(intent.kind, identities: read.identities)
+            resolveFrom(read)
+            showsCcBcc = !recipients(.cc).isEmpty || !recipients(.bcc).isEmpty
+            baseline = currentSnapshot()
+            offerKept()
+            documentRevision += 1
+            phase = .editing
+            saveRecoverySnapshot()
         } catch {
             phase = .loadFailed(error.mvUserMessage)
         }
     }
 
-    private func apply(
-        _ kind: ComposeIntent.Kind, accounts: [AccountResponse], identities: [IdentityResponse]
-    ) async throws {
-        let everyAddress = ComposeIdentityRules.pickableAddresses(accounts: accounts, identities: identities)
+    /// The server's list, or the last known one while it cannot be reached. With neither the mail can
+    /// still be written: what it is sent from is settled when it is sent.
+    private func readAddresses() async throws -> ComposeAddressBook {
+        do {
+            let fresh = try await freshAddresses()
+            owesAddresses = false
+            return fresh
+        } catch let error where error.mvIsServerUnreachable {
+            owesAddresses = true
+            let saved = await dependencies.savedAddresses()
+            return saved ?? ComposeAddressBook(accounts: [], identities: [])
+        }
+    }
+
+    private func freshAddresses() async throws -> ComposeAddressBook {
+        async let accountsResult = dependencies.listAccounts()
+        async let identitiesResult = dependencies.listIdentities()
+        let (accounts, identities) = try await (accountsResult, identitiesResult)
+        let book = ComposeAddressBook(accounts: accounts, identities: identities)
+        await dependencies.saveAddresses(book)
+        return book
+    }
+
+    /// For a mail that is open already: failing to read them never closes it.
+    private func loadAddresses() async {
+        guard let book = try? await readAddresses() else {
+            owesAddresses = true
+            return
+        }
+        if !book.accounts.isEmpty { resolveFrom(book) }
+    }
+
+    /// Fills the From menu by `fromRule`, keeping the address already chosen while it still exists.
+    private func resolveFrom(_ book: ComposeAddressBook) {
+        accounts = book.accounts
+        let every = ComposeIdentityRules.pickableAddresses(accounts: book.accounts, identities: book.identities)
+        let chosen = selectedFromKey
+        switch fromRule {
+        case .any(let preferred):
+            fromOptions = every
+            selectedFromKey =
+                ComposeIdentityRules.resolve(in: every, preferring: preferred + [book.accounts.first?.id])?.key
+        case .account(let accountId, let addressedTo):
+            fromOptions = every.filter { $0.accountId == accountId }
+            let identity = ComposeIdentityRules.matchIdentity(
+                addressedTo, in: book.identities.filter { $0.accountId == accountId })
+            selectedFromKey =
+                identity.map(\.uuidString)
+                ?? ComposeIdentityRules.defaultAddress(in: fromOptions, accountId: accountId)?.key
+        }
+        if let chosen, fromOptions.contains(where: { $0.key == chosen }) { selectedFromKey = chosen }
+    }
+
+    private func apply(_ kind: ComposeIntent.Kind, identities: [IdentityResponse]) async throws {
         switch kind {
         case .new(let accountId):
-            fromOptions = everyAddress
-            selectedFromKey =
-                ComposeIdentityRules.resolve(
-                    in: everyAddress, preferring: [accountId, preferredAccountId, accounts.first?.id])?.key
+            fromRule = .any(preferring: [accountId, preferredAccountId])
         case .mailto(let link):
-            fromOptions = everyAddress
-            selectedFromKey =
-                ComposeIdentityRules.resolve(in: everyAddress, preferring: [link.fromAccountId, preferredAccountId])?
-                .key
+            fromRule = .any(preferring: [link.fromAccountId, preferredAccountId])
             recipients = [.to: link.to, .cc: link.cc, .bcc: link.bcc]
             subject = link.subject ?? ""
             if let body = link.bodyHtml { loadBody(body) }
         case .reply(let messageId):
-            try await loadReply(messageId, mode: .reply, everyAddress: everyAddress, identities: identities)
+            try await loadReply(messageId, mode: .reply, identities: identities)
         case .replyAll(let messageId):
-            try await loadReply(messageId, mode: .replyAll, everyAddress: everyAddress, identities: identities)
+            try await loadReply(messageId, mode: .replyAll, identities: identities)
         case .forward(let messageId):
-            try await loadForward(messageId, everyAddress: everyAddress, identities: identities)
+            try await loadForward(messageId)
         case .draft(let messageId):
-            let draft = try await loadDraft(messageId, everyAddress: everyAddress, identities: identities)
+            let draft = try await loadDraft(messageId)
             await loadDraftInlineImages(of: draft)
         case .undoRestore:
-            try applyRestoration(everyAddress: everyAddress, identities: identities)
+            try applyRestoration()
+        case .unsent:
+            throw ComposerError.notKept
         }
     }
 
-    private func loadReply(
-        _ messageId: UUID, mode: ComposeReplyMode, everyAddress: [ComposeFromAddress], identities: [IdentityResponse]
-    ) async throws {
-        async let messageResult = dependencies.getMessage(messageId)
-        async let quoteResult = dependencies.getQuote(messageId, false)
-        let (message, quoteResponse) = try await (messageResult, quoteResult)
+    private func loadReply(_ messageId: UUID, mode: ComposeReplyMode, identities: [IdentityResponse]) async throws {
+        let message = try await dependencies.getMessage(messageId)
         let accountIdentities = identities.filter { $0.accountId == message.accountId }
         let ownAddresses =
             accounts.filter { $0.id == message.accountId }.map(\.imapUser) + accountIdentities.map(\.address)
         let draft = ComposeReply.reply(to: message, ownAddresses: ownAddresses, mode: mode)
+        do {
+            quote = ComposeQuote(
+                html: try await dependencies.getQuote(messageId, false).html, attribution: draft.attribution)
+        } catch let error where error.mvIsServerUnreachable {
+            owedQuote = ComposeOwedQuote(messageId: messageId, attribution: draft.attribution)
+        }
+        noteNames([message.fromAddr, message.replyTo] + addressed(by: message))
         recipients = [.to: draft.to, .cc: draft.cc]
         subject = draft.subject
-        quote = ComposeQuote(html: quoteResponse.html, attribution: draft.attribution)
         quotedText = draft.quotedText
         inReplyTo = draft.inReplyTo
         references = draft.references
-        scopeFrom(
-            to: message.accountId, everyAddress: everyAddress,
-            matched: ComposeIdentityRules.matchIdentity(
-                (message.toAddrs?.addresses ?? []) + (message.ccAddrs?.addresses ?? []), in: accountIdentities))
+        fromRule = .account(message.accountId, addressedTo: addressed(by: message))
+    }
+
+    private func addressed(by message: MessageDetail) -> [String] {
+        (message.toAddrs?.addresses ?? []) + (message.ccAddrs?.addresses ?? [])
+    }
+
+    /// Whom an address belongs to, wherever a header says so.
+    private func noteNames(_ headers: [String?]) {
+        for case let header? in headers where header.contains("<") {
+            let address = extractEmail(header).lowercased()
+            let name = extractSenderName(header)
+            if !address.isEmpty, !name.isEmpty { names[address] = name }
+        }
     }
 
     /// The original's attachments come along; one that cannot be downloaded is named rather than
     /// silently missing.
-    private func loadForward(
-        _ messageId: UUID, everyAddress: [ComposeFromAddress], identities: [IdentityResponse]
-    ) async throws {
+    private func loadForward(_ messageId: UUID) async throws {
         async let messageResult = dependencies.getMessage(messageId)
         async let quoteResult = dependencies.getQuote(messageId, false)
         let (message, quoteResponse) = try await (messageResult, quoteResult)
@@ -284,11 +398,7 @@ public final class ComposerStore {
         attachments = carried
         unrestoredAttachments = missing
 
-        let accountIdentities = identities.filter { $0.accountId == message.accountId }
-        scopeFrom(
-            to: message.accountId, everyAddress: everyAddress,
-            matched: ComposeIdentityRules.matchIdentity(
-                (message.toAddrs?.addresses ?? []) + (message.ccAddrs?.addresses ?? []), in: accountIdentities))
+        fromRule = .account(message.accountId, addressedTo: addressed(by: message))
     }
 
     /// A draft's body is read from the quote endpoint, not `body_html`: that copy is shaped for
@@ -297,9 +407,7 @@ public final class ComposerStore {
     /// place; each is matched to the attachment carrying that content id and downloaded, so
     /// sending the draft again uploads it as an inline image once more. Its own quote is split
     /// back out into the quote card.
-    private func loadDraft(
-        _ messageId: UUID, everyAddress: [ComposeFromAddress], identities: [IdentityResponse]
-    ) async throws -> MessageDetail {
+    private func loadDraft(_ messageId: UUID) async throws -> MessageDetail {
         // Awaited one after the other: with `async let` this function aborts under the Linux
         // toolchain ("freed pointer was not the last allocation").
         let message = try await dependencies.getMessage(messageId)
@@ -318,10 +426,8 @@ public final class ComposerStore {
         inReplyTo = message.inReplyTo
         references = message.references
         replacesMessageId = message.id
-        let accountIdentities = identities.filter { $0.accountId == message.accountId }
-        scopeFrom(
-            to: message.accountId, everyAddress: everyAddress,
-            matched: ComposeIdentityRules.matchIdentity([message.fromAddr], in: accountIdentities))
+        noteNames(addressed(by: message))
+        fromRule = .account(message.accountId, addressedTo: [message.fromAddr])
         return message
     }
 
@@ -346,7 +452,7 @@ public final class ComposerStore {
     /// Everything the cancelled send staged comes back — pasted images into the body, other files
     /// as chips, threading headers and the draft it replaces. It counts as unsaved from the
     /// start: the staged row is gone, so this composer is the only copy left.
-    private func applyRestoration(everyAddress: [ComposeFromAddress], identities: [IdentityResponse]) throws {
+    private func applyRestoration() throws {
         guard let restoration = undoRestoration else { throw ComposerError.nothingToRestore }
         let row = restoration.row
         recipients = [.to: row.to, .cc: row.cc ?? [], .bcc: row.bcc ?? []]
@@ -361,20 +467,9 @@ public final class ComposerStore {
         inReplyTo = row.inReplyTo
         references = row.references
         replacesMessageId = row.replacesMessageId
-        let accountIdentities = identities.filter { $0.accountId == row.accountId }
-        scopeFrom(
-            to: row.accountId, everyAddress: everyAddress,
-            matched: ComposeIdentityRules.matchIdentity([row.fromAddr], in: accountIdentities))
+        if let replacing = row.replacesMessageId { origin = .draft(messageId: replacing) }
+        fromRule = .account(row.accountId, addressedTo: [row.fromAddr])
         holdsUnsavedRestore = true
-    }
-
-    /// A reply, forward, draft or restore sends from the account it belongs to, as whichever of
-    /// that account's identities the message was addressed to.
-    private func scopeFrom(to accountId: UUID, everyAddress: [ComposeFromAddress], matched identityId: UUID?) {
-        fromOptions = everyAddress.filter { $0.accountId == accountId }
-        selectedFromKey =
-            identityId.map(\.uuidString)
-            ?? ComposeIdentityRules.defaultAddress(in: fromOptions, accountId: accountId)?.key
     }
 
     private func loadBody(_ html: String) {
@@ -412,7 +507,8 @@ public final class ComposerStore {
     }
 
     /// An autocomplete pick replaces whatever was typed to find it.
-    public func addRecipient(_ address: String, to field: ComposeRecipientField) {
+    public func addRecipient(_ address: String, name: String? = nil, to field: ComposeRecipientField) {
+        if let name, !name.isEmpty { names[address.lowercased()] = name }
         let existing = recipients(field)
         if !existing.contains(where: { $0.caseInsensitiveCompare(address) == .orderedSame }) {
             recipients[field] = existing + [address]
@@ -469,9 +565,26 @@ public final class ComposerStore {
         for image in images { inlineImages[image.contentId] = image }
     }
 
-    public func removeQuote() {
+    public struct RemovedQuote: Sendable {
+        fileprivate let quote: ComposeQuote?
+        fileprivate let text: String
+        fileprivate let owed: ComposeOwedQuote?
+    }
+
+    /// Hands back what `putBack` needs for Undo.
+    @discardableResult
+    public func removeQuote() -> RemovedQuote {
+        let removed = RemovedQuote(quote: quote, text: quotedText, owed: owedQuote)
         quote = nil
         quotedText = ""
+        owedQuote = nil
+        return removed
+    }
+
+    public func putBack(_ removed: RemovedQuote) {
+        quote = removed.quote
+        quotedText = removed.text
+        owedQuote = removed.owed
     }
 
     // MARK: - Submitting
@@ -489,25 +602,32 @@ public final class ComposerStore {
                 return .blocked
             }
         }
-        guard let from = selectedFrom else {
-            submitError = "Add an account before composing a message."
-            return .blocked
-        }
-
         submitting = true
         submitError = nil
         if kind == .send { phase = .sending }
-        let built = ComposeSubmission.build(
-            ComposeSubmissionInput(
-                accountId: from.accountId, kind: kind, to: recipients(.to), cc: recipients(.cc), bcc: recipients(.bcc),
-                subject: subject, document: document, quote: quote, quotedText: quotedText, inReplyTo: inReplyTo,
-                references: references, identityId: from.identityId, replacesMessageId: replacesMessageId,
-                attachments: attachments, inlineImages: inlineImages,
-                idempotencyKey: kind == .send ? sendIdempotencyKey : draftIdempotencyKey))
         do {
+            try await settleWhatIsOwed()
+            guard let from = selectedFrom else {
+                submitting = false
+                phase = .editing
+                submitError = "Add an account before composing a message."
+                return .blocked
+            }
+            let content = currentSnapshot()
+            if kind == .draft, let lastDraft, lastDraft != content { draftIdempotencyKey = UUID() }
+            if kind == .draft { lastDraft = content }
+            // On the phone before it leaves, its key with it: the answer may never come.
+            saveRecoverySnapshot()
+            let built = ComposeSubmission.build(
+                ComposeSubmissionInput(
+                    accountId: from.accountId, kind: kind, to: recipients(.to), cc: recipients(.cc),
+                    bcc: recipients(.bcc), subject: subject, document: document, quote: quote, quotedText: quotedText,
+                    inReplyTo: inReplyTo, references: references, identityId: from.identityId,
+                    replacesMessageId: replacesMessageId, attachments: attachments, inlineImages: inlineImages,
+                    idempotencyKey: kind == .send ? sendIdempotencyKey : draftIdempotencyKey))
             let result = try await dependencies.createOutbox(built.request, built.uploads)
             completed = true
-            dependencies.recovery?.clear(key: recoveryKey)
+            forgetKept()
             switch result {
             case .pending(let row): return .pending(row)
             case .sent: return kind == .send ? .sent : .draftSaved
@@ -521,47 +641,134 @@ public final class ComposerStore {
         }
     }
 
-    /// A deliberate discard — the one way out that sends nothing and keeps nothing.
-    public func discard() {
-        dependencies.recovery?.clear(key: recoveryKey)
-        completed = true
+    /// What could not be read without a connection and has to be right before the mail goes out.
+    private func settleWhatIsOwed() async throws {
+        if owesAddresses {
+            resolveFrom(try await freshAddresses())
+            owesAddresses = false
+        }
+        if let owed = owedQuote {
+            let html = try await dependencies.getQuote(owed.messageId, false).html
+            quote = ComposeQuote(html: html, attribution: owed.attribution)
+            owedQuote = nil
+        }
     }
 
-    // MARK: - Crash recovery
+    // MARK: - Leaving
 
-    /// Called every second while editing and when the app goes to the background; writes only
-    /// while there is something unsaved.
+    /// The person said to throw this mail away: the one way out that sends nothing and keeps nothing.
+    public func discard() {
+        completed = true
+        forgetKept()
+    }
+
+    /// Closes with the text kept on this phone. `false` where it could not be written: the composer
+    /// then stays open, since it holds the only copy.
+    public func keepOnPhone() -> Bool {
+        guard let recovery = dependencies.recovery else { return false }
+        do {
+            try recovery.write(recoveryContent, id: keptId, isKnown: true)
+            completed = true
+            return true
+        } catch {
+            submitError = "This iPhone could not keep the message. Free some space and try again."
+            return false
+        }
+    }
+
+    // MARK: - The copy on the phone
+
+    /// Called every second while editing, when the app goes to the background and when the sheet goes
+    /// away for whatever reason. Writes what changed; a mail the person emptied again leaves nothing.
     public func saveRecoverySnapshot() {
-        guard isDirty, let recovery = dependencies.recovery else { return }
-        try? recovery.write(recoveryContent, key: recoveryKey)
+        guard !completed, phase == .editing || phase == .sending, let recovery = dependencies.recovery else { return }
+        guard isDirty else {
+            forgetKept()
+            return
+        }
+        let current = currentSnapshot()
+        guard current != lastKept else { return }
+        do {
+            try recovery.write(recoveryContent, id: keptId)
+            hasKept = true
+            lastKept = current
+        } catch {
+            // Tried again a second later.
+        }
+    }
+
+    private func forgetKept() {
+        guard hasKept else { return }
+        dependencies.recovery?.clear(id: keptId)
+        hasKept = false
+        lastKept = nil
     }
 
     public var recoveryContent: ComposeRecoveryContent {
-        ComposeRecoveryContent(
-            to: recipients(.to), cc: recipients(.cc), bcc: recipients(.bcc), subject: subject, document: document,
-            quote: quote, attachments: attachments,
-            inlineImages: document.referencedContentIds.compactMap { inlineImages[$0] })
+        let scope: UUID? = if case .account(let id, _) = fromRule { id } else { nil }
+        return ComposeRecoveryContent(
+            to: recipients(.to), cc: recipients(.cc), bcc: recipients(.bcc),
+            recipientText: currentSnapshot().recipientText, names: names, subject: subject, document: document,
+            quote: quote, quotedText: quotedText, owedQuote: owedQuote, attachments: attachments,
+            inlineImages: document.referencedContentIds.compactMap { inlineImages[$0] },
+            unrestoredAttachments: unrestoredAttachments, origin: origin, from: selectedFrom, accountId: scope,
+            inReplyTo: inReplyTo, references: references, replacesMessageId: replacesMessageId,
+            sendIdempotencyKey: sendIdempotencyKey)
     }
 
+    /// Another mail begun from the same original. A fresh message has no original: those are listed on
+    /// Mailboxes only.
+    private func offerKept() {
+        guard origin != .new else { return }
+        recoverable = dependencies.recovery?.all().first { $0.origin == origin && $0.id != keptId }
+    }
+
+    /// Goes on with the mail on offer. Whatever was typed here meanwhile stays on the phone as a mail of
+    /// its own.
     public func restoreRecovered() {
-        guard let content = recoverable else { return }
-        recipients = [.to: content.to, .cc: content.cc, .bcc: content.bcc]
-        subject = content.subject
-        document = content.document
-        if content.quote != quote {
-            quote = content.quote
-            quotedText = content.quote.map(ComposeReply.quotedPlainText(from:)) ?? ""
+        guard let offered = recoverable else { return }
+        guard let content = dependencies.recovery?.read(id: offered.id) else {
+            recoverable = nil
+            return
         }
-        attachments = content.attachments
-        for image in content.inlineImages { inlineImages[image.contentId] = image }
-        showsCcBcc = showsCcBcc || !content.cc.isEmpty || !content.bcc.isEmpty
-        holdsUnsavedRestore = true
-        recoverable = nil
+        if isDirty { try? dependencies.recovery?.write(recoveryContent, id: keptId, isKnown: true) }
+        keptId = offered.id
+        adopt(content)
         documentRevision += 1
     }
 
     public func dismissRecovered() {
         recoverable = nil
+    }
+
+    private func adopt(_ content: ComposeRecoveryContent) {
+        recipients = [.to: content.to, .cc: content.cc, .bcc: content.bcc]
+        recipientText = content.recipientText
+        recipientNotes = [:]
+        names.merge(content.names) { _, kept in kept }
+        subject = content.subject
+        document = content.document
+        quote = content.quote
+        quotedText = content.quotedText
+        owedQuote = content.owedQuote
+        attachments = content.attachments
+        for image in content.inlineImages { inlineImages[image.contentId] = image }
+        unrestoredAttachments = content.unrestoredAttachments
+        origin = content.origin
+        inReplyTo = content.inReplyTo
+        references = content.references
+        replacesMessageId = content.replacesMessageId
+        if let key = content.sendIdempotencyKey { sendIdempotencyKey = key }
+        if let from = content.from, !fromOptions.contains(where: { $0.key == from.key }) { fromOptions = [from] }
+        selectedFromKey = content.from?.key ?? selectedFromKey
+        fromRule =
+            content.accountId.map { .account($0, addressedTo: [content.from?.address]) }
+            ?? .any(preferring: [content.from?.accountId, preferredAccountId])
+        showsCcBcc = showsCcBcc || !content.cc.isEmpty || !content.bcc.isEmpty
+        holdsUnsavedRestore = true
+        recoverable = nil
+        hasKept = true
+        lastKept = currentSnapshot()
     }
 
     // MARK: - Debug
@@ -592,10 +799,12 @@ public final class ComposerStore {
 
 enum ComposerError: LocalizedError {
     case nothingToRestore
+    case notKept
 
     var errorDescription: String? {
         switch self {
         case .nothingToRestore: return "The cancelled message could not be found."
+        case .notKept: return "This message is no longer kept on this iPhone."
         }
     }
 }

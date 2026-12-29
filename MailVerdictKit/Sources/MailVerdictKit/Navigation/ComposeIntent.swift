@@ -122,8 +122,12 @@ public struct ComposeIntent: Identifiable, Hashable, Sendable {
         /// Undo Send reopening the composer it cancelled — `pendingSendId` is what
         /// `MVApiClient.cancelPendingSend` and the attachment refetch both key on.
         case undoRestore(pendingSendId: UUID)
+        /// A mail that was begun on this phone and never sent; the intent's own id names it.
+        case unsent
     }
 
+    /// Names the composer's own copy on the phone too, so the same intent shown again (the app put another
+    /// screen in front for a while) goes on where the text stood.
     public let id: UUID
     public let kind: Kind
 
@@ -140,7 +144,7 @@ public struct ComposeIntent: Identifiable, Hashable, Sendable {
         switch kind {
         case .new: return true
         case .mailto(let link): return link.to.isEmpty
-        case .reply, .replyAll, .forward, .draft, .undoRestore: return false
+        case .reply, .replyAll, .forward, .draft, .undoRestore, .unsent: return false
         }
     }
 }

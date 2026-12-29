@@ -19,40 +19,53 @@ final class ComposeRecoveryStoreTests: XCTestCase {
 
     private func content(attachments: [ComposeAttachment]) -> ComposeRecoveryContent {
         ComposeRecoveryContent(
-            to: ["a@b.test"], cc: [], bcc: ["c@d.test"], subject: "S",
-            document: ComposeDocument(blocks: [ComposeBlock(.quote, [.text("q")])]),
-            quote: ComposeQuote(html: "<p>o</p>", attribution: "On D"), attachments: attachments,
+            to: ["a@b.test"], bcc: ["c@d.test"], recipientText: [.cc: "half"], names: ["a@b.test": "Ann"],
+            subject: "S", document: ComposeDocument(blocks: [ComposeBlock(.quote, [.text("q")])]),
+            quote: ComposeQuote(html: "<p>o</p>", attribution: "On D"), quotedText: "> o", attachments: attachments,
             inlineImages: [
                 ComposeInlineImage(contentId: "c<1>", filename: "i.png", contentType: "image/png", data: Data([1]))
-            ])
+            ], origin: .reply(messageId: UUID()), inReplyTo: "<m1@example.com>", references: ["<m0@example.com>"],
+            sendIdempotencyKey: UUID())
     }
 
-    func testSnapshotRoundTripsFilesAndDropsOnesNoLongerAttached() throws {
+    func testAKeptMailRoundTripsWithItsFilesAndDropsOnesNoLongerAttached() throws {
         let store = ComposeRecoveryStore(directory: directory)
-        let key = ComposeRecoveryStore.key(replacesMessageId: nil, inReplyTo: "<m1@example.com>")
+        let id = UUID()
         let kept = ComposeAttachment(filename: "kept.pdf", contentType: nil, data: Data("k".utf8))
         let dropped = ComposeAttachment(filename: "gone.pdf", contentType: nil, data: Data("g".utf8))
+        let first = content(attachments: [kept, dropped])
+        try store.write(first, id: id)
+        var second = first
+        second.attachments = [kept]
+        try store.write(second, id: id)
 
-        try store.write(content(attachments: [kept, dropped]), key: key)
-        try store.write(content(attachments: [kept]), key: key)
-
-        XCTAssertEqual(store.read(key: key), content(attachments: [kept]))
+        XCTAssertEqual(store.read(id: id), second)
         let folder = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         let files = try FileManager.default.contentsOfDirectory(
             atPath: directory.appendingPathComponent(folder[0]).path)
         XCTAssertFalse(files.contains("attachment-\(dropped.id.uuidString)"))
 
-        store.clear(key: key)
-        XCTAssertNil(store.read(key: key))
+        store.clear(id: id)
+        XCTAssertNil(store.read(id: id))
     }
 
-    func testKeysSeparateDraftsRepliesAndNewMessages() {
-        let draft = UUID()
+    /// Two people taking turns on one phone never see each other's; the same person under a new id
+    /// after starting over still does.
+    func testUnsentMailBelongsToAPersonNotToThePhone() throws {
+        let folders = UnsentMailFolders(base: directory, serverURL: "https://mail.example.com")
+        let mum = UUID()
+        let son = UUID()
+        let mumAgain = UUID()
+        try folders.store(for: mum).write(content(attachments: []), id: UUID())
+        folders.recognise(userId: mum, email: "Mum@example.com")
+
+        folders.recognise(userId: son, email: "son@example.com")
+        XCTAssertEqual(folders.store(for: son).all(), [])
+
+        folders.recognise(userId: mumAgain, email: "mum@example.com")
+        XCTAssertEqual(folders.store(for: mumAgain).all().map(\.title), ["Reply to Ann"])
         XCTAssertEqual(
-            ComposeRecoveryStore.key(replacesMessageId: draft, inReplyTo: "<x>"),
-            "draft:\(draft.uuidString.lowercased())")
-        XCTAssertEqual(ComposeRecoveryStore.key(replacesMessageId: nil, inReplyTo: "<x>"), "reply:<x>")
-        XCTAssertEqual(ComposeRecoveryStore.key(replacesMessageId: nil, inReplyTo: nil), "new")
+            folders.store(for: nil).all().count, 1, "a phone that cannot say who it is means the last person")
     }
 }
 
