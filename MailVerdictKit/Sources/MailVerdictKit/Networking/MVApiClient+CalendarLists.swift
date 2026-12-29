@@ -1,5 +1,13 @@
 import Foundation
 
+struct EventSearchQuestion: Encodable {
+    var q: String?
+    var attendee: [String]?
+    var cursor: String?
+    let limit: Int
+    let tz: String
+}
+
 extension MVApiClient {
 
     /// Everything that waits for the person: answers owed, changes not applied, invitations in no
@@ -22,11 +30,8 @@ extension MVApiClient {
     public func searchEvents(query: String, cursor: String?, limit: Int, timeZone: TimeZone) async throws
         -> EventSearchResponse
     {
-        var items = [
-            URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: String(limit)),
-            URLQueryItem(name: "tz", value: timeZone.identifier),
-        ]
-        if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
-        return try await send(path: "/api/calendar/events/search", query: items)
+        try await ask(
+            "/api/calendar/events/search",
+            EventSearchQuestion(q: query, cursor: cursor, limit: limit, tz: timeZone.identifier))
     }
 }

@@ -55,10 +55,12 @@ public struct MVApiClient: Sendable {
         query: [URLQueryItem] = [],
         body: Data? = nil,
         contentType: String? = "application/json",
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil,
+        isRead: Bool? = nil
     ) async throws -> T {
         let (data, response) = try await rawSend(
-            path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout
+            path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout,
+            isRead: isRead
         )
         try checkStatus(response: response, data: data)
         do {
@@ -66,6 +68,13 @@ public struct MVApiClient: Sendable {
         } catch {
             throw MVError.decoding("\(error)")
         }
+    }
+
+    /// A question that names a person, an address or what is searched for. It goes in the body of a
+    /// `POST`, since an address is written into the logs of whatever stands in between, and is a read in
+    /// every other way: it changes nothing, so it is asked again like a `GET`.
+    func ask<Question: Encodable, T: Decodable>(_ path: String, _ question: Question) async throws -> T {
+        try await send(path: path, method: "POST", body: try Self.encodeBody(question), isRead: true)
     }
 
     /// For a `204 No Content` route, or any route whose body this caller genuinely does not need
@@ -174,15 +183,17 @@ public struct MVApiClient: Sendable {
     }
 
     /// Both refusals handled here come before the server did anything, so sending the request again
-    /// cannot repeat a write.
+    /// cannot repeat a write. `isRead` is for a read that is no `GET`.
     func rawSend(
         path: String, method: String, query: [URLQueryItem], body: Data?, contentType: String?,
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil, isRead: Bool? = nil
     ) async throws -> (Data, URLResponse) {
+        let isRead = isRead ?? (method == "GET")
         var session = deviceAccess?.session
         func attempt() async throws -> (Data, URLResponse) {
             try await signedSend(
-                path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout)
+                path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout,
+                isRead: isRead)
         }
         func refusal(_ answer: (Data, URLResponse)) -> MVError? {
             guard let status = (answer.1 as? HTTPURLResponse)?.statusCode, status == 403 || status == 423 else {
@@ -210,7 +221,7 @@ public struct MVApiClient: Sendable {
         }
         guard refusal(answer)?.isLocked == true else { return answer }
         let outcome =
-            method == "GET"
+            isRead
             ? await deviceAccess.unlock(noticedLocked: true, waitingAtMost: MVDeviceAccess.readPatience)
             : await deviceAccess.unlock(noticedLocked: true)
         guard case .unlocked = outcome else { return answer }
@@ -219,16 +230,18 @@ public struct MVApiClient: Sendable {
 
     private func signedSend(
         path: String, method: String, query: [URLQueryItem], body: Data?, contentType: String?,
-        timeout: TimeInterval?
+        timeout: TimeInterval?, isRead: Bool
     ) async throws -> (Data, URLResponse) {
         guard let credentialRefresher else {
             let sent = try await transmit(
-                path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout)
+                path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout,
+                isRead: isRead)
             return (sent.data, sent.response)
         }
         await credentialRefresher.refreshIfNeeded()
         let first = try await transmit(
-            path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout)
+            path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout,
+            isRead: isRead)
         guard let http = first.response as? HTTPURLResponse,
             case let refusal = MVError.from(statusCode: http.statusCode, body: first.data),
             refusal.isAuthenticationFailure, !refusal.isDeviceRevoked
@@ -240,7 +253,7 @@ public struct MVApiClient: Sendable {
         case .refreshed:
             let second = try await transmit(
                 path: path, method: method, query: query, body: body, contentType: contentType,
-                timeout: timeout)
+                timeout: timeout, isRead: isRead)
             return (second.data, second.response)
         case .rejected:
             return (first.data, first.response)
@@ -261,13 +274,12 @@ public struct MVApiClient: Sendable {
 
     private func transmit(
         path: String, method: String, query: [URLQueryItem], body: Data?, contentType: String?,
-        timeout: TimeInterval?
+        timeout: TimeInterval?, isRead: Bool
     ) async throws -> Transmitted {
         var request = try requestFactory.makeRequest(
             path: path, method: method, query: query, body: body, contentType: contentType
         )
         let bearer = request.mvBearerToken
-        let isRead = method == "GET"
         if let timeout {
             request.timeoutInterval = timeout
         } else if isRead {

@@ -203,6 +203,7 @@ final class LiveEventHubMappingTests: XCTestCase {
         XCTAssertEqual(
             LiveEventHub.mapRecord(record("devices.approval", "{\"id\":\"\(id)\"}")), .deviceAsksToBeLetIn(id))
         XCTAssertEqual(LiveEventHub.mapRecord(record("devices.changed")), .devicesChanged)
+        XCTAssertEqual(LiveEventHub.mapRecord(record("ai_providers.changed")), .aiProvidersChanged)
     }
 
     func testEveryPipelineEventIsIgnored() {
@@ -229,7 +230,7 @@ final class LiveEventHubMappingTests: XCTestCase {
             "pipeline.run_finished", "order.updated", "access_key.changed",
             // The assistant's events: AssistantLiveMappingTests.
             "assistant.chat", "assistant.chat_deleted", "assistant.item", "assistant.secrets", "assistant.notes",
-            "keys.changed", "keys.wanted", "devices.approval", "devices.changed",
+            "keys.changed", "keys.wanted", "devices.approval", "devices.changed", "ai_providers.changed",
         ]
         XCTAssertEqual(covered, Set(SSEEventName.allCases.map(\.rawValue)))
     }

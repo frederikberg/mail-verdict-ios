@@ -13,6 +13,9 @@ actor FakeContactsServer: MVContactsBackend {
     private(set) var contactReads: [UUID] = []
     /// Page requests at this cursor fail as an unreachable server.
     var unreachableAtCursor: String?
+    /// A place this server never handed out.
+    private var refusedCursor: String?
+    func refuse(cursor: String) { refusedCursor = cursor }
     /// Every request fails as an unreachable server.
     var isDown = false
     /// A page request at this cursor waits until `releaseHeldPage()`.
@@ -53,6 +56,7 @@ actor FakeContactsServer: MVContactsBackend {
         if let unreachableAtCursor, unreachableAtCursor == cursor {
             throw URLError(.notConnectedToInternet)
         }
+        if let refusedCursor, refusedCursor == cursor { throw MVError.detail("Invalid cursor", statusCode: 400) }
         if let holdAtCursor, holdAtCursor == cursor {
             await withCheckedContinuation { continuation in
                 heldPage = continuation
@@ -252,6 +256,22 @@ final class ContactsStoreTests: XCTestCase {
         XCTAssertEqual(second.contacts.count, 450)
         let asked = await server.cursorsAsked
         XCTAssertEqual(asked, [nil, "200", "200", "400"], "the second read starts at the page that failed")
+    }
+
+    /// The place a read stopped at can be one the server does not know any more, after an update of
+    /// either side. Asked with it for ever, the book never came.
+    func testAPlaceTheServerDoesNotKnowStartsTheReadOver() async {
+        let server = FakeContactsServer(ContactsTestData.numbered(300))
+        await server.refuse(cursor: "old")
+        let storage = MVMemoryContactsCopy(
+            MVContactsCopy(pass: MVContactsCopy.Pass(cursor: "old", startedAt: Date())))
+
+        let store = makeStore(server, storage: storage)
+        await store.load()
+        await store.settle()
+
+        XCTAssertEqual(store.contacts.count, 300)
+        XCTAssertNotNil(store.completedAt)
     }
 
     func testAContactTheServerNoLongerReturnsIsRemovedAtTheNextRead() async {

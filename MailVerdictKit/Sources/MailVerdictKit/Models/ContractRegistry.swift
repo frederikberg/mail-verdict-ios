@@ -202,7 +202,7 @@ public enum ContractRegistry {
         AssistantNotesUpdate.self,
         AssistantAllowance.self,
         AssistantKeyStatus.self,
-        AssistantSetupUnavailable.self,
+        AiProvider.self,
         AssistantState.self,
         // Order.swift
         OrderListItem.self,

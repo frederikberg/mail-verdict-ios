@@ -59,14 +59,25 @@ final class UnlockRig: @unchecked Sendable {
         answer("/api/unlock", #"{"unlocked":["\#(Self.person)"],"sessions":[\#(sessions)]}"#)
     }
 
-    func state(_ person: String, waysIn: String = "null", parked: UUID? = nil, extra: String = "") {
+    func state(
+        _ person: String, waysIn: String = "null", parked: UUID? = nil, unfinished: Bool = false,
+        locked: Bool = false, aiProviders: String = "null"
+    ) {
         let set = parked.map { #"{"id":"\#($0)","parked_at":"2026-01-02T03:04:05+00:00"}"# } ?? ""
         answer(
             "/api/unlock/state",
             """
-            {"user_id":"\(Self.person)","person":"\(person)","locked":false,"wanted":false,"locked_since":null,
-            "device":null,"ways_in":\(waysIn),"parked":[\(set)]\(extra)}
+            {"user_id":"\(Self.person)","person":"\(person)","unfinished":\(unfinished),"locked":\(locked),
+            "wanted":\(locked),"locked_since":null,"device":null,"ways_in":\(waysIn),"parked":[\(set)],
+            "ai_providers":\(aiProviders)}
             """)
+    }
+
+    /// What the Security page reads. Its four reads run together, so one left unanswered would cancel the
+    /// others while they are being answered, which hangs swift-corelibs-foundation.
+    func securityPage() {
+        state("set_up")
+        for list in ["devices", "agent-keys", "history"] { answer("/api/unlock/\(list)", "[]") }
     }
 
     static func key(stage: DeviceKey.Stage = .ready, session: String? = "old", userId: UUID = person) -> DeviceKey {
@@ -79,7 +90,8 @@ final class UnlockRig: @unchecked Sendable {
     static let deviceRequired = MVOidcFixtures.jsonError(status: 403, detail: "device_required")
     static let transport: MVStubURLProtocol.Stub = {
         let hybrid = try! XWingMLKEM768X25519.PrivateKey.generate().publicKey.rawRepresentation
-        return MVOidcFixtures.ok(#"{"copy":"copy-1","hybrid":"\#(hybrid.base64EncodedString())","x25519":""}"#)
+        return MVOidcFixtures.ok(
+            #"{"copy":"00000000000000c1","hybrid":"\#(hybrid.base64EncodedString())","x25519":""}"#)
     }()
 
     static func sent(_ path: String) -> [URLRequest] {

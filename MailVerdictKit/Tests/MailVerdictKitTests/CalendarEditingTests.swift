@@ -14,10 +14,13 @@ final class CalendarEditingTests: XCTestCase {
     }
 
     /// Personal (no address, default reminder 30 min before) and Work (answers as sam@, 15 min).
-    private static func calendars(workReminds: Bool? = nil) -> [MVCalendar] {
-        func calendar(_ id: UUID, _ name: String, identity: UUID?, reminder: Int?, reminds: Bool?) -> MVCalendar {
+    private static func calendars(workReminds: Bool? = nil, withAnotherAccount: Bool = false) -> [MVCalendar] {
+        func calendar(
+            _ id: UUID, _ name: String, identity: UUID?, reminder: Int?, reminds: Bool?,
+            account: UUID = CalendarFixture.id(600)
+        ) -> MVCalendar {
             MVCalendar(
-                id: id, davAccountId: id, davAccountName: "Home", displayName: name, color: "#2563eb",
+                id: id, davAccountId: account, davAccountName: "Home", displayName: name, color: "#2563eb",
                 colorOverride: nil, isVisible: true, isEnabled: true, readOnly: false, identityId: identity,
                 intake: .none, holdsEvents: true, syncError: nil, initialSyncDone: true, totalCount: 0,
                 defaultReminderMinutes: reminder, remindersEnabled: true, resolvedDefaultReminderMinutes: reminder,
@@ -28,6 +31,12 @@ final class CalendarEditingTests: XCTestCase {
             calendar(
                 CalendarFixture.work, "Work", identity: CalendarFixture.identity, reminder: 15, reminds: workReminds),
         ]
+            + (withAnotherAccount
+                ? [
+                    calendar(
+                        CalendarFixture.id(601), "Club", identity: nil, reminder: nil, reminds: nil,
+                        account: CalendarFixture.id(602))
+                ] : [])
     }
 
     private func server(_ events: [EventInstance] = []) -> FakeCalendarServer {
@@ -64,6 +73,21 @@ final class CalendarEditingTests: XCTestCase {
             mode: mode, calendarStore: store, drafts: drafts, now: { now }, draftDelay: .milliseconds(1))
         await form.open()
         return form
+    }
+
+    // MARK: - Which calendars are offered
+
+    /// The server refuses to move an event to another calendar account, so it is not offered. A new event
+    /// can go anywhere.
+    func testAnEventIsOfferedOnlyCalendarsOfItsOwnAccount() async {
+        let store = await calendarStore(
+            FakeCalendarServer(
+                events: [Self.dentist()], calendars: Self.calendars(withAnotherAccount: true),
+                timeZone: CalendarFixture.berlin))
+        let editor = await form(store, .edit(Self.dentist().id))
+        XCTAssertEqual(editor.calendarChoices.map(\.displayName), ["Personal", "Work"])
+        let new = await form(store, .new(prefill: editor.form))
+        XCTAssertEqual(new.calendarChoices.map(\.displayName), ["Personal", "Work", "Club"])
     }
 
     // MARK: - The quick sheet

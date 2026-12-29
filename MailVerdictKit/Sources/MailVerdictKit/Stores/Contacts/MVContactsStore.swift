@@ -271,6 +271,10 @@ public final class MVContactsStore {
             let page: ContactListResponse
             do {
                 page = try await backend.contactsPage(group: nil, cursor: current.cursor, limit: Self.pageSize)
+            } catch  where current.cursor != nil && Self.mustReadWhole(error) {
+                // The place an earlier read stopped at means nothing to the server any more.
+                current = MVContactsCopy.Pass(startedAt: now())
+                continue
             } catch {
                 pass = current
                 fail(error)

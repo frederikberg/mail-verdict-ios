@@ -999,9 +999,17 @@ public final class MVCalendarStore {
 
     // MARK: - Writing
 
-    /// The calendars a new event can go to, or an event be moved to, in the server's order.
+    /// The calendars a new event can go to, in the server's order.
     public var writableCalendars: [MVCalendar] {
         calendars.filter { $0.isEnabled && $0.holdsEvents && !$0.readOnly }
+    }
+
+    /// The calendars an existing event can be in: its own, and the writable ones of the same calendar
+    /// account. The server refuses the others, since another account means another sign-in.
+    public func calendars(forEventIn calendarId: UUID) -> [MVCalendar] {
+        guard let own = calendar(calendarId) else { return [] }
+        let choices = writableCalendars.filter { $0.davAccountId == own.davAccountId }
+        return choices.contains { $0.id == own.id } ? choices : [own] + choices
     }
 
     /// Creates an event on the server and shows it at once: a single event from the answer, a

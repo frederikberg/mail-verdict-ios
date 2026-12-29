@@ -68,6 +68,8 @@ public enum MVLiveInvalidation: Sendable, Equatable {
     case deviceAsksToBeLetIn(UUID?)
     /// `devices.changed`: the person's devices, Mail Key or agent keys changed.
     case devicesChanged
+    /// The person answered, on some device, whether their mail may go to an AI provider.
+    case aiProvidersChanged
     /// Every event name this app has no effect for — `pipeline.*`. Carrying the name rather than
     /// discarding it keeps this a decision a test can see, not a silent drop.
     case ignored(SSEEventName)

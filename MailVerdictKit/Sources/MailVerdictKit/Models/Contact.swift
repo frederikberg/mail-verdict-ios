@@ -290,7 +290,7 @@ public struct ContactResponse: ContractModel, Codable, Sendable, Hashable, Ident
     }
 }
 
-/// One page of `GET /api/contacts`, ordered by name. A page can hold fewer contacts than asked
+/// One page of `POST /api/contacts/list`, ordered by name. A page can hold fewer contacts than asked
 /// for while `hasMore` is true; the next page is read from `nextCursor`, a key that a contact added
 /// or removed meanwhile does not shift. Only the first page carries `total` (contacts under the
 /// same filters; `nil` under a category) and `syncToken`, minted before the read, for
@@ -387,7 +387,7 @@ public struct ContactGroupOut: ContractModel, Codable, Sendable, Equatable, Iden
     public enum ContractKeys: String, CodingKey, CaseIterable { case id, name, kind, count }
     public typealias CodingKeys = ContractKeys
 
-    /// `category:<name>` or `group_card:<id>`: what `GET /api/contacts`' `group` takes back.
+    /// `category:<name>` or `group_card:<id>`: what `POST /api/contacts/list`'s `group` takes back.
     public let id: String
     public let name: String
     /// `"category"` or `"group_card"`.

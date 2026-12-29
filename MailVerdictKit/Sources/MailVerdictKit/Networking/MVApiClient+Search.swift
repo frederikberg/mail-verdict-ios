@@ -1,42 +1,45 @@
 import Foundation
 
+private struct SearchQuestion: Encodable {
+    let q: String
+    var accountId: UUID?
+    var folderIds: [UUID]?
+    var fields: [MVSearchField]?
+    var receivedAfter: Date?
+    var receivedBefore: Date?
+    var isSeen: Bool?
+    var before: UUID?
+    var limit: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case q, accountId = "account_id", folderIds = "folder_ids", fields, receivedAfter = "received_after",
+            receivedBefore = "received_before", isSeen = "is_seen", before, limit
+    }
+}
+
 extension MVApiClient {
 
+    /// `before` is the previous page's `nextCursor` and nothing else.
     public func search(
         query q: String, accountId: UUID?, folderIds: [UUID]?, fields: [MVSearchField]?,
         receivedAfter: Date? = nil, receivedBefore: Date? = nil,
         isSeen: Bool? = nil, before: UUID? = nil, limit: Int = 50
     ) async throws -> SearchResponse {
-        var query: [URLQueryItem] = [
-            URLQueryItem(name: "q", value: q), URLQueryItem(name: "limit", value: String(limit)),
-        ]
-        if let accountId { query.append(URLQueryItem(name: "account_id", value: accountId.uuidString)) }
-        folderIds?.forEach { query.append(URLQueryItem(name: "folder_ids", value: $0.uuidString)) }
-        fields?.forEach { query.append(URLQueryItem(name: "fields", value: $0.rawValue)) }
-        if let receivedAfter {
-            query.append(URLQueryItem(name: "received_after", value: MVDateFormatting.format(receivedAfter)))
-        }
-        if let receivedBefore {
-            query.append(URLQueryItem(name: "received_before", value: MVDateFormatting.format(receivedBefore)))
-        }
-        if let isSeen { query.append(URLQueryItem(name: "is_seen", value: isSeen ? "true" : "false")) }
-        if let before { query.append(URLQueryItem(name: "before", value: before.uuidString)) }
-        return try await send(path: "/api/search", query: query)
+        try await ask(
+            "/api/search",
+            SearchQuestion(
+                q: q, accountId: accountId, folderIds: folderIds, fields: fields, receivedAfter: receivedAfter,
+                receivedBefore: receivedBefore, isSeen: isSeen, before: before, limit: limit))
     }
 
     public func semanticSearch(
         query q: String, accountId: UUID?, folderIds: [UUID]?,
         receivedAfter: Date? = nil, receivedBefore: Date? = nil
     ) async throws -> SemanticSearchResponse {
-        var query: [URLQueryItem] = [URLQueryItem(name: "q", value: q)]
-        if let accountId { query.append(URLQueryItem(name: "account_id", value: accountId.uuidString)) }
-        folderIds?.forEach { query.append(URLQueryItem(name: "folder_ids", value: $0.uuidString)) }
-        if let receivedAfter {
-            query.append(URLQueryItem(name: "received_after", value: MVDateFormatting.format(receivedAfter)))
-        }
-        if let receivedBefore {
-            query.append(URLQueryItem(name: "received_before", value: MVDateFormatting.format(receivedBefore)))
-        }
-        return try await send(path: "/api/embeddings/search", query: query)
+        try await ask(
+            "/api/embeddings/search",
+            SearchQuestion(
+                q: q, accountId: accountId, folderIds: folderIds, receivedAfter: receivedAfter,
+                receivedBefore: receivedBefore))
     }
 }

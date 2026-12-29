@@ -76,7 +76,7 @@
                 // Expected — /api/contacts/search has no fixture registered above.
             }
 
-            XCTAssertTrue(MVFixtureURLProtocol.misses.contains("GET /api/contacts/search"))
+            XCTAssertTrue(MVFixtureURLProtocol.misses.contains("POST /api/contacts/search"))
         }
 
         /// A screen's own `prepare` registers after `FixtureBootstrap`'s shell-level baseline —

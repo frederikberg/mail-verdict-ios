@@ -283,10 +283,9 @@ public final class MVEventOwnSideStore {
         return await save(ownSideRequest(calendarId: calendarId))
     }
 
-    /// The calendars an event can move to: writable, holding events and offered, the current one
-    /// included so the picker can tick it.
+    /// The calendars the event can move to, the current one included so the picker can tick it.
     public var moveTargets: [MVCalendar] {
-        calendarStore.calendars.filter { !$0.readOnly && $0.holdsEvents && $0.isEnabled }
+        event.map { calendarStore.calendars(forEventIn: $0.calendarId) } ?? []
     }
 
     private func save(_ request: EventUpdateRequest?) async -> String? {

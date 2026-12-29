@@ -105,7 +105,7 @@ public enum MVError: Error, Equatable {
         if isLocked { return "MailVerdict is catching up. This continues by itself in a moment." }
         if isDeviceRequired { return "Open MailVerdict on this iPhone to go on." }
         switch self {
-        case let .detail(text, _): return text
+        case let .detail(text, _): return Self.words[text] ?? text
         case let .http(code, reason): return "HTTP \(code): \(reason)"
         case let .transport(text): return text
         case .decoding: return "The server's response could not be read."
@@ -114,6 +114,20 @@ public enum MVError: Error, Equatable {
                 + "access token for API requests."
         }
     }
+}
+
+extension MVError {
+    /// The server's codes that can reach a screen, in words.
+    private static let words = [
+        "search_unavailable": "Search is not available right now. Try again in a moment.",
+        "provider_not_agreed":
+            "The assistant is off until your mail may go to its AI provider. Settings, Security has the switch.",
+        "provider_changed": "The AI provider has changed meanwhile. Look again at what is asked.",
+        "last_way_in": "This is your last way in. Check your Mail Key or set up another device first.",
+        "proof_refused": "This iPhone could not show that it is yours. Try again.",
+        "unreachable": "The server does not answer right now. Try again in a moment.",
+        "slow_down": "That was a lot of tries. Wait a few minutes.",
+    ]
 }
 
 private struct ErrorBody: Decodable {

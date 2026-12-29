@@ -39,4 +39,5 @@ public enum SSEEventName: String, Sendable, Equatable, CaseIterable, Codable {
     case keysWanted = "keys.wanted"
     case devicesApproval = "devices.approval"
     case devicesChanged = "devices.changed"
+    case aiProvidersChanged = "ai_providers.changed"
 }

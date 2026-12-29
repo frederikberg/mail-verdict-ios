@@ -15,8 +15,8 @@ final class ComposeFixturesTests: XCTestCase {
     func testEveryRegisteredRouteDecodesAsTheClientReadsIt() throws {
         ComposeFixtures.register()
         let decoder = JSONDecoder.mvDefault
-        func body(_ path: String) -> Data {
-            let match = MVFixtureURLProtocol.route(method: "GET", path: path)
+        func body(_ path: String, method: String = "GET") -> Data {
+            let match = MVFixtureURLProtocol.route(method: method, path: path)
             XCTAssertEqual(match.status, 200, path)
             return match.body()
         }
@@ -29,6 +29,7 @@ final class ComposeFixturesTests: XCTestCase {
                 MessageQuoteResponse.self, from: body("/api/messages/\(ComposeFixtures.messageId)/quote")
             )
             .html, ComposeFixtures.quoteHTML)
-        XCTAssertEqual(try decoder.decode([ContactSearchHitOut].self, from: body("/api/contacts/search")).count, 1)
+        XCTAssertEqual(
+            try decoder.decode([ContactSearchHitOut].self, from: body("/api/contacts/search", method: "POST")).count, 1)
     }
 }

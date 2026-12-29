@@ -61,8 +61,14 @@ public enum MVDateFormat {
             ).day ?? 0
         if days <= 0 { return timeFormatter.string(from: date) }
         if days < 7 { return "\(weekdayFormatter.string(from: date)) \(timeFormatter.string(from: date))" }
-        return dayMonthFormatter.string(from: date)
+        return day(date, now: now, calendar: calendar)
     }
+
+    /// A time of day on its own.
+    public static func time(_ date: Date) -> String { timeFormatter.string(from: date) }
+
+    /// "3 Jan", with the year once it is not the current one.
+    public static func day(_ date: Date, now: Date = Date()) -> String { day(date, now: now, calendar: .current) }
 
     /// `relativeDate` plus a trailing "ago" a sentence like "Synced … ago" needs — only for
     /// something within the last hour, the one case `relativeDate` reads as a bare clock time

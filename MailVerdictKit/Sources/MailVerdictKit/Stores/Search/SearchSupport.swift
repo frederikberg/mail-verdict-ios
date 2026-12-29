@@ -83,6 +83,21 @@ public enum SearchSupport {
         return .results
     }
 
+    /// What stands beside results the server could not give by meaning. `isOff` when that is the person's
+    /// own doing: their mail may not go to the AI provider the search needs.
+    public static func semanticNotice(isOff: Bool) -> String {
+        isOff
+            ? "Search by meaning is off, since your mail may not go to its AI provider yet. These results go by the words."
+            : "Semantic search is unavailable right now"
+    }
+
+    public static let catchingUpNotice = "Search is still catching up. Older mail may be missing."
+
+    /// Never "nothing" while the server has not looked at all the mail yet.
+    public static func noResultsText(catchingUp: Bool) -> String {
+        catchingUp ? "Nothing found so far" : "No results found"
+    }
+
     /// Changing the account scope drops a folder selection that no longer belongs to it, resetting
     /// to `nil` ("every folder") rather than leaving a now-meaningless id list behind — distinct
     /// from "Deselect All" explicitly setting `[]` ("search nothing").

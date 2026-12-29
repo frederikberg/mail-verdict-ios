@@ -57,24 +57,24 @@
         }
 
         /// Every route the composer calls, with the path exactly as `MVApiClient` builds it.
-        public static var routes: [(path: String, body: Data)] {
+        public static var routes: [(method: String, path: String, body: Data)] {
             let encoder = JSONEncoder.mvDefault
             return [
-                ("/api/accounts", (try? encoder.encode(accounts)) ?? Data()),
-                ("/api/identities", (try? encoder.encode(identities)) ?? Data()),
-                ("/api/messages/\(messageId)", (try? encoder.encode(message)) ?? Data()),
+                ("GET", "/api/accounts", (try? encoder.encode(accounts)) ?? Data()),
+                ("GET", "/api/identities", (try? encoder.encode(identities)) ?? Data()),
+                ("GET", "/api/messages/\(messageId)", (try? encoder.encode(message)) ?? Data()),
                 (
-                    "/api/messages/\(messageId)/quote",
+                    "GET", "/api/messages/\(messageId)/quote",
                     (try? encoder.encode(MessageQuoteResponse(html: quoteHTML))) ?? Data()
                 ),
-                ("/api/contacts/search", (try? encoder.encode(contactHits)) ?? Data()),
+                ("POST", "/api/contacts/search", (try? encoder.encode(contactHits)) ?? Data()),
             ]
         }
 
         public static func register() {
             for route in routes {
                 let body = route.body
-                MVFixtureURLProtocol.register(method: "GET", path: route.path) { body }
+                MVFixtureURLProtocol.register(method: route.method, path: route.path) { body }
             }
         }
     }

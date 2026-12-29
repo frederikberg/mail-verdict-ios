@@ -81,10 +81,9 @@ extension MVApiClient {
     /// Events where any of `attendees` is a guest or the organizer, one hit per event, the
     /// upcoming ones first and nearest first, then the past ones newest first.
     public func searchEvents(attendees: [String], limit: Int, timeZone: TimeZone) async throws -> EventSearchResponse {
-        var query = attendees.map { URLQueryItem(name: "attendee", value: $0) }
-        query.append(URLQueryItem(name: "limit", value: String(limit)))
-        query.append(URLQueryItem(name: "tz", value: timeZone.identifier))
-        return try await send(path: "/api/calendar/events/search", query: query)
+        try await ask(
+            "/api/calendar/events/search",
+            EventSearchQuestion(attendee: attendees, limit: limit, tz: timeZone.identifier))
     }
 
     public func createEvent(_ request: EventCreateRequest) async throws -> EventInstance {

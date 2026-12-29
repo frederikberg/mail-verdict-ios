@@ -160,20 +160,6 @@ final class CalendarContactsApiTests: XCTestCase {
         let contact = try await makeClient().resolveContact(email: "nobody@example.org")
 
         XCTAssertNil(contact)
-        XCTAssertEqual(try queryValue("email"), "nobody@example.org")
-    }
-
-    func testAContactPageAsksForItsGroupAndCursor() async throws {
-        answer(#"{"contacts":[],"has_more":false,"next_cursor":null}"#)
-
-        _ = try await makeClient().listContacts(
-            addressbookId: nil, query: "ada", group: "category:Family", limit: 200, cursor: "MTAw")
-
-        XCTAssertEqual(try queryValue("q"), "ada")
-        XCTAssertEqual(try queryValue("group"), "category:Family")
-        XCTAssertEqual(try queryValue("limit"), "200")
-        XCTAssertEqual(try queryValue("cursor"), "MTAw")
-        XCTAssertNil(try queryValue("addressbook_id"))
     }
 
     private static func readAll(_ stream: InputStream) -> Data {

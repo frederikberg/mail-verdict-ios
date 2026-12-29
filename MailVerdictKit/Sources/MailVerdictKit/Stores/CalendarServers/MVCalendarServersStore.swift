@@ -69,6 +69,10 @@ public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
                 detail = syncedBefore ? "Reconnecting after: \(error ?? "an error")" : error ?? "Could not connect."
                 actions = [.syncNow]
             }
+        case "locked":
+            status = .syncing
+            detail = "Catching up after a restart. This continues by itself."
+            actions = []
         case "created", "syncing":
             status = .syncing
             detail = syncedBefore ? Self.contents(account, now: now) : "Fetching calendars and contacts…"

@@ -13,8 +13,8 @@
             super.tearDown()
         }
 
-        private func decode<T: Decodable>(_ type: T.Type, _ path: String) throws -> T {
-            let match = MVFixtureURLProtocol.route(method: "GET", path: path)
+        private func decode<T: Decodable>(_ type: T.Type, _ path: String, method: String = "GET") throws -> T {
+            let match = MVFixtureURLProtocol.route(method: method, path: path)
             XCTAssertEqual(match.status, 200, path)
             return try JSONDecoder.mvDefault.decode(T.self, from: match.body())
         }
@@ -39,7 +39,7 @@
             _ = try decode(SelectionSnapshotResponse.self, "/api/accounts/\(account)/messages/selection")
             _ = try decode([OutboxResponse].self, "/api/outbox")
             _ = try decode([UnifiedFolderResponse].self, "/api/unified/folders")
-            _ = try decode(SearchResponse.self, "/api/search")
+            _ = try decode(SearchResponse.self, "/api/search", method: "POST")
         }
     }
 

@@ -460,14 +460,9 @@ public final class MVEventFormStore {
 
     private var newDefaults: MVNewEventDefaults { calendarStore.newEventDefaults }
 
-    /// The calendars the event can be in: the writable ones, plus an edited event's own when it
-    /// is not among them (so the row never shows nothing).
+    /// The calendars the event can be in.
     public var calendarChoices: [MVCalendar] {
-        var choices = calendarStore.writableCalendars
-        if let own = event.flatMap({ calendarStore.calendar($0.calendarId) }), !choices.contains(own) {
-            choices.insert(own, at: 0)
-        }
-        return choices
+        event.map { calendarStore.calendars(forEventIn: $0.calendarId) } ?? calendarStore.writableCalendars
     }
 
     /// Under the reminders: what keeps them from showing on this phone.

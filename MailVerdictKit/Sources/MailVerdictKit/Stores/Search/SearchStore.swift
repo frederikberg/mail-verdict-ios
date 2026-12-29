@@ -17,8 +17,11 @@ public final class SearchStore {
     /// Where semantic mode stands: `pending` while the list on screen is the full-text one shown
     /// ahead of the meaning-based answer, `unavailable` once the server could not give one.
     public private(set) var semanticState = MVSemanticState.settled
+    /// The answer on screen may lack mail the server has not looked at yet.
+    public private(set) var isCatchingUp = false
     private(set) var hasMore = false
     private var nextCursor: String?
+    private var hasReadOn = false
 
     public var resultsState: MVSearchResultsState {
         SearchSupport.resultsState(
@@ -33,6 +36,8 @@ public final class SearchStore {
     private var searchTask: Task<Outcome, Never>?
     private var fullTextTask: Task<Outcome, Never>?
     private var debounceTask: Task<Void, Never>?
+    private var catchUpTask: Task<Void, Never>?
+    private let catchUpInterval: Duration
     private var generation = 0
     private var liveSubscriptionToken: MVSubscriptionToken?
 
@@ -40,8 +45,9 @@ public final class SearchStore {
     /// otherwise the last search's mode and filters come back, with `initialQuery` as its text.
     public init(
         apiClient: MVApiClient, persistence: SearchPersistence = SearchPersistence(), initialQuery: String? = nil,
-        initialContext: SearchContext? = nil
+        initialContext: SearchContext? = nil, catchUpInterval: Duration = .seconds(5)
     ) {
+        self.catchUpInterval = catchUpInterval
         self.apiClient = apiClient
         self.persistence = persistence
         var restored = persistence.loadContext() ?? SearchContext(mode: .text, query: "")
@@ -102,6 +108,7 @@ public final class SearchStore {
     private func run(includeFullText: Bool) async {
         generation += 1
         let thisGeneration = generation
+        catchUpTask?.cancel()
         searchTask?.cancel()
         fullTextTask?.cancel()
 
@@ -113,6 +120,7 @@ public final class SearchStore {
             hasSearched = false
             errorMessage = nil
             total = nil
+            isCatchingUp = false
             semanticState = .settled
             return
         }
@@ -180,8 +188,21 @@ public final class SearchStore {
         hasMore = false
         nextCursor = nil
         total = page.total
+        isCatchingUp = page.catchingUp
         hasSearched = true
         reportDebugState()
+    }
+
+    /// Asks again while the server is catching up, for as long as the screen shows and nobody has read
+    /// on past the first page, which a new answer would take away.
+    private func askAgainWhileCatchingUp() {
+        catchUpTask?.cancel()
+        guard isCatchingUp, liveSubscriptionToken != nil, !hasReadOn else { return }
+        catchUpTask = Task { [weak self, catchUpInterval] in
+            try? await Task.sleep(for: catchUpInterval)
+            guard !Task.isCancelled, let self, !self.isLoading, !self.isLoadingMore, !self.hasReadOn else { return }
+            await self.reloadInPlace()
+        }
     }
 
     private func apply(_ outcome: Outcome) {
@@ -191,16 +212,20 @@ public final class SearchStore {
             hasMore = page.hasMore
             nextCursor = page.nextCursor
             total = page.total
+            isCatchingUp = page.catchingUp
+            hasReadOn = false
         case .failure(let message, _):
             errorMessage = message
             results = []
             hasMore = false
             nextCursor = nil
             total = nil
+            isCatchingUp = false
         }
         isLoading = false
         hasSearched = true
         reportDebugState()
+        askAgainWhileCatchingUp()
     }
 
     /// `/search/state`'s own data — reported here, on the main actor, rather than read directly
@@ -222,6 +247,7 @@ public final class SearchStore {
         let outcome = await Self.performSearch(context: context, apiClient: apiClient, before: nextCursor)
         if case .success(let page) = outcome {
             results.append(contentsOf: page.results)
+            hasReadOn = true
             hasMore = page.hasMore
             nextCursor = page.nextCursor
         }
@@ -239,6 +265,7 @@ public final class SearchStore {
         let hasMore: Bool
         let nextCursor: String?
         let total: Int?
+        let catchingUp: Bool
     }
 
     /// `static`, capturing nothing but its arguments — a superseded search's result is discarded
@@ -260,7 +287,7 @@ public final class SearchStore {
                     Page(
                         results: response.results.map { MVSearchHit(result: $0) }, hasMore: response.hasMore,
                         nextCursor: response.nextCursor,
-                        total: response.total)
+                        total: response.total, catchingUp: response.catchingUp)
                 )
             case .semantic:
                 let response = try await apiClient.semanticSearch(
@@ -270,7 +297,8 @@ public final class SearchStore {
                 return .success(
                     Page(
                         results: response.results.map { MVSearchHit(result: $0.result, tier: $0.tier) },
-                        hasMore: false, nextCursor: nil, total: response.results.count)
+                        hasMore: false, nextCursor: nil, total: response.results.count,
+                        catchingUp: response.catchingUp)
                 )
             }
         } catch {
@@ -303,12 +331,14 @@ extension SearchStore {
     public func subscribeToLive(_ hub: LiveEventHub) {
         guard liveSubscriptionToken == nil else { return }
         liveSubscriptionToken = hub.subscribe(self)
+        askAgainWhileCatchingUp()
     }
 
     public func unsubscribeFromLive(_ hub: LiveEventHub) {
         guard let token = liveSubscriptionToken else { return }
         hub.unsubscribe(token)
         liveSubscriptionToken = nil
+        catchUpTask?.cancel()
     }
 }
 

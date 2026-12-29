@@ -59,18 +59,25 @@ final class OrderWalletStoreTests: XCTestCase {
 
     // MARK: - List requests and persistence
 
+    /// What the last list request asked, as "name=value" pairs.
+    private func askedFor() -> String {
+        UnlockRig.body(MVStubURLProtocol.capturedRequest).map { name, value in
+            "\(name)=\(value as? String ?? (name == "favorites" ? "\((value as? Bool) == true)" : "\(value)"))"
+        }.joined(separator: "&")
+    }
+
     func testTicketsAskForTheEventTimelineInOnePageAndEverythingElseForActivity() async {
         MVStubURLProtocol.stub = okList([])
         let store = OrderListStore(apiClient: client, view: OrderViewState(kind: .tickets, open: true))
         await store.load()
-        let tickets = MVStubURLProtocol.capturedRequest?.url?.query ?? ""
+        let tickets = askedFor()
         for part in ["kind=ticket", "sort=event", "limit=500", "state=open"] {
             XCTAssertTrue(tickets.contains(part), "\(part) missing from \(tickets)")
         }
 
         let orders = OrderListStore(apiClient: client, view: OrderViewState(kind: .orders, favorites: true))
         await orders.load()
-        let query = MVStubURLProtocol.capturedRequest?.url?.query ?? ""
+        let query = askedFor()
         for part in ["kind=order", "sort=activity", "limit=50", "favorites=true", "state=all"] {
             XCTAssertTrue(query.contains(part), "\(part) missing from \(query)")
         }
@@ -87,7 +94,7 @@ final class OrderWalletStoreTests: XCTestCase {
         let second = OrderListStore(apiClient: client, persistence: persistence)
         XCTAssertEqual(second.view, OrderViewState(kind: .tickets, open: true, favorites: true))
         await second.load()
-        let query = MVStubURLProtocol.capturedRequest?.url?.query ?? ""
+        let query = askedFor()
         XCTAssertTrue(query.contains("kind=ticket") && query.contains("state=open") && query.contains("favorites=true"))
     }
 

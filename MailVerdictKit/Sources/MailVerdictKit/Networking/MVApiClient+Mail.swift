@@ -119,16 +119,17 @@ extension MVApiClient {
         viewName: String, threaded: Bool = false, isSeen: Bool? = nil, since: Date? = nil,
         before: UUID? = nil, after: UUID? = nil, around: UUID? = nil, limit: Int = 50
     ) async throws -> MessageListResponse {
-        var query: [URLQueryItem] = [
-            URLQueryItem(name: "folder_name", value: viewName),
-            URLQueryItem(name: "threaded", value: threaded ? "true" : "false"),
-        ]
-        if let isSeen { query.append(URLQueryItem(name: "is_seen", value: isSeen ? "true" : "false")) }
-        if let since { query.append(URLQueryItem(name: "since", value: MVDateFormatting.format(since))) }
-        if let before { query.append(URLQueryItem(name: "before", value: before.uuidString)) }
-        if let after { query.append(URLQueryItem(name: "after", value: after.uuidString)) }
-        if let around { query.append(URLQueryItem(name: "around", value: around.uuidString)) }
-        query.append(URLQueryItem(name: "limit", value: String(limit)))
-        return try await send(path: "/api/unified/mails", query: query)
+        struct Question: Encodable {
+            let folderName: String, threaded: Bool, isSeen: Bool?, since: Date?, before: UUID?, after: UUID?
+            let around: UUID?, limit: Int
+            enum CodingKeys: String, CodingKey {
+                case folderName = "folder_name", threaded, isSeen = "is_seen", since, before, after, around, limit
+            }
+        }
+        return try await ask(
+            "/api/unified/mails",
+            Question(
+                folderName: viewName, threaded: threaded, isSeen: isSeen, since: since, before: before, after: after,
+                around: around, limit: limit))
     }
 }

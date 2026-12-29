@@ -197,44 +197,34 @@ final class MailboxesSupportContributingAccountsTests: XCTestCase {
 
 final class MailboxesSupportDeadOutboxBannerTests: XCTestCase {
 
-    func testNilWhenThereIsNothingDead() {
-        XCTAssertNil(MailboxesSupport.deadOutboxBannerText(messageCount: 0, accountNames: []))
+    private let work = UUID(), personal = UUID()
+
+    private func dead(_ account: UUID, headline: String? = nil) -> OutboxResponse {
+        OutboxResponse(
+            id: UUID(), accountId: account, kind: "send", status: "dead", fromAddr: nil, cc: nil, bcc: nil,
+            subject: nil,
+            error: "e", createdAt: Date(), updatedAt: Date(), errorClass: headline == nil ? "auth" : "unconfirmed",
+            headline: headline)
     }
 
-    func testSingularMessageNamesThisAccountWithNoNames() {
+    private func line(_ rows: [OutboxResponse]) -> String? {
+        MailboxesSupport.deadOutboxBannerText(rows) { [work: "Work", personal: "Personal"][$0] }
+    }
+
+    func testUnsentMailNamesEachAccountOnceInTheOrderSeen() {
+        XCTAssertNil(line([]))
         XCTAssertEqual(
-            MailboxesSupport.deadOutboxBannerText(messageCount: 1, accountNames: []),
-            "1 message could not be sent — check SMTP settings on this account."
-        )
+            line([dead(personal), dead(work), dead(personal)]),
+            "3 messages could not be sent — check SMTP settings on Personal, Work.")
+        XCTAssertEqual(line([dead(UUID())]), "1 message could not be sent — check SMTP settings on this account.")
     }
 
-    func testPluralMessagesNameEveryDistinctAccount() {
-        XCTAssertEqual(
-            MailboxesSupport.deadOutboxBannerText(messageCount: 3, accountNames: ["Work", "Personal"]),
-            "3 messages could not be sent — check SMTP settings on Work, Personal."
-        )
-    }
-
-    func testDistinctAccountNamesKeepsFirstSeenOrderAndDropsUnknownIds() {
-        let a = UUID(), b = UUID(), unknown = UUID()
-        let accounts = [
-            AccountResponse(
-                id: a, name: "Work", imapHost: "h", imapPort: 993, imapUser: "u", smtpHost: nil,
-                smtpPort: nil, smtpUser: nil, stateError: nil, capabilities: nil, createdAt: Date(),
-                updatedAt: Date(), emoji: nil, folderOrder: nil, trashRetentionDays: nil,
-                junkRetentionDays: nil
-            ),
-            AccountResponse(
-                id: b, name: "Personal", imapHost: "h", imapPort: 993, imapUser: "u", smtpHost: nil,
-                smtpPort: nil, smtpUser: nil, stateError: nil, capabilities: nil, createdAt: Date(),
-                updatedAt: Date(), emoji: nil, folderOrder: nil, trashRetentionDays: nil,
-                junkRetentionDays: nil
-            ),
-        ]
-        let names = MailboxesSupport.distinctAccountNames(
-            forAccountIds: [b, a, b, unknown], accounts: accounts
-        )
-        XCTAssertEqual(names, ["Personal", "Work"])
+    /// Told that such a mail was not sent, a person sends it again, and it arrives twice.
+    func testAMailThatMayHaveBeenSentIsNeverCalledUnsent() {
+        let unsure = dead(work, headline: "May have been sent")
+        XCTAssertEqual(line([unsure])?.contains("may have been sent"), true)
+        XCTAssertEqual(line([unsure, unsure])?.contains("could not"), false)
+        XCTAssertEqual(line([unsure, dead(personal)])?.hasPrefix("1 message could not be sent"), true)
     }
 }
 

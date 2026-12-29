@@ -8,7 +8,8 @@ public struct NotificationResponse: ContractModel, Codable, Sendable, Equatable,
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case id, accountId = "account_id", action, messageId = "message_id",
             folderId = "folder_id", outboxId = "outbox_id", error, detail,
-            acknowledgedAt = "acknowledged_at", revertedAt = "reverted_at", createdAt = "created_at"
+            acknowledgedAt = "acknowledged_at", revertedAt = "reverted_at", createdAt = "created_at",
+            errorClass = "error_class", headline
     }
     public typealias CodingKeys = ContractKeys
 
@@ -23,11 +24,16 @@ public struct NotificationResponse: ContractModel, Codable, Sendable, Equatable,
     public let acknowledgedAt: Date?
     public let revertedAt: Date?
     public let createdAt: Date
+    /// The kind of failure `error` is.
+    public let errorClass: String?
+    /// What to call it where "failed" would be wrong: "Sent, but not to x@example.com", "May have been
+    /// sent". `nil` for a write that did fail.
+    public let headline: String?
 
     public init(
         id: Int, accountId: UUID, action: String, messageId: UUID?, folderId: UUID?,
         outboxId: UUID?, error: String?, detail: [String: MVAnyJSON]?, acknowledgedAt: Date?,
-        revertedAt: Date?, createdAt: Date
+        revertedAt: Date?, createdAt: Date, errorClass: String? = nil, headline: String? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -40,6 +46,8 @@ public struct NotificationResponse: ContractModel, Codable, Sendable, Equatable,
         self.acknowledgedAt = acknowledgedAt
         self.revertedAt = revertedAt
         self.createdAt = createdAt
+        self.errorClass = errorClass
+        self.headline = headline
     }
 }
 

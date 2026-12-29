@@ -57,7 +57,7 @@ final class OrderListStoreTests: XCTestCase {
 
         await store.loadOrRefresh()
 
-        XCTAssertEqual(MVStubURLProtocol.capturedRequest?.url?.query?.contains("limit=60"), true)
+        XCTAssertEqual(UnlockRig.body(MVStubURLProtocol.capturedRequest)["limit"] as? Int, 60)
         XCTAssertEqual(store.rows.map(\.id), ids)
         XCTAssertFalse(store.owesTodayJump)
     }
@@ -107,7 +107,7 @@ final class OrderListStoreTests: XCTestCase {
         let store = makeStore()
         await store.toggleOpen()
         XCTAssertTrue(store.view.open)
-        XCTAssertEqual(MVStubURLProtocol.capturedRequest?.url?.query?.contains("state=open"), true)
+        XCTAssertEqual(UnlockRig.body(MVStubURLProtocol.capturedRequest)["state"] as? String, "open")
         XCTAssertEqual(store.rows.map(\.id), [a])
     }
 
@@ -248,9 +248,9 @@ final class OrderListStoreTests: XCTestCase {
         stubList([UUID()])
         let store = makeStore()
         await store.toggleFavorites()
-        let query = MVStubURLProtocol.capturedRequest?.url?.query ?? ""
-        XCTAssertTrue(query.contains("state=all"))
-        XCTAssertTrue(query.contains("favorites=true"))
+        let asked = UnlockRig.body(MVStubURLProtocol.capturedRequest)
+        XCTAssertEqual(asked["state"] as? String, "all")
+        XCTAssertEqual(asked["favorites"] as? Bool, true)
     }
 
     func testTheFilterFieldReloadsOnceTypingPausesAndSendsTheText() async throws {
@@ -264,7 +264,7 @@ final class OrderListStoreTests: XCTestCase {
         XCTAssertNil(MVStubURLProtocol.capturedRequest)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(store.query, "nordlicht")
-        XCTAssertEqual(MVStubURLProtocol.capturedRequest?.url?.query?.contains("q=nordlicht"), true)
+        XCTAssertEqual(UnlockRig.body(MVStubURLProtocol.capturedRequest)["q"] as? String, "nordlicht")
         XCTAssertEqual(store.rows.count, 1)
     }
 

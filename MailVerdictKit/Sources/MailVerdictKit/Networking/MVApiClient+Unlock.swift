@@ -159,6 +159,10 @@ extension MVApiClient {
             body: Self.encodeBody(ProvenBody(proof: proof, purpose: "drill")))
     }
 
+    public func getOperatorView() async throws -> OperatorView {
+        try await send(path: "\(Self.unlockPath)/operator-view")
+    }
+
     func unlockHistory() async throws -> [UnlockHistoryEntry] { try await send(path: "\(Self.unlockPath)/history") }
 }
 

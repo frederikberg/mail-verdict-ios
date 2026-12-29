@@ -21,6 +21,8 @@ public final class MVDeviceSetupStore {
         case mailKey(MVMailKey)
         /// Set up elsewhere, new here.
         case choosing
+        /// Set up was begun elsewhere and never finished, so no other device may be there to ask.
+        case unfinished
         /// Shows the digits another device is asked for.
         case waiting(DeviceApprovalRequest)
         /// The request to be let in ended without a yes.
@@ -48,6 +50,10 @@ public final class MVDeviceSetupStore {
     /// Who is signed in, as the password manager files the Mail Key.
     public private(set) var account: String?
     public private(set) var kept: Kept?
+    /// The AI providers in use, for a person who is being set up. Asked with one switch beside the Mail
+    /// Key, which is on until the person turns it off.
+    public private(set) var aiProviders: [AiProvider] = []
+    public var usesAi = true
     /// A button is waiting for the server.
     public private(set) var isBusy = false
     /// One sentence under the field or button the last attempt came from.
@@ -89,13 +95,14 @@ public final class MVDeviceSetupStore {
         let state = try await api.getUnlockState()
         await loadAccount()
         let ring = try readRing()
+        aiProviders = state.aiProviders ?? []
         if state.person == .setUp, let key = ring.key(ofUser: state.userId) {
-            try await comeIn(with: key)
+            try await comeIn(with: key, otherwise: withoutWayIn(state))
         } else if offeringEarlier, let earlier = state.parked.first(where: { ring.key(ofUser: $0.id) != nil }) {
             // Started over somewhere else, and this phone still opens what was set aside.
             step = .reopening(earlier)
         } else if state.person == .setUp {
-            step = .choosing
+            step = withoutWayIn(state)
         } else {
             // A request without its answer is repeated with the same way in, which the server
             // recognises.
@@ -103,13 +110,15 @@ public final class MVDeviceSetupStore {
         }
     }
 
+    private func withoutWayIn(_ state: UnlockState) -> Step { state.unfinished ? .unfinished : .choosing }
+
     private func loadAccount() async {
         guard account == nil, let me = try? await api.getMe() else { return }
         account = me.email ?? me.displayName
     }
 
     /// Uses a secret this phone already holds.
-    private func comeIn(with key: DeviceKey) async throws {
+    private func comeIn(with key: DeviceKey, otherwise next: Step) async throws {
         try store { $0.use(key) }
         switch await access.comeIn() {
         case .unlocked:
@@ -122,13 +131,19 @@ public final class MVDeviceSetupStore {
             }
         case .refused:
             try store { $0.forget(openerId: key.openerId) }
-            step = .choosing
+            step = next
         case .unavailable:
             throw MVError.catchingUp
         }
     }
 
     // MARK: First set-up
+
+    /// Takes over a set-up somebody began elsewhere and left. A Mail Key shown there opens nothing then.
+    public func setUpHere() async {
+        guard case .unfinished = step else { return }
+        await busy { try await setUp(try await api.getUnlockState().userId, in: try readRing()) }
+    }
 
     private func setUp(_ userId: UUID, in ring: DeviceKeyRing) async throws {
         let key = ring.key(ofUser: userId).flatMap { $0.stage == .settingUp ? $0 : nil } ?? newKey(userId, .settingUp)
@@ -184,9 +199,17 @@ public final class MVDeviceSetupStore {
 
     /// Goes on to the mailbox. The key may still turn out not to be saved; until it was proven the
     /// ways-in card asks for it.
-    public func finishWithMailKey() {
-        guard canContinue else { return }
+    public func finishWithMailKey() async {
+        guard canContinue, !isBusy else { return }
         problem = nil
+        if !aiProviders.isEmpty {
+            isBusy = true
+            // Lost on the way, it is asked above the mail.
+            _ = try? await api.answerAiProviders(
+                Dictionary(aiProviders.map { ($0.address, usesAi) }, uniquingKeysWith: { first, _ in first }),
+                timeout: 5)
+            isBusy = false
+        }
         do { try finish() } catch { problem = Self.storeProblem }
     }
 
@@ -412,8 +435,11 @@ public final class MVDeviceSetupStore {
 
     #if DEBUG
         /// A fixture run's way to a step the server would lead to.
-        public func show(_ step: Step, kept: Kept? = nil, problem: String? = nil) {
+        public func show(
+            _ step: Step, kept: Kept? = nil, problem: String? = nil, aiProviders: [AiProvider] = []
+        ) {
             account = "mum@example.com"
+            self.aiProviders = aiProviders
             self.step = step
             self.kept = kept
             self.problem = problem

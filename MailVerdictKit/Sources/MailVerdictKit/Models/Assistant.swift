@@ -749,15 +749,19 @@ public struct SecretInput: Encodable, Sendable, CustomStringConvertible, CustomD
     }
 }
 
-/// The body of `PUT .../secrets/{name}`. The same care as `SecretInput`.
+/// The body of `PUT .../secrets`. The same care as `SecretInput`.
 public struct SecretSetRequest: Encodable, Sendable, CustomStringConvertible, CustomDebugStringConvertible,
     CustomReflectable
 {
-    private enum CodingKeys: String, CodingKey { case value }
+    private enum CodingKeys: String, CodingKey { case name, value }
 
+    private let name: String
     private let value: String
 
-    public init(value: String) { self.value = value }
+    public init(name: String, value: String) {
+        self.name = name
+        self.value = value
+    }
 
     public var description: String { "SecretSetRequest" }
     public var debugDescription: String { description }
@@ -765,6 +769,7 @@ public struct SecretSetRequest: Encodable, Sendable, CustomStringConvertible, Cu
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
         try container.encode(value, forKey: .value)
     }
 }
@@ -1028,22 +1033,6 @@ public struct AssistantKeyUpdate: Encodable, Sendable, CustomStringConvertible, 
     }
 }
 
-/// Why accounts cannot be added or fixed through the assistant although it answers. `text` is the
-/// notice to show, written by the server for the person reading it.
-public struct AssistantSetupUnavailable: ContractModel, Codable, Sendable, Hashable {
-    public static let schemaName = "AssistantSetupUnavailable"
-    public enum ContractKeys: String, CodingKey, CaseIterable { case reason, text }
-    public typealias CodingKeys = ContractKeys
-
-    public let reason: String
-    public let text: String
-
-    public init(reason: String, text: String) {
-        self.reason = reason
-        self.text = text
-    }
-}
-
 /// What the app needs before it shows the assistant at all.
 public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public static let schemaName = "AssistantState"
@@ -1052,7 +1041,7 @@ public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
             "provider_notice_pending",
             webLookup = "web_lookup", allowance,
             ownKey = "own_key", waitingChats = "waiting_chats", maxAttachmentBytes = "max_attachment_bytes",
-            attachmentContentTypes = "attachment_content_types", setupUnavailable = "setup_unavailable"
+            attachmentContentTypes = "attachment_content_types"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -1060,8 +1049,8 @@ public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public let unavailableReason: AssistantUnavailableReason?
     /// The company the person's words and mail go to.
     public let provider: String?
-    /// The person has not yet acknowledged `provider`, the one now in use. The server decides it,
-    /// so a switch of provider shows the notice again; never re-derived here.
+    /// The person has not agreed that their mail goes to `provider`: not asked yet, or a no. The
+    /// assistant takes no message until they do.
     public let providerNoticePending: Bool
     public let webLookup: Bool
     public let allowance: AssistantAllowance
@@ -1069,8 +1058,6 @@ public struct AssistantState: ContractModel, Codable, Sendable, Hashable {
     public let waitingChats: Int
     public let maxAttachmentBytes: Int
     public let attachmentContentTypes: [String]
-    /// Set when it answers but cannot add or fix accounts: adding one opens the form instead.
-    public let setupUnavailable: AssistantSetupUnavailable?
 }
 
 // MARK: - Live events

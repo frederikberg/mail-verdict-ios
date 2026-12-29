@@ -177,15 +177,16 @@ final class AssistantChatStoreTests: XCTestCase {
     func testASecretGoesOnlyToItsRouteAndTheStoreKeepsItsNameAlone() async throws {
         let store = await loadedStore()
         let sentinel = "pw-SENTINEL-93a1"
-        MVStubURLProtocol.stubsByPath[chatPath + "/secrets/password"] = AssistantFixtures.ok(
+        MVStubURLProtocol.stubsByPath[chatPath + "/secrets"] = AssistantFixtures.ok(
             #"{"name":"password","state":"set","used_for":null,"created_at":"2026-12-11T10:00:00Z","expires_at":"2026-12-12T10:00:00Z"}"#
         )
         let saved = await store.saveSecret(name: "password", value: sentinel)
         XCTAssertTrue(saved)
         let request = try XCTUnwrap(MVStubURLProtocol.capturedRequests.last)
         XCTAssertEqual(request.httpMethod, "PUT")
-        XCTAssertEqual(request.url?.path, chatPath + "/secrets/password")
+        XCTAssertEqual(request.url?.path, chatPath + "/secrets")
         XCTAssertEqual(request.assistantJSON()["value"] as? String, sentinel)
+        XCTAssertEqual(request.assistantJSON()["name"] as? String, "password")
         XCTAssertEqual(store.secrets.map(\.name), ["password"])
         XCTAssertFalse(String(reflecting: store.secrets).contains(sentinel))
         XCTAssertFalse(store.draft.contains(sentinel))
@@ -247,7 +248,7 @@ final class AssistantChatStoreTests: XCTestCase {
             allowance: AssistantAllowance(
                 limited: false, usedFraction: 0, exhausted: false, resetsAt: Date(), usedEur: nil),
             ownKey: AssistantKeyStatus(configured: false, hint: nil, usedEur: nil),
-            waitingChats: 0, maxAttachmentBytes: maxBytes, attachmentContentTypes: types, setupUnavailable: nil)
+            waitingChats: 0, maxAttachmentBytes: maxBytes, attachmentContentTypes: types)
     }
 
     /// A picked file is uploaded to the chat at once and goes with the next message by its id;
@@ -388,26 +389,16 @@ final class AssistantStatusStoreTests: XCTestCase {
         MVStubURLProtocol.reset()
     }
 
-    private func loadedStore(setupUnavailable: String) async -> AssistantStatusStore {
+    private func loadedStore() async -> AssistantStatusStore {
         let factory = try! MVRequestFactory(
             baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
         MVStubURLProtocol.stub = AssistantFixtures.ok(
-            #"{"available":true,"provider":"Example AI","provider_notice_pending":false,"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[],"setup_unavailable":\#(setupUnavailable)}"#
+            #"{"available":true,"provider":"Example AI","provider_notice_pending":false,"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":false,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
         )
         let store = AssistantStatusStore(
             apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()))
         await store.loadState()
         return store
-    }
-
-    /// The assistant answers but cannot add accounts: adding one opens the form with the
-    /// server's words.
-    func testSetupUnavailableSendsAddingAnAccountToTheFormWithTheServersWords() async {
-        let store = await loadedStore(
-            setupUnavailable: #"{"reason":"no_encryption_key","text":"Accounts are added by hand here."}"#)
-        XCTAssertTrue(store.isAvailable)
-        XCTAssertFalse(store.canSetUpAccounts)
-        XCTAssertEqual(store.setupUnavailableText, "Accounts are added by hand here.")
     }
 
     private static func state(provider: String?, pending: Bool) -> String {
@@ -439,24 +430,23 @@ final class AssistantStatusStoreTests: XCTestCase {
         XCTAssertEqual(MVShortcutTarget.newAssistantChat.path, [.assistant], "the chat opens over the chat list")
     }
 
-    /// The OK writes the provider that was shown, and the notice stays gone once the server
-    /// agrees. When the admin then changes provider, the server's pending flag brings it back.
-    func testTheProviderNoticeReturnsWhenTheProviderChanges() async throws {
+    /// A no is given on any device. The assistant then takes no message, and says so instead of offering
+    /// what would be refused: accounts are added with the form, chats open on the list that asks.
+    func testWithoutThePersonsAgreementNothingIsStartedThroughTheAssistant() async {
         let store = statusStore()
-        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.state(provider: "A", pending: true))
-        MVStubURLProtocol.stubsByPath["/api/settings/assistant"] = AssistantFixtures.ok("{}")
-        await store.loadState()
-        XCTAssertTrue(store.showsProviderNotice)
         MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(
             Self.state(provider: "A", pending: false))
-        await store.acknowledgeProviderNotice()
-        XCTAssertFalse(store.showsProviderNotice)
-        let write = try XCTUnwrap(MVStubURLProtocol.capturedRequests.first { $0.httpMethod == "PUT" })
-        XCTAssertEqual(
-            write.assistantJSON()["data"] as? [String: String], ["provider_notice_acknowledged_provider": "A"])
-        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.state(provider: "B", pending: true))
         await store.loadState()
-        XCTAssertTrue(store.showsProviderNotice)
+        XCTAssertTrue(store.canSetUpAccounts)
+        XCTAssertNil(store.formOnlyText)
+        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.state(provider: "A", pending: true))
+        store.apply([.aiProvidersChanged])
+        await waitUntil { store.waitsForAgreement }
+        XCTAssertTrue(store.isAvailable)
+        XCTAssertFalse(store.canSetUpAccounts)
+        XCTAssertNotNil(store.formOnlyText)
+        let direct = await store.opensChatsDirectly()
+        XCTAssertFalse(direct)
     }
 
     private static let stateWithKey =
@@ -465,7 +455,7 @@ final class AssistantStatusStoreTests: XCTestCase {
     /// A stored key reaches the server as `{"key": …}` and the state is read again, so the allowance
     /// and the key's status follow what the server now says.
     func testSavingTheOwnKeySendsItOnceAndReadsTheStateAgain() async throws {
-        let store = await loadedStore(setupUnavailable: "null")
+        let store = await loadedStore()
         XCTAssertFalse(store.state?.ownKey.configured ?? true)
         MVStubURLProtocol.stubsByPath["/api/me/assistant-key"] = AssistantFixtures.ok(
             #"{"configured":true,"hint":"wxyz","used_eur":null}"#)
@@ -480,7 +470,7 @@ final class AssistantStatusStoreTests: XCTestCase {
 
     /// A key Anthropic refuses is not stored: the state stays as it was and the person is told.
     func testARefusedOwnKeyChangesNothingAndSaysSo() async {
-        let store = await loadedStore(setupUnavailable: "null")
+        let store = await loadedStore()
         MVStubURLProtocol.stubsByPath["/api/me/assistant-key"] = AssistantFixtures.status(
             422, detail: "key_refused")
         let saved = await store.saveOwnKey("sk-ant-bad")
@@ -492,7 +482,7 @@ final class AssistantStatusStoreTests: XCTestCase {
     /// A server whose assistant runs on a provider without personal keys refuses the key; the
     /// person is told why rather than shown a generic failure.
     func testAnOwnKeyTheServerDoesNotUseIsRefusedWithItsReason() async {
-        let store = await loadedStore(setupUnavailable: "null")
+        let store = await loadedStore()
         MVStubURLProtocol.stubsByPath["/api/me/assistant-key"] = AssistantFixtures.status(
             409, detail: "own_key_not_used")
         let saved = await store.saveOwnKey("sk-whatever")
@@ -502,7 +492,7 @@ final class AssistantStatusStoreTests: XCTestCase {
     }
 
     func testRemovingTheOwnKeyDeletesItAndReadsTheStateAgain() async throws {
-        let store = await loadedStore(setupUnavailable: "null")
+        let store = await loadedStore()
         MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(Self.stateWithKey)
         await store.loadState()
         XCTAssertTrue(store.state?.ownKey.configured ?? false)
@@ -516,21 +506,6 @@ final class AssistantStatusStoreTests: XCTestCase {
         XCTAssertEqual(MVStubURLProtocol.capturedRequests.filter { $0.httpMethod == "DELETE" }.count, 1)
         XCTAssertEqual(store.state?.allowance.limited, true)
         XCTAssertFalse(store.state?.ownKey.configured ?? true)
-    }
-
-    func testAnUnreadableOwnKeyExplainsWhyTheAssistantCannotAnswer() async {
-        let store = await loadedStore(setupUnavailable: "null")
-        MVStubURLProtocol.stubsByPath["/api/assistant"] = AssistantFixtures.ok(
-            #"{"available":false,"unavailable_reason":"own_key_unreadable","provider":null,"provider_notice_pending":false,"web_lookup":false,"allowance":{"limited":false,"used_fraction":0,"exhausted":false,"resets_at":"2027-01-01T00:00:00Z","used_eur":null},"own_key":{"configured":true,"hint":null,"used_eur":null},"waiting_chats":0,"max_attachment_bytes":1000,"attachment_content_types":[]}"#
-        )
-        await store.loadState()
-        XCTAssertTrue(store.unavailableText?.contains("own Anthropic key can no longer be read") ?? false)
-    }
-
-    func testWithoutSetupUnavailableAccountsAreAddedThroughTheAssistant() async {
-        let store = await loadedStore(setupUnavailable: "null")
-        XCTAssertTrue(store.canSetUpAccounts)
-        XCTAssertNil(store.setupUnavailableText)
     }
 }
 

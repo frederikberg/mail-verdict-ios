@@ -6,9 +6,8 @@ extension MVApiClient {
     /// `includeRecent` appends people mailed with who are not contacts; the server leaves them
     /// out unless asked.
     public func searchContacts(query: String, includeRecent: Bool = false) async throws -> [ContactSearchHitOut] {
-        var items = [URLQueryItem(name: "q", value: query)]
-        if includeRecent { items.append(URLQueryItem(name: "recent", value: "true")) }
-        return try await send(path: "/api/contacts/search", query: items)
+        struct Question: Encodable { let q: String, recent: Bool }
+        return try await ask("/api/contacts/search", Question(q: query, recent: includeRecent))
     }
 
     public func getContactPhotoIndex(accountId: UUID? = nil) async throws -> ContactPhotoIndexResponse {
@@ -32,13 +31,13 @@ extension MVApiClient {
         addressbookId: UUID? = nil, query: String? = nil, group: String? = nil, limit: Int? = nil,
         cursor: String? = nil
     ) async throws -> ContactListResponse {
-        var items: [URLQueryItem] = []
-        if let addressbookId { items.append(URLQueryItem(name: "addressbook_id", value: addressbookId.uuidString)) }
-        if let query { items.append(URLQueryItem(name: "q", value: query)) }
-        if let group { items.append(URLQueryItem(name: "group", value: group)) }
-        if let limit { items.append(URLQueryItem(name: "limit", value: String(limit))) }
-        if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
-        return try await send(path: "/api/contacts", query: items)
+        struct Question: Encodable {
+            let addressbookId: UUID?, q: String?, group: String?, limit: Int?, cursor: String?
+            enum CodingKeys: String, CodingKey { case addressbookId = "addressbook_id", q, group, limit, cursor }
+        }
+        return try await ask(
+            "/api/contacts/list",
+            Question(addressbookId: addressbookId, q: query, group: group, limit: limit, cursor: cursor))
     }
 
     /// What changed since `token` (a first page's or the last answer's `syncToken`); throws a 410
@@ -61,7 +60,7 @@ extension MVApiClient {
     /// The first contact carrying this address, or `nil` when none does (the route answers 200
     /// with `null`).
     public func resolveContact(email: String) async throws -> ContactResponse? {
-        try await send(path: "/api/contacts/resolve", query: [URLQueryItem(name: "email", value: email)])
+        try await ask("/api/contacts/resolve", ["email": email])
     }
 
     public func getContact(id: UUID) async throws -> ContactResponse {

@@ -1,7 +1,6 @@
 import Foundation
 
-/// One of the caller's own sign-ins as `GET /api/me/sign-ins` lists it. Only what sign-out needs;
-/// `current` marks the sign-in making the request. Not a `ContractModel`: it mirrors the server's
+/// One of the caller's own sign-ins, as the server answers when it ends one. Not a `ContractModel`: it mirrors the server's
 /// `SignInResponse` partially, and the vendored contract snapshot predates that schema.
 public struct MVSignIn: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
@@ -25,10 +24,6 @@ public struct MVSignIn: Codable, Sendable, Equatable, Identifiable {
 }
 
 extension MVApiClient {
-
-    public func listOwnSignIns() async throws -> [MVSignIn] {
-        try await send(path: "/api/me/sign-ins")
-    }
 
     /// The caller's own access keys, with what each may do; read-only. A key is signed out
     /// through its sign-in (`revokeOwnSignIn(id:)` with `signInId`).
