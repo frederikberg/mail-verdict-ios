@@ -15,6 +15,7 @@ import UIKit
         static let entries: [MVScreenshotEntry] = [
             setup("setup-mail-key") { $0.show(.mailKey(mailKey)) },
             setup("setup-mail-key-replaced") { $0.show(.mailKey(mailKey), replacesShownKey: true) },
+            setup("setup-key-not-replaced") { $0.show(.mailKeyNotReplaced) },
             setup("setup-earlier-key") {
                 $0.show(.enteringMailKey(earlier: .init(id: UUID(), parkedAt: day)))
             },

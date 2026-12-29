@@ -118,7 +118,12 @@ struct MailKeyPDFFile: Identifiable {
     init(mailKey: MVMailKey, account: String, serverURL: String) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        url = folder.appendingPathComponent("MailVerdict Mail Key.pdf")
+        // Two pages in one folder are told apart by when each was made: only the newest key opens anything.
+        let made = Date()
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd HH.mm"
+        url = folder.appendingPathComponent("MailVerdict Mail Key \(stamp.string(from: made)).pdf")
         // A4, in points.
         let page = CGRect(x: 0, y: 0, width: 595, height: 842)
         let data = UIGraphicsPDFRenderer(bounds: page).pdfData { context in
@@ -135,6 +140,8 @@ struct MailKeyPDFFile: Identifiable {
                 device of yours is at hand.
 
                 Sign in as \(account), choose "Use your Mail Key", and type it or scan the code.
+
+                Made on \(MVDateFormat.fullDate(made)). A Mail Key made later replaces this one.
 
                 Keep this page where you keep important papers. If it is lost, make a new Mail Key in \
                 Settings > Security; this one stops working then.

@@ -90,6 +90,10 @@ public enum MVError: Error, Equatable {
     /// Stands for a server that could not be unlocked just now.
     static let catchingUp = MVError.detail("locked", statusCode: 423)
 
+    /// The server looked at the request and said no, so nothing was changed. Without an answer, or with
+    /// one that failed on the way, nobody knows.
+    public var isAnswered: Bool { statusCode.map { (400..<500).contains($0) } ?? false }
+
     /// Whether the app should treat this as the end of the session: a rejected credential, or a
     /// disabled user.
     public var endsSession: Bool { isAuthenticationFailure || isDisabled }

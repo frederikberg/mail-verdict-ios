@@ -70,6 +70,55 @@ final class MVDeviceSetupStoreTests: XCTestCase {
         XCTAssertEqual(rig.ring.current?.stage, .ready)
     }
 
+    /// Saved, then the app ended before Continue: the saved key is the key. Another one in its place would
+    /// leave the person with a page that opens nothing.
+    func testAKeySavedBeforeTheAppEndedStaysTheKey() async throws {
+        for keep in [MVDeviceSetupStore.Kept.savedAsPDF, .offeredToPasswords, .proven] {
+            let rig = try UnlockRig(key: UnlockRig.key(stage: .showingMailKey))
+            rig.state("set_up")
+            rig.unlocks(session: "s2")
+            rig.answer("/api/unlock/mail-key", #"{"mail_key":"\#(UnlockRig.mailKey)"}"#)
+            rig.answer("/api/unlock/mail-key/prove", #"{"proven":true}"#)
+            let first = store(rig)
+            await first.start()
+            switch keep {
+            case .savedAsPDF: first.savedAsPDF()
+            case .offeredToPasswords: first.offeredToPasswords()
+            case .proven: await first.check(UnlockRig.mailKey)
+            }
+            XCTAssertNotNil(shownKey(first), "the page stays until Continue")
+            let made = UnlockRig.sent("/api/unlock/mail-key").count
+
+            let second = store(rig)
+            await second.start()
+            XCTAssertEqual(second.step, .done, "\(keep)")
+            XCTAssertEqual(UnlockRig.sent("/api/unlock/mail-key").count, made, "\(keep): another key was made")
+            MVStubURLProtocol.reset()
+        }
+    }
+
+    /// The server said no, so the key shown before still works, and nobody is kept from their mail.
+    func testAKeyTheServerDidNotReplaceStillWorks() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key(stage: .showingMailKey))
+        rig.state("set_up")
+        rig.unlocks(session: "s2")
+        rig.refuse("/api/unlock/mail-key", 403, "refused")
+        let refused = store(rig)
+        await refused.start()
+        XCTAssertEqual(refused.step, .mailKeyNotReplaced)
+        refused.keepEarlierShownKey()
+        XCTAssertEqual(refused.step, .done)
+
+        // Without an answer nobody knows, and only another try helps.
+        let unsure = try UnlockRig(key: UnlockRig.key(stage: .showingMailKey))
+        unsure.state("set_up")
+        unsure.unlocks(session: "s2")
+        unsure.refuse("/api/unlock/mail-key", 503, "unreachable")
+        let store = store(unsure)
+        await store.start()
+        guard case .failed = store.step else { return XCTFail("\(store.step)") }
+    }
+
     func testOnlyTheKeyOnShowProvesIt() async throws {
         let rig = try UnlockRig(key: nil)
         rig.state("new")
