@@ -61,6 +61,7 @@ public enum MVSymbols {
     public static let device = "iphone"
     public static let nothingToReview = "checkmark.shield"
     public static let disclosureChevron = "chevron.right"
+    public static let catchingUp = "arrow.triangle.2.circlepath"
     public static let orders = "shippingbox"
 
     /// Which SF Symbol an order's own `icon` value draws as -- mirrors the web's identical table

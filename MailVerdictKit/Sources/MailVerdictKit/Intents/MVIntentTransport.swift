@@ -94,7 +94,8 @@ enum MVIntentDelivery: Equatable {
     /// The credential or the login proxy refused it: nothing was applied, and nothing is sent
     /// for a while.
     case hold(String)
-    /// 503: the server is still applying an earlier attempt, or is not taking requests at all.
+    /// 503: the server is still applying an earlier attempt, or is not taking requests at all. Also
+    /// a locked server, which this phone is unlocking.
     /// Nothing new was applied; asked again shortly, without counting as an attempt.
     case busy(String)
     /// The server refused the request itself; sending it again would be refused again.
@@ -110,7 +111,8 @@ enum MVIntentDelivery: Equatable {
         switch error {
         case .detail(_, let status), .http(let status, _):
             if status == 404 { return .gone }
-            if error.endsSession { return .hold(error.userMessage) }
+            if error.isLocked { return .busy(error.userMessage) }
+            if error.endsSession || error.isDeviceRequired { return .hold(error.userMessage) }
             if status == 408 || status == 425 || status == 429 {
                 return .retry(error.userMessage, mayHaveLanded: false)
             }

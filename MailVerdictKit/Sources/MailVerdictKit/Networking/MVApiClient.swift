@@ -17,6 +17,7 @@ public struct MVApiClient: Sendable {
     private let onAuthenticationFailure: (@Sendable (MVError) -> Void)?
     private let readRetry: MVReadRetryPolicy
     private let credentialRefresher: (any MVCredentialRefreshing)?
+    private let deviceAccess: MVDeviceAccess?
 
     /// `onAuthenticationFailure` is called whenever the server refuses the credential, before the
     /// error is thrown to the caller. With a `credentialRefresher`, a refused credential is first
@@ -26,18 +27,23 @@ public struct MVApiClient: Sendable {
     /// failure is genuinely not worth surfacing, so they discard the error — and an expired token
     /// then reads as an app with nothing in it and no way back. Noticing here means no caller has
     /// to remember, and a caller that swallows its error still cannot swallow this.
+    ///
+    /// With a `deviceAccess`, a locked server is unlocked and a session it does not count renewed,
+    /// and the request sent once more, before any caller hears of it.
     public init(
         requestFactory: MVRequestFactory,
         urlSession: URLSession = .mvDefault,
         onAuthenticationFailure: (@Sendable (MVError) -> Void)? = nil,
         readRetry: MVReadRetryPolicy = MVReadRetryPolicy(),
-        credentialRefresher: (any MVCredentialRefreshing)? = nil
+        credentialRefresher: (any MVCredentialRefreshing)? = nil,
+        deviceAccess: MVDeviceAccess? = nil
     ) {
         self.requestFactory = requestFactory
         self.urlSession = urlSession
         self.onAuthenticationFailure = onAuthenticationFailure
         self.readRetry = readRetry
         self.credentialRefresher = credentialRefresher
+        self.deviceAccess = deviceAccess
     }
 
     // MARK: Core request helper
@@ -167,9 +173,45 @@ public struct MVApiClient: Sendable {
         }
     }
 
+    /// Both refusals handled here come before the server did anything, so sending the request again
+    /// cannot repeat a write.
     func rawSend(
         path: String, method: String, query: [URLQueryItem], body: Data?, contentType: String?,
         timeout: TimeInterval? = nil
+    ) async throws -> (Data, URLResponse) {
+        let session = deviceAccess?.session
+        func attempt() async throws -> (Data, URLResponse) {
+            try await signedSend(
+                path: path, method: method, query: query, body: body, contentType: contentType, timeout: timeout)
+        }
+        func refusal(_ answer: (Data, URLResponse)) -> MVError? {
+            guard let status = (answer.1 as? HTTPURLResponse)?.statusCode, status == 403 || status == 423 else {
+                return nil
+            }
+            return MVError.from(statusCode: status, body: answer.0)
+        }
+
+        var answer = try await attempt()
+        guard let deviceAccess else { return answer }
+        if refusal(answer)?.isDeviceRequired == true {
+            switch await deviceAccess.renewSession(afterRefusalOf: session) {
+            case .unlocked: answer = try await attempt()
+            case .refused: return answer
+            case .unavailable: throw MVError.catchingUp
+            }
+        }
+        guard refusal(answer)?.isLocked == true else { return answer }
+        let outcome =
+            method == "GET"
+            ? await deviceAccess.unlock(noticedLocked: true, waitingAtMost: MVDeviceAccess.readPatience)
+            : await deviceAccess.unlock(noticedLocked: true)
+        guard case .unlocked = outcome else { return answer }
+        return try await attempt()
+    }
+
+    private func signedSend(
+        path: String, method: String, query: [URLQueryItem], body: Data?, contentType: String?,
+        timeout: TimeInterval?
     ) async throws -> (Data, URLResponse) {
         guard let credentialRefresher else {
             let sent = try await transmit(

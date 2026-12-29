@@ -52,6 +52,18 @@ public enum MVDateFormat {
         return (sameYear ? dayMonthFormatter : dayMonthYearFormatter).string(from: date)
     }
 
+    /// When something started that still goes on: the time today, the weekday with the time in the week
+    /// before, the date beyond it.
+    public static func since(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let days =
+            calendar.dateComponents(
+                [.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)
+            ).day ?? 0
+        if days <= 0 { return timeFormatter.string(from: date) }
+        if days < 7 { return "\(weekdayFormatter.string(from: date)) \(timeFormatter.string(from: date))" }
+        return dayMonthFormatter.string(from: date)
+    }
+
     /// `relativeDate` plus a trailing "ago" a sentence like "Synced … ago" needs — only for
     /// something within the last hour, the one case `relativeDate` reads as a bare clock time
     /// that would otherwise make no sense mid-sentence ("Synced 14:32").

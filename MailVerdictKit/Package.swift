@@ -20,7 +20,8 @@ import PackageDescription
 //
 // `PushEnvelope` is its own product because the notification service extension links it and
 // nothing else — an extension runs under a small memory budget, and everything in
-// `MailVerdictKit` would count against it.
+// `MailVerdictKit` would count against it. What the app and the extension both do, opening a push
+// and unlocking the server, lives there, and `MailVerdictKit` depends on it, never the reverse.
 
 let package = Package(
     name: "MailVerdictKit",
@@ -38,6 +39,7 @@ let package = Package(
         .target(
             name: "MailVerdictKit",
             dependencies: [
+                "PushEnvelope",
                 "SwiftSoup",
                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
             ],
@@ -58,7 +60,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MailVerdictKitTests",
-            dependencies: ["MailVerdictKit"],
+            dependencies: ["MailVerdictKit", "PushEnvelope"],
             // ContractTests reads these straight off the checked-out source tree via `#filePath`
             // — there is no built product to bundle them into, so SwiftPM's own resource handling
             // would only warn about files it was never meant to copy anywhere. CalendarCasesTests

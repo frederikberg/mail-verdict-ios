@@ -10,18 +10,47 @@ public enum MVReachability: Sendable, Equatable {
     /// The device has a network path, but the server's live stream has not come back within its
     /// grace period — the server, a VPN or the proxy in front of it is down.
     case serverUnreachable
+    /// The server restarted and is, or was until a moment ago, without this person's keys. `since` is
+    /// when it noticed. While `locked` nothing can be written; afterwards everything works again and
+    /// the mail that waited is still arriving.
+    case catchingUp(since: Date?, locked: Bool)
 
     /// `stream` is `LiveEventHub.visibleConnectionState`, already past its grace period.
-    /// `.disconnected` is a connection that was never started or was closed on sign-out.
-    public init(pathAvailable: Bool, stream: MVConnectionState) {
+    /// `.disconnected` is a connection that was never started or was closed on sign-out. A locked
+    /// server refuses the stream too, so catching up is asked about first.
+    public init(pathAvailable: Bool, stream: MVConnectionState, catchingUp: MVReachability? = nil) {
         guard pathAvailable else {
             self = .offline
+            return
+        }
+        if let catchingUp {
+            self = catchingUp
             return
         }
         switch stream {
         case .connected: self = .online
         case .reconnecting: self = .serverUnreachable
         case .disconnected: self = .offline
+        }
+    }
+
+    /// Whether a change can go to the server now.
+    public var acceptsChanges: Bool {
+        switch self {
+        case .online, .catchingUp(_, locked: false): return true
+        case .offline, .serverUnreachable, .catchingUp(_, locked: true): return false
+        }
+    }
+
+    /// What is wrong, in the few words a capsule has; `nil` while nothing is.
+    public func stateText(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        switch self {
+        case .online: return nil
+        case .offline: return "Offline"
+        case .serverUnreachable: return "Server unreachable"
+        case .catchingUp(let since?, _):
+            return "Catching up since \(MVDateFormat.since(since, now: now, calendar: calendar))"
+        case .catchingUp(nil, _): return "Catching up"
         }
     }
 }
@@ -66,16 +95,22 @@ public final class MVNetworkStatus {
 /// A short line saying the screen is not live, for the capsule a screen shows while offline.
 public struct MVOfflineNotice: Sendable, Equatable {
     public let text: String
+    public var symbol = MVSymbols.offline
 
     /// `savedAt` is when the content on screen was saved, when it came from the offline cache
     /// rather than the server. `nil` when there is nothing worth saying: online and live.
     public static func make(reachability: MVReachability, savedAt: Date?, now: Date = Date()) -> MVOfflineNotice? {
         let saved = savedAt.map { "Saved \(MVDateFormat.relativeAgo($0, now: now))" }
         switch reachability {
-        case .offline:
-            return MVOfflineNotice(text: ["Offline", saved].compactMap { $0 }.joined(separator: " · "))
-        case .serverUnreachable:
-            return MVOfflineNotice(text: ["Server unreachable", saved].compactMap { $0 }.joined(separator: " · "))
+        case .offline, .serverUnreachable:
+            return MVOfflineNotice(
+                text: [reachability.stateText(now: now), saved].compactMap { $0 }.joined(separator: " · "))
+        case .catchingUp:
+            // Since when says how old the content is, and says it better than when it was saved.
+            var parts = [reachability.stateText(now: now)]
+            if case .catchingUp(since: nil, _) = reachability { parts.append(saved) }
+            return MVOfflineNotice(
+                text: parts.compactMap { $0 }.joined(separator: " · "), symbol: MVSymbols.catchingUp)
         case .online:
             return saved.map { MVOfflineNotice(text: "Showing a saved copy · \($0)") }
         }

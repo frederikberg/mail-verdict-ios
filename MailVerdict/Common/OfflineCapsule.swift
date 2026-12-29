@@ -7,7 +7,7 @@ struct OfflineCapsule: View {
     let notice: MVOfflineNotice
 
     var body: some View {
-        Label(notice.text, systemImage: MVSymbols.offline)
+        Label(notice.text, systemImage: notice.symbol)
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)

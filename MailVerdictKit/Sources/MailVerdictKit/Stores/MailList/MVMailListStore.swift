@@ -1031,7 +1031,8 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         switch reachability {
         case .serverUnreachable: return "Connecting…"
         case .offline: return "Offline"
-        case .online: break
+        // The capsule over the list says it.
+        case .online, .catchingUp: break
         }
         if let waiting = ledger.waitingSummary { return waiting }
         if unreadOnly { return "Filtered by: Unread" }

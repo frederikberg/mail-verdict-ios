@@ -72,7 +72,7 @@ extension Error {
 
     /// The request never reached a working server: no network, a host that does not resolve or
     /// answer, a timeout, or a gateway in front of the server saying the server is down (502,
-    /// 503, 504). What a saved offline copy stands in for — never a refusal, a missing message
+    /// 503, 504), or a server that is locked and catching up. What a saved offline copy stands in for — never a refusal, a missing message
     /// or a broken response, which a saved copy would only hide.
     public var mvIsServerUnreachable: Bool {
         if let urlError = self as? URLError {
@@ -84,6 +84,7 @@ extension Error {
                 return false
             }
         }
+        if (self as? MVError)?.isLocked == true { return true }
         return [502, 503, 504].contains((self as? MVError)?.statusCode)
     }
 

@@ -831,6 +831,7 @@ public final class MVContactsStore {
         switch reachability {
         case .offline: state = "Offline"
         case .serverUnreachable: state = "Server unreachable"
+        case .catchingUp: return reachability.stateText(now: now(), calendar: calendar)
         case .online:
             guard lastFailure == .unreachable else { return nil }
             state = "Server unreachable"

@@ -36,7 +36,7 @@ public enum MVCalendarLift: Equatable, Sendable {
                 "Events over a whole day or several days cannot be moved by dragging. Open one to change its time.")
         }
         // Refused at the lift, not after the drag: the drop could not be saved.
-        if reachability != .online { return .refuse(needsConnection) }
+        if !reachability.acceptsChanges { return .refuse(needsConnection) }
         return .lift
     }
 }

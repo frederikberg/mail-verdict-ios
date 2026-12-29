@@ -194,6 +194,17 @@ final class LiveEventHubMappingTests: XCTestCase {
             LiveEventHub.mapRecord(record("outbox.updated", #"{"id":null,"itip":"reply"}"#)), .invitationOrEventChanged)
     }
 
+    func testTheKeysAndDevicesEvents() {
+        let id = UUID()
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(record("keys.changed", #"{"locked":false}"#)), .keysChanged(locked: false))
+        XCTAssertEqual(LiveEventHub.mapRecord(record("keys.changed", #"{"locked":true}"#)), .keysChanged(locked: true))
+        XCTAssertEqual(LiveEventHub.mapRecord(record("keys.wanted")), .keysWanted)
+        XCTAssertEqual(
+            LiveEventHub.mapRecord(record("devices.approval", "{\"id\":\"\(id)\"}")), .deviceAsksToBeLetIn(id))
+        XCTAssertEqual(LiveEventHub.mapRecord(record("devices.changed")), .devicesChanged)
+    }
+
     func testEveryPipelineEventIsIgnored() {
         for name: SSEEventName in [.pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished] {
             XCTAssertEqual(LiveEventHub.mapRecord(record(name.rawValue)), .ignored(name))
@@ -218,6 +229,7 @@ final class LiveEventHubMappingTests: XCTestCase {
             "pipeline.run_finished", "order.updated", "access_key.changed",
             // The assistant's events: AssistantLiveMappingTests.
             "assistant.chat", "assistant.chat_deleted", "assistant.item", "assistant.secrets", "assistant.notes",
+            "keys.changed", "keys.wanted", "devices.approval", "devices.changed",
         ]
         XCTAssertEqual(covered, Set(SSEEventName.allCases.map(\.rawValue)))
     }
