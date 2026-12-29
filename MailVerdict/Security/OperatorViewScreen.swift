@@ -32,7 +32,7 @@ struct OperatorViewScreen: View {
                     if let now = view.now {
                         Label(now, systemImage: "exclamationmark.triangle.fill")
                             .fontWeight(.medium)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(MVPalette.calendarWaits)
                     }
                     if let line = MVAiProviderWords.operatorLine(connection.aiProviders.providers ?? []) { Text(line) }
                 } footer: {

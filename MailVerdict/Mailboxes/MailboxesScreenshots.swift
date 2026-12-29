@@ -14,6 +14,30 @@ import MailVerdictKit
             MVScreenshotEntry(
                 id: "mailboxes-first-open", destination: .root,
                 prepare: { _, _ in await loadFixtures(noAccounts: true) }),
+            MVScreenshotEntry(id: "mailboxes-unsent", destination: .root) { _, connection in
+                await loadFixtures()
+                ComposerScreenshots.keepUnsent(connection)
+                try? await Task.sleep(for: .milliseconds(400))
+            },
+            MVScreenshotEntry(id: "mailboxes-unsent-remove", destination: .root) { _, connection in
+                await loadFixtures()
+                ComposerScreenshots.keepUnsent(connection)
+                FixtureStage.shared.question = .removeUnsent
+                try? await Task.sleep(for: .seconds(1))
+            },
+            // Opened for the first time without a connection.
+            MVScreenshotEntry(id: "mailboxes-nothing-known", destination: .root) { _, _ in
+                await loadFixtures()
+                MailboxesFixtures.activeStore?.forgetForScreenshot(error: "The server does not answer right now.")
+                FixtureStage.shared.reachability = .offline
+                try? await Task.sleep(for: .milliseconds(400))
+            },
+            // The counts of the last time, and that they are.
+            MVScreenshotEntry(id: "mailboxes-offline", destination: .root) { _, _ in
+                await loadFixtures()
+                FixtureStage.shared.reachability = .offline
+                try? await Task.sleep(for: .milliseconds(400))
+            },
         ]
 
         @MainActor

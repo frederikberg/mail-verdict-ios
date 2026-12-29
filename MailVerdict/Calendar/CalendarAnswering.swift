@@ -152,7 +152,8 @@ private struct EventAnswerStatusLine: View {
 /// The reply confirmation for an answer given on the event's page: which event, whom it tells
 /// and from which address, which events it applies to, what it overlaps, the reminder, a note,
 /// and the invitation mail. Send reply and the silent answer are pinned at the sheet's bottom,
-/// above the keyboard too, so the question and its answer are always on one screen. It stays
+/// above the keyboard too, so the question and its answer are always on one screen; at the
+/// accessibility text sizes they come after the choices instead, which they would cover. It stays
 /// until the server took the answer: a refusal, or no connection, is said above Send reply with
 /// everything still in place, and the note survives Cancel and the sheet swiped away (it is the
 /// store's, kept per event).
@@ -163,6 +164,7 @@ struct EventReplyConfirmationSheet: View {
     @State private var reminderIndex: Int
     @State private var markRead = true
     @FocusState private var writingNote: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(ownSide: MVEventOwnSideStore, model: MVReplyConfirmationModel) {
         self.ownSide = ownSide
@@ -181,9 +183,14 @@ struct EventReplyConfirmationSheet: View {
                         Toggle("Mark the invitation mail as read", isOn: $markRead)
                     }
                 }
+                if typeSize.isAccessibilitySize {
+                    Section { actions.listRowInsets(EdgeInsets()) }
+                }
             }
             .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom, spacing: 0) { actions }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !typeSize.isAccessibilitySize { actions }
+            }
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }

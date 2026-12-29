@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// One recipient row: the label, a chip per address, and a text field that turns what is typed
-/// into chips on Return, a comma or semicolon, a paste containing either, or leaving the field.
+/// into chips on Next, a comma or semicolon, a paste containing either, or leaving the field.
 /// Text that is not an address stays in the field in red with a note saying so.
 struct RecipientTokenField: View {
     let field: ComposeRecipientField
@@ -11,6 +11,10 @@ struct RecipientTokenField: View {
     @Binding var activeField: ComposeRecipientField?
     let onQueryChange: (String) -> Void
     var autofocus: Bool = false
+    @Binding var focus: ComposerFocus?
+    /// Next in an empty field: on to the one below.
+    let onNext: () -> Void
+    let onAttach: (ComposerAttachSource) -> Void
     /// Where a chip's "Show <name>" leads; no such line while the contacts do not show.
     var connections = MVConnections(areasAreReachable: false)
     var showPerson: (MVConnections.PersonLink) -> Void = { _ in }
@@ -36,6 +40,8 @@ struct RecipientTokenField: View {
                             onQueryChange(store.recipientText[field] ?? "")
                         },
                         onReturn: {
+                            let typed = store.recipientText[field] ?? ""
+                            guard !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return onNext() }
                             store.commitRecipientText(field)
                             onQueryChange("")
                         },
@@ -48,7 +54,7 @@ struct RecipientTokenField: View {
                                 if activeField == field { activeField = nil }
                                 selected = nil
                             }
-                        }, autofocus: autofocus)
+                        }, onAttach: onAttach, autofocus: autofocus, focusName: .recipients(field), focus: $focus)
                 }
             }
             if let note = store.recipientNotes[field] {
@@ -173,7 +179,10 @@ private struct RecipientTextField: UIViewRepresentable {
     let onReturn: () -> Void
     let onBackspaceWhenEmpty: () -> Void
     let onFocusChange: (Bool) -> Void
+    let onAttach: (ComposerAttachSource) -> Void
     var autofocus: Bool = false
+    let focusName: ComposerFocus
+    @Binding var focus: ComposerFocus?
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -193,6 +202,9 @@ private struct RecipientTextField: UIViewRepresentable {
             context.coordinator, action: #selector(Coordinator.editingChanged(_:)), for: .editingChanged)
         textField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textField.inputAccessoryView = ComposerAccessoryBar.make(for: textField) {
+            [coordinator = context.coordinator] in coordinator.parent.onAttach($0)
+        }
         if autofocus {
             // Deferred a turn: right after `makeUIView` returns, this field is not yet in a
             // window, and `becomeFirstResponder()` on one that is not is a silent no-op.
@@ -208,6 +220,7 @@ private struct RecipientTextField: UIViewRepresentable {
         textField.onBackspaceWhenEmpty = { [coordinator = context.coordinator] in
             coordinator.parent.onBackspaceWhenEmpty()
         }
+        ComposerFocus.take(focusName, from: $focus, with: textField)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: BackspaceTextField, context: Context) -> CGSize? {

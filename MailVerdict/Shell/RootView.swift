@@ -106,10 +106,23 @@ private struct ConnectedShell: View {
         MVShortWindow.isShort(height: Double(windowHeight), verticalSizeClassIsCompact: verticalSizeClass == .compact)
     }
 
-    /// What floats at the bottom (a toast, the undo-send capsule) sits above the bar while the bar
-    /// shows, which puts a toast in the slot the root screens keep for it.
+    /// What floats at the bottom (a toast, the undo-send capsule) sits above whatever has buttons there:
+    /// the shell's bar, where that is the slot the root screens keep for it, or a screen's own.
     private var overlayLift: CGFloat {
-        environment.shell.barShows(path: environment.navigationPath) ? CGFloat(environment.shell.barHeight) : 0
+        if environment.shell.barShows(path: environment.navigationPath) { return CGFloat(environment.shell.barHeight) }
+        return standsOverToolbar ? Self.toolbarHeight : 0
+    }
+
+    /// The height of the system's bottom bar above the safe area, which floats over the content.
+    private static let toolbarHeight: CGFloat = 56
+
+    /// The screens with buttons at the bottom edge: a message there would lie on the next tap.
+    private var standsOverToolbar: Bool {
+        switch environment.navigationPath.last {
+        case .list, .reader: return true
+        case nil: return environment.shell.shownArea == .mail && environment.shell.mailboxesKeepsItsBar
+        default: return false
+        }
     }
 
     #if DEBUG

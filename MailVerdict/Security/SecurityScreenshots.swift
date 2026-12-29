@@ -14,6 +14,10 @@ import UIKit
     enum SecurityScreenshots {
         static let entries: [MVScreenshotEntry] = [
             setup("setup-mail-key") { $0.show(.mailKey(mailKey)) },
+            setup("setup-mail-key-replaced") { $0.show(.mailKey(mailKey), replacesShownKey: true) },
+            setup("setup-earlier-key") {
+                $0.show(.enteringMailKey(earlier: .init(id: UUID(), parkedAt: day)))
+            },
             setup("setup-mail-key-offered") { $0.show(.mailKey(mailKey), kept: .offeredToPasswords) },
             setup("setup-mail-key-proven") { $0.show(.mailKey(mailKey), kept: .proven) },
             setup("setup-mail-key-ai") {
@@ -48,6 +52,19 @@ import UIKit
                 await showSecurity(waysIn: provenWaysIn)
                 scrollToEnd()
                 try? await Task.sleep(for: .milliseconds(500))
+            },
+            question("security-new-key-question", .newMailKey),
+            question("security-new-key", .newMailKeySheet),
+            question("security-check-key", .checkMailKey, waysIn: oneWayIn),
+            question("security-remove-question", .removeDevice),
+            question("security-locks-question", .changeLocks),
+            MVScreenshotEntry(id: "security-wants-in", destination: .route(.security)) { _, connection in
+                await showSecurity(waysIn: provenWaysIn)
+                serve("/api/unlock/approvals", waitingDevicesJSON)
+                await connection.waysIn.load()
+                // Put off, the device stays in the list.
+                if let asking = connection.waysIn.asking { connection.waysIn.putOff(asking) }
+                try? await Task.sleep(for: .seconds(1))
             },
             MVScreenshotEntry(id: "operator-view", destination: .route(.operatorView)) { _, _ in
                 // The page opens on its answer: `FixtureBootstrap` registers it at launch.
@@ -113,6 +130,17 @@ import UIKit
             while connection.waysIn.state == nil { try? await Task.sleep(for: .milliseconds(50)) }
         }
 
+        private static func question(
+            _ id: String, _ question: FixtureStage.Question, waysIn: String = provenWaysIn
+        ) -> MVScreenshotEntry {
+            MVScreenshotEntry(id: id, destination: .route(.security)) { _, _ in
+                await showSecurity(waysIn: waysIn)
+                if question == .newMailKeySheet { SecurityFixtures.activeStore?.showNewMailKey(mailKey) }
+                FixtureStage.shared.question = question
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+
         private static func setup(
             _ id: String, _ show: @escaping @MainActor @Sendable (MVDeviceSetupStore) -> Void
         ) -> MVScreenshotEntry {
@@ -173,7 +201,7 @@ import UIKit
             """
 
         private static let devicesJSON = """
-            [{"id":"00000000-0000-0000-0000-0000000d0001","kind":"phone","label":"Mum's iPhone","set_up":true,"signed_in":true,"visit":false,
+            [{"id":"00000000-0000-0000-0000-0000000d0001","kind":"phone","label":"iPhone 17 Pro","set_up":true,"signed_in":true,"visit":false,
               "current":true,"created_at":"2025-11-02T09:00:00+00:00","last_used_at":"2026-01-02T15:00:00+00:00",
               "proven_at":"2026-01-01T09:00:00+00:00","expires_at":null},
              {"id":"00000000-0000-0000-0000-0000000d0002","kind":"browser","label":"Firefox on the laptop",
@@ -182,7 +210,7 @@ import UIKit
              {"id":"00000000-0000-0000-0000-0000000d0003","kind":"browser","label":"Library computer","set_up":true,"signed_in":true,"visit":true,
               "current":false,"created_at":"2026-01-02T12:00:00+00:00","last_used_at":"2026-01-02T12:30:00+00:00",
               "proven_at":null,"expires_at":"2026-01-03T00:00:00+00:00"},
-             {"id":"00000000-0000-0000-0000-0000000d0004","kind":"phone","label":"Old phone","set_up":false,
+             {"id":"00000000-0000-0000-0000-0000000d0004","kind":"phone","label":"iPhone 13","set_up":false,
               "signed_in":true,"visit":false,"current":false,"created_at":"2025-12-20T12:00:00+00:00",
               "last_used_at":"2025-12-20T12:30:00+00:00","proven_at":null,"expires_at":null}]
             """

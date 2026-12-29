@@ -22,6 +22,23 @@ import MailVerdictKit
                 id: "account-edit-glacier",
                 destination: .route(.account(UUID(uuidString: "11111111-1111-1111-1111-111111111111")!)),
                 prepare: prepareAccountEditGlacier),
+            // Update pressed and refused: the reason stands where the button is.
+            MVScreenshotEntry(
+                id: "account-form-error",
+                destination: .route(.account(UUID(uuidString: "11111111-1111-1111-1111-111111111111")!))
+            ) { environment, connection in
+                await prepareAccountDetail(environment, connection)
+                MVFixtureURLProtocol.register(
+                    method: "PATCH", path: "/api/accounts/11111111-1111-1111-1111-111111111111", status: 422
+                ) { Data(#"{"detail":"The mail server refused this sign-in."}"#.utf8) }
+                AccountsDebugServices.shared.showEditSheetRequested = true
+                guard await poll({ AccountsDebugServices.shared.editSheetVisible ? true : nil }) != nil else {
+                    await neverReady()
+                    return
+                }
+                AccountsDebugServices.shared.saveRequested = true
+                try? await Task.sleep(for: .seconds(1))
+            },
         ]
 
         /// The same account fixture as `account-detail`, plus opening its Edit… sheet and

@@ -15,6 +15,7 @@ struct RichTextEditorView: UIViewRepresentable {
     let store: ComposerStore
     @Binding var height: CGFloat
     var autofocus: Bool = false
+    @Binding var focus: ComposerFocus?
     let onAttach: (ComposerAttachSource) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -48,6 +49,7 @@ struct RichTextEditorView: UIViewRepresentable {
     func updateUIView(_ textView: ComposeTextView, context: Context) {
         context.coordinator.onAttach = onAttach
         context.coordinator.reloadIfNeeded()
+        ComposerFocus.take(.body, from: $focus, with: textView)
     }
 
     @MainActor
@@ -420,27 +422,13 @@ struct RichTextEditorView: UIViewRepresentable {
             format.accessibilityLabel = "Format"
             formatItem = format
 
-            let attach = UIBarButtonItem(
-                image: UIImage(systemName: MVSymbols.attach),
-                menu: UIMenu(children: [
-                    UIAction(title: "Photo Library", image: UIImage(systemName: "photo.on.rectangle")) {
-                        [weak self] _ in
-                        self?.onAttach(.photos)
-                    },
-                    UIAction(title: "Choose File", image: UIImage(systemName: "folder")) { [weak self] _ in
-                        self?.onAttach(.files)
-                    },
-                ]))
-            attach.accessibilityLabel = "Attach"
+            let attach = ComposerAccessoryBar.attach { [weak self] source in self?.onAttach(source) }
 
             let link = UIBarButtonItem(
                 image: UIImage(systemName: MVSymbols.link), style: .plain, target: self, action: #selector(linkTapped))
             link.accessibilityLabel = "Link"
 
-            let dismiss = UIBarButtonItem(
-                image: UIImage(systemName: "keyboard.chevron.compact.down"), style: .plain, target: self,
-                action: #selector(dismissKeyboard))
-            dismiss.accessibilityLabel = "Hide Keyboard"
+            let dismiss = ComposerAccessoryBar.hide { [weak self] in self?.textView?.resignFirstResponder() }
 
             bar.items = [format, attach, link, UIBarButtonItem(systemItem: .flexibleSpace), dismiss]
             bar.sizeToFit()
@@ -469,10 +457,6 @@ struct RichTextEditorView: UIViewRepresentable {
 
         @objc private func linkTapped() {
             editLink()
-        }
-
-        @objc private func dismissKeyboard() {
-            textView?.resignFirstResponder()
         }
 
         // MARK: - Size and caret

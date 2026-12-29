@@ -812,7 +812,7 @@ struct CalendarGridHeaderGutter: View {
             if view == .week {
                 Text("W\(weekNumber)")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .frame(maxHeight: .infinity)

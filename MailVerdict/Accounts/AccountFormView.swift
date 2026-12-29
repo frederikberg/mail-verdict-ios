@@ -19,18 +19,24 @@ struct AccountFormView: View {
     @State private var input: MVAccountFormInput
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var askingToLeave = false
+    private let original: MVAccountFormInput
 
     init(mode: Mode, notice: String? = nil, onSave: @escaping (MVAccountFormInput) async throws -> Void) {
         self.mode = mode
         self.notice = notice
         self.onSave = onSave
         switch mode {
-        case .create:
-            _input = State(initialValue: MVAccountFormInput())
-        case .edit(let account):
-            _input = State(initialValue: MVAccountFormInput(account: account))
+        case .create: original = MVAccountFormInput()
+        case .edit(let account): original = MVAccountFormInput(account: account)
         }
+        _input = State(initialValue: original)
     }
+
+    /// Something typed here that closing would lose.
+    private var isChanged: Bool { input != original }
+
+    private func leave() { if isChanged { askingToLeave = true } else { dismiss() } }
 
     private var isEditing: Bool {
         if case .edit = mode { return true }
@@ -41,6 +47,10 @@ struct AccountFormView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 form
+                    // Create stands at the top; what it came to would be under the last section.
+                    .onChange(of: errorMessage) { _, message in
+                        if message != nil { withAnimation { proxy.scrollTo(Self.errorId, anchor: .top) } }
+                    }
                     #if DEBUG
                         .onChange(of: AccountsDebugServices.shared.scrollToGlacierSectionRequested) { _, requested in
                             guard requested else { return }
@@ -52,15 +62,29 @@ struct AccountFormView: View {
             .navigationTitle(isEditing ? "Edit Account" : "Add Account")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { leave() }.disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isEditing ? "Update" : "Create") { Task { await save() } }
                         .disabled(isSaving)
                 }
             }
+            .hideKeyboardButton()
         }
+        .interactiveDismissDisabled(isChanged || isSaving)
+        .background(DismissAttemptObserver { if !isSaving { leave() } })
+        .confirmationDialog("Discard what you entered?", isPresented: $askingToLeave, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        }
+        #if DEBUG
+            .onChange(of: AccountsDebugServices.shared.saveRequested) { _, requested in
+                if requested { Task { await save() } }
+            }
+        #endif
     }
+
+    private static let errorId = "account-form-error"
 
     /// Read by the `account-edit-glacier` screenshot entry, which the fields below the fold in an
     /// ordinary Form are otherwise invisible to.
@@ -69,25 +93,24 @@ struct AccountFormView: View {
     @ViewBuilder
     private var serverSections: some View {
         Section {
-            TextField("imap.example.com", text: $input.imapHost).disabled(isEditing)
+            TextField("imap.example.com", text: $input.imapHost).disabled(isEditing).typedExactly(.URL)
             TextField("Port", text: $input.imapPort).keyboardType(.numberPad).disabled(isEditing)
-            TextField("user@example.com", text: $input.imapUser)
+            TextField("user@example.com", text: $input.imapUser).typedExactly(.emailAddress)
             SecureField(isEditing ? "(unchanged)" : "Password", text: $input.imapPassword)
         } header: {
             Text("IMAP")
         } footer: {
             if isEditing {
                 Text(
-                    "IMAP host and port can't be changed on an existing account — "
-                        + "delete and re-add it to connect to a different server. "
-                        + "Changing the user needs PostIMAP 1.12.0 or newer.")
+                    "The server and port can't be changed on an existing account. "
+                        + "To connect to a different server, delete the account and add it again.")
             }
         }
 
         Section("SMTP") {
-            TextField("smtp.example.com", text: $input.smtpHost)
+            TextField("smtp.example.com", text: $input.smtpHost).typedExactly(.URL)
             TextField("Port", text: $input.smtpPort).keyboardType(.numberPad)
-            TextField("SMTP user", text: $input.smtpUser)
+            TextField("SMTP user", text: $input.smtpUser).typedExactly(.emailAddress)
             SecureField(isEditing ? "(unchanged)" : "Password", text: $input.smtpPassword)
         }
     }
@@ -133,6 +156,12 @@ struct AccountFormView: View {
 
     private var form: some View {
         Form {
+            if let errorMessage {
+                Section { Label(errorMessage, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                    .id(Self.errorId)
+                    .accessibilityIdentifier("account-form-error")
+            }
+
             if let notice {
                 Section {
                     Text(notice).font(.footnote)
@@ -192,15 +221,12 @@ struct AccountFormView: View {
                 }
                 .id(Self.glacierSectionId)
             }
-
-            if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red)
-            }
         }
     }
 
     private func save() async {
         isSaving = true
+        errorMessage = nil
         defer { isSaving = false }
         do {
             try await onSave(input)
@@ -226,5 +252,12 @@ struct AccountFormView: View {
             return "The automatic sweep must be at least 1 day, or left blank for manual only."
         default: return error.mvUserMessage
         }
+    }
+}
+
+extension View {
+    /// For a server or a sign-in name: nothing corrected, nothing capitalised.
+    fileprivate func typedExactly(_ keyboard: UIKeyboardType) -> some View {
+        keyboardType(keyboard).textInputAutocapitalization(.never).autocorrectionDisabled()
     }
 }

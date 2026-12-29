@@ -26,6 +26,7 @@ struct MailListScreen: View {
     @State private var glacierBulkExpungeConfirmation: GlacierBulkExpungeConfirmation?
     @State private var emptyFolderSnapshot: SelectionSnapshotResponse?
     @State private var reviewingActions = false
+    @State private var askingToMarkRead = false
 
     init(scope: ListScope, aroundMessageId: UUID?, environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.scope = scope
@@ -158,8 +159,18 @@ struct MailListScreen: View {
             }
     }
 
-    private var withLifecycle: some View {
+    private var withMarkReadQuestion: some View {
         withFolderConfirmations
+            .alert("Mark all as read?", isPresented: $askingToMarkRead) {
+                Button("Mark All as Read") { Task { await store.markAllAsRead() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every message in \(folderName). This cannot be undone.")
+            }
+    }
+
+    private var withLifecycle: some View {
+        withMarkReadQuestion
             .task { await start() }
             .task { await tickClock() }
             .onDisappear { stopLiveUpdatesIfPopped() }
@@ -237,7 +248,7 @@ struct MailListScreen: View {
     }
 
     private func emptyFolderMessage(_ snapshot: SelectionSnapshotResponse) -> String {
-        "This permanently deletes \(snapshot.count) messages from the mail server. It cannot be undone."
+        "This permanently deletes \(MVCount.messages(snapshot.count)) from the mail server. It cannot be undone."
     }
 
     private func confirmEmptyFolder(_ snapshot: SelectionSnapshotResponse) {
@@ -391,9 +402,9 @@ struct MailListScreen: View {
                 // count -- which still resolves against the live `messages` table alone and
                 // always reads 0 for the glacier -- so it works against it already.
                 Button {
-                    Task { await store.markAllAsRead() }
+                    askingToMarkRead = true
                 } label: {
-                    Label("Mark All as Read", systemImage: MVSymbols.markRead)
+                    Label("Mark All as Read…", systemImage: MVSymbols.markRead)
                 }
                 // Empty Folder… is not offered for the glacier: its confirmation count comes
                 // from that same still-broken `mint_selection`, so it would always show 0 and

@@ -17,13 +17,8 @@ struct MailKeyField: View {
             .textContentType(.username)
             .disabled(true)
             .foregroundStyle(.secondary)
-        SecureField("Mail Key", text: $text)
-            .textContentType(.password)
-            .textInputAutocapitalization(.characters)
-            .autocorrectionDisabled()
-            .submitLabel(.go)
-            .onSubmit(submit)
-            .accessibilityIdentifier("mail-key-field")
+        AssistantSecretField(
+            label: "Mail Key", value: $text, capitals: true, identifier: "mail-key-field", submit: submit)
         if DataScannerViewController.isSupported {
             Button {
                 scanning = true
@@ -44,6 +39,37 @@ struct MailKeyField: View {
                         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// The Mail Key on show, filled in once where it was kept: what makes it count, wherever that was. The
+/// right key is taken as soon as it is whole.
+struct MailKeyProof: View {
+    let account: String
+    let shown: MVMailKey
+    let isProven: Bool
+    @Binding var text: String
+    let check: () -> Void
+
+    var body: some View {
+        Section {
+            if isProven {
+                Label("Saved and checked", systemImage: "checkmark.circle.fill").foregroundStyle(
+                    MVPalette.calendarAccepted)
+            } else {
+                MailKeyField(account: account, text: $text, submit: check)
+                    .onChange(of: text) { _, typed in
+                        if (try? MVMailKey(typed: typed)) == shown { check() }
+                    }
+                if !text.isEmpty { Button("Check", action: check) }
+            }
+        } header: {
+            Text("Fill It In Here Once")
+        } footer: {
+            if !isProven {
+                Text("From wherever you kept it: your password app, the PDF, a note. Then you know it was saved.")
             }
         }
     }

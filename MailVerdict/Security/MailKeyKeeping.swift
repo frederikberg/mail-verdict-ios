@@ -77,8 +77,17 @@ struct MailKeyKeeping: View {
                 for: ASAutoFillURLScope(host: host), title: "MailVerdict Mail Key", anchor: window)
             onOffered()
         } catch {
-            problem = "Your password app did not take it. Save the PDF, or copy the key into the app yourself."
+            problem =
+                "Your password app did not take it. Copy the key into the app yourself and fill it in below, or save the PDF."
         }
+    }
+}
+
+extension MailKeyKeeping {
+    /// The ways that lead on from a page with a new Mail Key, as far as this phone has them.
+    static var waysOn: String {
+        if #available(iOS 26.2, *) { return "Save it in Passwords or as a PDF, or fill it in above, to go on." }
+        return "Save it as a PDF, or fill it in above, to go on."
     }
 }
 

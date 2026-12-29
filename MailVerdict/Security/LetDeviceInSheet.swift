@@ -7,7 +7,7 @@ struct LetDeviceInSheet: View {
     let device: WaitingDevice
     let waysIn: MVWaysInStore
     /// Closes the sheet; the text is what a toast says afterwards.
-    let close: (String?) -> Void
+    let close: (MVToast?) -> Void
 
     @State private var digits = ""
     @State private var isBusy = false
@@ -43,6 +43,8 @@ struct LetDeviceInSheet: View {
                                 let kept = String(typed.filter { ("0"..."9").contains($0) }.prefix(2))
                                 if kept != typed { digits = kept }
                                 if kept.count == 1 { problem = nil }
+                                // The number pad has no key that ends it, and what comes next is under it.
+                                if kept.count == 2 { focused = false }
                             }
                         ProblemLine(text: problem)
                     } header: {
@@ -57,7 +59,7 @@ struct LetDeviceInSheet: View {
                         Button("No, That Is Not Mine", role: .destructive) {
                             Task {
                                 await waysIn.refuse(device)
-                                close("It was not let in")
+                                close(MVToast(variant: .info, message: "\(device.shownName) was not let in"))
                             }
                         }
                         .disabled(isBusy)
@@ -84,7 +86,7 @@ struct LetDeviceInSheet: View {
         let outcome = await waysIn.letIn(device, digits: digits)
         isBusy = false
         switch outcome {
-        case .letIn: close("\(device.shownName) is in")
+        case .letIn: close(MVToast(variant: .success, message: "\(device.shownName) is in"))
         case .wrongDigits:
             digits = ""
             problem = "These are not the digits it shows. Look again."
@@ -109,9 +111,9 @@ struct LetDeviceInPresenter: ViewModifier {
             // A composer is never covered; the question waits until it is closed.
             .onChange(of: environment.presentedCompose == nil) { _, _ in present() }
             .sheet(item: $shown, onDismiss: present) { device in
-                LetDeviceInSheet(device: device, waysIn: connection.waysIn) { message in
+                LetDeviceInSheet(device: device, waysIn: connection.waysIn) { toast in
                     shown = nil
-                    if let message { environment.toasts.show(MVToast(variant: .success, message: message)) }
+                    if let toast { environment.toasts.show(toast) }
                 }
             }
     }

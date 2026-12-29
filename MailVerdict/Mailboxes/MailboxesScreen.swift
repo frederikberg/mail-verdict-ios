@@ -13,6 +13,8 @@ struct MailboxesScreen: View {
     @State private var createFolderContext: FolderCreateContext?
     @State private var pendingEmptyFolder: PendingEmptyFolder?
     @State private var pendingDeleteFolder: PendingDeleteFolder?
+    @State private var removingUnsent: UnsentMail?
+    @State private var markingRead: PendingMarkRead?
 
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
@@ -24,7 +26,40 @@ struct MailboxesScreen: View {
                 deviceBadge: connection.deviceBadge))
     }
 
+    // In stages, so no single modifier chain grows past what the type checker resolves in time.
     var body: some View {
+        withQuestions
+            .modifier(RemoveUnsentQuestion(mail: $removingUnsent, unsent: connection.unsent))
+            .modifier(MarkReadQuestion(pending: $markingRead, mark: markAllRead))
+            .task {
+                #if DEBUG
+                    MailboxesFixtures.activeStore = store
+                #endif
+                scrollTarget = store.topVisibleRowId
+                store.subscribeToLive(connection.liveEventHub)
+                await store.load()
+                store.startSyncStatusPolling()
+            }
+            .onDisappear {
+                store.stopSyncStatusPolling()
+                store.unsubscribeFromLive(connection.liveEventHub)
+            }
+            .onChange(of: scrollTarget) { _, newValue in store.topVisibleRowId = newValue }
+            .onChange(of: environment.shell.request) { _, request in returnToTop(request) }
+            // Recorded from the push rather than a tap gesture on the row: a simultaneous gesture on a
+            // List's NavigationLink claims taps on the label's text and icon, so the push never fires.
+            .onChange(of: environment.navigationPath) { oldPath, newPath in
+                if let kind = MailboxesSupport.viewedRowKind(from: oldPath, to: newPath) { store.recordViewed(kind) }
+            }
+            #if DEBUG
+                .screenshotReadyRoot(environment: environment, connection: connection)
+                .onChange(of: FixtureStage.shared.question) { _, question in
+                    if question == .removeUnsent { removingUnsent = connection.unsent.mails.first }
+                }
+            #endif
+    }
+
+    private var withQuestions: some View {
         content
             .navigationTitle("Mailboxes")
             .navigationBarTitleDisplayMode(.large)
@@ -74,7 +109,7 @@ struct MailboxesScreen: View {
                 Button("Cancel", role: .cancel) {}
             } message: { pending in
                 Text(
-                    "Empty \(pending.folderName)? This permanently deletes \(pending.messageCount) messages "
+                    "Empty \(pending.folderName)? This permanently deletes \(MVCount.messages(pending.messageCount)) "
                         + "from the mail server. It cannot be undone."
                 )
             }
@@ -96,33 +131,10 @@ struct MailboxesScreen: View {
                 Button("Cancel", role: .cancel) {}
             } message: { pending in
                 Text(
-                    "Delete \(pending.folderName)? This destroys \(pending.messageCount) messages on the mail "
+                    "Delete \(pending.folderName)? This destroys \(MVCount.messages(pending.messageCount)) on the mail "
                         + "server. It cannot be undone."
                 )
             }
-            .task {
-                #if DEBUG
-                    MailboxesFixtures.activeStore = store
-                #endif
-                scrollTarget = store.topVisibleRowId
-                store.subscribeToLive(connection.liveEventHub)
-                await store.load()
-                store.startSyncStatusPolling()
-            }
-            .onDisappear {
-                store.stopSyncStatusPolling()
-                store.unsubscribeFromLive(connection.liveEventHub)
-            }
-            .onChange(of: scrollTarget) { _, newValue in store.topVisibleRowId = newValue }
-            .onChange(of: environment.shell.request) { _, request in returnToTop(request) }
-            // Recorded from the push rather than a tap gesture on the row: a simultaneous gesture on a
-            // List's NavigationLink claims taps on the label's text and icon, so the push never fires.
-            .onChange(of: environment.navigationPath) { oldPath, newPath in
-                if let kind = MailboxesSupport.viewedRowKind(from: oldPath, to: newPath) { store.recordViewed(kind) }
-            }
-            #if DEBUG
-                .screenshotReadyRoot(environment: environment, connection: connection)
-            #endif
     }
 
     /// The overview, or for a person with no mail account the one field that starts the first.
@@ -134,6 +146,8 @@ struct MailboxesScreen: View {
                     DeadOutboxBannerRow(text: bannerText) { environment.navigationPath.append(.accounts) }
                 }
 
+                unsentSection
+
                 // One thing at a time: the question about AI providers goes first.
                 if connection.aiProviders.open.isEmpty {
                     WaysInCard(environment: environment, waysIn: connection.waysIn)
@@ -142,30 +156,53 @@ struct MailboxesScreen: View {
                 }
                 assistantSection
                 calendarSetupSection
-                unifiedSection
-                ForEach(store.accountSections) { section in
-                    accountSection(section)
+                if store.hasLoaded {
+                    unifiedSection
+                    ForEach(store.accountSections) { section in
+                        accountSection(section)
+                    }
+                } else {
+                    nothingKnownSection
                 }
                 mailVerdictSection
             }
             .scrollPosition(id: $scrollTarget, anchor: .top)
             .refreshable { await store.load() }
-            .safeAreaInset(edge: .top, spacing: 0) { catchingUpLine }
+            .safeAreaInset(edge: .top, spacing: 0) { stateLine }
         } else {
             FirstOpenView(environment: environment, connection: connection)
         }
     }
 
-    /// The overview shows the numbers it last had while the server is catching up, and says since when.
+    /// The overview shows the numbers it last had while the server cannot be reached, did not answer or
+    /// is catching up, and says so, as every list does.
     @ViewBuilder
-    private var catchingUpLine: some View {
-        if case .catchingUp = connection.reachability,
-            let notice = MVOfflineNotice.make(reachability: connection.reachability, savedAt: nil)
-        {
+    private var stateLine: some View {
+        if let notice = MVOfflineNotice.make(reachability: connection.reachability, savedAt: store.staleSince) {
             OfflineCapsule(notice: notice)
                 // Clear of the first row, which it stands above here rather than over.
                 .padding(.bottom, 12)
-                .accessibilityIdentifier("mailboxes-catching-up")
+                .accessibilityIdentifier("mailboxes-state")
+        }
+    }
+
+    // MARK: - Not sent
+
+    /// Mail begun on this phone and never sent, each by name until it is opened or removed.
+    @ViewBuilder
+    private var unsentSection: some View {
+        if !connection.unsent.mails.isEmpty {
+            Section {
+                ForEach(connection.unsent.mails) { mail in
+                    UnsentMailRow(
+                        mail: mail, open: { environment.presentedCompose = connection.unsent.intent(for: mail) },
+                        remove: { removingUnsent = mail })
+                }
+            } header: {
+                Text("Not Sent")
+            } footer: {
+                Text("Only on this iPhone.")
+            }
         }
     }
 
@@ -185,7 +222,7 @@ struct MailboxesScreen: View {
                         if assistant.waitingChats > 0 {
                             Text("\(assistant.waitingChats) waiting")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(MVPalette.calendarWaits)
                         }
                     }
                 }
@@ -214,6 +251,24 @@ struct MailboxesScreen: View {
                 .accessibilityIdentifier("mailboxes-calendar-setup")
             }
         }
+    }
+
+    // MARK: - Before anything was read
+
+    /// Neither the server nor a saved copy has said what there is: loading, or why not.
+    private var nothingKnownSection: some View {
+        Section {
+            if let error = store.loadError {
+                Text("Your mailboxes could not be read. \(error)")
+                Button("Try Again") { Task { await store.load() } }
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Loading your mailboxes…").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityIdentifier("mailboxes-nothing-known")
     }
 
     // MARK: - Unified section
@@ -295,7 +350,9 @@ struct MailboxesScreen: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Sync Now") { Task { try? await store.triggerSync(accountId: section.id) } }
+            Button("Sync Now") {
+                Task { await environment.toasts.sayingSync { try await store.triggerSync(accountId: section.id) } }
+            }
             Button("New Folder…") { createFolderContext = FolderCreateContext(accountId: section.id, parentId: nil) }
             Button("Account Settings") { environment.navigationPath.append(.account(section.id)) }
         }
@@ -314,16 +371,9 @@ struct MailboxesScreen: View {
     private func folderContextMenu(accountId: UUID, folder: MailboxesFolderRow) -> some View {
         // Mark All as Read only ever needs the account-wide bulk-action path, which now resolves
         // a glacier scope correctly server-side — it works against the glacier row already.
-        Button("Mark All as Read") {
-            if folder.badgeCount > 0 {
-                environment.toasts.show(
-                    MVToast(
-                        variant: .info,
-                        message: "Marking \(folder.badgeCount) messages — this can take a while"
-                    )
-                )
-            }
-            Task { try? await store.markAllAsRead(accountId: accountId, folderId: folder.id) }
+        Button("Mark All as Read…") {
+            markingRead = PendingMarkRead(
+                accountId: accountId, folderId: folder.id, folderName: folder.displayName)
         }
         // Empty Folder… is not offered for the glacier: its confirmation count comes from
         // `mint_selection`, which still resolves against the live `messages` table alone and
@@ -362,6 +412,16 @@ struct MailboxesScreen: View {
                     accountId: accountId, folderId: folder.id, folderName: folder.displayName,
                     messageCount: folder.totalCount
                 )
+            }
+        }
+    }
+
+    private func markAllRead(_ pending: PendingMarkRead) {
+        Task {
+            do {
+                try await store.markAllAsRead(accountId: pending.accountId, folderId: pending.folderId)
+            } catch {
+                showError(error)
             }
         }
     }
@@ -444,6 +504,55 @@ private struct TopRowAnchor: ViewModifier {
     }
 }
 
+private struct RemoveUnsentQuestion: ViewModifier {
+    @Binding var mail: UnsentMail?
+    let unsent: UnsentMailStore
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Delete this message?", isPresented: Binding(get: { mail != nil }, set: { if !$0 { mail = nil } }),
+            presenting: mail
+        ) { mail in
+            Button("Delete", role: .destructive) { unsent.remove(mail) }
+            Button("Cancel", role: .cancel) {}
+        } message: { mail in
+            Text("“\(mail.title)” was never sent and is only on this iPhone. This cannot be undone.")
+        }
+    }
+}
+
+private struct UnsentMailRow: View {
+    let mail: UnsentMail
+    let open: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mail.title).foregroundStyle(.primary)
+                    Text(
+                        [mail.detail, MVDateFormat.relativeDate(mail.savedAt)].filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("mailboxes-unsent")
+            Button("Remove", systemImage: "xmark", action: remove)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+        }
+        .swipeActions { Button("Remove…", action: remove).tint(.red) }
+    }
+}
+
 private struct FolderCreateContext: Identifiable {
     let accountId: UUID
     let parentId: UUID?
@@ -458,6 +567,30 @@ private struct PendingEmptyFolder {
     let snapshotAt: Date
 }
 
+private struct PendingMarkRead {
+    let accountId: UUID
+    let folderId: UUID
+    let folderName: String
+}
+
+/// Which mails were unread is not remembered, so this cannot be undone.
+private struct MarkReadQuestion: ViewModifier {
+    @Binding var pending: PendingMarkRead?
+    let mark: (PendingMarkRead) -> Void
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Mark all as read?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            presenting: pending
+        ) { pending in
+            Button("Mark All as Read") { mark(pending) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text("Every message in \(pending.folderName). This cannot be undone.")
+        }
+    }
+}
+
 private struct PendingDeleteFolder {
     let accountId: UUID
     let folderId: UUID
@@ -465,12 +598,36 @@ private struct PendingDeleteFolder {
     let messageCount: Int
 }
 
+/// A row of the overview: its name, and its counts at the end. At the accessibility sizes the counts go
+/// under the name, where neither is broken over two lines.
+private struct CountedRow<Name: View, Counts: View>: View {
+    @ViewBuilder let name: Name
+    @ViewBuilder let counts: Counts
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack { name }
+                HStack { counts }
+            }
+        } else {
+            HStack {
+                name
+                Spacer()
+                counts
+            }
+        }
+    }
+}
+
 private struct UnifiedRowLabel: View {
     let row: MailboxesUnifiedRow
     let showTotal: Bool
 
     var body: some View {
-        HStack {
+        CountedRow {
             Text(row.emoji ?? "")
                 .opacity(row.emoji == nil ? 0 : 1)
             if row.emoji == nil { Image(systemName: MVSymbols.unifiedViewDefault) }
@@ -482,7 +639,7 @@ private struct UnifiedRowLabel: View {
                     }
                 }
             }
-            Spacer()
+        } counts: {
             if row.unreadCount > 0 {
                 Chip(text: "\(row.unreadCount)", tint: .secondary)
             }
@@ -501,10 +658,10 @@ private struct FolderRowLabel: View {
     let showTotal: Bool
 
     var body: some View {
-        HStack {
+        CountedRow {
             Image(systemName: MVSymbols.folderIcon(specialUse: folder.specialUse, kind: folder.kind))
             Text(folder.displayName)
-            Spacer()
+        } counts: {
             if folder.badgeCount > 0 {
                 Chip(text: "\(folder.badgeCount)", tint: .secondary)
             }
@@ -527,6 +684,8 @@ private struct FolderTotalText: View {
         Text(MailboxesSupport.shortCount(count))
             .font(.subheadline.monospacedDigit())
             .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
             .frame(minWidth: 34, alignment: .trailing)
             .accessibilityLabel("\(count) messages")
     }
@@ -577,7 +736,9 @@ private struct FolderCreateSheet: View {
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || isCreating)
                 }
             }
+            .hideKeyboardButton()
         }
+        .interactiveDismissDisabled(!name.isEmpty)
     }
 
     private func create() {

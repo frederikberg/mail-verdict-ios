@@ -58,15 +58,9 @@ struct AssistantSetupScreen: View {
                 }
             }
             Section {
-                Button(action: start) {
-                    HStack {
-                        Spacer()
-                        if starting { ProgressView() } else { Text("Continue").bold() }
-                        Spacer()
-                    }
-                }
-                .disabled(
-                    form.problem != nil || starting || connection.assistant.formOnlyText != nil)
+                CentredButton(title: "Continue", isBusy: starting, action: start)
+                    .disabled(
+                        form.problem != nil || starting || connection.assistant.formOnlyText != nil)
                 if let problem = form.problem, form.kind == .calendarAndContacts || !form.email.isEmpty {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -74,11 +68,11 @@ struct AssistantSetupScreen: View {
                     Text(failure).font(.footnote).foregroundStyle(.red)
                 }
                 if let unavailable = connection.assistant.formOnlyText {
-                    Text(unavailable).font(.footnote).foregroundStyle(.orange)
+                    Text(unavailable).font(.footnote).foregroundStyle(MVPalette.calendarWaits)
                 }
-                if form.kind == .mail {
-                    Button("Set Up by Hand Instead") { showingManualForm = true }.font(.footnote)
-                }
+            }
+            if form.kind == .mail {
+                Section { CentredButton(title: "Set Up by Hand Instead") { showingManualForm = true } }
             }
         }
         .navigationTitle(form.kind == .mail ? "Add a Mail Account" : "Add Calendar & Contacts")

@@ -120,7 +120,7 @@ private struct CodeThumbnail: View {
                 Text(fact.displayLabel)
                     .font(.caption)
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .frame(width: 112)
             }
         }

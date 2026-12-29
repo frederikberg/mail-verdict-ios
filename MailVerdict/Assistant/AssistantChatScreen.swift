@@ -165,17 +165,31 @@ struct AssistantChatScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
 
+    private var askBinding: Binding<Bool> {
+        Binding(
+            get: { status.settings.askBeforeChanges },
+            set: { value in Task { await status.setAskBeforeChanges(value) } })
+    }
+
     /// One slim line under the navigation bar: the phone's top bar has no room for a switch. One
-    /// value per person, the same in every chat and on every device.
+    /// value per person, the same in every chat and on every device; the menu says what each means.
     @ViewBuilder
     private var askLine: some View {
         if status.hasSettings {
-            Button {
-                Task { await status.setAskBeforeChanges(!status.settings.askBeforeChanges) }
+            Menu {
+                Section("In all your chats, on every device") {
+                    Picker("Ask before changes", selection: askBinding) {
+                        Text("On: asks before every change").tag(true)
+                        Text("Off: asks only before sending, deleting and rules").tag(false)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: status.settings.askBeforeChanges ? "hand.raised.fill" : "hand.raised")
                     Text("Ask before changes: \(status.settings.askBeforeChanges ? "On" : "Off")")
+                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
                     Spacer()
                     if let error = status.settingsError {
                         Text(error).foregroundStyle(.red).lineLimit(1)
@@ -189,7 +203,7 @@ struct AssistantChatScreen: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .background(.bar)
-            .accessibilityHint("Turns asking before every change on or off, on all your devices")
+            .accessibilityHint("Chooses when the assistant asks, on all your devices")
             .accessibilityIdentifier("assistant-ask-line")
             #if DEBUG
                 .onGeometryChange(for: CGRect.self) {
@@ -405,7 +419,7 @@ struct AssistantComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let unavailable = status.unavailableText {
-                Text(unavailable).font(.footnote).foregroundStyle(.orange)
+                Text(unavailable).font(.footnote).foregroundStyle(MVPalette.calendarWaits)
             }
             AssistantProviderNotice(status: status, providers: providers)
             if let origin = store.originChip {
@@ -417,7 +431,7 @@ struct AssistantComposer: View {
                 }
             }
             if let notice = store.composerNotice {
-                Text(notice).font(.footnote).foregroundStyle(.orange)
+                Text(notice).font(.footnote).foregroundStyle(MVPalette.calendarWaits)
             }
             if let error = store.composerError {
                 Text(error).font(.footnote).foregroundStyle(.red)

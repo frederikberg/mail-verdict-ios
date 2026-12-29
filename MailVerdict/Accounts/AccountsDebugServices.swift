@@ -30,6 +30,9 @@
         /// Set by `AccountFormView` once it has actually called `scrollTo` for that section.
         var glacierSectionScrolled = false
 
+        /// Flipped by `prepare` to press the form's own button, with fields missing.
+        var saveRequested = false
+
         private init() {}
     }
 

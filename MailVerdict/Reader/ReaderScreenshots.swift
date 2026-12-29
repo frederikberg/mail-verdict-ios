@@ -20,6 +20,21 @@
             while true { try? await Task.sleep(nanoseconds: 60 * 60 * 1_000_000_000) }
         }
 
+        /// The page with a message over it, shown for as long as the picture takes.
+        private static func message(_ id: String, _ text: String, undo: Bool) -> MVScreenshotEntry {
+            MVScreenshotEntry(id: id, destination: .route(conversation)) { environment, _ in
+                guard await ReaderDebugHook.waitUntilLoaded() else {
+                    await neverReady()
+                    return
+                }
+                environment.toasts.show(
+                    MVToast(
+                        variant: undo ? .success : .info, message: text, duration: 120,
+                        actionTitle: undo ? "Undo" : nil, action: undo ? {} : nil))
+                try? await Task.sleep(nanoseconds: 600_000_000)
+            }
+        }
+
         static let entries: [MVScreenshotEntry] = [
             MVScreenshotEntry(id: "reader-default", destination: .route(conversation)) { _, _ in
                 guard await ReaderDebugHook.waitUntilLoaded() else {
@@ -27,6 +42,8 @@
                     return
                 }
             },
+            message("reader-undo", "Moved to Trash", undo: true),
+            message("reader-moved-elsewhere", "This mail was moved to Archive", undo: false),
             MVScreenshotEntry(id: "reader-zoomed", destination: .route(conversation)) { _, _ in
                 guard await ReaderDebugHook.waitUntilLoaded() else {
                     await neverReady()

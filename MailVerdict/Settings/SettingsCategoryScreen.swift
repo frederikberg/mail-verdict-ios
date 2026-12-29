@@ -87,8 +87,8 @@ private struct CategoryForm: View {
                             }
                         } footer: {
                             Text(
-                                "Keys are encrypted at rest and never shown again once saved — "
-                                    + "clearing one falls back to the matching environment variable, if set."
+                                "Keys are stored encrypted and never shown again. "
+                                    + "Clearing one goes back to the key the server was set up with, if it has one."
                             )
                         }
                     }
@@ -303,6 +303,10 @@ private struct JSONFieldEditor: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var isValid = true
+    @State private var original: String?
+    @State private var askingToLeave = false
+
+    private var isChanged: Bool { original != nil && text != original }
 
     var body: some View {
         Form {
@@ -321,7 +325,17 @@ private struct JSONFieldEditor: View {
             }
         }
         .navigationTitle(label)
+        .onAppear { if original == nil { original = text } }
+        // Back would drop the edit; with one, it is a button that asks.
+        .navigationBarBackButtonHidden(isChanged)
+        .hideKeyboardButton()
+        .confirmationDialog("Discard your changes?", isPresented: $askingToLeave, titleVisibility: .visible) {
+            Button("Discard Changes", role: .destructive) { dismiss() }
+        }
         .toolbar {
+            if isChanged {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { askingToLeave = true } }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
                     onSave(text)

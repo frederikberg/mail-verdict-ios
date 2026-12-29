@@ -16,6 +16,8 @@ struct ComposerScreen: View {
     @State private var store: ComposerStore
     @State private var suggestions: RecipientSuggestionStore
     @State private var activeField: ComposeRecipientField?
+    /// The field the cursor is sent to next.
+    @State private var focus: ComposerFocus?
     @State private var editorHeight: CGFloat = 0
     @State private var confirmingClose = false
     @State private var showsPhotoPicker = false
@@ -24,6 +26,7 @@ struct ComposerScreen: View {
     @State private var shownPerson: MVConnections.PersonLink?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(intent: ComposeIntent, environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.intent = intent
@@ -36,7 +39,10 @@ struct ComposerScreen: View {
         }
         _store = State(
             initialValue: ComposerStore(
-                intent: intent, dependencies: .live(client: connection.apiClient, recovery: services.recovery),
+                intent: intent,
+                dependencies: .live(
+                    client: connection.apiClient, offlineCache: connection.offlineCache,
+                    recovery: connection.unsent.recovery),
                 undoRestoration: restoration))
         let client = connection.apiClient
         _suggestions = State(
@@ -54,10 +60,15 @@ struct ComposerScreen: View {
         }
         .interactiveDismissDisabled(store.isDirty || store.phase == .sending)
         .background(DismissAttemptObserver { attemptClose() })
-        .confirmationDialog("Save this message?", isPresented: $confirmingClose, titleVisibility: .hidden) {
+        .overlay { ToastOverlay(store: environment.toasts) }
+        .confirmationDialog("Keep this message?", isPresented: $confirmingClose, titleVisibility: .visible) {
             Button("Save Draft") { Task { await submit(.draft) } }
-            Button("Discard Changes", role: .destructive) { discardAndClose() }
+            // The draft folder is on the server; what cannot get there stays here.
+            if savingMayFail { Button("Keep on This iPhone") { keepAndClose() } }
+            Button("Delete Message", role: .destructive) { discardAndClose() }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            if savingMayFail { Text("Kept on this iPhone, it is listed on Mailboxes until you send or remove it.") }
         }
         .sheet(isPresented: $showsPhotoPicker) {
             ComposerPhotoPicker(onFinish: { showsPhotoPicker = false }, onPick: { store.addAttachments($0) })
@@ -83,12 +94,31 @@ struct ComposerScreen: View {
                 if let address = note.object as? String { shownPerson = connections.person(written: address) }
             }
             .screenshotReady(compose: intent, environment: environment, connection: connection)
+            .onChange(of: FixtureStage.shared.question) { _, question in
+                if question == .closeComposer { attemptClose() }
+            }
         #endif
     }
 
     // MARK: - Content
 
     private var connections: MVConnections { MVConnections(shell: environment.shell) }
+
+    private var savingMayFail: Bool { connection.reachability != .online || store.submitError != nil }
+
+    private func attach(_ source: ComposerAttachSource) {
+        switch source {
+        case .photos: showsPhotoPicker = true
+        case .files: showsFileImporter = true
+        }
+    }
+
+    private func recipientField(_ field: ComposeRecipientField, then next: ComposerFocus) -> some View {
+        RecipientTokenField(
+            field: field, store: store, activeField: $activeField, onQueryChange: suggestions.update,
+            autofocus: field == .to && intent.focusesRecipientsOnOpen, focus: $focus, onNext: { focus = next },
+            onAttach: attach, connections: connections, showPerson: showPerson)
+    }
 
     private func showPerson(_ person: MVConnections.PersonLink) {
         shownPerson = person
@@ -116,9 +146,7 @@ struct ComposerScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 banners
-                RecipientTokenField(
-                    field: .to, store: store, activeField: $activeField, onQueryChange: suggestions.update,
-                    autofocus: intent.focusesRecipientsOnOpen, connections: connections, showPerson: showPerson)
+                recipientField(.to, then: store.showsCcBcc ? .recipients(.cc) : .subject)
                 if let hint = store.sendHint {
                     Text(hint)
                         .font(.footnote)
@@ -143,14 +171,10 @@ struct ComposerScreen: View {
     @ViewBuilder
     private var headerRowsAfterTo: some View {
         if store.showsCcBcc {
-            RecipientTokenField(
-                field: .cc, store: store, activeField: $activeField, onQueryChange: suggestions.update,
-                connections: connections, showPerson: showPerson)
+            recipientField(.cc, then: .recipients(.bcc))
             Divider()
             if suggestingField != .cc {
-                RecipientTokenField(
-                    field: .bcc, store: store, activeField: $activeField, onQueryChange: suggestions.update,
-                    connections: connections, showPerson: showPerson)
+                recipientField(.bcc, then: .subject)
                 Divider()
                 if suggestingField != .bcc {
                     if store.showsFromPicker {
@@ -164,17 +188,17 @@ struct ComposerScreen: View {
             Button {
                 store.showsCcBcc = true
             } label: {
-                HStack(spacing: 4) {
+                fromLayout {
                     Text(store.showsFromPicker ? "Cc/Bcc, From:" : "Cc/Bcc")
                         .foregroundStyle(.secondary)
                     if store.showsFromPicker, let from = store.selectedFrom {
                         Text(from.address)
                             .foregroundStyle(.primary)
-                            .lineLimit(1)
+                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                             .truncationMode(.middle)
                     }
-                    Spacer(minLength: 0)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
@@ -186,10 +210,17 @@ struct ComposerScreen: View {
         }
     }
 
+    /// The address beside its label; under it, and whole, at the accessibility sizes: two accounts of one
+    /// provider differ only in what a cut would take.
+    private var fromLayout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+    }
+
     /// A new message may send from any account, so its choices are grouped by account; a reply,
     /// forward or draft only ever offers its own account's addresses.
     private var fromRow: some View {
-        HStack(spacing: 6) {
+        fromLayout {
             Text("From:")
                 .foregroundStyle(.secondary)
             Menu {
@@ -211,14 +242,14 @@ struct ComposerScreen: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(store.selectedFrom?.label ?? "")
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                         .truncationMode(.middle)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption)
                 }
             }
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .accessibilityIdentifier("composer-from")
@@ -234,9 +265,7 @@ struct ComposerScreen: View {
             HStack(spacing: 6) {
                 Text("Subject:")
                     .foregroundStyle(.secondary)
-                TextField("", text: Bindable(store).subject)
-                    .accessibilityLabel("Subject")
-                    .accessibilityIdentifier("composer-subject")
+                ComposerSubjectField(text: Bindable(store).subject, focus: $focus, onAttach: attach)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -259,18 +288,20 @@ struct ComposerScreen: View {
                 .accessibilityIdentifier("composer-attachments")
             }
             RichTextEditorView(
-                store: store, height: $editorHeight, autofocus: !intent.focusesRecipientsOnOpen
-            ) { source in
-                switch source {
-                case .photos: showsPhotoPicker = true
-                case .files: showsFileImporter = true
-                }
-            }
+                store: store, height: $editorHeight, autofocus: !intent.focusesRecipientsOnOpen, focus: $focus,
+                onAttach: attach
+            )
             // An empty, unquoted body still wants room to type into; a quoted one doesn't need
             // padding below its own (typically short) text — the card follows right after it.
             .frame(height: store.quote == nil ? max(editorHeight, 220) : max(editorHeight, 60))
             if let quote = store.quote {
-                QuoteCard(quote: quote) { store.removeQuote() }
+                QuoteCard(quote: quote) { removeQuote() }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+            } else if store.owedQuote != nil {
+                Text("The quoted original cannot be shown without a connection. It is added when you send.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
             }
@@ -291,25 +322,35 @@ struct ComposerScreen: View {
         if let error = store.submitError {
             banner(error, tint: MVPalette.destructive)
         }
-        if store.recoverable != nil {
+        if let kept = store.recoverable {
             HStack(spacing: 10) {
-                Text("Recovered unsaved text from an earlier session")
+                Text("You have an unsent \(offerNoun(kept.origin)) from \(MVDateFormat.relativeDate(kept.savedAt)).")
                     .font(.footnote)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Restore") { store.restoreRecovered() }
+                Button("Go On with It") { store.restoreRecovered() }
                     .font(.footnote.weight(.semibold))
                 Button {
                     store.dismissRecovered()
                 } label: {
                     Image(systemName: "xmark")
                 }
-                .accessibilityLabel("Dismiss")
+                .accessibilityLabel("Not now")
+                .accessibilityHint("It stays on Mailboxes")
             }
             .padding(12)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .accessibilityIdentifier("composer-recovery-banner")
+        }
+    }
+
+    private func offerNoun(_ origin: ComposeOrigin) -> String {
+        switch origin {
+        case .new: return "message"
+        case .reply: return "reply to this mail"
+        case .forward: return "forward of this mail"
+        case .draft: return "change to this draft"
         }
     }
 
@@ -344,7 +385,7 @@ struct ComposerScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(visibleSuggestions(for: field)) { hit in
                 Button {
-                    store.addRecipient(hit.email, to: field)
+                    store.addRecipient(hit.email, name: hit.name, to: field)
                     suggestions.clear()
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
@@ -391,10 +432,9 @@ struct ComposerScreen: View {
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 Button("Save Draft", systemImage: "square.and.arrow.down") { Task { await submit(.draft) } }
-                if store.quote != nil {
-                    Button("Remove Quoted Text", systemImage: "text.badge.minus") { store.removeQuote() }
+                if store.quote != nil || store.owedQuote != nil {
+                    Button("Remove Quoted Text", systemImage: "text.badge.minus") { removeQuote() }
                 }
-                Button("Discard Changes", systemImage: MVSymbols.delete, role: .destructive) { discardAndClose() }
             } label: {
                 Image(systemName: MVSymbols.options)
             }
@@ -422,7 +462,7 @@ struct ComposerScreen: View {
 
     // MARK: - Actions
 
-    /// Loads, then snapshots for crash recovery once a second for as long as the sheet is up.
+    /// Loads, then keeps the text on the phone once a second for as long as the sheet is up.
     private func run() async {
         ComposerServices.shared.activeComposer = store
         if store.phase == .loading { await store.load() }
@@ -449,14 +489,10 @@ struct ComposerScreen: View {
         }
     }
 
+    /// The X, and a swipe down. With nothing written it closes and touches nothing else.
     private func attemptClose() {
         guard store.phase != .sending else { return }
-        if store.isDirty {
-            confirmingClose = true
-        } else {
-            store.discard()
-            dismiss()
-        }
+        if store.isDirty { confirmingClose = true } else { dismiss() }
     }
 
     private func discardAndClose() {
@@ -464,7 +500,26 @@ struct ComposerScreen: View {
         dismiss()
     }
 
+    private func keepAndClose() {
+        guard store.keepOnPhone() else { return }
+        environment.toasts.show(MVToast(variant: .success, message: "Kept on this iPhone, on Mailboxes"))
+        dismiss()
+    }
+
+    private func removeQuote() {
+        let removed = store.removeQuote()
+        let store = store
+        environment.toasts.show(
+            MVToast(
+                variant: .info, message: "Quoted text removed", duration: MVToast.undoSeconds, actionTitle: "Undo",
+                action: { Task { @MainActor in store.putBack(removed) } }))
+    }
+
+    /// Also reached when another screen takes the whole window (this phone was removed, the sign-in
+    /// ended): what is written stays, and Mailboxes lists it.
     private func closeDown() {
+        store.saveRecoverySnapshot()
+        connection.unsent.refresh()
         let services = ComposerServices.shared
         if services.activeComposer === store { services.activeComposer = nil }
         if case .undoRestore(let pendingSendId) = intent.kind {

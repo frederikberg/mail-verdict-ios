@@ -13,6 +13,7 @@ struct OrderTimelineList: View {
     let perform: (OrderAction, OrderListItem) -> Void
 
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 96
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var markerHeight: CGFloat = 44
     /// True from a jump to today until the reader first touches the list.
     @State private var holdsToday = true
@@ -42,7 +43,8 @@ struct OrderTimelineList: View {
                         NavigationLink(value: Route.order(item.id)) {
                             OrderTimelineRow(item: item)
                         }
-                        .frame(height: rowHeight)
+                        // With the day on a line of its own above.
+                        .frame(height: typeSize.isAccessibilitySize ? rowHeight * 1.25 : rowHeight)
                         .id(entry.id)
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
                             OrderSwipeButton(action: .close, flags: item.flags) { perform(.close, item) }.tint(.blue)
@@ -127,7 +129,26 @@ private struct TodayMarker: View {
 struct OrderTimelineRow: View {
     let item: OrderListItem
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// The day in a column of its own; at the accessibility sizes no column is wide enough for one, and it
+    /// stands above the title.
     var body: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 3) {
+                if let day = item.timelineDay, let date = MVOrderDay.date(from: day) {
+                    Text(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
+                        .font(.headline)
+                }
+                words
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        } else {
+            columns
+        }
+    }
+
+    private var columns: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 0) {
                 if let day = item.timelineDay, let date = MVOrderDay.date(from: day) {
@@ -145,30 +166,34 @@ struct OrderTimelineRow: View {
                 }
             }
             .frame(width: 44)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Text(item.merchant.uppercased())
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if item.isFavorite {
-                        Image(systemName: MVSymbols.starFilled).font(.caption).foregroundStyle(.yellow)
-                            .accessibilityLabel("Favorite")
-                    }
-                }
-                Text(item.subject)
-                    .font(.body.weight(.semibold))
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    if !item.status.isEmpty {
-                        Chip(text: item.status.capitalized, tint: item.isOpen ? .blue : .secondary)
-                    }
-                    if let range = rangeText { Text(range).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                }
-            }
+            words
             Spacer(minLength: 0)
         }
         .frame(maxHeight: .infinity, alignment: .center)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(item.merchant.uppercased())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if item.isFavorite {
+                    Image(systemName: MVSymbols.starFilled).font(.caption).foregroundStyle(.yellow)
+                        .accessibilityLabel("Favorite")
+                }
+            }
+            Text(item.subject)
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 4) {
+                if !item.status.isEmpty {
+                    Chip(text: item.status.capitalized, tint: item.isOpen ? .blue : .secondary)
+                }
+                if let range = rangeText { Text(range).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+        }
     }
 
     /// Only a multi-day event says more than the day column does.

@@ -170,7 +170,7 @@ struct CalendarDayHeaderRow: View {
     private var relativeText: Text {
         guard let relative = header.relative else { return Text("") }
         let whole = relative.replacingOccurrences(of: " ", with: "\u{00A0}")
-        return Text(typeSize.isAccessibilitySize ? "  \(whole)" : whole).foregroundStyle(.tertiary)
+        return Text(typeSize.isAccessibilitySize ? "  \(whole)" : whole).foregroundStyle(.secondary)
     }
 
     var body: some View {
@@ -213,7 +213,7 @@ struct CalendarEventRowView: View {
                 sideBySide
             }
         }
-        .opacity(row.isDimmed || row.isStruck ? 0.55 : 1)
+        .opacity(row.isDimmed || row.isStruck ? 0.7 : 1)
         .padding(.horizontal, CalendarRowMetrics.edge)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

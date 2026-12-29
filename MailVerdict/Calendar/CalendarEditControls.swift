@@ -68,7 +68,8 @@ struct CalendarDatePicker: UIViewRepresentable {
 /// The one question before a save or a delete that would mail someone or touch several events,
 /// as a sheet from the bottom: which events (or that it is all of them), whether the guests are
 /// told, and a button that says the outcome. The buttons stay in sight at the bottom; what is
-/// above them scrolls when it does not fit.
+/// above them scrolls when it does not fit. At the accessibility text sizes it never fits, so there the
+/// buttons come after the choices: one that mails people is not reached before the switch that says so.
 struct EventQuestionSheet: View {
     let question: MVEventQuestion
     /// The answer is on its way: the buttons wait for it, so a second press sends nothing.
@@ -80,23 +81,29 @@ struct EventQuestionSheet: View {
     @State private var mail = true
     @State private var bodyHeight: CGFloat = 240
     @State private var buttonsHeight: CGFloat = 120
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ScrollView {
-            questionBody
-                .padding(.horizontal, 20)
-                .padding(.top, 20)
-                // The last line keeps room above the buttons' panel.
-                .padding(.bottom, 12)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { value in
-                    bodyHeight = value
-                }
+            VStack(spacing: 0) {
+                questionBody
+                    .padding(.horizontal, 20)
+                    .padding(.top, 20)
+                    // The last line keeps room above the buttons' panel.
+                    .padding(.bottom, 12)
+                if typeSize.isAccessibilitySize { buttonBar }
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { value in
+                bodyHeight = value
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 0) { buttonBar }
-        .presentationDetents([.height(bodyHeight + buttonsHeight)])
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !typeSize.isAccessibilitySize { buttonBar }
+        }
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(bodyHeight + buttonsHeight)])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(isBusy)
     }

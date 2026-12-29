@@ -205,7 +205,7 @@ final class ReaderScreenModel {
         case .reply, .replyAll, .forward:
             environment.presentedCompose = session.composeIntent(for: action)
         case .notSpam, .spam:
-            Task { await session.sendVerdictFeedback(isSpam: action == .spam) }
+            apply(session.remove(with: action == .spam ? .spam : .notSpam))
         case .markRead, .markUnread:
             Task { await session.setRead(action == .markRead) }
         case .star, .unstar:
@@ -292,7 +292,9 @@ final class ReaderScreenModel {
 
     private func performMove(target: MVMoveTarget, accountId: UUID) {
         guard let folderId = target.folderId(forAccount: accountId) else { return }
-        apply(session.remove(with: .move, targetFolderId: folderId, targetIsGlacier: target.isGlacier))
+        apply(
+            session.remove(
+                with: .move, targetFolderId: folderId, targetName: target.name, targetIsGlacier: target.isGlacier))
     }
 
     // MARK: Page controls

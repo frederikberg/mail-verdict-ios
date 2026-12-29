@@ -8,6 +8,7 @@ import SwiftUI
 /// that is the list controller's job, from `UIFontMetrics` against the current Dynamic Type size.
 struct MailRowView: View {
     let data: MVMailRowData
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -58,9 +59,12 @@ struct MailRowView: View {
             Text(data.dateText)
                 .font(.subheadline)
                 .foregroundStyle(MVTypography.listDateColor(isUnread: data.isUnread))
-            Image(systemName: MVSymbols.disclosureChevron)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+            // At the accessibility sizes its room goes to the sender's name.
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: MVSymbols.disclosureChevron)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
     }
 
@@ -70,7 +74,9 @@ struct MailRowView: View {
                 Text(subject)
                     .font(MVTypography.listSubjectFont(isUnread: data.isUnread))
                     .foregroundStyle(MVTypography.listSubjectColor(isUnread: data.isUnread))
-                    .lineLimit(1)
+                    // One of the preview's two lines goes to the subject where one line holds two words.
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .layoutPriority(typeSize.isAccessibilitySize ? 1 : 0)
             }
             if let threadCount = data.threadCount, threadCount > 1 {
                 Chip(text: "\(threadCount)")
@@ -102,7 +108,8 @@ struct MailRowView: View {
             Text(line3).font(MVTypography.listPreview).foregroundStyle(.secondary).lineLimit(1)
             snippetText.font(MVTypography.listPreview).foregroundStyle(.secondary).lineLimit(1)
         } else {
-            snippetText.font(MVTypography.listPreview).foregroundStyle(.secondary).lineLimit(2)
+            snippetText.font(MVTypography.listPreview).foregroundStyle(.secondary)
+                .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
         }
     }
 
