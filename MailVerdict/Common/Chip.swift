@@ -12,7 +12,8 @@ struct Chip: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(text)
+            // Cut where there is no room, never broken: a pill holds one line.
+            Text(text).lineLimit(1)
             if let trailingSymbol {
                 Image(systemName: trailingSymbol).font(.system(size: 8, weight: .bold))
             }

@@ -38,6 +38,8 @@ struct MailRowView: View {
         VStack(alignment: .leading, spacing: 2) {
             senderLine
             subjectLine
+            // Search alone names the account. Beside a subject this large it has no room.
+            if typeSize.isAccessibilitySize { accountChip }
             previewLines
         }
     }
@@ -79,7 +81,7 @@ struct MailRowView: View {
                     .layoutPriority(typeSize.isAccessibilitySize ? 1 : 0)
             }
             if let threadCount = data.threadCount, threadCount > 1 {
-                Chip(text: "\(threadCount)")
+                Chip(text: "\(threadCount)").fixedSize()
             }
             if data.isAnswered {
                 Image(systemName: MVSymbols.answeredMark).font(.caption2).foregroundStyle(.secondary)
@@ -94,10 +96,13 @@ struct MailRowView: View {
                 Image(systemName: MVSymbols.starFilled).font(.caption2).foregroundStyle(MVPalette.star)
             }
             Spacer(minLength: 0)
-            if let accountChip = data.accountChip {
-                Chip(text: accountChip)
-            }
+            if !typeSize.isAccessibilitySize { accountChip }
         }
+    }
+
+    @ViewBuilder
+    private var accountChip: some View {
+        if let name = data.accountChip { Chip(text: name) }
     }
 
     /// An ordinary row wraps the snippet across both preview lines; a search result shows its

@@ -87,7 +87,7 @@ struct ShellBar: View {
                 ShellTab(
                     area: area, selected: area == shell.shownArea,
                     badge: area == .calendar ? MVShellBadge.text(invitations) : nil,
-                    dot: area == .mail && mailDot
+                    dot: area == .mail && mailDot, isRail: isRail
                 ) {
                     shell.select(area)
                 }
@@ -120,7 +120,10 @@ private struct ShellTab: View {
     let selected: Bool
     let badge: String?
     let dot: Bool
+    let isRail: Bool
     let action: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
@@ -128,10 +131,13 @@ private struct ShellTab: View {
                 icon
                     .frame(height: 24)
                     .overlay(alignment: .topTrailing) { badgeView }
-                Text(area.title)
-                    .font(.caption2.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                // The rail is too narrow for a name at the accessibility sizes; held, the tab shows it large.
+                if !(isRail && typeSize.isAccessibilitySize) {
+                    Text(area.title)
+                        .font(.caption2.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
             }
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: 48)

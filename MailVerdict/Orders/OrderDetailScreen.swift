@@ -303,7 +303,7 @@ private struct OrderHeaderSection: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(MVPalette.calendarWaits)
                     }
-                    HStack(spacing: 6) {
+                    FlowLayout(spacing: 6) {
                         if order.isFavorite {
                             Image(systemName: MVSymbols.starFilled).foregroundStyle(.yellow)
                                 .accessibilityLabel("Favorite")
@@ -391,7 +391,8 @@ private struct OrderDocumentsSection: View {
                 } label: {
                     HStack {
                         Label(document.filename, systemImage: Self.icon(for: document.contentType))
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
                         Spacer()
                         if document.barcodeCount > 0 {
                             Image(systemName: "qrcode").font(.caption).foregroundStyle(.secondary)

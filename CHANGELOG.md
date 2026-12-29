@@ -28,11 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Mail you began and did not send is listed on Mailboxes by name, replies and forwards too, until you
   open or remove it. It belongs to you, not to the phone: nobody else who signs in here sees it.
 - A mail can be written, and a mail answered, without a connection, and kept on the iPhone.
+- Archive Conversation and Delete Conversation in the reader's Options, for a conversation with several
+  mails. The buttons go on acting on the open mail, the page names it, and the message afterwards says
+  which it was.
 - A new Mail Key counts once you fill it in, wherever you keep it. The field shows what is typed if you
   want it to.
 
 ### Changed
 
+- A conversation opens with every unread mail unfolded. A mail counts as read once it was on the screen;
+  a folded unread one keeps a dot.
+- A Mail Key you saved stays your key when the app ends before Continue. The PDF carries when it was made.
+- A mail the server could not send is named above your mail with its recipient and the reason, until you
+  put it away there, in the notifications or on another device.
+- Search that nobody answers says so and is asked again by itself; what was found stays. Search by meaning
+  that you turned off no longer makes you wait.
 - Every move of a mail says where it went and can be undone: "Moved to Projects", "Moved to Junk".
 - A mail moved on another device while you read it stays open, and the app says where it went.
 - Messages stand above the buttons at the bottom, not on them.
@@ -44,8 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - "Ask before changes" is a menu that says what on and off mean.
 - Search results no longer jump back to the first page while you read on; New Results is offered instead.
 - Titles in the calendar's grids never break inside a word, and a quarter of an hour carries its name.
+- Editing an account names every field.
 - At the largest text sizes: an invitation can be declined from the mail, the choice to mail guests comes
-  before the button that mails them, tickets show their day, and counts stand under a mailbox's name.
+  before the button that mails them, tickets show their day, counts stand under a mailbox's name, and
+  buttons, account names and addresses no longer break inside a word.
 - The app needs MailVerdict 11 on the server.
 - What you search for, write to or name is sent in the body of a request, never in its address.
 - A mail that may have been sent is called that, never "failed" or "could not be sent".

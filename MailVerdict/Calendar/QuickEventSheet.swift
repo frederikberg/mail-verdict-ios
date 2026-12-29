@@ -280,7 +280,8 @@ struct QuickEventSheet: View {
     @ViewBuilder
     private var moreChip: some View {
         if let more = store.chips.first(where: { $0.chip == .more }) {
-            QuickChipButton(state: more, isActive: false) { tap(.more) }
+            // Its sign alone at the accessibility sizes, so the values keep the row.
+            QuickChipButton(state: more, isActive: false, signOnly: typeSize.isAccessibilitySize) { tap(.more) }
         }
     }
 
@@ -597,6 +598,7 @@ private struct QuickChipsFlow: Layout {
 private struct QuickChipButton: View {
     let state: MVQuickEventStore.ChipState
     let isActive: Bool
+    var signOnly = false
     let action: () -> Void
 
     private var tint: Color {
@@ -608,7 +610,7 @@ private struct QuickChipButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 icon
-                Text(state.text).lineLimit(1)
+                if !signOnly { Text(state.text).lineLimit(1) }
             }
             .font(.subheadline.weight(state.isSet ? .semibold : .regular))
             .foregroundStyle(tint)
@@ -620,6 +622,7 @@ private struct QuickChipButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(state.text)
         .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
