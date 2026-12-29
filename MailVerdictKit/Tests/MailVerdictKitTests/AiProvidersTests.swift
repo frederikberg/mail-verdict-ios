@@ -53,6 +53,17 @@ final class AiProvidersTests: XCTestCase {
         XCTAssertFalse(store.isOff("assistant"))
     }
 
+    /// The page about the operator claims a flow of mail only where there is one.
+    func testTheOperatorPageNamesOnlyWhatWasAgreedTo() {
+        func provider(_ agreed: Bool?) -> AiProvider {
+            AiProvider(address: "api.openai.com", name: "OpenAI", purposes: ["spam"], agreed: agreed)
+        }
+        XCTAssertNil(MVAiProviderWords.operatorLine([]))
+        XCTAssertNil(MVAiProviderWords.operatorLine([provider(false)]))
+        XCTAssertEqual(MVAiProviderWords.operatorLine([provider(nil)])?.hasPrefix("Once you have agreed"), true)
+        XCTAssertEqual(MVAiProviderWords.operatorLine([provider(true)])?.contains("OpenAI"), true)
+    }
+
     /// The same sentence as on the web, a purpose this app does not know included.
     func testTheQuestionReadsAsASentence() {
         let openAi = AiProvider(address: "api.openai.com", name: "OpenAI", purposes: ["spam", "search"])

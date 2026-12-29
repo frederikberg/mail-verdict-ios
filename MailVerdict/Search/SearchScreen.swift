@@ -30,7 +30,8 @@ struct SearchScreen: View {
         self.environment = environment
         self.connection = connection
         let store = SearchStore(
-            apiClient: connection.apiClient, initialQuery: initialQuery, initialContext: initialContext)
+            apiClient: connection.apiClient, initialQuery: initialQuery, initialContext: initialContext,
+            aiProviders: connection.aiProviders)
         self._store = State(initialValue: store)
         self._queryText = State(initialValue: store.context.query)
     }
@@ -326,14 +327,14 @@ struct SearchScreen: View {
     /// What to know about the answer on screen, an empty one included.
     @ViewBuilder
     private var notices: some View {
-        let isUnavailable = store.hasSearched && store.semanticState == .unavailable
-        if isUnavailable || store.isCatchingUp {
+        let semantic = SearchSupport.semanticNotice(store.semanticState)
+        if semantic != nil || store.isCatchingUp {
             VStack(alignment: .leading, spacing: 6) {
-                if isUnavailable {
-                    let isOff = connection.aiProviders.isOff("search")
-                    Text(SearchSupport.semanticNotice(isOff: isOff))
-                        .accessibilityIdentifier("search-semantic-unavailable")
-                    if isOff { Button("Change That") { environment.navigationPath.append(.security) } }
+                if let semantic {
+                    Text(semantic).accessibilityIdentifier("search-semantic-unavailable")
+                    if store.semanticState == .notAgreed {
+                        Button("Change That") { environment.navigationPath.append(.security) }
+                    }
                 }
                 if store.isCatchingUp {
                     Text(SearchSupport.catchingUpNotice).accessibilityIdentifier("search-catching-up")
@@ -352,7 +353,7 @@ struct SearchScreen: View {
         switch store.semanticState {
         case .pending:
             Text("Searching by meaning…")
-        case .settled, .unavailable:
+        case .settled, .unavailable, .notAgreed:
             if let total = store.total {
                 Text("\(total) results")
             }

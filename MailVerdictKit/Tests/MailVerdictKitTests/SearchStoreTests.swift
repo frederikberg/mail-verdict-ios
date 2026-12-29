@@ -147,6 +147,62 @@ final class SearchStoreTests: XCTestCase {
         XCTAssertFalse(names.contains("received_after"))
     }
 
+    // MARK: No answer by meaning
+
+    private func providers(agreed: String) -> MVStubURLProtocol.Stub {
+        MVOidcFixtures.ok(#"[{"address":"a.example","name":null,"purposes":["search"],"agreed":\#(agreed)}]"#)
+    }
+
+    /// The server answers a missing yes and an outage alike. A person who said no is told that it is off
+    /// and how to change it; "unavailable" would have them wait for nothing.
+    func testASearchThePersonRefusedSaysItIsOffAndComesBackWithTheirYes() async throws {
+        let factory = try MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        let api = MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession())
+        let hub = LiveEventHub(requestFactory: factory, urlSessionConfiguration: MVStubURLProtocol.makeConfiguration())
+        for agreed in ["false", "null"] {
+            // What this phone last heard is a yes: the no was given on another device.
+            MVStubURLProtocol.stubsByPath = [
+                "/api/search": fullTextStub([UUID()]), "/api/embeddings/search": unavailableStub(),
+                "/api/me/ai-providers": providers(agreed: "true"),
+            ]
+            let aiProviders = MVAiProvidersStore(api: api)
+            await aiProviders.load()
+            MVStubURLProtocol.stubsByPath["/api/me/ai-providers"] = providers(agreed: agreed)
+            let store = SearchStore(
+                apiClient: api, persistence: SearchPersistence(defaults: makeDefaults()), aiProviders: aiProviders)
+            await store.updateContext(SearchContext(mode: .semantic, query: "invoice"))
+            XCTAssertEqual(store.semanticState, .notAgreed, agreed)
+            XCTAssertEqual(store.results.count, 1, "the results by the words stay")
+            XCTAssertNotEqual(
+                SearchSupport.semanticNotice(.notAgreed), SearchSupport.semanticNotice(.unavailable))
+
+            let likely = UUID()
+            MVStubURLProtocol.stubsByPath["/api/embeddings/search"] = semanticStub([(likely, 1)])
+            MVStubURLProtocol.stubsByPath["/api/me/ai-providers"] = providers(agreed: "true")
+            await aiProviders.load()
+            store.subscribeToLive(hub)
+            await waitUntil { store.results.map(\.id) == [likely] && !store.isLoading }
+            XCTAssertEqual(store.semanticState, .settled)
+            store.unsubscribeFromLive(hub)
+        }
+    }
+
+    func testAnOutageOfAnAgreedProviderStaysUnavailable() async throws {
+        let factory = try MVRequestFactory(
+            baseURL: "https://stub.example.com", deviceName: "Test iPhone", authProvider: { .none })
+        let api = MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession())
+        MVStubURLProtocol.stubsByPath = [
+            "/api/search": fullTextStub([UUID()]), "/api/embeddings/search": unavailableStub(),
+            "/api/me/ai-providers": providers(agreed: "true"),
+        ]
+        let store = SearchStore(
+            apiClient: api, persistence: SearchPersistence(defaults: makeDefaults()),
+            aiProviders: MVAiProvidersStore(api: api))
+        await store.updateContext(SearchContext(mode: .semantic, query: "invoice"))
+        XCTAssertEqual(store.semanticState, .unavailable)
+    }
+
     // MARK: A server still catching up
 
     private func answer(total: Int, catchingUp: Bool) -> MVStubURLProtocol.Stub {

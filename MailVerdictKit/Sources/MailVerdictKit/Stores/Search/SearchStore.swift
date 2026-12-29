@@ -33,6 +33,7 @@ public final class SearchStore {
 
     private let apiClient: MVApiClient
     private let persistence: SearchPersistence
+    private let aiProviders: MVAiProvidersStore?
     private var searchTask: Task<Outcome, Never>?
     private var fullTextTask: Task<Outcome, Never>?
     private var debounceTask: Task<Void, Never>?
@@ -45,8 +46,10 @@ public final class SearchStore {
     /// otherwise the last search's mode and filters come back, with `initialQuery` as its text.
     public init(
         apiClient: MVApiClient, persistence: SearchPersistence = SearchPersistence(), initialQuery: String? = nil,
-        initialContext: SearchContext? = nil, catchUpInterval: Duration = .seconds(5)
+        initialContext: SearchContext? = nil, aiProviders: MVAiProvidersStore? = nil,
+        catchUpInterval: Duration = .seconds(5)
     ) {
+        self.aiProviders = aiProviders
         self.catchUpInterval = catchUpInterval
         self.apiClient = apiClient
         self.persistence = persistence
@@ -167,8 +170,10 @@ public final class SearchStore {
         } else {
             fallback = await Self.performSearch(context: fullTextContext, apiClient: apiClient)
         }
+        // The server gives both an outage and a missing yes the same answer, so which it is is asked now.
+        await aiProviders?.load()
         guard thisGeneration == generation else { return }
-        semanticState = .unavailable
+        semanticState = aiProviders?.isOff("search") == true ? .notAgreed : .unavailable
         apply(fallback)
     }
 
@@ -332,6 +337,7 @@ extension SearchStore {
         guard liveSubscriptionToken == nil else { return }
         liveSubscriptionToken = hub.subscribe(self)
         askAgainWhileCatchingUp()
+        askAgainOnceAgreed()
     }
 
     public func unsubscribeFromLive(_ hub: LiveEventHub) {
@@ -342,6 +348,14 @@ extension SearchStore {
     }
 }
 
+extension SearchStore {
+    /// Back from Security with a yes: the search by meaning that was off is asked again.
+    private func askAgainOnceAgreed() {
+        guard semanticState == .notAgreed, aiProviders?.isOff("search") == false else { return }
+        Task { await self.runSearch() }
+    }
+}
+
 extension SearchStore: LiveEventSubscriber {
     /// A mail change anywhere could move a result in or out of the current query's matches —
     /// re-running the same search (rather than trying to patch individual rows) is what the web
@@ -349,8 +363,10 @@ extension SearchStore: LiveEventSubscriber {
     /// are server-ranked, not a simple filter over loaded rows.
     public func apply(_ invalidations: [MVLiveInvalidation]) {
         guard hasSearched else { return }
+        let isOff = semanticState == .notAgreed
         let shouldReload = invalidations.contains {
             switch $0 {
+            case .aiProvidersChanged: return isOff
             case .resync, .mailNew, .mailUpdated, .mailDeleted, .verdictIssued: return true
             default: return false
             }
