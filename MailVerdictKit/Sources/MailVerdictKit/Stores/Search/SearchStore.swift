@@ -22,6 +22,9 @@ public final class SearchStore {
     private(set) var hasMore = false
     private var nextCursor: String?
     private var hasReadOn = false
+    /// Mail came or changed while somebody was reading past the first page: asked again when they say so,
+    /// since a new answer would throw them back to the top.
+    public private(set) var hasNewerResults = false
 
     public var resultsState: MVSearchResultsState {
         SearchSupport.resultsState(
@@ -185,6 +188,17 @@ public final class SearchStore {
         await run(includeFullText: context.mode != .semantic)
     }
 
+    #if DEBUG
+        /// A fixture run's way to the state a mail arriving further down the list leads to.
+        public func pretendNewerResults() { hasNewerResults = true }
+    #endif
+
+    /// "New Results", tapped.
+    public func showNewerResults() async {
+        hasNewerResults = false
+        await reloadInPlace()
+    }
+
     private func showFullText(_ outcome: Outcome, generation shownGeneration: Int) {
         guard shownGeneration == generation, semanticState == .pending, case .success(let page) = outcome else {
             return
@@ -221,6 +235,7 @@ public final class SearchStore {
             total = page.total
             isCatchingUp = page.catchingUp
             hasReadOn = false
+            hasNewerResults = false
         case .failure(let message, _):
             errorMessage = message
             results = []
@@ -330,7 +345,7 @@ extension SearchStore: ReaderListSource {
 
     public var readerTitle: String? {
         guard let total else { return nil }
-        return "\(total) Results"
+        return total == 1 ? "1 Result" : "\(total) Results"
     }
 }
 
@@ -374,6 +389,10 @@ extension SearchStore: LiveEventSubscriber {
             }
         }
         guard shouldReload else { return }
+        guard !hasReadOn else {
+            hasNewerResults = true
+            return
+        }
         Task { await self.reloadInPlace() }
     }
 }

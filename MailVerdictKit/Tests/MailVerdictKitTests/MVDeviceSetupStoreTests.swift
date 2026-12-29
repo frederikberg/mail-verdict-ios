@@ -60,6 +60,7 @@ final class MVDeviceSetupStoreTests: XCTestCase {
         let store = store(rig)
         await store.start()
         XCTAssertNotNil(shownKey(store))
+        XCTAssertTrue(store.replacesShownKey, "the key written down before is worthless, and nobody says so")
         XCTAssertFalse(store.canContinue)
         await store.finishWithMailKey()
         XCTAssertNotNil(shownKey(store), "nothing leads on before the key was put somewhere")
@@ -84,6 +85,18 @@ final class MVDeviceSetupStoreTests: XCTestCase {
         XCTAssertEqual(store.kept, .proven)
         store.offeredToPasswords()
         XCTAssertEqual(store.kept, .proven, "a proven key stays proven")
+    }
+
+    /// Kept by hand, with no password app and no PDF: filling it in once is what leads on.
+    func testAKeyKeptByHandLeadsOnOnceItIsFilledIn() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key(stage: .showingMailKey))
+        rig.answer("/api/unlock/mail-key/prove", #"{"proven":true}"#)
+        let store = store(rig)
+        store.show(.mailKey(try MVMailKey(typed: UnlockRig.mailKey)))
+        XCTAssertFalse(store.replacesShownKey)
+        await store.check(UnlockRig.mailKey)
+        await store.finishWithMailKey()
+        XCTAssertEqual(store.step, .done)
     }
 
     func testAKnownPhoneGoesStraightIn() async throws {

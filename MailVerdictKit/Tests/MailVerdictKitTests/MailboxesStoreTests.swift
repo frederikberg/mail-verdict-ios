@@ -108,6 +108,21 @@ final class MailboxesStoreTests: XCTestCase {
 
         XCTAssertEqual(store.accountSections.map(\.id), [accountId])
         XCTAssertNotNil(store.loadError)
+        XCTAssertNotNil(store.staleSince, "three days old counts stood there as if they were live")
+    }
+
+    /// Nothing saved and no answer: an overview that knows nothing must not say there is nothing.
+    func testWithoutAnAnswerOrACopyNothingIsKnown() async {
+        defer { MVStubURLProtocol.reset() }
+        MVStubURLProtocol.stub = .init(statusCode: 503, headers: [:], body: Data())
+        MVStubURLProtocol.stubsByPath = [
+            "/api/accounts": .init(statusCode: 503, headers: [:], body: Data(), delay: 0.3)
+        ]
+        let store = makeStore()
+        XCTAssertFalse(store.hasLoaded)
+        await store.load()
+        XCTAssertFalse(store.hasLoaded)
+        XCTAssertNotNil(store.loadError)
     }
 
     /// Mailboxes shows its first-open field instead of the overview on `hasAnyAccount == false`,

@@ -152,6 +152,23 @@ final class MVSecurityStoresTests: XCTestCase {
         XCTAssertEqual(asked.all.count, 1)
     }
 
+    /// The old key is dead by then, so the page must know a key that was put away by hand.
+    func testANewMailKeyCountsOnceItIsFilledInAndNoOtherDoes() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key())
+        rig.securityPage()
+        rig.answer("/api/unlock/mail-key", #"{"mail_key":"\#(UnlockRig.mailKey)"}"#)
+        rig.answer("/api/unlock/mail-key/prove", #"{"proven":true}"#)
+        let store = MVSecurityStore(api: rig.api, prover: prover(rig))
+        let made = await store.makeMailKey()
+        XCTAssertTrue(made)
+        await store.checkNewMailKey("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZK")
+        XCTAssertFalse(store.newMailKeyIsProven)
+        XCTAssertNotNil(store.problem)
+        XCTAssertTrue(UnlockRig.sent("/api/unlock/mail-key/prove").isEmpty)
+        await store.checkNewMailKey(UnlockRig.mailKey)
+        XCTAssertTrue(store.newMailKeyIsProven)
+    }
+
     func testRemovingALostPhoneChangesTheLocksAndTheLastWayInIsKept() async throws {
         let rig = try UnlockRig(key: UnlockRig.key())
         rig.securityPage()
@@ -227,10 +244,10 @@ final class MVCatchingUpTests: XCTestCase {
         let morning = calendar.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 3, minute: 2))!
         let later = morning.addingTimeInterval(5 * 3600)
         let locked = MVReachability.catchingUp(since: morning, locked: true)
-        XCTAssertEqual(locked.stateText(now: later, calendar: calendar), "Catching up since 03:02")
+        XCTAssertEqual(locked.stateText(now: later, calendar: calendar), "Mail since 03:02 is still arriving")
         XCTAssertEqual(
             locked.stateText(now: later.addingTimeInterval(24 * 3600), calendar: calendar),
-            "Catching up since Wed 03:02")
+            "Mail since Wed 03:02 is still arriving")
         XCTAssertFalse(locked.acceptsChanges)
         XCTAssertTrue(MVReachability.catchingUp(since: nil, locked: false).acceptsChanges)
         // Without a network the server's state is not what is wrong.

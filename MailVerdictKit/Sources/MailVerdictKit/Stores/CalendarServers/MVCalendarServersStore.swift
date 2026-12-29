@@ -57,13 +57,16 @@ public struct MVCalendarServerRow: Identifiable, Equatable, Sendable {
             status = syncedBefore ? .retrying : .failing
             switch MVCalendarServerError.kind(problem: account.stateProblem, error: error) {
             case .signInRefused:
-                detail = "The server refused the sign-in: \(error ?? "")"
+                detail = "The server refused the sign-in. The password was probably changed."
                 actions = [.changePassword]
             case .accountNotFound:
                 detail = "The server did not show this account. A changed password is the usual reason."
                 actions = [.changePassword]
             case .unreachable:
-                detail = "The server cannot be reached. It is tried again by itself."
+                detail =
+                    syncedBefore
+                    ? "The server cannot be reached right now. It is tried again by itself."
+                    : "This server has never answered. Check its address on the web; it is tried again by itself."
                 actions = [.syncNow]
             case .unknown:
                 detail = syncedBefore ? "Reconnecting after: \(error ?? "an error")" : error ?? "Could not connect."

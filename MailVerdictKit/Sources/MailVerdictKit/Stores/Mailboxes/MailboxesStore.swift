@@ -80,6 +80,12 @@ public final class MailboxesStore {
     public private(set) var isLoading = false
     public private(set) var loadError: String?
     public private(set) var hasAnyAccount = true
+    /// Something was read, from the server or from the copy on the phone. Until then an empty overview
+    /// means nothing is known, not that there is nothing.
+    public private(set) var hasLoaded = false
+    /// When the numbers on screen are from, set while reading newer ones failed.
+    public var staleSince: Date? { loadError == nil ? nil : readAt }
+    private var readAt: Date?
     /// Which sections are collapsed — the `@Observable`-tracked mirror of `uiState`'s own
     /// `UserDefaults` storage. `MailboxesScreen`'s body reads this (through `isCollapsed(_:)`),
     /// never `uiState` directly, so `toggleCollapsed` actually triggers a re-render.
@@ -211,7 +217,7 @@ public final class MailboxesStore {
 
     private func loadEverything() async {
         isLoading = unifiedRows.isEmpty && accountSections.isEmpty
-        loadError = nil
+        // The last failure stays said until this attempt answers, so nothing flickers in between.
         do {
             async let accounts = apiClient.listAccounts()
             async let unified = apiClient.listUnifiedFolders()
@@ -242,7 +248,10 @@ public final class MailboxesStore {
 
             for account in accountList { noteFolderOrder(of: account) }
             accountSections = try await loadAccountSections(accounts: accountList)
+            hasLoaded = true
+            readAt = Date()
             saveSnapshotToDiskCache()
+            loadError = nil
         } catch {
             loadError = error.mvUserMessage
             if error.mvIsServerUnreachable, unifiedRows.isEmpty, accountSections.isEmpty {
@@ -252,6 +261,16 @@ public final class MailboxesStore {
         isLoading = false
         reportDebugState()
     }
+
+    #if DEBUG
+        /// A fixture run's way to a first opening that could read nothing.
+        public func forgetForScreenshot(error: String) {
+            unifiedRows = []
+            accountSections = []
+            hasLoaded = false
+            loadError = error
+        }
+    #endif
 
     private func noteFolderOrder(of account: AccountResponse) {
         hasCustomFolderOrder[account.id] = !(account.folderOrder ?? []).isEmpty
@@ -522,6 +541,8 @@ public final class MailboxesStore {
 
     private func applyCachedSnapshotIfAvailable(ignoringAge: Bool = false) {
         guard let snapshot = diskCache?.load(ignoringAge: ignoringAge) else { return }
+        hasLoaded = true
+        readAt = snapshot.savedAt
         unifiedRows = snapshot.unified.map {
             MailboxesUnifiedRow(
                 id: $0.id, name: $0.name, emoji: $0.emoji, unreadCount: $0.unreadCount,

@@ -61,6 +61,10 @@ public final class NotificationSettingsStore {
         public var beginRegistration: @MainActor @Sendable () -> Void
         public var unregister: @Sendable (PushRegistrationRecord) async throws -> Void
         public var relayURL: String
+        /// What this phone is called where devices are listed (`MVThisDevice`), and what carries a new
+        /// name to the other lists.
+        public var deviceName: @Sendable () -> String
+        public var renamed: @Sendable (String) async -> Void
 
         public init(
             backend: any PushBackend, records: PushRecordStore, serverOrigin: String,
@@ -68,7 +72,9 @@ public final class NotificationSettingsStore {
             requestAuthorization: @escaping @Sendable () async -> Bool,
             beginRegistration: @escaping @MainActor @Sendable () -> Void,
             unregister: @escaping @Sendable (PushRegistrationRecord) async throws -> Void,
-            relayURL: String = PushRegistrationService.relayURL
+            relayURL: String = PushRegistrationService.relayURL,
+            deviceName: @escaping @Sendable () -> String = { "" },
+            renamed: @escaping @Sendable (String) async -> Void = { _ in }
         ) {
             self.backend = backend
             self.records = records
@@ -78,6 +84,8 @@ public final class NotificationSettingsStore {
             self.beginRegistration = beginRegistration
             self.unregister = unregister
             self.relayURL = relayURL
+            self.deviceName = deviceName
+            self.renamed = renamed
         }
     }
 
@@ -166,10 +174,10 @@ public final class NotificationSettingsStore {
 
         if let ownDevice {
             folderScope = ownDevice.alertFolderIds
-            label = ownDevice.label ?? ""
+            label = ownDevice.label ?? dependencies.deviceName()
         } else {
             folderScope = record?.pendingFolderIds
-            label = record?.pendingLabel ?? ""
+            label = record?.pendingLabel ?? dependencies.deviceName()
         }
         status = Self.status(availability: availability, authorization: authorization, record: record)
     }
@@ -272,7 +280,10 @@ public final class NotificationSettingsStore {
     }
 
     public func commitLabel() async {
+        // A name taken away is none given: the one it had comes back.
+        if trimmedLabel == nil { label = dependencies.deviceName() }
         let value = trimmedLabel
+        if let value, value != dependencies.deviceName() { await dependencies.renamed(value) }
         guard let device = ownDevice else {
             var record = self.record ?? PushRegistrationRecord()
             record.pendingLabel = value

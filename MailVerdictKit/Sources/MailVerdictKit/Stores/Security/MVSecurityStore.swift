@@ -19,12 +19,17 @@ public final class MVSecurityStore {
     public private(set) var restarts: [UnlockHistoryEntry] = []
     /// A Mail Key just made, until the person is done with it.
     public private(set) var newMailKey: MVMailKey?
+    /// It was filled in once from where it was kept.
+    public private(set) var newMailKeyIsProven = false
     public private(set) var isBusy = false
     public var problem: String?
 
     private let api: MVApiClient
     private let prover: MVDeviceProver
     @ObservationIgnored private var subscription: MVSubscriptionToken?
+
+    /// Told the new name when this phone's own row is renamed, for the other places that show it.
+    @ObservationIgnored public var renamedThisDevice: (@MainActor (String) async -> Void)?
 
     public init(api: MVApiClient, prover: MVDeviceProver) {
         self.api = api
@@ -110,18 +115,38 @@ public final class MVSecurityStore {
     public func makeMailKey() async -> Bool {
         await busy {
             let text = try await prover.prove("Make a new Mail Key.") { [api] in try await api.makeMailKey(proof: $0) }
+            newMailKeyIsProven = false
             newMailKey = try MVMailKey(typed: text)
         }
     }
 
-    public func doneWithNewMailKey() { newMailKey = nil }
+    /// The key just made, filled in from where the person put it.
+    public func checkNewMailKey(_ typed: String) async {
+        guard let newMailKey, !isBusy else { return }
+        if let given = try? MVMailKey(typed: typed), given != newMailKey {
+            problem = "This is another Mail Key. The one shown here is the one that counts."
+            return
+        }
+        if await prove(mailKey: typed) { newMailKeyIsProven = true }
+    }
+
+    public func doneWithNewMailKey() {
+        newMailKey = nil
+        newMailKeyIsProven = false
+    }
+
+    #if DEBUG
+        /// A fixture run's way to the page after a new key was made, which takes a face.
+        public func showNewMailKey(_ key: MVMailKey) { newMailKey = key }
+    #endif
 
     // MARK: Devices
 
     public func rename(_ device: SetUpDevice, to name: String) async {
         let label = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
         guard !label.isEmpty, label != device.label else { return }
-        _ = await busy { try await api.renameSetUpDevice(id: device.id, label: label) }
+        guard await busy({ try await api.renameSetUpDevice(id: device.id, label: label) }) else { return }
+        if device.current { await renamedThisDevice?(label) }
     }
 
     /// For a device the person still has, or gave away in good order.

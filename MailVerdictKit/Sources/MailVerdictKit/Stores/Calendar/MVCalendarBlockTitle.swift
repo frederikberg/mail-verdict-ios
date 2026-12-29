@@ -8,9 +8,9 @@ import Foundation
 ///   ("Team / lunch").
 /// - A word wider than a line is cut at the last whole letter that fits, and its rest is not
 ///   shown; the next word starts the next line ("Desig / revie / navig").
-/// - A title of one word runs on over the lines the block has, each line filled as far as it
-///   goes, and a last piece of one letter takes one more letter from the line above ("Hairc /
-///   ut", "Bould / ering").
+/// - No word is broken over two lines: "Hairc / ut" reads as two words. A line shorter than
+///   `shortestLine` letters, two events side by side in Week, holds no title worth wrapping either:
+///   the first word alone is shown, as far as it goes.
 /// - The block's last line takes the words that fit whole, then the next word cut at the last
 ///   whole letter that fits; a cut shorter than two letters is left out ("Quart / plann").
 /// - No hyphen anywhere. A block whose text is `ellipsisWidth` wide or more ends a cut on its last
@@ -21,6 +21,8 @@ import Foundation
 public enum MVCalendarBlockTitle {
     /// From this width of text on, a cut on the block's last line ends in "…".
     public static let ellipsisWidth = 96.0
+    /// From this many letters on a title is wrapped; below it only its first word is shown.
+    static let shortestLine = 4
     /// Room above a block's words when the block has it.
     public static let topPadding = 2.0
 
@@ -65,8 +67,12 @@ public enum MVCalendarBlockTitle {
         guard lettersPerLine > 1 else {
             return Setting(lines: [String(first.prefix(1))], isWhole: words == [String(first.prefix(1))])
         }
-        if words.count == 1 {
-            return runOn(first, lettersPerLine: lettersPerLine, maxLines: maxLines, ellipsis: ellipsis)
+        if words.count == 1 || lettersPerLine < shortestLine {
+            let whole = words.count == 1 && first.count <= lettersPerLine
+            let line = String(first.prefix(lettersPerLine))
+            return Setting(
+                lines: [whole || !ellipsis ? line : withEllipsis(line, lettersPerLine: lettersPerLine)],
+                isWhole: whole)
         }
         var lines: [String] = []
         var line = ""
@@ -112,27 +118,6 @@ public enum MVCalendarBlockTitle {
             lines[lines.count - 1] = withEllipsis(lines[lines.count - 1], lettersPerLine: lettersPerLine)
         }
         return Setting(lines: lines, isWhole: isWhole)
-    }
-
-    /// One word over the lines the block has, each filled as far as it goes; a last piece of one
-    /// letter takes one more from the line above.
-    private static func runOn(_ word: String, lettersPerLine: Int, maxLines: Int, ellipsis: Bool) -> Setting {
-        var letters = Array(word)
-        var pieces: [String] = []
-        while !letters.isEmpty, pieces.count < maxLines {
-            pieces.append(String(letters.prefix(lettersPerLine)))
-            letters.removeFirst(min(lettersPerLine, letters.count))
-        }
-        let isWhole = letters.isEmpty
-        if isWhole, pieces.count > 1, pieces[pieces.count - 1].count == 1 {
-            let above = pieces[pieces.count - 2]
-            pieces[pieces.count - 2] = String(above.dropLast())
-            pieces[pieces.count - 1] = String(above.last!) + pieces[pieces.count - 1]
-        }
-        if !isWhole, ellipsis {
-            pieces[pieces.count - 1] = withEllipsis(pieces[pieces.count - 1], lettersPerLine: lettersPerLine)
-        }
-        return Setting(lines: pieces, isWhole: isWhole)
     }
 
     /// The line with "…" at its end, in place of its last letter when the line is full.

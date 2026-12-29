@@ -841,7 +841,7 @@ public final class MVContactsStore {
             state = "Server unreachable"
         }
         let moment = savedCopyAt.map { MVContactsClock.moment($0, now: now(), calendar: calendar) }
-        if short, let moment { return moment }
+        if short, let moment { return "\(state) · \(moment)" }
         return [state, moment.map { "list from \($0)" }].compactMap { $0 }.joined(separator: " · ")
     }
 

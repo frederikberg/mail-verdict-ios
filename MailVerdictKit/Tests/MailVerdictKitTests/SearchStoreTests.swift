@@ -56,7 +56,7 @@ final class SearchStoreTests: XCTestCase {
 
         XCTAssertEqual(store.results.map(\.id), [messageId])
         XCTAssertTrue(store.hasSearched)
-        XCTAssertEqual(store.readerTitle, "1 Results")
+        XCTAssertEqual(store.readerTitle, "1 Result")
         XCTAssertEqual(store.resultsState, .results)
     }
 
@@ -289,10 +289,12 @@ final class SearchStoreTests: XCTestCase {
         """
     }
 
-    private func fullTextStub(_ ids: [UUID], delay: TimeInterval = 0) -> MVStubURLProtocol.Stub {
+    private func fullTextStub(
+        _ ids: [UUID], more: Bool = false, delay: TimeInterval = 0
+    ) -> MVStubURLProtocol.Stub {
         let body = """
-            {"results":[\(ids.map { hitJSON($0) }.joined(separator: ","))],"has_more":false,
-            "next_cursor":null,"query":"q","total":\(ids.count)}
+            {"results":[\(ids.map { hitJSON($0) }.joined(separator: ","))],"has_more":\(more),
+            "next_cursor":\(more ? "\"\(UUID())\"" : "null"),"query":"q","total":\(ids.count)}
             """
         return .init(statusCode: 200, headers: [:], body: Data(body.utf8), delay: delay)
     }
@@ -453,6 +455,25 @@ final class SearchStoreTests: XCTestCase {
             SearchContext(mode: .semantic, query: "invoice", timeWindow: .preset(.today)))
         XCTAssertEqual(store.results.map(\.id), [lexical])
         XCTAssertEqual(store.semanticState, .unavailable)
+    }
+
+    /// Three pages down, a mail arriving must not throw the reader back to the first; the new answer is
+    /// offered instead.
+    func testMailArrivingWhileReadingOnOffersNewResultsInsteadOfReplacingTheList() async {
+        let (first, second, newer) = (UUID(), UUID(), UUID())
+        MVStubURLProtocol.stubsByPath["/api/search"] = fullTextStub([first], more: true)
+        let store = makeStore(defaults: makeDefaults())
+        await store.updateContext(SearchContext(mode: .text, query: "invoice"))
+        MVStubURLProtocol.stubsByPath["/api/search"] = fullTextStub([second])
+        await store.loadMore()
+        XCTAssertEqual(store.results.map(\.id), [first, second])
+
+        MVStubURLProtocol.stubsByPath["/api/search"] = fullTextStub([newer])
+        store.apply([.mailNew(accountId: nil, folderId: nil, messageId: nil)])
+        XCTAssertTrue(store.hasNewerResults)
+        await store.showNewerResults()
+        XCTAssertEqual(store.results.map(\.id), [newer])
+        XCTAssertFalse(store.hasNewerResults)
     }
 
     func testTextModeNeverTouchesTheSemanticEndpoint() async {
