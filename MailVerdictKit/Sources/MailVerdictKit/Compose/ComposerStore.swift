@@ -243,6 +243,12 @@ public final class ComposerStore {
         }
         do {
             if case .unsent = intent.kind { throw ComposerError.notKept }
+            // An undone send is held by nobody else any more: it is kept before anything is waited for,
+            // so a composer closed while it still loads loses nothing.
+            if case .undoRestore = intent.kind {
+                try applyRestoration()
+                keepRestored()
+            }
             let read = try await readAddresses()
             accounts = read.accounts
             try await apply(intent.kind, identities: read.identities)
@@ -330,7 +336,8 @@ public final class ComposerStore {
             let draft = try await loadDraft(messageId)
             await loadDraftInlineImages(of: draft)
         case .undoRestore:
-            try applyRestoration()
+            // In place since before the addresses were asked for (`load`).
+            break
         case .unsent:
             throw ComposerError.notKept
         }
@@ -470,6 +477,12 @@ public final class ComposerStore {
         if let replacing = row.replacesMessageId { origin = .draft(messageId: replacing) }
         fromRule = .account(row.accountId, addressedTo: [row.fromAddr])
         holdsUnsavedRestore = true
+    }
+
+    private func keepRestored() {
+        guard (try? dependencies.recovery?.write(recoveryContent, id: keptId)) != nil else { return }
+        hasKept = true
+        lastKept = currentSnapshot()
     }
 
     private func loadBody(_ html: String) {
