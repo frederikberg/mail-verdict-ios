@@ -325,11 +325,12 @@ struct EventGuestPicker: View {
     @ViewBuilder
     private var chosen: some View {
         if !picker.guests.isEmpty {
-            CalendarFlowLayout(spacing: 6) {
+            FlowLayout(spacing: 6) {
                 ForEach(picker.guests) { guest in
                     guestChip(guest)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

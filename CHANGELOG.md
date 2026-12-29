@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A mailbox started over on another device no longer leaves this iPhone stuck: it offers to bring the
   earlier mailbox back or to set up the new one.
 - Signing out also ends the sign-in on the server, from the set-up screens too.
+- The buttons on the assistant's cards show their words, also where you approve a change or a mail.
 - The card about a single way in shows after the server was found locked.
 - An address book read that was cut short starts over when the server no longer knows where it stopped.
 

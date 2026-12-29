@@ -102,7 +102,7 @@ import UIKit
         /// Puts one transcript row at the top the way a tap on the status bar lets go of the end:
         /// the transcript stops following its end first, so it does not scroll back down.
         @MainActor
-        private static func scrollTranscript(to itemId: UUID) async -> Bool {
+        static func scrollTranscript(to itemId: UUID) async -> Bool {
             guard let table = await poll({ AssistantDebugState.shared.transcriptTable }),
                 let source = table.dataSource as? UITableViewDiffableDataSource<Int, UUID>,
                 let path = await poll({ source.indexPath(for: itemId) })
@@ -115,7 +115,7 @@ import UIKit
         /// Never returns, so the screen never reports ready and the sweep's own wait fails the
         /// run, as `ReaderScreenshots` does.
         @MainActor
-        private static func neverReady() async {
+        static func neverReady() async {
             while true { try? await Task.sleep(for: .seconds(3600)) }
         }
 

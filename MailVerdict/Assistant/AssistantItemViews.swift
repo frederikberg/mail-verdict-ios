@@ -131,54 +131,11 @@ struct AssistantChipFlow: View {
 
     var body: some View {
         if !chips.isEmpty {
-            AssistantFlowLayout(spacing: 6) {
+            FlowLayout(spacing: 6) {
                 ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
                     AssistantChipView(chip: chip, actions: actions)
                 }
             }
-        }
-    }
-}
-
-/// Places its children left to right, wrapping to a new line when the width runs out.
-struct AssistantFlowLayout: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .greatestFiniteMagnitude
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var lineHeight: CGFloat = 0
-        var widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            if x > 0 && x + size.width > width {
-                y += lineHeight + spacing
-                x = 0
-                lineHeight = 0
-            }
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
-            widest = max(widest, x - spacing)
-        }
-        return CGSize(width: min(widest, width), height: y + lineHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var lineHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-            if x > bounds.minX && x + size.width > bounds.maxX {
-                y += lineHeight + spacing
-                x = bounds.minX
-                lineHeight = 0
-            }
-            subview.place(
-                at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: nil))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
         }
     }
 }
@@ -221,11 +178,13 @@ struct AssistantItemButtons: View {
     let store: AssistantChatStore
     var onPress: (@MainActor (AssistantItemAction) -> Void)?
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         let actions = item.actions
         VStack(alignment: .leading, spacing: 6) {
             if !actions.isEmpty {
-                AssistantFlowLayout(spacing: 8) {
+                FlowLayout(spacing: 8) {
                     ForEach(actions, id: \.id) { action in
                         button(action)
                     }
@@ -246,13 +205,14 @@ struct AssistantItemButtons: View {
         let press = {
             if let onPress { onPress(action) } else { Task { await store.answer(item, with: action) } }
         }
+        let label = Text(action.label).lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
         switch action.style {
         case .primary:
-            Button(action.label, action: press).buttonStyle(.borderedProminent).disabled(!enabled)
+            Button(action: press) { label }.buttonStyle(.borderedProminent).disabled(!enabled)
         case .destructive:
-            Button(action.label, role: .destructive, action: press).buttonStyle(.bordered).disabled(!enabled)
+            Button(role: .destructive, action: press) { label }.buttonStyle(.bordered).disabled(!enabled)
         default:
-            Button(action.label, action: press).buttonStyle(.bordered).disabled(!enabled)
+            Button(action: press) { label }.buttonStyle(.bordered).disabled(!enabled)
         }
     }
 }
