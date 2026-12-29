@@ -49,8 +49,8 @@ public enum MVReachability: Sendable, Equatable {
         case .offline: return "Offline"
         case .serverUnreachable: return "Server unreachable"
         case .catchingUp(let since?, _):
-            return "Catching up since \(MVDateFormat.since(since, now: now, calendar: calendar))"
-        case .catchingUp(nil, _): return "Catching up"
+            return "Mail since \(MVDateFormat.since(since, now: now, calendar: calendar)) is still arriving"
+        case .catchingUp(nil, _): return "Mail is still arriving"
         }
     }
 }

@@ -32,6 +32,8 @@ public final class AssistantChatListStore {
     public private(set) var pendingDeletes: Set<UUID> = []
     public var query = ""
 
+    /// Told why a chat is back in the list.
+    @ObservationIgnored public var onDeleteFailed: (@MainActor (String) -> Void)?
     private let apiClient: MVApiClient
     private let now: @Sendable () -> Date
     private var loadGeneration = 0
@@ -109,7 +111,9 @@ public final class AssistantChatListStore {
                 try await apiClient.deleteChat(id: chatId)
                 self?.chats.removeAll { $0.id == chatId }
             } catch {
-                // Not deleted after all: the row comes back rather than vanishing untruthfully.
+                // Not deleted after all: the row comes back, and it is said, since a message a
+                // moment ago said the opposite.
+                self?.onDeleteFailed?("The chat was not deleted: \(error.mvUserMessage)")
             }
             self?.pendingDeletes.remove(chatId)
             self?.deleteTasks[chatId] = nil

@@ -8,7 +8,7 @@
 public enum MVSymbols {
     public static let archive = "archivebox"
     public static let delete = "trash"
-    public static let deleteForever = "trash.slash"
+    public static let deleteForever = "xmark.bin"
     public static let options = "ellipsis"
     public static let reply = "arrowshape.turn.up.left"
     public static let replyAll = "arrowshape.turn.up.left.2"

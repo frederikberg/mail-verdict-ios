@@ -131,22 +131,21 @@ public final class MVAccountDetailStore {
     public static func syncTierDescription(_ tier: String?) -> String {
         switch tier {
         case "qresync":
-            return "QRESYNC: the server reports exactly what changed, no rescan needed."
+            return "The mail server says exactly what changed, so nothing is read twice."
         case "condstore":
-            return "CONDSTORE: the server reports changed messages by modification time."
+            return "The mail server says which messages changed since the last look."
         case "full":
-            return "No fast change-detection extension on this server — folders are rescanned in full."
+            return "The mail server cannot say what changed, so folders are read again in full."
         default:
             return "Not yet determined."
         }
     }
 
-    /// The short label `syncTierDescription`'s sentence expands on — words, not the raw
-    /// protocol-extension name the server sends ("qresync").
+    /// The short label `syncTierDescription`'s sentence explains.
     public static func syncTierLabel(_ tier: String?) -> String {
         switch tier {
-        case "qresync": return "QRESYNC"
-        case "condstore": return "CONDSTORE"
+        case "qresync": return "Fastest"
+        case "condstore": return "Fast"
         case "full": return "Full rescan"
         default: return "Pending"
         }

@@ -50,6 +50,8 @@ public final class MVDeviceSetupStore {
     /// Who is signed in, as the password manager files the Mail Key.
     public private(set) var account: String?
     public private(set) var kept: Kept?
+    /// The Mail Key on show takes the place of one that was on show before and may have been written down.
+    public private(set) var replacesShownKey = false
     /// The AI providers in use, for a person who is being set up. Asked with one switch beside the Mail
     /// Key, which is on until the person turns it off.
     public private(set) var aiProviders: [AiProvider] = []
@@ -125,6 +127,7 @@ public final class MVDeviceSetupStore {
             if key.stage == .settingUp || key.stage == .showingMailKey {
                 // The Mail Key made with this phone was never seen, or never kept. It cannot be read
                 // again, so a new one takes its place.
+                replacesShownKey = key.stage == .showingMailKey
                 try await showNewMailKey()
             } else {
                 try finish()
@@ -436,8 +439,10 @@ public final class MVDeviceSetupStore {
     #if DEBUG
         /// A fixture run's way to a step the server would lead to.
         public func show(
-            _ step: Step, kept: Kept? = nil, problem: String? = nil, aiProviders: [AiProvider] = []
+            _ step: Step, kept: Kept? = nil, problem: String? = nil, aiProviders: [AiProvider] = [],
+            replacesShownKey: Bool = false
         ) {
+            self.replacesShownKey = replacesShownKey
             account = "mum@example.com"
             self.aiProviders = aiProviders
             self.step = step

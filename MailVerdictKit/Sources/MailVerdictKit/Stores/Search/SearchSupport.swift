@@ -90,7 +90,7 @@ public enum SearchSupport {
     public static func semanticNotice(_ state: MVSemanticState) -> String? {
         switch state {
         case .settled, .pending: return nil
-        case .unavailable: return "Semantic search is unavailable right now"
+        case .unavailable: return "Search by meaning is unavailable right now. These results go by the words."
         case .notAgreed:
             return
                 "Search by meaning is off, since your mail may not go to its AI provider yet. These results go by the words."
