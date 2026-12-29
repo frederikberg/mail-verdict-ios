@@ -52,7 +52,7 @@ final class MailboxesLiveReloadTests: XCTestCase {
         var stubs: [String: MVStubURLProtocol.Stub] = [
             "/api/accounts": json("[\(account(first, name: "Personal")),\(account(second, name: "Work"))]"),
             "/api/unified/folders": json("[]"),
-            "/api/outbox": json("[]"),
+            "/api/notifications": json("[]"),
             "/api/alerts/badge": json(#"{"count":0}"#),
         ]
         for (id, inbox) in [(first, firstInbox), (second, secondInbox)] {
@@ -123,22 +123,34 @@ final class MailboxesLiveReloadTests: XCTestCase {
     }
 
     /// The bell's count follows alert events in its own store, which the shell's Mail tab reads
-    /// too; Mailboxes reads nothing for them. The dead banner follows the outbox alone.
-    func testAlertEventsReadNothingHereAndOutboxEventsOnlyTheOutbox() async {
+    /// too; Mailboxes reads nothing for them. What was not sent stands in the bell's own entries, on this
+    /// screen too, and put away it is acknowledged there.
+    func testAlertEventsReadNothingHereAndOutboxEventsOnlyTheUnsentMail() async {
         stubServer(unread: 1)
         let store = makeStore()
         await store.load()
         var before = MVStubURLProtocol.capturedRequests.count
 
-        store.apply([.alertsChanged, .notificationsChanged])
+        store.apply([.alertsChanged])
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(MVStubURLProtocol.capturedRequests.count, before)
 
         before = MVStubURLProtocol.capturedRequests.count
+        MVStubURLProtocol.stubsByPath["/api/notifications"] = json(
+            """
+            [{"id":7,"account_id":"\(first)","action":"send","message_id":null,"folder_id":null,
+              "outbox_id":"\(UUID())","error":"Mailbox full","detail":{"subject":"Lunch"},"acknowledged_at":null,
+              "reverted_at":null,"created_at":"2026-01-01T00:00:00Z"}]
+            """)
         store.apply([.outboxUpdated(MVOutboxEventPayload(id: UUID(), status: "dead"))])
-        await waitUntil { MVStubURLProtocol.capturedRequests.count > before }
-        try? await Task.sleep(nanoseconds: 100_000_000)
-        XCTAssertEqual(MVStubURLProtocol.capturedPaths.dropFirst(before).map { $0 }, ["/api/outbox"])
+        await waitUntil { !store.unsentNotices.isEmpty }
+        XCTAssertEqual(MVStubURLProtocol.capturedPaths.dropFirst(before).map { $0 }, ["/api/notifications"])
+
+        MVStubURLProtocol.stubsByPath["/api/accounts/\(first)/notifications/7/ack"] = json("{}")
+        MVStubURLProtocol.stubsByPath["/api/notifications"] = json("[]")
+        if let notice = store.unsentNotices.first { await store.putAway(notice) }
+        XCTAssertTrue(store.unsentNotices.isEmpty)
+        XCTAssertEqual(requests(to: "/notifications/7/ack"), 1)
     }
 
     /// An event for an account the screen does not show (just added) cannot be answered from what

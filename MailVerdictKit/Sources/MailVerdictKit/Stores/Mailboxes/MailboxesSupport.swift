@@ -25,20 +25,20 @@ public struct MailboxesReloadPlan: Equatable, Sendable {
     public var counts = false
     public var countAccountIds: Set<UUID> = []
     public var countsForAllAccounts = false
-    public var deadOutbox = false
+    public var unsentNotices = false
     /// The `mail` settings, which say whether rows show their totals.
     public var settings = false
 
     public init(
         everything: Bool = false, counts: Bool = false, countAccountIds: Set<UUID> = [],
-        countsForAllAccounts: Bool = false, deadOutbox: Bool = false,
+        countsForAllAccounts: Bool = false, unsentNotices: Bool = false,
         settings: Bool = false
     ) {
         self.everything = everything
         self.counts = counts
         self.countAccountIds = countAccountIds
         self.countsForAllAccounts = countsForAllAccounts
-        self.deadOutbox = deadOutbox
+        self.unsentNotices = unsentNotices
         self.settings = settings
     }
 
@@ -51,7 +51,7 @@ public struct MailboxesReloadPlan: Equatable, Sendable {
         counts = counts || other.counts
         countAccountIds.formUnion(other.countAccountIds)
         countsForAllAccounts = countsForAllAccounts || other.countsForAllAccounts
-        deadOutbox = deadOutbox || other.deadOutbox
+        unsentNotices = unsentNotices || other.unsentNotices
         settings = settings || other.settings
     }
 }
@@ -159,40 +159,6 @@ public enum MailboxesSupport {
         return result
     }
 
-    /// The names of the accounts behind a set of rows, each once and in the order first seen.
-    public static func distinctAccountNames(
-        forAccountIds accountIds: [UUID], name: (UUID) -> String?
-    ) -> [String] {
-        var seen = Set<UUID>()
-        var names: [String] = []
-        for id in accountIds {
-            guard !seen.contains(id) else { continue }
-            seen.insert(id)
-            if let found = name(id) { names.append(found) }
-        }
-        return names
-    }
-
-    /// The line about mail that did not go out, above every list it concerns, or `nil`. A mail that may
-    /// have been sent all the same is never called unsent: sending it again would send it twice.
-    public static func deadOutboxBannerText(
-        _ dead: [OutboxResponse], accountName: (UUID) -> String?
-    ) -> String? {
-        let failed = dead.filter { $0.headline == nil }
-        guard failed.isEmpty else {
-            let names = distinctAccountNames(forAccountIds: failed.map(\.accountId), name: accountName)
-            let target = names.isEmpty ? "this account" : names.joined(separator: ", ")
-            return "\(failed.count) message\(failed.count > 1 ? "s" : "") could not be sent — check SMTP settings on "
-                + "\(target)."
-        }
-        switch dead.count {
-        case 0: return nil
-        case 1: return "A message may have been sent. Check with the recipient before sending it again."
-        default:
-            return "\(dead.count) messages may have been sent. Check with the recipients before sending them again."
-        }
-    }
-
     /// What a batch of live invalidations makes stale on this screen, and nothing more. A mail
     /// event moves counts only: the folder rows of its account and the unified rows. `accountOfFolder`
     /// names the account a folder-only event (`folder.synced`) belongs to; a folder it does not know
@@ -220,8 +186,9 @@ public enum MailboxesSupport {
                 if MVLiveInvalidation.messageUpdateMovesCounts(changed: changed) {
                     countsChanged(accountId: accountId, folderId: folderId)
                 }
-            case .outboxUpdated:
-                plan.deadOutbox = true
+            // The notice is made of the bell's entries.
+            case .outboxUpdated, .notificationsChanged:
+                plan.unsentNotices = true
             case .settingsChanged(let category):
                 if category == nil || category == MVSettingsCategory.mail.rawValue { plan.settings = true }
             default:

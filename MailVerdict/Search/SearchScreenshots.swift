@@ -16,8 +16,18 @@ import MailVerdictKit
             MVScreenshotEntry(id: "search-new-results", destination: .route(.search(initialQuery: "invoice"))) { _, _ in
                 await loadFixtures()
                 guard let store = SearchFixtures.activeStore else { return }
-                store.pretendNewerResults()
-                try? await Task.sleep(for: .milliseconds(400))
+                // The field's own first search ends a moment later, and takes the mark away with its answer.
+                for _ in 0..<30 {
+                    if !store.isLoading { store.pretendNewerResults() }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            },
+            MVScreenshotEntry(id: "search-down", destination: .route(.search(initialQuery: "invoice"))) { _, _ in
+                await loadFixtures()
+                MVFixtureURLProtocol.register(method: "POST", path: "/api/search", status: 503) {
+                    Data(#"{"detail":"search_unavailable"}"#.utf8)
+                }
+                await SearchFixtures.activeStore?.runSearch()
             },
             byMeaning("search-catching-up", agreed: true, catchingUp: true),
             byMeaning("search-ai-off", agreed: false, catchingUp: false),

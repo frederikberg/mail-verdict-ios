@@ -193,7 +193,8 @@ private final class CountingReferenceBackend: MVMailListBackend, @unchecked Send
     func fetchAccounts() async throws -> [AccountResponse] { [] }
     func fetchSyncStatus(accountId: UUID) async throws -> SyncStatusResponse { throw MVError.transport("unused") }
     func fetchUnifiedViews() async throws -> [UnifiedFolderResponse] { [] }
-    func fetchDeadOutbox() async throws -> [OutboxResponse] { [] }
+    func fetchUnreadNotifications() async throws -> [NotificationResponse] { [] }
+    func putAway(_ notice: MVUnsentNotice) async {}
     func fetchContactPhotoIndex(accountId: UUID) async throws -> ContactPhotoIndexResponse {
         ContactPhotoIndexResponse(byEmail: [:])
     }

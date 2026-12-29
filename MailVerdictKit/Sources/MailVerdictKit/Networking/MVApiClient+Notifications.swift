@@ -41,4 +41,12 @@ extension MVApiClient {
             ]
         )
     }
+
+    /// Acknowledges every entry behind a notice. One that could not be stays unread, and the notice is
+    /// back with the next read.
+    public func putAway(_ notice: MVUnsentNotice) async {
+        for entry in notice.entries {
+            try? await acknowledgeNotification(accountId: entry.accountId, notificationId: entry.id)
+        }
+    }
 }

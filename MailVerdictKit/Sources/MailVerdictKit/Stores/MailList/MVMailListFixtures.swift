@@ -30,9 +30,13 @@
                 SelectionSnapshotResponse(snapshotAt: Date(), count: 128)
             }
             route("/api/outbox") { [OutboxResponse]() }
+            route("/api/notifications") { [NotificationResponse]() }
             route("/api/unified/folders") { [UnifiedFolderResponse]() }
             route("/api/search", method: "POST") {
                 SearchResponse(results: [], hasMore: false, nextCursor: nil, query: "", total: 0)
+            }
+            route("/api/accounts/\(accountId)/messages/bulk-action", method: "POST") {
+                BulkActionResponse(success: true, action: "trash", affectedCount: 1)
             }
             // The list fetches the conversations on screen ahead of a tap.
             for row in messages(now: Date()).messages {

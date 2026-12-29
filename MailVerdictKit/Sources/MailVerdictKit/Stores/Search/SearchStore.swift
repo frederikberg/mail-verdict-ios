@@ -19,6 +19,8 @@ public final class SearchStore {
     public private(set) var semanticState = MVSemanticState.settled
     /// The answer on screen may lack mail the server has not looked at yet.
     public private(set) var isCatchingUp = false
+    /// Nobody at the server answers searches right now.
+    private var isDown = false
     private(set) var hasMore = false
     private var nextCursor: String?
     private var hasReadOn = false
@@ -111,7 +113,7 @@ public final class SearchStore {
     /// Semantic mode asks twice: the semantic query, and — when `includeFullText` — the same
     /// list's full-text query with the same window, whose answer is shown at once and replaced by
     /// the semantic one when that lands. A response from a superseded run is dropped.
-    private func run(includeFullText: Bool) async {
+    private func run(includeFullText: Bool, inPlace: Bool = false) async {
         generation += 1
         let thisGeneration = generation
         catchUpTask?.cancel()
@@ -127,12 +129,14 @@ public final class SearchStore {
             errorMessage = nil
             total = nil
             isCatchingUp = false
+            isDown = false
             semanticState = .settled
             return
         }
 
         isLoading = true
-        errorMessage = nil
+        // Asked again by itself, the sentence on screen stands until there is an answer.
+        if !inPlace { errorMessage = nil }
         let searchContext = context
         guard searchContext.mode == .semantic else {
             semanticState = .settled
@@ -140,7 +144,19 @@ public final class SearchStore {
             searchTask = task
             let outcome = await task.value
             guard thisGeneration == generation else { return }
-            apply(outcome)
+            apply(outcome, inPlace: inPlace)
+            return
+        }
+
+        // Known to be off, nobody waits for a search by meaning that cannot come.
+        guard aiProviders?.isOff("search") != true else {
+            semanticState = .notAgreed
+            let words = searchContext.fullTextCounterpart
+            let task = Task { await Self.performSearch(context: words, apiClient: apiClient) }
+            searchTask = task
+            let outcome = await task.value
+            guard thisGeneration == generation else { return }
+            apply(outcome, inPlace: inPlace)
             return
         }
 
@@ -161,9 +177,9 @@ public final class SearchStore {
 
         let outcome = await semantic.value
         guard thisGeneration == generation else { return }
-        guard case .failure(_, let unavailable) = outcome, unavailable else {
+        guard case .failure(_, let unavailable, _) = outcome, unavailable else {
             semanticState = .settled
-            apply(outcome)
+            apply(outcome, inPlace: inPlace)
             return
         }
         // No meaning-based answer: keep (or fetch) the full-text list and say so.
@@ -177,7 +193,7 @@ public final class SearchStore {
         await aiProviders?.load()
         guard thisGeneration == generation else { return }
         semanticState = aiProviders?.isOff("search") == true ? .notAgreed : .unavailable
-        apply(fallback)
+        apply(fallback, inPlace: inPlace)
     }
 
     /// The full-text list shown while the semantic answer is on its way; ignored once the
@@ -185,7 +201,7 @@ public final class SearchStore {
     /// A live-event refresh: the list on screen stays put while the query is asked again, so a
     /// semantic list is not swapped for the full-text one on every incoming mail.
     private func reloadInPlace() async {
-        await run(includeFullText: context.mode != .semantic)
+        await run(includeFullText: context.mode != .semantic, inPlace: true)
     }
 
     #if DEBUG
@@ -212,11 +228,11 @@ public final class SearchStore {
         reportDebugState()
     }
 
-    /// Asks again while the server is catching up, for as long as the screen shows and nobody has read
+    /// Asks again while the server is catching up or answers no search, for as long as the screen shows and nobody has read
     /// on past the first page, which a new answer would take away.
     private func askAgainWhileCatchingUp() {
         catchUpTask?.cancel()
-        guard isCatchingUp, liveSubscriptionToken != nil, !hasReadOn else { return }
+        guard isCatchingUp || isDown, liveSubscriptionToken != nil, !hasReadOn else { return }
         catchUpTask = Task { [weak self, catchUpInterval] in
             try? await Task.sleep(for: catchUpInterval)
             guard !Task.isCancelled, let self, !self.isLoading, !self.isLoadingMore, !self.hasReadOn else { return }
@@ -226,9 +242,14 @@ public final class SearchStore {
         }
     }
 
-    private func apply(_ outcome: Outcome) {
+    private func apply(_ outcome: Outcome, inPlace: Bool) {
+        if case .failure(_, _, let down) = outcome { isDown = down } else { isDown = false }
         switch outcome {
+        case .failure where isDown && inPlace && !results.isEmpty:
+            // What was found stays: it is asked for again in a moment.
+            break
         case .success(let page):
+            errorMessage = nil
             results = page.results
             hasMore = page.hasMore
             nextCursor = page.nextCursor
@@ -236,7 +257,7 @@ public final class SearchStore {
             isCatchingUp = page.catchingUp
             hasReadOn = false
             hasNewerResults = false
-        case .failure(let message, _):
+        case .failure(let message, _, _):
             errorMessage = message
             results = []
             hasMore = false
@@ -279,7 +300,8 @@ public final class SearchStore {
     private enum Outcome {
         case success(Page)
         /// `semanticUnavailable`: the server answered 503 to a semantic query.
-        case failure(String, semanticUnavailable: Bool)
+        /// `isDown`: nobody at the server answers searches.
+        case failure(String, semanticUnavailable: Bool, isDown: Bool)
     }
 
     private struct Page {
@@ -330,7 +352,10 @@ public final class SearchStore {
                 default: return nil
                 }
             }()
-            return .failure(error.mvUserMessage, semanticUnavailable: context.mode == .semantic && statusCode == 503)
+            let isDown = (error as? MVError)?.hasDetail("search_unavailable") == true
+            return .failure(
+                isDown ? SearchSupport.isDownText : error.mvUserMessage,
+                semanticUnavailable: context.mode == .semantic && statusCode == 503, isDown: isDown)
         }
     }
 }

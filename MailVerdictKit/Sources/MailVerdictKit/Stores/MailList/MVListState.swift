@@ -136,7 +136,7 @@ public struct MVListContext: Equatable, Sendable {
     /// `never_connected` state, shown in place of the list.
     public var neverConnectedError: String?
     /// The line about mail of these accounts that did not go out.
-    public var deadOutboxBanner: String?
+    public var unsentNotices: [MVUnsentNotice] = []
     /// Contact photos by lower-cased sender address, from each account's photo index.
     public var avatarPhotos: [String: MVAvatarPhotoSource] = [:]
 

@@ -25,6 +25,12 @@ import MailVerdictKit
                 FixtureStage.shared.question = .removeUnsent
                 try? await Task.sleep(for: .seconds(1))
             },
+            // What the server could not send, and what it may have sent.
+            MVScreenshotEntry(id: "mailboxes-unsent-notice", destination: .root) { _, _ in
+                NotificationsFixtures.registerUnsent()
+                await loadFixtures()
+                try? await Task.sleep(for: .milliseconds(400))
+            },
             // Opened for the first time without a connection.
             MVScreenshotEntry(id: "mailboxes-nothing-known", destination: .root) { _, _ in
                 await loadFixtures()

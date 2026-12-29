@@ -19,6 +19,13 @@
                 store.perform(.delete, on: row.id)
                 try? await Task.sleep(for: .milliseconds(700))
             },
+            MVScreenshotEntry(id: "list-unsent-notice", destination: .route(route)) { _, _ in
+                guard let store = await loadedStore() else { return }
+                NotificationsFixtures.registerUnsent()
+                store.apply([.notificationsChanged])
+                _ = await waitFor { !store.unsentNotices.isEmpty }
+                try? await Task.sleep(for: .milliseconds(400))
+            },
             MVScreenshotEntry(id: "list-select-mode", destination: .route(route)) { _, _ in
                 guard let store = await loadedStore() else { return }
                 store.setSelecting(true)

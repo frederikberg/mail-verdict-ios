@@ -57,8 +57,8 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
     private var hasQueuedApply = false
     private var isApplying = false
     private var measuredSizeCategory: UIContentSizeCategory?
-    private var bannerText: String?
-    private var bannerHost: UIHostingController<DeadOutboxBanner>?
+    private var shownNotices: [MVUnsentNotice] = []
+    private var bannerHost: UIHostingController<UnsentNoticeCards>?
     private var isRequestingOlder = false
     private var isRequestingNewer = false
 
@@ -644,13 +644,13 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
 
     // MARK: - Banner
 
-    /// The dead-outbox banner sits above the rows as the table's header. Its arrival or
+    /// The notices about unsent mail sit above the rows as the table's header. Their arrival or
     /// departure changes where every row sits, so the reader's row is restored across it —
-    /// unless they are at the top, where the banner is shown.
+    /// unless they are at the top, where the notices are shown.
     private func updateBanner() {
-        let text = store.deadOutboxBanner
-        guard text != bannerText else { return }
-        bannerText = text
+        let notices = store.unsentNotices
+        guard notices != shownNotices else { return }
+        shownNotices = notices
         let anchor = currentAnchor()
         let wasAtTop = isAtTop()
         if let bannerHost {
@@ -659,10 +659,14 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
             bannerHost.removeFromParent()
             self.bannerHost = nil
         }
-        if let text {
+        if !notices.isEmpty {
             let host = UIHostingController(
-                rootView: DeadOutboxBanner(text: text) { [weak self] in self?.actions.openAccounts() }
-            )
+                rootView: UnsentNoticeCards(
+                    notices: notices, openAccounts: { [weak self] in self?.actions.openAccounts() },
+                    putAway: { [weak self] notice in
+                        guard let store = self?.store else { return }
+                        Task { await store.putAway(notice) }
+                    }))
             host.view.backgroundColor = .clear
             addChild(host)
             bannerHost = host
@@ -780,30 +784,6 @@ struct MailContextPreview: View {
         }
         .padding(16)
         .frame(width: 340, alignment: .leading)
-    }
-}
-
-/// "N messages could not be sent — check SMTP settings on …", above the rows; a tap opens Accounts.
-struct DeadOutboxBanner: View {
-    let text: String
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                Text(text).font(.subheadline).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(MVPalette.deadBannerText)
-            .padding(12)
-            .background(MVPalette.deadBannerBackground, in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .accessibilityIdentifier("maillist-dead-outbox-banner")
     }
 }
 
