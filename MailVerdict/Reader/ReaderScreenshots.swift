@@ -42,8 +42,28 @@
                     return
                 }
             },
-            message("reader-undo", "Moved to Trash", undo: true),
+            message("reader-undo", "This mail moved to Trash", undo: true),
+            message("reader-undo-conversation", "Conversation moved to Archive", undo: true),
             message("reader-moved-elsewhere", "This mail was moved to Archive", undo: false),
+            // Two unread mails around a reply: both unfolded, and which one the buttons are for.
+            MVScreenshotEntry(id: "reader-conversation", destination: .route(.reader(ReaderFixtures.groupedContext())))
+            {
+                _, _ in
+                guard await ReaderDebugHook.waitUntilLoaded() else {
+                    await neverReady()
+                    return
+                }
+            },
+            MVScreenshotEntry(
+                id: "reader-conversation-options", destination: .route(.reader(ReaderFixtures.groupedContext()))
+            ) { _, _ in
+                guard await ReaderDebugHook.waitUntilLoaded() else {
+                    await neverReady()
+                    return
+                }
+                ReaderDebugHook.active?.showOptionsPreview()
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            },
             MVScreenshotEntry(id: "reader-zoomed", destination: .route(conversation)) { _, _ in
                 guard await ReaderDebugHook.waitUntilLoaded() else {
                     await neverReady()
@@ -74,6 +94,18 @@
                     await neverReady()
                     return
                 }
+            },
+            // Scrolled to its end: nothing of the card is left under the bar.
+            MVScreenshotEntry(
+                id: "reader-invitation-end",
+                destination: .route(.reader(ReaderFixtures.context(opening: ReaderFixtures.invitationRowId)))
+            ) { _, _ in
+                guard await ReaderDebugHook.waitUntilLoaded(invitationCard: true) else {
+                    await neverReady()
+                    return
+                }
+                ReaderDebugHook.active?.scrollCurrentPageToEnd()
+                try? await Task.sleep(nanoseconds: 300_000_000)
             },
             MVScreenshotEntry(
                 id: "reader-invitation-review",

@@ -197,7 +197,8 @@ final class ReaderViewController: UIViewController, UIScrollViewDelegate, Messag
         pager.contentSize = CGSize(width: CGFloat(slots.count) * stride, height: size.height)
         for (index, page) in slotPages.enumerated() {
             page.frame = CGRect(x: CGFloat(index) * stride + Self.gap / 2, y: 0, width: size.width, height: size.height)
-            page.setContentInsets(top: view.safeAreaInsets.top, bottom: view.safeAreaInsets.bottom)
+            // The end of a mail comes to rest clear of the bar floating over it.
+            page.setContentInsets(top: view.safeAreaInsets.top, bottom: view.safeAreaInsets.bottom + 16)
         }
         // Re-laid out by slot index, never derived from the old offset — a rotation lands on the
         // same page.
@@ -391,6 +392,12 @@ final class ReaderViewController: UIViewController, UIScrollViewDelegate, Messag
         return session.rebuiltDocument(for: rowId, expandedElementIds: expandedElementIds)
     }
 
+    func page(_ page: MessagePageView, showsMessages elementIds: [String]) {
+        guard let rowId = page.rowId else { return }
+        session.messagesOnScreen(
+            Set(elementIds.compactMap(ConversationDocumentBuilder.messageId(ofElement:))), for: rowId)
+    }
+
     // MARK: Presentations
 
     func presentFind() {
@@ -429,6 +436,13 @@ final class ReaderViewController: UIViewController, UIScrollViewDelegate, Messag
         func zoomCurrentPage(to scale: CGFloat) {
             currentPage?.webView.scrollView.setZoomScale(scale, animated: false)
             updatePagingEnabled()
+        }
+
+        func scrollCurrentPageToEnd() {
+            guard let scrollView = currentPage?.webView.scrollView else { return }
+            let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
+            scrollView.setContentOffset(
+                CGPoint(x: 0, y: max(end, -scrollView.adjustedContentInset.top)), animated: false)
         }
 
         func showOptionsPreview() {

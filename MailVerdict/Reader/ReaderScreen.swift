@@ -98,7 +98,7 @@ private struct ReaderContent: View {
                 }
             }
             .navigationTitle(model.session.title ?? "")
-            .navigationSubtitle(model.session.currentActionStatusText ?? "")
+            .navigationSubtitle(model.session.currentActionStatusText ?? model.session.openMailLine ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .toolbar(.visible, for: .bottomBar)
@@ -260,6 +260,7 @@ private struct ReaderContent: View {
                 Label("Archive", systemImage: MVSymbols.archive)
             }
             .disabled(model.primary == nil || model.session.isCurrentInArchive)
+            .accessibilityLabel(actsOnOneOfSeveral ? "Archive This Mail" : "Archive")
             .accessibilityIdentifier("reader-archive")
         }
         ToolbarItem(placement: .bottomBar) {
@@ -279,6 +280,7 @@ private struct ReaderContent: View {
                 }
             }
             .disabled(model.primary == nil)
+            .accessibilityHint(actsOnOneOfSeveral ? "This mail alone" : "")
             .accessibilityIdentifier("reader-delete")
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -292,6 +294,8 @@ private struct ReaderContent: View {
             .accessibilityIdentifier("reader-options")
         }
     }
+
+    private var actsOnOneOfSeveral: Bool { model.session.openMailLine != nil }
 
     private func isPresented<T>(_ binding: Binding<T?>) -> Binding<Bool> {
         Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
@@ -353,6 +357,8 @@ struct ReaderOptionsMenuContent: View {
             if toolsLaidOpen {
                 Section("Assistant") { buttons(group.actions.filter { $0.assistantIntent != nil }) }
             }
+        case .conversation:
+            Section("All \(context.mailsInConversation) Mails of This Conversation") { buttons(group.actions) }
         case .state, .destructive:
             Section { buttons(group.actions) }
         }

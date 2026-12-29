@@ -62,12 +62,17 @@ public struct MVMessageContext: Sendable, Equatable {
     public let offersCalendarAndContacts: Bool
     /// "New event from this mail" has a quick sheet to open.
     public let offersNewEvent: Bool
+    public let isInArchive: Bool
+    /// How many mails of the open conversation lie in the open mail's folder, itself included. Every
+    /// other action in the reader is for the open mail alone.
+    public let mailsInConversation: Int
 
     public init(
         surface: MVMessageActionSurface, source: MVMessageActionSource, isRead: Bool,
         isStarred: Bool, isInTrash: Bool, isInJunk: Bool, isInGlacier: Bool = false,
         verdict: MVMessageVerdictContext? = nil, hasBlockedImages: Bool = false,
-        scheme: MVMessageSchemeContext = .none, offersCalendarAndContacts: Bool = false, offersNewEvent: Bool = false
+        scheme: MVMessageSchemeContext = .none, offersCalendarAndContacts: Bool = false, offersNewEvent: Bool = false,
+        isInArchive: Bool = false, mailsInConversation: Int = 1
     ) {
         self.surface = surface
         self.source = source
@@ -81,6 +86,8 @@ public struct MVMessageContext: Sendable, Equatable {
         self.scheme = scheme
         self.offersCalendarAndContacts = offersCalendarAndContacts
         self.offersNewEvent = offersNewEvent
+        self.isInArchive = isInArchive
+        self.mailsInConversation = mailsInConversation
     }
 }
 
@@ -128,11 +135,14 @@ public enum MVMessageUIAction: Sendable, Equatable {
     case showInFolder
     case delete
     case deleteForever
+    /// Take every mail of the open conversation out of the open mail's folder.
+    case archiveConversation
+    case deleteConversation
 }
 
 public struct MVMessageActionGroup: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
-        case respond, verdict, state, tools, destructive
+        case respond, verdict, state, conversation, tools, destructive
     }
 
     public let kind: Kind
@@ -176,6 +186,17 @@ public enum MessageActionSet {
             state.append(.archive)
         }
         groups.append(MVMessageActionGroup(kind: .state, actions: state))
+
+        // The whole conversation is an entry of its own in the reader, whose bar buttons are for the
+        // open mail. The server takes no conversation out of Trash, nor out of the glacier.
+        if context.surface == .readerOptionsMenu, context.mailsInConversation > 1, !context.isInTrash,
+            !context.isInGlacier
+        {
+            groups.append(
+                MVMessageActionGroup(
+                    kind: .conversation,
+                    actions: context.isInArchive ? [.deleteConversation] : [.archiveConversation, .deleteConversation]))
+        }
 
         // Tools is reader-only.
         if context.surface == .readerOptionsMenu {

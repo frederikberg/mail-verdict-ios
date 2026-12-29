@@ -47,6 +47,20 @@ final class ConversationDocumentBuilderTests: XCTestCase {
         XCTAssertTrue(doc.contains(#"id="\#(elementId(newer.id))">"#))
     }
 
+    func testAFoldedUnreadMailCarriesItsMarkAndTheOpenOneSaysTheButtonsAreForIt() {
+        var older = message(minutesAgo: 60)
+        older.isSeen = false
+        var newer = message(minutesAgo: 5)
+        newer.isSeen = true
+        let doc = document([older, newer], opened: newer.id)
+        XCTAssertTrue(doc.contains(#"class="mv-message mv-is-unread" id="\#(elementId(older.id))""#))
+        XCTAssertTrue(doc.contains(#"class="mv-message" id="\#(elementId(newer.id))""#))
+        let line = "act on this mail"
+        XCTAssertEqual(doc.components(separatedBy: line).count - 1, 1)
+        XCTAssertFalse(document([newer], opened: newer.id).contains(line), "one mail needs no such line")
+        XCTAssertEqual(ConversationDocumentBuilder.messageId(ofElement: elementId(older.id)), older.id)
+    }
+
     func testNewestMessageComesFirst() throws {
         let older = message(minutesAgo: 60)
         let newer = message(minutesAgo: 5)

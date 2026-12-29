@@ -18,6 +18,9 @@ protocol MessagePageViewDelegate: AnyObject {
     /// The page's document rebuilt with `expandedElementIds` open, or `nil` when the page shows
     /// no conversation.
     func page(_ page: MessagePageView, documentExpanding expandedElementIds: [String]) -> String?
+    /// The unfolded messages in front of the person: asked once the page stands, after every scroll and
+    /// after a message was folded or unfolded.
+    func page(_ page: MessagePageView, showsMessages elementIds: [String])
 }
 
 /// One reader page: a `WKWebView` showing one conversation document, zoomed by WebKit's own pinch
@@ -52,6 +55,8 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
     private var pendingBlocks: [(id: String, html: String)] = []
     /// Scheme changes for body hosts, held the same way until the document has loaded.
     private var pendingFlows: [(id: String, scheme: String)] = []
+    /// Unread marks, held the same way.
+    private var pendingMarks: [(id: String, unread: Bool)] = []
     private var pinnedEdges: Set<MVZoomEdgeHandoff.Edge> = []
     private var handoff: (edge: MVZoomEdgeHandoff.Edge, distance: CGFloat)?
 
@@ -67,6 +72,9 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsLinkPreview = true
+        configuration.userContentController.add(
+            ReaderToggleHandler { [weak self] in self?.reportWhatIsOnScreen() }, contentWorld: .defaultClient,
+            name: ReaderScript.toggledMessageName)
 
         let scrollView = webView.scrollView
         scrollView.delegate = self
@@ -144,6 +152,12 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
             } else {
                 Task { _ = try? await call(.setFlow, ["id": id, "scheme": scheme.rawValue]) }
             }
+        case .setUnread(let id, let unread):
+            if !isLoaded {
+                pendingMarks.append((id, unread))
+            } else {
+                Task { _ = try? await call(.setUnread, ["id": id, "unread": unread]) }
+            }
         }
     }
 
@@ -155,6 +169,7 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
         // The new document is built from the latest state, so held blocks are already in it.
         pendingBlocks = []
         pendingFlows = []
+        pendingMarks = []
         self.revealsOpened = revealsOpened
         anchorToRestore = nil
         savedPosition = nil
@@ -247,6 +262,31 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
         }
     }
 
+    private func reportWhatIsOnScreen() {
+        guard isLoaded else { return }
+        let generation = loadGeneration
+        Task {
+            guard let rows = (try? await call(.messageOffsets)) as? [[String: Any]], generation == loadGeneration
+            else { return }
+            let extents = rows.compactMap { row -> ReaderMessageExtent? in
+                guard let id = row["id"] as? String, let top = (row["top"] as? NSNumber)?.doubleValue,
+                    let height = (row["height"] as? NSNumber)?.doubleValue
+                else { return nil }
+                return ReaderMessageExtent(
+                    elementId: id, top: top, height: height,
+                    isUnfolded: (row["open"] as? NSNumber)?.boolValue ?? false)
+            }
+            let scrollView = webView.scrollView
+            let inset = scrollView.adjustedContentInset
+            delegate?.page(
+                self,
+                showsMessages: ReaderMessageExtent.onScreen(
+                    extents, visibleTop: visibleTop,
+                    visibleHeight: Double(scrollView.bounds.height - inset.top - inset.bottom),
+                    zoomScale: Double(zoomScale)))
+        }
+    }
+
     private var visibleTop: Double {
         Double(webView.scrollView.contentOffset.y + webView.scrollView.adjustedContentInset.top)
     }
@@ -320,7 +360,13 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
             for flow in flows {
                 _ = try? await call(.setFlow, ["id": flow.id, "scheme": flow.scheme])
             }
+            let marks = pendingMarks
+            pendingMarks = []
+            for mark in marks {
+                _ = try? await call(.setUnread, ["id": mark.id, "unread": mark.unread])
+            }
             delegate?.pageDidFinishLoading(self)
+            reportWhatIsOnScreen()
         }
     }
 
@@ -357,11 +403,17 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        reportWhatIsOnScreen()
         Task { await savePosition() }
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        reportWhatIsOnScreen()
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard !decelerate else { return }
+        reportWhatIsOnScreen()
         Task { await savePosition() }
     }
 
@@ -463,4 +515,16 @@ final class MessagePageView: UIView, WKNavigationDelegate, WKUIDelegate, UIScrol
                 as? String
         }
     #endif
+}
+
+/// Hears `reader.js` say that a message was folded or unfolded. An object of its own, since the content
+/// controller holds its handlers for as long as the page lives.
+private final class ReaderToggleHandler: NSObject, WKScriptMessageHandler {
+    private let toggled: @MainActor () -> Void
+
+    init(_ toggled: @escaping @MainActor () -> Void) { self.toggled = toggled }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        toggled()
+    }
 }

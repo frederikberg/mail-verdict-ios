@@ -130,13 +130,22 @@
   }
 
   // Document offsets of the message blocks in CSS pixels, independent of the current scroll —
-  // what the app anchors a rebuilt page and positions the opened message by.
+  // what the app anchors a rebuilt page and positions the opened message by, and with the height and
+  // whether it is unfolded, how it knows which messages are on the screen.
   function messageOffsets() {
     return Array.from(document.querySelectorAll(".mv-message")).map((element) => {
       let top = 0;
       for (let node = element; node; node = node.offsetParent) top += node.offsetTop;
-      return { id: element.id, top };
+      return { id: element.id, top, height: element.offsetHeight, open: element.open === true };
     });
+  }
+
+  // The unread mark on a message's folded row.
+  function setUnread(id, unread) {
+    const element = document.getElementById(id);
+    if (!element) return false;
+    element.classList.toggle("mv-is-unread", unread === true);
+    return true;
   }
 
   function openMessageIds() {
@@ -166,11 +175,16 @@
     return painted;
   }
 
-  window.mvReader = { fit: fitAll, find, highlight, clearFind, replaceBlock, setFlow, messageOffsets, openMessageIds, scrollToAnchor, isPainted };
+  window.mvReader = { fit: fitAll, find, highlight, clearFind, replaceBlock, setFlow, setUnread, messageOffsets, openMessageIds, scrollToAnchor, isPainted };
 
   bodyHosts().forEach(watch);
   fitAll();
   window.addEventListener("load", scheduleFit);
   window.addEventListener("resize", scheduleFit);
-  document.addEventListener("toggle", scheduleFit, true);
+  document.addEventListener("toggle", () => {
+    scheduleFit();
+    // An unfolded message may be on the screen without anybody scrolling.
+    const handler = window.webkit?.messageHandlers?.mvToggled;
+    if (handler) handler.postMessage(null);
+  }, true);
 })();

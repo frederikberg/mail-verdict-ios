@@ -61,6 +61,18 @@
             ReaderContext(source: listSource, messageId: rowId)
         }
 
+        /// A row of a list grouped by conversation: three mails, two of them unread, a reply between them.
+        public static let groupedRowId = UUID(uuidString: "5B1D7E0A-3C2F-4B8E-9F10-2A6C4D8E0108")!
+        static let groupedReplyId = UUID(uuidString: "5B1D7E0A-3C2F-4B8E-9F10-2A6C4D8E0109")!
+        static let groupedFirstId = UUID(uuidString: "5B1D7E0A-3C2F-4B8E-9F10-2A6C4D8E010A")!
+        static let groupedFolderId = UUID(uuidString: "5B1D7E0A-3C2F-4B8E-9F10-2A6C4D8E0006")!
+        public static let groupedListSource = ReaderContext.Source.list(
+            .folder(accountId: accountId, folderId: groupedFolderId))
+
+        public static func groupedContext() -> ReaderContext {
+            ReaderContext(source: groupedListSource, messageId: groupedRowId)
+        }
+
         public static func glacierContext() -> ReaderContext {
             ReaderContext(source: glacierListSource, messageId: glacierRowId)
         }
@@ -71,7 +83,7 @@
             public let rowIds = ReaderFixtures.rowIds
             public let hasOlder = false
             public let hasNewer = false
-            public var readerTitle: String? { "\(rowIds.count) Messages" }
+            public var readerTitle: String? { "Inbox · \(rowIds.count)" }
 
             public func loadOlder() async {}
             public func loadNewer() async {}
@@ -85,7 +97,7 @@
             public let rowIds = ReaderFixtures.glacierRowIds
             public let hasOlder = false
             public let hasNewer = false
-            public var readerTitle: String? { "\(rowIds.count) Messages" }
+            public var readerTitle: String? { "Glacier · \(rowIds.count)" }
 
             public func loadOlder() async {}
             public func loadNewer() async {}
@@ -99,7 +111,7 @@
             public let rowIds = ReaderFixtures.appearanceRowIds
             public let hasOlder = false
             public let hasNewer = false
-            public var readerTitle: String? { "\(rowIds.count) Messages" }
+            public var readerTitle: String? { "Appearance · \(rowIds.count)" }
 
             public func loadOlder() async {}
             public func loadNewer() async {}
@@ -107,12 +119,28 @@
 
         @MainActor public static let appearanceSource = AppearanceSource()
 
+        /// The list grouped by conversation, one row.
+        @MainActor
+        public final class GroupedSource: ReaderConversationScopedSource {
+            public let rowIds = [ReaderFixtures.groupedRowId]
+            public let hasOlder = false
+            public let hasNewer = false
+            public var readerTitle: String? { "Projects · \(rowIds.count)" }
+
+            public func loadOlder() async {}
+            public func loadNewer() async {}
+            public func conversationFolderIds(for messageId: UUID) -> [UUID]? { [ReaderFixtures.groupedFolderId] }
+        }
+
+        @MainActor public static let groupedSource = GroupedSource()
+
         /// Registers every fixture route and the fixture list with the reader. Safe to call again.
         @MainActor
         public static func install() {
             ReaderSourceRegistry.shared.register(source, for: listSource)
             ReaderSourceRegistry.shared.register(glacierSource, for: glacierListSource)
             ReaderSourceRegistry.shared.register(appearanceSource, for: appearanceListSource)
+            ReaderSourceRegistry.shared.register(groupedSource, for: groupedListSource)
             for (rowId, thread) in threads() {
                 MVFixtureURLProtocol.register(method: "GET", path: "/api/messages/\(rowId)/thread") { json(thread) }
                 for message in thread.messages {
@@ -122,6 +150,9 @@
                     }
                 }
             }
+            MVFixtureURLProtocol.register(
+                method: "POST", path: "/api/accounts/\(accountId)/messages/bulk-action"
+            ) { json(BulkActionResponse(success: true, action: "ok", affectedCount: 1)) }
             MVFixtureURLProtocol.register(method: "GET", path: "/api/accounts/\(accountId)/folders") { json(folders) }
             MVFixtureURLProtocol.register(method: "GET", path: "/api/contacts/photo-index") {
                 json(ContactPhotoIndexResponse(byEmail: [:]))
@@ -156,6 +187,7 @@
                 reviewRowId: ThreadResponse(messages: [reviewMessage]),
                 plainRowId: ThreadResponse(messages: [plainMessage]),
                 glacierRowId: ThreadResponse(messages: [glacierMessage]),
+                groupedRowId: ThreadResponse(messages: groupedMessages),
             ].merging(appearanceThreads()) { first, _ in first }
         }
 
@@ -276,13 +308,30 @@
 
         static let glacierMessage = message(
             id: glacierRowId, from: "Finance <billing@example.org>", to: ["me@example.org"],
-            subject: "Receipt: annual subscription", html: "<p>Thanks for renewing. Receipt attached.</p>",
-            text: "Thanks for renewing. Receipt attached.", minutesAgo: 300_000,
+            subject: "Receipt: annual subscription", html: adapted("<p>Thanks for renewing. Receipt attached.</p>"),
+            appearance: .adaptive, text: "Thanks for renewing. Receipt attached.", minutesAgo: 300_000,
             attachments: [
                 AttachmentSummary(
                     id: glacierAttachmentId, filename: "receipt.pdf", contentType: "application/pdf",
                     sizeBytes: 96_000)
             ], isGlacier: true, originFolderName: "Archive", folderId: glacierFolderId)
+
+        static let groupedMessages = [
+            message(
+                id: groupedFirstId, from: "Bob Keller <bob@example.org>", to: ["me@example.org"],
+                subject: "Kitchen plans", html: adapted("<p>Here are the measurements of the wall: 3.42 m.</p>"),
+                appearance: .adaptive, text: "Here are the measurements of the wall: 3.42 m.", minutesAgo: 400,
+                isSeen: false, folderId: groupedFolderId),
+            message(
+                id: groupedReplyId, from: "Me <me@example.org>", to: ["bob@example.org"], subject: "Re: Kitchen plans",
+                html: adapted("<p>Thank you, I will look tonight.</p>"), appearance: .adaptive,
+                text: "Thank you, I will look tonight.", minutesAgo: 200, folderId: groupedFolderId),
+            message(
+                id: groupedRowId, from: "Bob Keller <bob@example.org>", to: ["me@example.org"],
+                subject: "Re: Kitchen plans", html: adapted("<p>One more thing: the window opens inwards.</p>"),
+                appearance: .adaptive, text: "One more thing: the window opens inwards.", minutesAgo: 20, isSeen: false,
+                folderId: groupedFolderId),
+        ]
 
         static let folders = [
             FolderResponse(
