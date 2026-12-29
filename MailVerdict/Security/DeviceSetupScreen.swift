@@ -76,6 +76,8 @@ struct DeviceSetupScreen: View {
             }
         case .mailKey(let mailKey):
             mailKeyForm(mailKey)
+        case .mailKeyNotReplaced:
+            keyNotReplaced
         case .choosing:
             choice
         case .unfinished:
@@ -148,6 +150,21 @@ struct DeviceSetupScreen: View {
         .navigationTitle("Your Mail Key")
         .hideKeyboardButton()
         .accessibilityIdentifier("device-setup-mail-key")
+    }
+
+    /// The key shown before could not be replaced: it goes on being the one.
+    private var keyNotReplaced: some View {
+        Form {
+            Section { Text(MVSecurityStore.keyNotReplaced) }
+            ProblemLine(text: store.problem)
+            Section {
+                CentredButton(title: "Try Again", isBusy: false) { Task { await store.start() } }
+                Button("Keep the One You Have") { store.keepEarlierShownKey() }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("mail-key-keep")
+            }
+        }
+        .navigationTitle("Your Mail Key")
     }
 
     // MARK: A new phone

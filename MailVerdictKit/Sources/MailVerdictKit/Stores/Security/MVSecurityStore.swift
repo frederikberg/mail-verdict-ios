@@ -112,9 +112,20 @@ public final class MVSecurityStore {
         }
     }
 
+    static let keyNotReplaced = "The server made no new key. The one you have still works."
+
     public func makeMailKey() async -> Bool {
         await busy {
-            let text = try await prover.prove("Make a new Mail Key.") { [api] in try await api.makeMailKey(proof: $0) }
+            let text: String
+            do {
+                text = try await prover.prove("Make a new Mail Key.") { [api] in try await api.makeMailKey(proof: $0) }
+            } catch let error as MVError where error.isAnswered {
+                throw Said(Self.keyNotReplaced)
+            } catch is MVError {
+                throw Said(
+                    "The server did not answer, and may have replaced your Mail Key all the same. Make a new one before "
+                        + "you rely on it.")
+            }
             newMailKeyIsProven = false
             newMailKey = try MVMailKey(typed: text)
         }

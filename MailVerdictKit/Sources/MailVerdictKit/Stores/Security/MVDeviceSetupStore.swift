@@ -19,6 +19,8 @@ public final class MVDeviceSetupStore {
         case failed(String)
         /// The person's Mail Key, shown this once.
         case mailKey(MVMailKey)
+        /// The key shown before could not be replaced, so it still works.
+        case mailKeyNotReplaced
         /// Set up elsewhere, new here.
         case choosing
         /// Set up was begun elsewhere and never finished, so no other device may be there to ask.
@@ -128,7 +130,11 @@ public final class MVDeviceSetupStore {
                 // The Mail Key made with this phone was never seen, or never kept. It cannot be read
                 // again, so a new one takes its place.
                 replacesShownKey = key.stage == .showingMailKey
-                try await showNewMailKey()
+                do {
+                    try await showNewMailKey()
+                } catch let error as MVError where replacesShownKey && error.isAnswered {
+                    step = .mailKeyNotReplaced
+                }
             } else {
                 try finish()
             }
@@ -181,8 +187,16 @@ public final class MVDeviceSetupStore {
 
     // MARK: The Mail Key on show
 
-    public func offeredToPasswords() { if kept != .proven { kept = .offeredToPasswords } }
-    public func savedAsPDF() { if kept != .proven { kept = .savedAsPDF } }
+    public func offeredToPasswords() { if kept != .proven { keep(.offeredToPasswords) } }
+    public func savedAsPDF() { if kept != .proven { keep(.savedAsPDF) } }
+
+    /// A key put somewhere stays the key: ended before Continue, the next start goes to the mailbox
+    /// instead of making another one, which would turn the saved one into a key that opens nothing.
+    private func keep(_ how: Kept) {
+        kept = how
+        // Continue stores it again, and says so when it cannot.
+        try? setStage(.ready)
+    }
 
     /// The key filled back in where it was just saved: the one sure sign that it was.
     public func check(_ typed: String) async {
@@ -194,11 +208,17 @@ public final class MVDeviceSetupStore {
         }
         await busy {
             try await api.proveMailKey(given.text)
-            kept = .proven
+            keep(.proven)
         }
     }
 
     public var canContinue: Bool { kept != nil }
+
+    /// On to the mailbox with the key shown before, which the server did not replace.
+    public func keepEarlierShownKey() {
+        guard case .mailKeyNotReplaced = step else { return }
+        do { try finish() } catch { problem = Self.storeProblem }
+    }
 
     /// Goes on to the mailbox. The key may still turn out not to be saved; until it was proven the
     /// ways-in card asks for it.

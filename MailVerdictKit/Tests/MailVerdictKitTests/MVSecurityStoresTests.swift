@@ -169,6 +169,20 @@ final class MVSecurityStoresTests: XCTestCase {
         XCTAssertTrue(store.newMailKeyIsProven)
     }
 
+    func testAKeyThatWasNotReplacedIsToldApartFromOneThatMayHaveBeen() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key())
+        rig.securityPage()
+        let store = MVSecurityStore(api: rig.api, prover: prover(rig))
+        rig.refuse("/api/unlock/mail-key", 403, "refused")
+        var made = await store.makeMailKey()
+        XCTAssertFalse(made)
+        XCTAssertEqual(store.problem, MVSecurityStore.keyNotReplaced)
+        rig.refuse("/api/unlock/mail-key", 502, "bad gateway")
+        made = await store.makeMailKey()
+        XCTAssertFalse(made)
+        XCTAssertEqual(store.problem?.contains("still works"), false, store.problem ?? "")
+    }
+
     func testRemovingALostPhoneChangesTheLocksAndTheLastWayInIsKept() async throws {
         let rig = try UnlockRig(key: UnlockRig.key())
         rig.securityPage()
