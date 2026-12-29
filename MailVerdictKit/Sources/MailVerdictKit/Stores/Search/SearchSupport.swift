@@ -35,6 +35,9 @@ public enum MVSemanticState: Sendable, Equatable {
     case pending
     /// The server could not answer by meaning; the list is the full-text one.
     case unavailable
+    /// The person has not agreed that their mail goes to the AI provider this needs, or said no; the
+    /// list is the full-text one.
+    case notAgreed
 }
 
 /// One line of the results list: a hit, or the divider that precedes the first less likely one.
@@ -83,12 +86,15 @@ public enum SearchSupport {
         return .results
     }
 
-    /// What stands beside results the server could not give by meaning. `isOff` when that is the person's
-    /// own doing: their mail may not go to the AI provider the search needs.
-    public static func semanticNotice(isOff: Bool) -> String {
-        isOff
-            ? "Search by meaning is off, since your mail may not go to its AI provider yet. These results go by the words."
-            : "Semantic search is unavailable right now"
+    /// What stands beside results that are not by meaning although that was asked for.
+    public static func semanticNotice(_ state: MVSemanticState) -> String? {
+        switch state {
+        case .settled, .pending: return nil
+        case .unavailable: return "Semantic search is unavailable right now"
+        case .notAgreed:
+            return
+                "Search by meaning is off, since your mail may not go to its AI provider yet. These results go by the words."
+        }
     }
 
     public static let catchingUpNotice = "Search is still catching up. Older mail may be missing."

@@ -14,7 +14,10 @@ struct OperatorViewScreen: View {
         content
             .navigationTitle("What the Operator Can See")
             .navigationBarTitleDisplayMode(.inline)
-            .task { await load() }
+            .task {
+                await load()
+                await connection.aiProviders.load()
+            }
             #if DEBUG
                 .screenshotReady(route: .operatorView, environment: environment, connection: connection)
             #endif
@@ -31,9 +34,7 @@ struct OperatorViewScreen: View {
                             .fontWeight(.medium)
                             .foregroundStyle(.orange)
                     }
-                    if !agreed.isEmpty {
-                        Text("Your mail also goes to \(MVAiProviderWords.usesText(agreed)), as you agreed.")
-                    }
+                    if let line = MVAiProviderWords.operatorLine(connection.aiProviders.providers ?? []) { Text(line) }
                 } footer: {
                     Text("The operator is whoever runs this server.")
                 }
@@ -50,8 +51,6 @@ struct OperatorViewScreen: View {
             ProgressView()
         }
     }
-
-    private var agreed: [AiProvider] { connection.aiProviders.providers?.filter { $0.agreed == true } ?? [] }
 
     private func section(_ part: OperatorView.Part, of view: OperatorView) -> some View {
         Section {

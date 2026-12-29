@@ -13,22 +13,30 @@ import MailVerdictKit
                 id: "search-with-results", destination: .route(.search(initialQuery: "invoice")),
                 prepare: { _, _ in await loadFixtures() }
             ),
+            byMeaning("search-catching-up", agreed: true, catchingUp: true),
+            byMeaning("search-ai-off", agreed: false, catchingUp: false),
+        ]
+
+        /// A search by meaning the server does not answer: an outage, or the person's own no.
+        private static func byMeaning(_ id: String, agreed: Bool, catchingUp: Bool) -> MVScreenshotEntry {
             MVScreenshotEntry(
-                id: "search-catching-up", destination: .route(.search(initialQuery: "invoice")),
-                prepare: { _, connection in
+                id: id, destination: .route(.search(initialQuery: "invoice")),
+                prepare: { _, _ in
                     MVFixtureURLProtocol.register(method: "POST", path: "/api/embeddings/search", status: 503) {
                         Data(#"{"detail":"semantic_unavailable"}"#.utf8)
                     }
-                    connection.aiProviders.show([
-                        AiProvider(address: "api.openai.com", name: "OpenAI", purposes: ["search"], agreed: false)
-                    ])
-                    SearchFixtures.isCatchingUp = true
+                    MVFixtureURLProtocol.register(method: "GET", path: "/api/me/ai-providers") {
+                        Data(
+                            #"[{"address":"api.openai.com","name":"OpenAI","purposes":["search"],"agreed":\#(agreed)}]"#
+                                .utf8)
+                    }
+                    SearchFixtures.isCatchingUp = catchingUp
                     await loadFixtures()
                     guard let store = SearchFixtures.activeStore else { return }
                     await store.updateContext(SearchContext(mode: .semantic, query: "invoice"))
                 }
-            ),
-        ]
+            )
+        }
 
         @MainActor
         private static func loadFixtures() async {
