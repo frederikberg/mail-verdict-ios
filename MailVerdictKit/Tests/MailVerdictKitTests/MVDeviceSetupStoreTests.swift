@@ -1,0 +1,204 @@
+import PushEnvelope
+import XCTest
+
+@testable import MailVerdictKit
+
+/// The way from a sign-in to the mailbox, against a server that answers as docs/unlock.md says.
+@MainActor
+final class MVDeviceSetupStoreTests: XCTestCase {
+
+    override func tearDown() async throws { MVStubURLProtocol.reset() }
+
+    private func store(_ rig: UnlockRig) -> MVDeviceSetupStore {
+        MVDeviceSetupStore(
+            api: rig.api, keys: rig.store, access: rig.access, serverURL: UnlockRig.origin,
+            serverOrigin: UnlockRig.origin, deviceName: "Mum's iPhone", pollEvery: 0.05)
+    }
+
+    private func issued(_ rig: UnlockRig, mailKey: String?) -> String {
+        let key = mailKey.map { "\"\($0)\"" } ?? "null"
+        let opener = rig.ring.current?.openerId ?? UUID()
+        return #"{"opener_id":"\#(opener)","session":"s1","expires_at":null,"mail_key":\#(key)}"#
+    }
+
+    private func shownKey(_ store: MVDeviceSetupStore) -> MVMailKey? {
+        if case .mailKey(let key) = store.step { return key }
+        return nil
+    }
+
+    /// The phone's way in is on the phone before the server hears of it. Ended in between, the next
+    /// start repeats the request with the same one, and since the Mail Key made with it was never
+    /// seen, it shows a new one instead of letting the person believe they have one.
+    func testASetUpWhoseAnswerWasLostIsRepeatedAndStillShowsAMailKey() async throws {
+        let rig = try UnlockRig(key: nil)
+        rig.state("new")
+        MVStubURLProtocol.stubsByPath["/api/unlock/setup"] = .init(
+            statusCode: 200, headers: [:], body: Data(), failure: .networkConnectionLost)
+        let first = store(rig)
+        await first.start()
+        guard case .failed = first.step else { return XCTFail("\(first.step)") }
+        let kept = try XCTUnwrap(rig.ring.current)
+        XCTAssertEqual(kept.stage, .settingUp)
+
+        rig.answer("/api/unlock/setup", issued(rig, mailKey: nil))
+        rig.answer("/api/unlock/mail-key", #"{"mail_key":"\#(UnlockRig.mailKey)"}"#)
+        let second = store(rig)
+        await second.start()
+        XCTAssertEqual(shownKey(second)?.text, UnlockRig.mailKey)
+        XCTAssertEqual(rig.ring.current?.openerId, kept.openerId)
+        XCTAssertEqual(rig.ring.current?.session, "s1")
+        XCTAssertEqual(rig.access.session, "s1")
+    }
+
+    /// The app ended while the Mail Key was on show: the next start must not lead to the mailbox as
+    /// though it had been saved.
+    func testAMailKeyThatWasNeverKeptIsShownAnewNotSkipped() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key(stage: .showingMailKey))
+        rig.state("set_up")
+        rig.unlocks(session: "s2")
+        rig.answer("/api/unlock/mail-key", #"{"mail_key":"\#(UnlockRig.mailKey)"}"#)
+        let store = store(rig)
+        await store.start()
+        XCTAssertNotNil(shownKey(store))
+        XCTAssertFalse(store.canContinue)
+        store.finishWithMailKey()
+        XCTAssertNotNil(shownKey(store), "nothing leads on before the key was put somewhere")
+        store.savedAsPDF()
+        store.finishWithMailKey()
+        XCTAssertEqual(store.step, .done)
+        XCTAssertEqual(rig.ring.current?.stage, .ready)
+    }
+
+    func testOnlyTheKeyOnShowProvesIt() async throws {
+        let rig = try UnlockRig(key: nil)
+        rig.state("new")
+        rig.answer("/api/unlock/setup", issued(rig, mailKey: UnlockRig.mailKey))
+        // The answer names a way in, which the store checks against its own: let it through once stored.
+        let store = store(rig)
+        store.show(.mailKey(try MVMailKey(typed: UnlockRig.mailKey)))
+        rig.answer("/api/unlock/mail-key/prove", #"{"proven":true}"#)
+        await store.check("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZK")
+        XCTAssertNotNil(store.problem)
+        XCTAssertFalse(store.canContinue)
+        await store.check(UnlockRig.mailKey.lowercased())
+        XCTAssertEqual(store.kept, .proven)
+        store.offeredToPasswords()
+        XCTAssertEqual(store.kept, .proven, "a proven key stays proven")
+    }
+
+    func testAKnownPhoneGoesStraightIn() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key(session: nil))
+        rig.state("set_up")
+        rig.unlocks(session: "s2")
+        let store = store(rig)
+        await store.start()
+        XCTAssertEqual(store.step, .done)
+        XCTAssertEqual(rig.access.session, "s2")
+    }
+
+    /// Removed elsewhere: the secret is dropped and the phone is a new one.
+    func testARemovedPhoneAsksToBeLetInAgain() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key())
+        rig.state("set_up")
+        rig.refuse("/api/unlock", 403, "refused")
+        let store = store(rig)
+        await store.start()
+        XCTAssertEqual(store.step, .choosing)
+        XCTAssertNil(rig.ring.current)
+    }
+
+    /// No answer is no reason to give up a secret that may be the only way in.
+    func testAnUnreachableServerCostsNoWayIn() async throws {
+        let rig = try UnlockRig(key: UnlockRig.key())
+        rig.state("set_up")
+        rig.refuse("/api/unlock", 503, "unreachable")
+        let store = store(rig)
+        await store.start()
+        guard case .failed = store.step else { return XCTFail("\(store.step)") }
+        XCTAssertNotNil(rig.ring.current)
+    }
+
+    func testAnApprovedPhoneComesInWithItsOwnSecret() async throws {
+        let rig = try UnlockRig(key: nil)
+        rig.state("set_up")
+        let id = UUID()
+        rig.answer(
+            "/api/unlock/approvals",
+            #"{"id":"\#(id)","digits":"47","copy":"copy-1","expires_at":"2030-01-01T00:00:00+00:00"}"#)
+        rig.answer("/api/unlock/approvals/\(id.uuidString.lowercased())", #"{"state":"waiting"}"#)
+        let store = store(rig)
+        await store.start()
+        XCTAssertEqual(store.step, .choosing)
+        await store.askAnotherDevice()
+        guard case .waiting(let request) = store.step else { return XCTFail("\(store.step)") }
+        XCTAssertEqual(request.digits, "47")
+        let asked = try XCTUnwrap(rig.ring.current)
+        XCTAssertEqual(asked.stage, .asking)
+        rig.unlocks(session: "s3")
+        rig.answer("/api/unlock/approvals/\(id.uuidString.lowercased())", #"{"state":"approved"}"#)
+        await waitUntil({ store.step == .done }, timeout: 10)
+        XCTAssertEqual(rig.ring.current?.openerId, asked.openerId)
+        XCTAssertEqual(rig.ring.current?.stage, .ready)
+        XCTAssertEqual(rig.ring.current?.session, "s3")
+    }
+
+    func testARefusedPhoneKeepsNothing() async throws {
+        let rig = try UnlockRig(key: nil)
+        rig.state("set_up")
+        let id = UUID()
+        rig.answer(
+            "/api/unlock/approvals",
+            #"{"id":"\#(id)","digits":"47","copy":"copy-1","expires_at":"2030-01-01T00:00:00+00:00"}"#)
+        rig.answer("/api/unlock/approvals/\(id.uuidString.lowercased())", #"{"state":"refused"}"#)
+        let store = store(rig)
+        await store.askAnotherDevice()
+        await waitUntil({ store.step == .notLetIn(expired: false) }, timeout: 10)
+        XCTAssertNil(rig.ring.current)
+    }
+
+    func testAMistypedMailKeyNeverLeavesThePhoneAndAWrongOneIsSaidPlainly() async throws {
+        let rig = try UnlockRig(key: nil)
+        rig.state("set_up")
+        rig.refuse("/api/unlock/devices", 403, "refused")
+        let store = store(rig)
+        store.chooseMailKey()
+        await store.enter(mailKey: "000G4-0R40M-30E20-9185G-R38EH")
+        XCTAssertNotNil(store.problem)
+        XCTAssertTrue(UnlockRig.sent("/api/unlock/devices").isEmpty)
+        await store.enter(mailKey: UnlockRig.mailKey)
+        XCTAssertEqual(store.step, .enteringMailKey(earlier: nil), "the person stays where they typed")
+        XCTAssertTrue(store.problem?.contains("does not open") == true, store.problem ?? "")
+        XCTAssertFalse(rig.signedOut.all.contains { _ in true })
+    }
+
+    /// Started over elsewhere: this phone still opens the mailbox that was set aside, and offers it
+    /// rather than quietly beginning an empty one.
+    func testAPhoneThatOpensAnEarlierMailboxOffersIt() async throws {
+        let earlier = UnlockRig.key(userId: UUID())
+        let rig = try UnlockRig(key: earlier)
+        rig.state("new", parked: earlier.userId)
+        let store = store(rig)
+        await store.start()
+        guard case .reopening(let parked) = store.step else { return XCTFail("\(store.step)") }
+        XCTAssertEqual(parked.id, earlier.userId)
+        XCTAssertTrue(UnlockRig.sent("/api/unlock/setup").isEmpty)
+    }
+
+    /// The store of a phone not unlocked since it started answers nothing, which is not "no way in".
+    func testAStoreThatCannotAnswerSetsNobodyUp() async throws {
+        struct Shut: DeviceKeyStoring {
+            struct Failure: Error {}
+            func ring(serverOrigin: String) throws -> DeviceKeyRing { throw Failure() }
+            func save(_ ring: DeviceKeyRing, serverOrigin: String) throws { throw Failure() }
+            func allRings() throws -> [DeviceKeyRing] { throw Failure() }
+        }
+        let rig = try UnlockRig(key: nil)
+        rig.state("new")
+        let store = MVDeviceSetupStore(
+            api: rig.api, keys: Shut(), access: rig.access, serverURL: UnlockRig.origin,
+            serverOrigin: UnlockRig.origin, deviceName: "iPhone")
+        await store.start()
+        guard case .failed = store.step else { return XCTFail("\(store.step)") }
+        XCTAssertTrue(UnlockRig.sent("/api/unlock/setup").isEmpty)
+    }
+}

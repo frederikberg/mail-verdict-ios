@@ -58,6 +58,16 @@ public enum MVLiveInvalidation: Sendable, Equatable {
     /// An assistant event whose payload did not decode: whoever shows that chat (or, without a
     /// chat id, every chat) reads again rather than missing the change.
     case assistantStale(chatId: UUID?)
+    /// `keys.changed`: the server lost this person's keys, or has them again. `LiveEventHub` acts on
+    /// both itself: it unlocks, and has every store read again.
+    case keysChanged(locked: Bool)
+    /// `keys.wanted`: the server still works, but would like the keys from a device before it needs
+    /// them. `LiveEventHub` unlocks quietly.
+    case keysWanted
+    /// `devices.approval`: another device asks to be let in.
+    case deviceAsksToBeLetIn(UUID?)
+    /// `devices.changed`: the person's devices, Mail Key or agent keys changed.
+    case devicesChanged
     /// Every event name this app has no effect for — `pipeline.*`. Carrying the name rather than
     /// discarding it keeps this a decision a test can see, not a silent drop.
     case ignored(SSEEventName)

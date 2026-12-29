@@ -1,4 +1,5 @@
 import Foundation
+import PushEnvelope
 
 // URLSession and friends live in FoundationNetworking on Linux, where the free CI runner builds
 // this package. On Apple platforms the module does not exist and Foundation already has them.
@@ -70,10 +71,13 @@ public final class MVSseClient {
     private let callbacks: Callbacks
     private let credentialRefresher: (any MVCredentialRefreshing)?
     private let onAuthenticationFailure: (@MainActor @Sendable () -> Void)?
+    private let deviceAccess: MVDeviceAccess?
     /// Whether the last refusal was answered with a token refresh that has not yet been proven by
     /// a connection. A second refusal after one means the new token is refused too, and the
     /// session is over rather than something to refresh again.
     private var refreshedAfterRefusal = false
+    /// The same for a refusal answered by unlocking: a second one in a row waits out the backoff.
+    private var reopenedAfterDeviceRefusal = false
 
     /// The last record id this client has seen, sent back as `Last-Event-ID` on reconnect so the
     /// server can replay anything missed — or answer `resync` when the gap is too large to
@@ -118,7 +122,8 @@ public final class MVSseClient {
         callbacks: Callbacks,
         urlSessionConfiguration: URLSessionConfiguration = .default,
         credentialRefresher: (any MVCredentialRefreshing)? = nil,
-        onAuthenticationFailure: (@MainActor @Sendable () -> Void)? = nil
+        onAuthenticationFailure: (@MainActor @Sendable () -> Void)? = nil,
+        deviceAccess: MVDeviceAccess? = nil
     ) {
         self.accountId = accountId
         self.requestFactory = requestFactory
@@ -126,6 +131,7 @@ public final class MVSseClient {
         self.urlSessionConfiguration = urlSessionConfiguration
         self.credentialRefresher = credentialRefresher
         self.onAuthenticationFailure = onAuthenticationFailure
+        self.deviceAccess = deviceAccess
     }
 
     /// Names what this stream is being kept open for. Once set, the stream closes and stops
@@ -276,6 +282,7 @@ public final class MVSseClient {
                 switch event {
                 case .connected:
                     refreshedAfterRefusal = false
+                    reopenedAfterDeviceRefusal = false
                     connectionOpenedAt = Date()
                     lastEventTime = Date()
                     callbacks.onConnected()
@@ -300,7 +307,15 @@ public final class MVSseClient {
             }
         } catch {
             guard Self.shouldReconnectAfterStreamEnded(cancelled: Task.isCancelled, stopped: stopped) else { return }
-            if let credentialRefresher, case MVHttpByteStream.StreamError.unexpectedStatus(let status) = error,
+            let refusal = error as? MVHttpByteStream.StreamError
+            if let deviceAccess, refusal == .deviceRequired || refusal == .unexpectedStatus(423) {
+                let session = request.value(forHTTPHeaderField: MVRequestFactory.deviceSessionField)
+                let outcome =
+                    refusal == .deviceRequired
+                    ? await deviceAccess.renewSession(afterRefusalOf: session)
+                    : await deviceAccess.unlock(noticedLocked: true)
+                await handleDeviceRefusal(outcome, generation: attempt)
+            } else if let credentialRefresher, case MVHttpByteStream.StreamError.unexpectedStatus(let status) = error,
                 status == 401 || status == 403
             {
                 await handleRefusal(by: credentialRefresher, token: request.mvBearerToken, generation: attempt)
@@ -335,6 +350,20 @@ public final class MVSseClient {
         case .unavailable:
             handleDisconnect(generation: attempt)
         }
+    }
+
+    /// Unlocked, the stream opens again at once. Otherwise the ordinary backoff asks again, which is
+    /// also what keeps unlocking a server that could not be reached while the app is open.
+    private func handleDeviceRefusal(_ outcome: UnlockOutcome, generation attempt: UInt64) async {
+        guard attempt == generation, !stopped else { return }
+        guard case .unlocked = outcome, !reopenedAfterDeviceRefusal else {
+            reopenedAfterDeviceRefusal = false
+            handleDisconnect(generation: attempt)
+            return
+        }
+        reopenedAfterDeviceRefusal = true
+        callbacks.onDisconnected()
+        scheduleAttempt(delayNanos: 0)
     }
 
     /// Whether the read loop ending unexpectedly should trigger a reconnect. `cancelled` is the

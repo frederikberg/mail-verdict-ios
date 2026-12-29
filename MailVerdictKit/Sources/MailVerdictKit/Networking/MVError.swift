@@ -74,6 +74,22 @@ public enum MVError: Error, Equatable {
     /// What a signed-out device is told, whichever screen the refusal reached first.
     public static let deviceRevokedMessage = "This device was signed out"
 
+    /// The server holds no keys of this person until one of their devices unlocks it, which this app
+    /// does by itself (`MVDeviceAccess`). Nothing is lost and nothing was refused.
+    public var isLocked: Bool {
+        if case .detail("locked", 423) = self { return true }
+        return false
+    }
+
+    /// The sign-in is fine, but the request carried no device session that counts.
+    public var isDeviceRequired: Bool {
+        if case .detail("device_required", 403) = self { return true }
+        return false
+    }
+
+    /// Stands for a server that could not be unlocked just now.
+    static let catchingUp = MVError.detail("locked", statusCode: 423)
+
     /// Whether the app should treat this as the end of the session: a rejected credential, or a
     /// disabled user.
     public var endsSession: Bool { isAuthenticationFailure || isDisabled }
@@ -86,6 +102,8 @@ public enum MVError: Error, Equatable {
     /// disclosure, never as the line shown by default.
     public var userMessage: String {
         if isDeviceRevoked { return Self.deviceRevokedMessage }
+        if isLocked { return "MailVerdict is catching up. This continues by itself in a moment." }
+        if isDeviceRequired { return "Open MailVerdict on this iPhone to go on." }
         switch self {
         case let .detail(text, _): return text
         case let .http(code, reason): return "HTTP \(code): \(reason)"

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PushEnvelope
 
 // URLSession and friends live in FoundationNetworking on Linux, where the free CI runner builds
 // this package. On Apple platforms the module does not exist and Foundation already has them.
@@ -93,6 +94,7 @@ public final class LiveEventHub {
     @ObservationIgnored private var visibleStateTask: Task<Void, Never>?
 
     private let sseClient: MVSseClient
+    private let deviceAccess: MVDeviceAccess?
     private var pending: [MVLiveEvent] = []
     private let now: @Sendable () -> Date
     private var flushTask: Task<Void, Never>?
@@ -124,9 +126,11 @@ public final class LiveEventHub {
         urlSessionConfiguration: URLSessionConfiguration = .default,
         credentialRefresher: (any MVCredentialRefreshing)? = nil,
         onAuthenticationFailure: (@MainActor @Sendable () -> Void)? = nil,
+        deviceAccess: MVDeviceAccess? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.now = now
+        self.deviceAccess = deviceAccess
         let box = HubBox()
         self.sseClient = MVSseClient(
             accountId: accountId,
@@ -139,7 +143,8 @@ public final class LiveEventHub {
             ),
             urlSessionConfiguration: urlSessionConfiguration,
             credentialRefresher: credentialRefresher,
-            onAuthenticationFailure: onAuthenticationFailure
+            onAuthenticationFailure: onAuthenticationFailure,
+            deviceAccess: deviceAccess
         )
         box.hub = self
         // Nothing but this hub reads the stream, and nothing but this hub can close it: a hub that
@@ -187,6 +192,13 @@ public final class LiveEventHub {
         }
         guard connectionState == .reconnecting else { return }
         sseClient.retryNow()
+    }
+
+    /// The server has this person's keys again: every store reads again, whatever it drew from a saved
+    /// copy or could not draw at all while it was locked.
+    public func readEverythingAgain() {
+        deliver([MVLiveEvent(.resync, arrivedAt: now())])
+        networkPathRestored()
     }
 
     private func updateVisibleState() {
@@ -244,6 +256,15 @@ public final class LiveEventHub {
         switch event.invalidation {
         case .mailNew, .mailUpdated, .mailDeleted, .folderSynced:
             pending.append(event)
+        case .keysChanged(let locked):
+            deliver([event])
+            if locked {
+                Task { [deviceAccess] in await deviceAccess?.unlock(noticedLocked: true) }
+            } else {
+                readEverythingAgain()
+            }
+        case .keysWanted:
+            Task { [deviceAccess] in await deviceAccess?.unlock() }
         default:
             deliver([event])
         }
@@ -365,6 +386,14 @@ public final class LiveEventHub {
             return mapAssistant(name, data: record.data)
         case .assistantNotes:
             return .assistantNotes
+        case .keysChanged:
+            return .keysChanged(locked: json.bool("locked") ?? true)
+        case .keysWanted:
+            return .keysWanted
+        case .devicesApproval:
+            return .deviceAsksToBeLetIn(json.uuid("id"))
+        case .devicesChanged:
+            return .devicesChanged
         case .pipelineDocumentChanged, .pipelineNotify, .pipelineRunFinished:
             return .ignored(name)
         }

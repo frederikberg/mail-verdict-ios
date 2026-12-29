@@ -19,6 +19,9 @@ final class MVHttpByteStream: NSObject, URLSessionDataDelegate, @unchecked Senda
 
     enum StreamError: Error, Equatable {
         case unexpectedStatus(Int)
+        /// The app's own 403 for a request without a device session that counts. Told apart from the
+        /// login proxy's, which is about the token, by its body.
+        case deviceRequired
     }
 
     /// `.connected` is yielded once, the moment the response's status is validated — always
@@ -42,6 +45,8 @@ final class MVHttpByteStream: NSObject, URLSessionDataDelegate, @unchecked Senda
     /// in `cancel()`/`finish(throwing:)`, so whichever of the two runs first is the only one that
     /// actually invalidates.
     private var session: URLSession?
+    /// What a 403 said so far; `nil` while the response is no 403.
+    private var refusalBody: Data?
 
     override init() {}
 
@@ -82,6 +87,13 @@ final class MVHttpByteStream: NSObject, URLSessionDataDelegate, @unchecked Senda
         _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
+        if (response as? HTTPURLResponse)?.statusCode == 403 {
+            lock.lock()
+            refusalBody = Data()
+            lock.unlock()
+            completionHandler(.allow)
+            return
+        }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
             finish(throwing: StreamError.unexpectedStatus(status))
@@ -98,12 +110,27 @@ final class MVHttpByteStream: NSObject, URLSessionDataDelegate, @unchecked Senda
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.lock()
         let continuation = self.continuation
+        refusalBody?.append(data)
+        let refusedSize = refusalBody?.count
         lock.unlock()
+        if let refusedSize {
+            // The app's own refusal is a few bytes; a login page need not be read to its end.
+            if refusedSize > 4096 { finish(throwing: StreamError.unexpectedStatus(403)) }
+            return
+        }
         continuation?.yield(.chunk(data))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        finish(throwing: error)
+        lock.lock()
+        let refusal = refusalBody
+        lock.unlock()
+        guard let refusal else {
+            finish(throwing: error)
+            return
+        }
+        let isOurs = MVError.from(statusCode: 403, body: refusal).isDeviceRequired
+        finish(throwing: isOurs ? StreamError.deviceRequired : StreamError.unexpectedStatus(403))
     }
 
     /// Refuses every redirect, the same rule `MVRedirectGuard` applies to ordinary REST calls —

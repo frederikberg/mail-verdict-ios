@@ -138,6 +138,10 @@ public enum MVCalendarCapsule {
         switch reachability {
         case .offline: state = "Offline"
         case .serverUnreachable: state = "Server unreachable"
+        case .catchingUp(_, let locked):
+            guard let text = reachability.stateText() else { return nil }
+            guard locked, waiting > 0 else { return text }
+            return "\(text) · \(waiting) unsent"
         case .online:
             guard serverUnreachable else { return nil }
             state = "Server unreachable"

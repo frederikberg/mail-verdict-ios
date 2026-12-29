@@ -22,6 +22,9 @@ public struct MVRequestFactory: Sendable {
     private let baseURL: URL
     private let deviceName: String
     private let authProvider: @Sendable () -> MVOidcTokens?
+    private let deviceSession: @Sendable () -> String?
+
+    static let deviceSessionField = "X-Device-Session"
 
     /// - Parameter deviceName: the user-visible name of this device, sent on every request so the
     ///   server's list of signed-in devices can show which one a session belongs to.
@@ -29,10 +32,13 @@ public struct MVRequestFactory: Sendable {
     ///   takes effect on the next request without rebuilding the client. `nil` sends no
     ///   credential: only the public `GET /api/auth/config` and `GET /api/health` are asked
     ///   that way.
+    /// - Parameter deviceSession: the second proof, read at send time like the first. `nil` where
+    ///   there is none yet: signing in and setting this phone up are asked without.
     public init(
         baseURL rawBaseURL: String,
         deviceName: String,
-        authProvider: @escaping @Sendable () -> MVOidcTokens?
+        authProvider: @escaping @Sendable () -> MVOidcTokens?,
+        deviceSession: @escaping @Sendable () -> String? = { nil }
     ) throws {
         let trimmed = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw ConfigurationError.emptyBaseURL }
@@ -51,6 +57,7 @@ public struct MVRequestFactory: Sendable {
         self.baseURL = normalizedURL
         self.deviceName = MVDeviceName.header(for: deviceName)
         self.authProvider = authProvider
+        self.deviceSession = deviceSession
     }
 
     public func makeRequest(
@@ -88,6 +95,9 @@ public struct MVRequestFactory: Sendable {
         request.setValue(deviceName, forHTTPHeaderField: MVDeviceName.headerField)
         if let tokens = authProvider(), !tokens.accessToken.isEmpty {
             request.setValue("Bearer \(tokens.accessToken)", forHTTPHeaderField: "Authorization")
+        }
+        if let session = deviceSession() {
+            request.setValue(session, forHTTPHeaderField: Self.deviceSessionField)
         }
         if let contentType {
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")

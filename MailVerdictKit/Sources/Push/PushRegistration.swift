@@ -1,4 +1,5 @@
 import Foundation
+import PushEnvelope
 
 /// What this install has told one server about itself, and what it means to tell it next.
 ///
@@ -94,11 +95,6 @@ public enum PushServerOrigin {
     /// `scheme://host[:port]`, lowercased — the one key a server's push state is filed under, so a
     /// trailing slash or a path on the configured URL never makes the same server look new.
     public static func origin(of backendURL: String) -> String? {
-        guard let components = URLComponents(string: backendURL.trimmingCharacters(in: .whitespaces)),
-            let scheme = components.scheme?.lowercased(), let host = components.host?.lowercased(), !host.isEmpty
-        else {
-            return nil
-        }
-        return components.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+        ServerOrigin.of(backendURL)
     }
 }
