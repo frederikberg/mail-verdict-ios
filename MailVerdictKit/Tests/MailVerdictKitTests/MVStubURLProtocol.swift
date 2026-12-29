@@ -30,6 +30,7 @@ final class MVStubURLProtocol: URLProtocol {
     nonisolated(unsafe) private static var _stub: Stub?
     nonisolated(unsafe) private static var _stubsByPath: [String: Stub] = [:]
     nonisolated(unsafe) private static var _queue: [Stub] = []
+    nonisolated(unsafe) private static var _queuesByPath: [String: [Stub]] = [:]
     nonisolated(unsafe) private static var _finishedCount = 0
     nonisolated(unsafe) private static var _capturedRequest: URLRequest?
     nonisolated(unsafe) private static var _capturedRequests: [URLRequest] = []
@@ -54,6 +55,13 @@ final class MVStubURLProtocol: URLProtocol {
     static var queue: [Stub] {
         get { lock.lock(); defer { lock.unlock() }; return _queue }
         set { lock.lock(); defer { lock.unlock() }; _queue = newValue }
+    }
+
+    /// `queue` for one path: what a late request of an earlier test cannot take from this one.
+    static func answerNext(_ path: String, with stubs: [Stub]) {
+        lock.lock()
+        defer { lock.unlock() }
+        _queuesByPath[path] = stubs
     }
 
     /// Per-path answers, consulted before `stub`, for a test whose code asks several routes.
@@ -90,6 +98,7 @@ final class MVStubURLProtocol: URLProtocol {
         lock.lock()
         _stubsByPath = [:]
         _queue = []
+        _queuesByPath = [:]
         _finishedCount = 0
         _capturedRequests = []
         _requestTimes = []
@@ -120,7 +129,11 @@ final class MVStubURLProtocol: URLProtocol {
         Self.lock.unlock()
 
         Self.lock.lock()
-        let queued = Self._queue.isEmpty ? nil : Self._queue.removeFirst()
+        let path = request.url?.path ?? ""
+        let queued =
+            Self._queuesByPath[path]?.isEmpty == false
+            ? Self._queuesByPath[path]?.removeFirst()
+            : Self._queue.isEmpty ? nil : Self._queue.removeFirst()
         Self.lock.unlock()
         guard let stub = queued ?? Self.stubsByPath[request.url?.path ?? ""] ?? Self.stub, let url = request.url else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))

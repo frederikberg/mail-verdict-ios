@@ -111,8 +111,8 @@ public struct DeviceApprovalRequest: Decodable, Sendable, Equatable {
 }
 
 struct DeviceApprovalState: Decodable, Sendable {
-    enum State: String, Decodable, Sendable { case waiting, approved, refused, expired }
-    let state: State
+    enum Outcome: String, Decodable, Sendable { case waiting, approved, refused, expired }
+    let state: Outcome
 }
 
 /// Another device that asks to be let in. `copy` names the copy of the key service both secrets

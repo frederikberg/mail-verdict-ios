@@ -141,6 +141,10 @@ jobs:
 
           grep -q 'UIBackgroundModes' /tmp/built-info.txt \
             || { echo '::error::app Info.plist has no UIBackgroundModes — silent pushes never reach the app'; cat /tmp/built-info.txt; exit 1; }
+          for key in NSFaceIDUsageDescription NSCameraUsageDescription; do
+            grep -q "$key" /tmp/built-info.txt \
+              || { echo "::error::app Info.plist has no $key — asking for it ends the app"; cat /tmp/built-info.txt; exit 1; }
+          done
           grep -q 'remote-notification' /tmp/built-info.txt \
             || { echo '::error::UIBackgroundModes does not contain remote-notification'; cat /tmp/built-info.txt; exit 1; }
           grep -q '"fetch"' /tmp/built-info.txt \

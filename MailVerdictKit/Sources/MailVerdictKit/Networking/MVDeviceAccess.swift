@@ -17,7 +17,7 @@ public enum MVDeviceAccessEvent: Sendable, Equatable {
 /// Single-flight: however many requests find the server locked at once, it is unlocked once and all
 /// of them go on. The session is read synchronously, at send time, by `MVRequestFactory`.
 public final class MVDeviceAccess: Sendable {
-    private let state: State
+    private let worker: Worker
     private let serverOrigin: String
     private let store: any DeviceKeyStoring
 
@@ -33,28 +33,28 @@ public final class MVDeviceAccess: Sendable {
     ) {
         self.serverOrigin = serverOrigin
         self.store = store
-        state = State(
+        worker = Worker(
             serverOrigin: serverOrigin, store: store, unlocker: unlocker, renewsSession: renewsSession,
             holder: SessionHolder((try? store.ring(serverOrigin: serverOrigin))?.current?.session), onEvent: onEvent)
     }
 
-    public var session: String? { state.holder.session }
+    public var session: String? { worker.holder.session }
 
     /// Unlocks. `noticedLocked` when the server said it is locked, which is what the person may see;
     /// without it this is the quiet precaution after a wake.
     @discardableResult
     public func unlock(noticedLocked: Bool = false) async -> UnlockOutcome {
-        await state.unlock(noticedLocked: noticedLocked)
+        await worker.unlock(noticedLocked: noticedLocked)
     }
 
     /// `unlock` for a caller that cannot wait: `nil` once `seconds` have passed, while the unlocking
     /// itself goes on.
     func unlock(noticedLocked: Bool, waitingAtMost seconds: TimeInterval) async -> UnlockOutcome? {
         let first = FirstAnswer()
-        let state = state
+        let worker = worker
         return await withCheckedContinuation { continuation in
             first.set(continuation)
-            Task { first.answer(await state.unlock(noticedLocked: noticedLocked)) }
+            Task { first.answer(await worker.unlock(noticedLocked: noticedLocked)) }
             Task {
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 first.answer(nil)
@@ -65,15 +65,15 @@ public final class MVDeviceAccess: Sendable {
     /// The server did not count `refused` as a session. Answers `.unlocked` when another one is in
     /// place, which the request may be repeated with.
     func renewSession(afterRefusalOf refused: String?) async -> UnlockOutcome {
-        await state.renewSession(afterRefusalOf: refused)
+        await worker.renewSession(afterRefusalOf: refused)
     }
 
     /// Unlocks with the way in set-up just stored and takes a session for it.
-    func comeIn() async -> UnlockOutcome { await state.newSession() }
+    func comeIn() async -> UnlockOutcome { await worker.newSession() }
 
     /// Takes over what set-up stored.
     public func reload() {
-        state.holder.session = (try? store.ring(serverOrigin: serverOrigin))?.current?.session
+        worker.holder.session = (try? store.ring(serverOrigin: serverOrigin))?.current?.session
     }
 
     private final class SessionHolder: @unchecked Sendable {
@@ -103,7 +103,7 @@ public final class MVDeviceAccess: Sendable {
         }
     }
 
-    private actor State {
+    private actor Worker {
         let serverOrigin: String
         let store: any DeviceKeyStoring
         let unlocker: KeyUnlocker

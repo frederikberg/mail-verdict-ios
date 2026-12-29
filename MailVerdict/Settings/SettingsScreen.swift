@@ -29,6 +29,12 @@ struct SettingsScreen: View {
                 )
             }
 
+            Section {
+                NavigationLink("Security", value: Route.security).accessibilityIdentifier("settings-security")
+            } footer: {
+                Text("Your devices, your Mail Key and the ways back in.")
+            }
+
             Section("Mail") {
                 if let accountOrderStore, accountOrderStore.accounts.count >= 2 {
                     NavigationLink("Account Order", value: Route.accountOrder)

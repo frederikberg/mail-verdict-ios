@@ -40,10 +40,10 @@ struct ProvenBody: Encodable, Sendable {
     var purpose: String?
 }
 
-private struct MailKeyBody: Encodable { let mail_key: String }
-private struct LabelBody: Encodable { let label: String }
-private struct ConfirmBody: Encodable { let confirm = true }
-private struct MailKeyAnswer: Decodable { let mail_key: String }
+struct MailKeyPayload: Codable {
+    let mailKey: String
+    enum CodingKeys: String, CodingKey { case mailKey = "mail_key" }
+}
 
 extension MVApiClient {
     private static let unlockPath = "/api/unlock"
@@ -66,7 +66,7 @@ extension MVApiClient {
         try await send(path: "\(Self.unlockPath)/approvals", method: "POST", body: Self.encodeBody(body))
     }
 
-    func approvalState(id: UUID) async throws -> DeviceApprovalState.State {
+    func approvalState(id: UUID) async throws -> DeviceApprovalState.Outcome {
         let answer: DeviceApprovalState = try await send(path: "\(Self.unlockPath)/approvals/\(id.mvPath)")
         return answer.state
     }
@@ -85,7 +85,7 @@ extension MVApiClient {
 
     func startOver() async throws {
         try await sendNoContent(
-            path: "\(Self.unlockPath)/start-over", method: "POST", body: Self.encodeBody(ConfirmBody()))
+            path: "\(Self.unlockPath)/start-over", method: "POST", body: Self.encodeBody(["confirm": true]))
     }
 
     func openParked(id: UUID, with wayIn: SealedWayIn) async throws {
@@ -96,7 +96,7 @@ extension MVApiClient {
     func openParked(id: UUID, mailKey: String) async throws {
         try await sendNoContent(
             path: "\(Self.unlockPath)/parked/\(id.mvPath)/open", method: "POST",
-            body: Self.encodeBody(MailKeyBody(mail_key: mailKey)))
+            body: Self.encodeBody(MailKeyPayload(mailKey: mailKey)))
     }
 
     // MARK: From a set-up device
@@ -117,7 +117,7 @@ extension MVApiClient {
     func renameSetUpDevice(id: UUID, label: String) async throws {
         try await sendNoContent(
             path: "\(Self.unlockPath)/devices/\(id.mvPath)", method: "PATCH",
-            body: Self.encodeBody(LabelBody(label: label)))
+            body: Self.encodeBody(["label": label]))
     }
 
     func removeSetUpDevice(id: UUID) async throws {
@@ -130,15 +130,15 @@ extension MVApiClient {
     }
 
     func makeMailKey(proof: SealedWayIn) async throws -> String {
-        let answer: MailKeyAnswer = try await send(
+        let answer: MailKeyPayload = try await send(
             path: "\(Self.unlockPath)/mail-key", method: "POST", body: Self.encodeBody(ProvenBody(proof: proof)))
-        return answer.mail_key
+        return answer.mailKey
     }
 
     func proveMailKey(_ mailKey: String) async throws {
         try await sendNoContent(
             path: "\(Self.unlockPath)/mail-key/prove", method: "POST",
-            body: Self.encodeBody(MailKeyBody(mail_key: mailKey)))
+            body: Self.encodeBody(MailKeyPayload(mailKey: mailKey)))
     }
 
     func listAgentKeys() async throws -> [AgentKey] { try await send(path: "\(Self.unlockPath)/agent-keys") }

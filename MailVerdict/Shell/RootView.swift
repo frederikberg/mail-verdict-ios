@@ -23,6 +23,10 @@ struct RootView: View {
             SignInView(environment: environment, reason: .firstLaunch)
         case .tokenRejected:
             SignInView(environment: environment, reason: .rejected(environment.lastAuthFailure))
+        case .settingUpDevice:
+            if let store = environment.deviceSetup {
+                DeviceSetupScreen(environment: environment, store: store).id(ObjectIdentifier(store))
+            }
         case .ready:
             if let connection = environment.connection {
                 ConnectedShell(environment: environment, connection: connection)
@@ -55,6 +59,7 @@ private struct ConnectedShell: View {
                     }
             }
             .modifier(CalendarQuickSheetPresenter(environment: environment, connection: connection))
+            .modifier(LetDeviceInPresenter(environment: environment, connection: connection))
             .onChange(of: environment.navigationPath) { _, path in
                 // A path someone set to an area's root shows that area rather than pushing it.
                 if let normalized = environment.shell.normalized(path) {
@@ -138,6 +143,8 @@ private struct ConnectedShell: View {
                     "fixture target '\(targetId)': navigationPath set to \(environment.navigationPath)")
             case .compose(let intent):
                 environment.presentedCompose = intent
+            case .deviceSetup:
+                environment.showDeviceSetupForScreenshot()
             }
         }
     #endif
@@ -191,6 +198,8 @@ private struct ConnectedShell: View {
             IdentitiesScreen(accountId: accountId, environment: environment, connection: connection)
         case .rules:
             RulesScreen(environment: environment, connection: connection)
+        case .security:
+            SecurityScreen(environment: environment, connection: connection)
         case .accessKeys:
             AccessKeysScreen(environment: environment, connection: connection)
         case .assistant:

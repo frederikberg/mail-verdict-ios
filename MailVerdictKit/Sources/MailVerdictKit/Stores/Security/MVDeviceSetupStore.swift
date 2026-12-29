@@ -45,6 +45,8 @@ public final class MVDeviceSetupStore {
     }
 
     public private(set) var step: Step = .checking
+    /// Who is signed in, as the password manager files the Mail Key.
+    public private(set) var account: String?
     public private(set) var kept: Kept?
     /// A button is waiting for the server.
     public private(set) var isBusy = false
@@ -85,6 +87,7 @@ public final class MVDeviceSetupStore {
 
     private func goOn(offeringEarlier: Bool) async throws {
         let state = try await api.getUnlockState()
+        await loadAccount()
         let ring = try readRing()
         if state.person == .setUp, let key = ring.key(ofUser: state.userId) {
             try await comeIn(with: key)
@@ -98,6 +101,11 @@ public final class MVDeviceSetupStore {
             // recognises.
             try await setUp(state.userId, in: ring)
         }
+    }
+
+    private func loadAccount() async {
+        guard account == nil, let me = try? await api.getMe() else { return }
+        account = me.email ?? me.displayName
     }
 
     /// Uses a secret this phone already holds.
@@ -213,6 +221,7 @@ public final class MVDeviceSetupStore {
     public func openEarlier(_ parked: UnlockState.Parked) {
         problem = nil
         step = .enteringMailKey(earlier: parked)
+        Task { await loadAccount() }
     }
 
     public func chooseAgain() {
@@ -404,6 +413,7 @@ public final class MVDeviceSetupStore {
     #if DEBUG
         /// A fixture run's way to a step the server would lead to.
         public func show(_ step: Step, kept: Kept? = nil, problem: String? = nil) {
+            account = "mum@example.com"
             self.step = step
             self.kept = kept
             self.problem = problem

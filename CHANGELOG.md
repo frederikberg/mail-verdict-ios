@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- This iPhone has its own way into your mailbox. After a restart that locked the server it unlocks it
+  by itself: when the app opens, on a silent push, or from a notification that then says how it went.
+- First set-up with your Mail Key: saved in Passwords or as a PDF with a code to scan.
+- A new iPhone is let in from another device by two digits, or by the Mail Key, filled in or scanned.
+  Letting another device in asks for Face ID.
+- Settings > Security: your ways back in, your devices, the Mail Key, agent keys, and who unlocked the
+  server after a restart. A lost device is removed with all locks changed.
+- While the server catches up, lists show what is saved on the phone and say since when.
+
+### Changed
+
+- The app needs MailVerdict 11 on the server.
+
 ## [0.29.9] - 2026-12-26
 
 ### Changed
