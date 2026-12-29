@@ -36,8 +36,13 @@ extension MVApiClient {
         try await send(path: "/api/me/access-keys")
     }
 
-    /// Ends one of the caller's sign-ins; the current one included, whose next request is then
-    /// refused.
+    /// Ends the sign-in making the request, whose next request is then refused. A sign-in alone may ask
+    /// it, so it still works once the device session has ended.
+    public func revokeCurrentSignIn() async throws {
+        let _: MVSignIn = try await send(path: "/api/me/sign-ins/current/revoke", method: "POST")
+    }
+
+    /// Ends one of the caller's sign-ins, and removes the device it belongs to.
     public func revokeOwnSignIn(id: UUID) async throws {
         let _: MVSignIn = try await send(path: "/api/me/sign-ins/\(id)/revoke", method: "POST")
     }

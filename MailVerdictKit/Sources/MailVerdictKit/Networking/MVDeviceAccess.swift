@@ -7,7 +7,7 @@ public enum MVDeviceAccessEvent: Sendable, Equatable {
     case locked
     /// It has them again.
     case unlocked
-    /// This phone has no way in any more, or none yet: set-up decides what comes next.
+    /// This phone has no way into the mailbox in use, or none any more: set-up decides what comes next.
     case refused
 }
 
@@ -67,6 +67,14 @@ public final class MVDeviceAccess: Sendable {
     func renewSession(afterRefusalOf refused: String?) async -> UnlockOutcome {
         await worker.renewSession(afterRefusalOf: refused)
     }
+
+    /// How many sessions in a row the server may turn down before this phone stops asking for another.
+    /// The first may be an older one the store still held; the second was issued on the spot.
+    static let renewals = 2
+
+    /// The server issues sessions for this phone's way in and counts none of them: the way in belongs to
+    /// a mailbox the person set aside on another device.
+    func sessionsDoNotCount() async { await worker.sessionsDoNotCount() }
 
     /// Unlocks with the way in set-up just stored and takes a session for it.
     func comeIn() async -> UnlockOutcome { await worker.newSession() }
@@ -151,6 +159,8 @@ public final class MVDeviceAccess: Sendable {
             }
             return await newSession()
         }
+
+        func sessionsDoNotCount() { onEvent(.refused) }
 
         func newSession() async -> UnlockOutcome {
             if let renewing { return await renewing.value }

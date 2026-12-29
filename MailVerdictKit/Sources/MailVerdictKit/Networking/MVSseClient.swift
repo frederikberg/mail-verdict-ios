@@ -78,6 +78,8 @@ public final class MVSseClient {
     private var refreshedAfterRefusal = false
     /// The same for a refusal answered by unlocking: a second one in a row waits out the backoff.
     private var reopenedAfterDeviceRefusal = false
+    /// How many sessions in a row the stream was refused with.
+    private var refusedSessions = 0
 
     /// The last record id this client has seen, sent back as `Last-Event-ID` on reconnect so the
     /// server can replay anything missed — or answer `resync` when the gap is too large to
@@ -283,6 +285,7 @@ public final class MVSseClient {
                 case .connected:
                     refreshedAfterRefusal = false
                     reopenedAfterDeviceRefusal = false
+                    refusedSessions = 0
                     connectionOpenedAt = Date()
                     lastEventTime = Date()
                     callbacks.onConnected()
@@ -309,6 +312,13 @@ public final class MVSseClient {
             guard Self.shouldReconnectAfterStreamEnded(cancelled: Task.isCancelled, stopped: stopped) else { return }
             let refusal = error as? MVHttpByteStream.StreamError
             if let deviceAccess, refusal == .deviceRequired || refusal == .unexpectedStatus(423) {
+                refusedSessions = refusal == .deviceRequired ? refusedSessions + 1 : 0
+                if refusedSessions > MVDeviceAccess.renewals {
+                    refusedSessions = 0
+                    await deviceAccess.sessionsDoNotCount()
+                    handleDisconnect(generation: attempt)
+                    return
+                }
                 let session = request.value(forHTTPHeaderField: MVRequestFactory.deviceSessionField)
                 let outcome =
                     refusal == .deviceRequired

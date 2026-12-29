@@ -32,6 +32,8 @@ final class AppEnvironment {
     private(set) var connection: Connection?
     /// The token set the connection sends, kept so a sign-out can revoke it as it is by then.
     private var tokenHolder: MVOidcTokenHolder?
+    /// What speaks for the sign-in held now, during set-up as well, so that a sign-out ends it from there too.
+    private var apiClient: MVApiClient?
     /// The way from the sign-in to a phone that has its own way in; there while the gate is
     /// `.settingUpDevice`.
     private(set) var deviceSetup: MVDeviceSetupStore?
@@ -231,6 +233,7 @@ final class AppEnvironment {
         connection = nil
         deviceSetup = nil
         deviceAccess = nil
+        apiClient = nil
         tokenHolder = nil
         finishSignOut(holder: holder, server: nil, subscriptionId: nil)
         lastAuthFailure = detail
@@ -242,7 +245,7 @@ final class AppEnvironment {
     /// the session at the provider. Offline, the phone is signed out all the same.
     func signOut() {
         let holder = tokenHolder
-        let server = connection.map { ServerSignOut(api: $0.apiClient) }
+        let server = apiClient.map { ServerSignOut(api: $0) }
         let subscriptionId = PushRecordStore().load(serverOrigin: pushServerOrigin)?.subscriptionId
         connection?.liveEventHub.disconnect()
         connection?.intentLedger.stop()
@@ -262,6 +265,7 @@ final class AppEnvironment {
         connection = nil
         deviceSetup = nil
         deviceAccess = nil
+        apiClient = nil
         tokenHolder = nil
         finishSignOut(holder: holder, server: server, subscriptionId: subscriptionId)
         lastAuthFailure = nil
@@ -481,6 +485,7 @@ final class AppEnvironment {
             },
             credentialRefresher: refresher, deviceAccess: access)
         deviceAccess = access
+        apiClient = client
 
         if afterSignIn || needsDeviceSetup {
             beginDeviceSetup(client: client, access: access)
