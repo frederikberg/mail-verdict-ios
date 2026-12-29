@@ -26,9 +26,26 @@ import MailVerdictKit
                     environment.focusesComposerOf = AssistantFixtureCorpus.chatId
                     try? await Task.sleep(for: .milliseconds(2000))
                 }),
+            // Each kind of card a person answers, with its buttons in view.
+            card("assistant-chat-approve", item: 5),
+            card("assistant-chat-send", item: 6),
+            card("assistant-chat-rule", item: 7),
             MVScreenshotEntry(id: "assistant-setup", destination: .route(.assistantSetup)),
             MVScreenshotEntry(id: "assistant-settings", destination: .route(.assistantSettings)),
         ]
+
+        private static func card(_ id: String, item: Int) -> MVScreenshotEntry {
+            MVScreenshotEntry(
+                id: id, destination: .route(.assistantChat(AssistantFixtureCorpus.chatId)),
+                prepare: { _, _ in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    let row = UUID(uuidString: "a5515700-0000-4000-8000-\(String(format: "%012d", item))")!
+                    guard await ConnectionsScreenshots.scrollTranscript(to: row) else {
+                        return await ConnectionsScreenshots.neverReady()
+                    }
+                    try? await Task.sleep(for: .milliseconds(300))
+                })
+        }
     }
 
 #endif

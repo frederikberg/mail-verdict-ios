@@ -736,7 +736,7 @@ struct ContactFormScreen: View {
 
     private var groupsSection: some View {
         Section("Groups") {
-            AssistantFlowLayout(spacing: 8) {
+            FlowLayout(spacing: 8) {
                 ForEach(store.groupChoices, id: \.self) { group in
                     groupButton(group)
                 }
