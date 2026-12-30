@@ -14,7 +14,7 @@ public struct MVContactSearchIndex: Sendable {
     struct Entry: Sendable {
         let id: UUID
         /// Every searchable value with its folded form, name first.
-        let values: [(field: Field, text: String, folded: String)]
+        let values: [(field: Field, text: String, folded: [Character])]
         let phoneDigits: [(text: String, digits: String)]
     }
 
@@ -35,7 +35,7 @@ public struct MVContactSearchIndex: Sendable {
             let usable = values.filter { !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             entries[contact.id] = Entry(
                 id: contact.id,
-                values: usable.map { (field: $0.0, text: $0.1, folded: MVContactNames.fold($0.1)) },
+                values: usable.map { (field: $0.0, text: $0.1, folded: MVSpellings.fold($0.1)) },
                 phoneDigits: contact.phones.map { (text: $0.number, digits: Self.digits($0.number)) })
         }
         self.entries = entries
@@ -56,8 +56,8 @@ public struct MVContactSearchIndex: Sendable {
         return digits.count >= 3 ? digits : nil
     }
 
-    static func words(of query: String) -> [String] {
-        MVContactNames.fold(query).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    static func words(of query: String) -> [MVTypedWord] {
+        query.split(whereSeparator: { $0.isWhitespace }).map { MVTypedWord(String($0)) }
     }
 
     /// The contacts matching `query`, in the order given (the list's own), names that start with
@@ -75,18 +75,19 @@ public struct MVContactSearchIndex: Sendable {
         return tiers.flatMap { $0 }
     }
 
-    private func match(_ entry: Entry, words: [String], phone: String?) -> (tier: Int, result: MVContactMatch)? {
+    private func match(_ entry: Entry, words: [MVTypedWord], phone: String?) -> (tier: Int, result: MVContactMatch)? {
         let name = entry.values.first { $0.field == .name }
-        let matchesInText = words.allSatisfy { word in entry.values.contains { $0.folded.contains(word) } }
+        let matchesInText = words.allSatisfy { word in entry.values.contains { word.range(in: $0.folded) != nil } }
         if matchesInText {
-            let nameHolds = words.allSatisfy { name?.folded.contains($0) ?? false }
+            func inName(_ word: MVTypedWord) -> Bool { name.map { word.range(in: $0.folded) != nil } ?? false }
+            let nameHolds = words.allSatisfy(inName)
             if nameHolds {
                 let startsWord = name.map { Self.startsAWord($0.folded, with: words[0]) } ?? false
                 return (startsWord ? 0 : 1, MVContactMatch(id: entry.id, field: .name, text: nil, words: words))
             }
             let other = entry.values.first { value in
                 value.field != .name
-                    && words.contains { value.folded.contains($0) && !(name?.folded.contains($0) ?? false) }
+                    && words.contains { $0.range(in: value.folded) != nil && !inName($0) }
             }
             return (2, MVContactMatch(id: entry.id, field: other?.field ?? .name, text: other?.text, words: words))
         }
@@ -96,8 +97,13 @@ public struct MVContactSearchIndex: Sendable {
         return nil
     }
 
-    static func startsAWord(_ folded: String, with word: String) -> Bool {
-        folded.hasPrefix(word) || folded.contains(" " + word) || folded.contains("-" + word)
+    static func startsAWord(_ folded: [Character], with word: MVTypedWord) -> Bool {
+        var at = 0
+        while let range = word.range(in: folded, from: at) {
+            if range.lowerBound == 0 || [" ", "-"].contains(folded[range.lowerBound - 1]) { return true }
+            at = range.lowerBound + 1
+        }
+        return false
     }
 }
 
@@ -108,11 +114,11 @@ public struct MVContactMatch: Equatable, Sendable {
     public let field: MVContactSearchIndex.Field
     /// The matching value of `field`; `nil` when the name matched.
     public let text: String?
-    let words: [String]
+    let words: [MVTypedWord]
     var phoneDigits: String?
 
     init(
-        id: UUID, field: MVContactSearchIndex.Field, text: String?, words: [String], phoneDigits: String? = nil
+        id: UUID, field: MVContactSearchIndex.Field, text: String?, words: [MVTypedWord], phoneDigits: String? = nil
     ) {
         self.id = id
         self.field = field
@@ -146,42 +152,18 @@ public struct MVContactMatch: Equatable, Sendable {
 public enum MVHighlight {
 
     /// `text` split into runs, the runs holding one of `words` marked (`isBold`).
-    public static func segments(_ text: String, words: [String]) -> [MVTextSegment] {
+    static func segments(_ text: String, words: [MVTypedWord]) -> [MVTextSegment] {
         guard !text.isEmpty else { return [] }
-        let folded = MVContactNames.fold(text)
-        guard words.contains(where: { !$0.isEmpty && folded.contains($0) }) else {
-            return [MVTextSegment(text: text, isBold: false)]
-        }
-        return markedSegments(text, words: words)
-    }
-
-    private static func markedSegments(_ text: String, words: [String]) -> [MVTextSegment] {
-        let characters = Array(text)
-        // The folded form of each character, so a found range maps back onto the characters it
-        // came from even where folding changes a character's length.
-        var folded: [Character] = []
-        var origin: [Int] = []
-        for (index, character) in characters.enumerated() {
-            for piece in MVContactNames.fold(String(character)) {
-                folded.append(piece)
-                origin.append(index)
+        let folded = MVSpellings.fold(text)
+        var marked = [Bool](repeating: false, count: folded.count)
+        for word in words {
+            var at = 0
+            while let range = word.range(in: folded, from: at) {
+                for position in range { marked[position] = true }
+                at = range.upperBound
             }
         }
-        var marked = [Bool](repeating: false, count: characters.count)
-        for word in words where !word.isEmpty {
-            let needle = Array(word)
-            guard needle.count <= folded.count else { continue }
-            var start = 0
-            while start + needle.count <= folded.count {
-                if Array(folded[start..<(start + needle.count)]) == needle {
-                    for position in start..<(start + needle.count) { marked[origin[position]] = true }
-                    start += needle.count
-                } else {
-                    start += 1
-                }
-            }
-        }
-        return runs(characters, marked)
+        return runs(Array(text), marked)
     }
 
     /// A phone number with the digits of the query marked, the punctuation between them included.

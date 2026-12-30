@@ -76,7 +76,7 @@ public final class MVSecurityStore {
     public var mailKeyLine: String {
         switch state?.waysIn?.mailKey {
         case .proven: return "Saved and checked"
-        case .unproven: return "Not checked yet"
+        case .unproven: return "Saved, not tried yet"
         case nil, .some(.none): return "None yet"
         }
     }
@@ -88,6 +88,11 @@ public final class MVSecurityStore {
             return
                 "Not protected yet. Whoever runs this server can still open your mailbox, until you have two ways in "
                 + "of your own: this iPhone, and your Mail Key or a second device."
+        }
+        if waysIn.proven < 2 && waysIn.mailKey == .unproven {
+            return
+                "Your Mail Key is saved, but was not tried yet. Try it once, so that you can rely on it if this "
+                + "iPhone is lost, or set up a second device."
         }
         if waysIn.proven < 2 {
             return

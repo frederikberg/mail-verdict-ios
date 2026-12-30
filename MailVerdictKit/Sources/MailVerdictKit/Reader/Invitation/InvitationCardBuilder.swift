@@ -86,6 +86,11 @@ public struct InvitationCardModel: Sendable, Equatable {
         isInCalendar && event?.partstat != nil
     }
 
+    /// In a calendar that does not hold the invited address, so no answer can be offered.
+    public var cannotAnswerFromItsCalendar: Bool {
+        isInCalendar && event != nil && event?.partstat == nil && invitation.ownAddress != nil
+    }
+
     /// The last reply mailed from here speaks for the answer shown only while it carries that
     /// answer: one recorded later without a reply has not been sent, whatever happened to the
     /// earlier one.
@@ -236,6 +241,11 @@ public enum InvitationCardBuilder {
         }
         if model.showsRSVP {
             sections.append(rsvp(model))
+        } else if let calendar = model.calendar, model.cannotAnswerFromItsCalendar {
+            sections.append(
+                line(
+                    "\(calendar.displayName) has no address to answer from. One is set on the web, under "
+                        + "Settings, Calendar."))
         }
         if model.isInCalendar {
             sections.append(detailsLink("Event Details", model))

@@ -127,7 +127,7 @@ extension MVError {
         "provider_not_agreed":
             "The assistant is off until your mail may go to its AI provider. Settings, Security has the switch.",
         "provider_changed": "The AI provider has changed meanwhile. Look again at what is asked.",
-        "last_way_in": "This is your last way in. Check your Mail Key or set up another device first.",
+        "last_way_in": "This is your last way in. Try your Mail Key or set up another device first.",
         "proof_refused": "This iPhone could not show that it is yours. Try again.",
         "unreachable": "The server does not answer right now. Try again in a moment.",
         "slow_down": "That was a lot of tries. Wait a few minutes.",

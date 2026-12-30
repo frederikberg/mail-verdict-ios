@@ -213,7 +213,7 @@ public final class MVEventSearchStore {
     ) -> [MVBirthdayEntry] {
         var next: [UUID: MVBirthdayEntry] = [:]
         for entry in entries where entry.day >= today {
-            guard entry.title.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil else {
+            guard MVSpellings.contains(text, in: entry.title) else {
                 continue
             }
             if let kept = next[entry.contactId], kept.day <= entry.day { continue }
@@ -304,7 +304,7 @@ public final class MVEventSearchStore {
     /// a guest, the organizer.
     nonisolated static func match(_ text: String, in event: EventInstance) -> EventSearchMatch? {
         func holds(_ value: String?) -> Bool {
-            value.map { $0.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil } ?? false
+            value.map { MVSpellings.contains(text, in: $0) } ?? false
         }
         if holds(event.summary) { return EventSearchMatch(field: "title", text: event.summary) }
         if holds(event.location) { return EventSearchMatch(field: "place", text: event.location ?? "") }
@@ -328,7 +328,7 @@ public final class MVEventSearchStore {
     /// About thirty characters either side of the first match, on one line.
     nonisolated static func snippet(_ text: String, around query: String) -> String {
         let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        guard let range = flat.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) else {
+        guard let range = MVSpellings.ranges(of: query, in: flat).first else {
             return String(flat.prefix(60))
         }
         let start = flat.index(range.lowerBound, offsetBy: -30, limitedBy: flat.startIndex) ?? flat.startIndex
