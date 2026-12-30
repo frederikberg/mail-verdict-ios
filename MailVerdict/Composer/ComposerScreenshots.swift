@@ -57,7 +57,11 @@ import SwiftUI
             // A mail changed after its first sending got no answer: said, and asked about before a second one.
             MVScreenshotEntry(id: "composer-second-message", destination: .root) { environment, connection in
                 keepSecondMessage(environment, connection)
-                await require("the kept mail") { ComposerServices.shared.activeComposer?.earlierSent == true }
+                await require("the kept mail") {
+                    guard let store = ComposerServices.shared.activeComposer else { return false }
+                    return store.phase == .editing && store.earlierSent
+                }
+                try? await Task.sleep(for: .milliseconds(800))
                 FixtureStage.shared.question = .sendComposer
                 await require("the question before a second message") { FixtureStage.shared.asksToSendAgain }
                 try? await Task.sleep(for: .milliseconds(600))
