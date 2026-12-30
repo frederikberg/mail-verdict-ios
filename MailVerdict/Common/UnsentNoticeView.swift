@@ -12,7 +12,7 @@ struct UnsentNoticeView: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(notice.text)
+                Text(MVAddressBreaks.wrappable(notice.text)).accessibilityLabel(notice.text)
                 if notice.pointsToAccounts {
                     Button("Open Account Settings", action: openAccounts)
                         .fontWeight(.semibold)

@@ -223,7 +223,7 @@ private struct SpamReviewRow: View {
 
     @ViewBuilder
     private var rulings: some View {
-        Button(action: onNotSpam) { Label("Not Spam", mvSymbol: MVSymbols.notSpam).lineLimit(1) }
-        Button(action: onSpam) { Label("Spam", mvSymbol: MVSymbols.spam).lineLimit(1) }
+        Button(action: onNotSpam) { Text("Not Spam").lineLimit(1) }
+        Button(action: onSpam) { Text("Spam").lineLimit(1) }
     }
 }
