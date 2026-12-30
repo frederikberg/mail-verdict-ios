@@ -6,6 +6,7 @@ import SwiftUI
 struct UnsentNoticeView: View {
     let notice: MVUnsentNotice
     let openAccounts: () -> Void
+    let open: (UUID) -> Void
     let putAway: () -> Void
 
     var body: some View {
@@ -13,6 +14,15 @@ struct UnsentNoticeView: View {
             Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(MVAddressBreaks.wrappable(notice.text)).accessibilityLabel(notice.text)
+                if let outboxId = notice.outboxId {
+                    Button {
+                        open(outboxId)
+                    } label: {
+                        Text("Open").fontWeight(.semibold).frame(minWidth: 44, minHeight: 32, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("unsent-notice-open")
+                }
                 if notice.pointsToAccounts {
                     // The borderless style centres its label's lines unless the text itself says otherwise.
                     Button(action: openAccounts) {
@@ -44,14 +54,17 @@ struct UnsentNoticeView: View {
 struct UnsentNoticeCards: View {
     let notices: [MVUnsentNotice]
     let openAccounts: () -> Void
+    let open: (UUID) -> Void
     let putAway: (MVUnsentNotice) -> Void
 
     var body: some View {
         VStack(spacing: 8) {
             ForEach(notices) { notice in
-                UnsentNoticeView(notice: notice, openAccounts: openAccounts, putAway: { putAway(notice) })
-                    .padding(12)
-                    .background(UnsentNoticeView.background(notice), in: RoundedRectangle(cornerRadius: 12))
+                UnsentNoticeView(
+                    notice: notice, openAccounts: openAccounts, open: open, putAway: { putAway(notice) }
+                )
+                .padding(12)
+                .background(UnsentNoticeView.background(notice), in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .padding(.horizontal, 16)

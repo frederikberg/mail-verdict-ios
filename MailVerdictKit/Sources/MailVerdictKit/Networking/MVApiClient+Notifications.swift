@@ -42,6 +42,14 @@ extension MVApiClient {
         )
     }
 
+    /// Acknowledges the entries about a message that was since sent or saved again.
+    public func acknowledgeUnsent(outboxId: UUID) async {
+        guard let unread = try? await listAllNotifications(unacknowledgedOnly: true) else { return }
+        for entry in unread where entry.outboxId == outboxId {
+            try? await acknowledgeNotification(accountId: entry.accountId, notificationId: entry.id)
+        }
+    }
+
     /// Acknowledges every entry behind a notice. One that could not be stays unread, and the notice is
     /// back with the next read.
     public func putAway(_ notice: MVUnsentNotice) async {

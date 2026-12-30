@@ -31,6 +31,8 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
     public private(set) var isLoadingOlder = false
     public private(set) var isLoadingNewer = false
     public private(set) var context = MVListContext()
+    /// The messages dealt with on this phone, whose notices rest.
+    @ObservationIgnored public var takenOutboxIds: @MainActor () -> Set<UUID> = { [] }
     /// New rows compensated in above the reader in a window at the newest edge.
     public private(set) var newRowsAboveCount = 0
     /// Arrivals recorded while the window does not start at the newest message — never added
@@ -672,8 +674,10 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
             }
         }
         // Read again here: the notices may have changed during the awaits above.
-        next.unsentNotices = context.unsentNotices
-        if let unread, noticeReads.take(noticesRead) { next.unsentNotices = MVUnsentNotice.notices(unread) }
+        next.unsentEntries = context.unsentEntries
+        if let unread, noticeReads.take(noticesRead) {
+            next.unsentEntries = unread.filter(MVUnsentNotice.isUnsentMail)
+        }
         if !photoIndexes.isEmpty || accountIds.isEmpty {
             next.avatarPhotos = Self.avatarPhotos(Array(photoIndexes.values))
         }
@@ -1061,11 +1065,14 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         return isUnified ? "No messages in this view" : "No messages in this folder"
     }
 
-    public var unsentNotices: [MVUnsentNotice] { context.unsentNotices }
+    public var unsentNotices: [MVUnsentNotice] {
+        MVUnsentNotice.notices(context.unsentEntries, hiding: takenOutboxIds())
+    }
 
     /// "Put Away": gone at once, and on every device once the server has it.
     public func putAway(_ notice: MVUnsentNotice) async {
-        context.unsentNotices.removeAll { $0.id == notice.id }
+        let gone = Set(notice.entries.map(\.id))
+        context.unsentEntries.removeAll { gone.contains($0.id) }
         noticeReads.discardUnderWay()
         await backend.putAway(notice)
         await reloadUnsentNotices()
@@ -1074,8 +1081,8 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
     private func reloadUnsentNotices() async {
         let read = noticeReads.begin()
         guard let unread = try? await backend.fetchUnreadNotifications(), noticeReads.take(read) else { return }
-        let notices = MVUnsentNotice.notices(unread)
-        if notices != context.unsentNotices { context.unsentNotices = notices }
+        let entries = unread.filter(MVUnsentNotice.isUnsentMail)
+        if entries != context.unsentEntries { context.unsentEntries = entries }
     }
 
     public var newMessagesCapsuleCount: Int {

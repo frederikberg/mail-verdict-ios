@@ -20,6 +20,7 @@ struct ComposerScreen: View {
     @State private var focus: ComposerFocus?
     @State private var editorHeight: CGFloat = 0
     @State private var confirmingClose = false
+    @State private var confirmingSendAgain = false
     @State private var showsPhotoPicker = false
     @State private var showsFileImporter = false
     /// A recipient's page, over the message being written.
@@ -63,13 +64,17 @@ struct ComposerScreen: View {
         .overlay { ToastOverlay(store: environment.toasts) }
         .confirmationDialog("Keep this message?", isPresented: $confirmingClose, titleVisibility: .visible) {
             Button("Save Draft") { Task { await submit(.draft) } }
-            // The draft folder is on the server; what cannot get there stays here.
-            if savingMayFail { Button("Keep on This iPhone") { keepAndClose() } }
+            // The draft folder is on the server; what cannot get there stays here. A message opened from
+            // the server can always stay here: looking at it must not force it into the drafts.
+            if savingMayFail || store.unsentSource != nil { Button("Keep on This iPhone") { keepAndClose() } }
             Button("Delete Message", role: .destructive) { discardAndClose() }
             Button("Cancel", role: .cancel) {}
         } message: {
             if savingMayFail { Text("Kept on this iPhone, it is listed on Mailboxes until you send or remove it.") }
         }
+        .modifier(
+            SendAgainQuestion(isAsked: $confirmingSendAgain) { Task { await submit(.send, sendAgain: true) } }
+        )
         .sheet(isPresented: $showsPhotoPicker) {
             ComposerPhotoPicker(onFinish: { showsPhotoPicker = false }, onPick: { store.addAttachments($0) })
                 .ignoresSafeArea()
@@ -96,6 +101,10 @@ struct ComposerScreen: View {
             .screenshotReady(compose: intent, environment: environment, connection: connection)
             .onChange(of: FixtureStage.shared.question) { _, question in
                 if question == .closeComposer { attemptClose() }
+                if question == .sendComposer { Task { await submit(.send) } }
+            }
+            .onChange(of: confirmingSendAgain) { _, asks in
+                FixtureStage.shared.asksToSendAgain = asks
             }
         #endif
     }
@@ -322,6 +331,11 @@ struct ComposerScreen: View {
         if let error = store.submitError {
             banner(error, tint: MVPalette.destructive)
         }
+        if store.unsentSource?.mayHaveArrived == true {
+            banner(
+                "This mail may have been sent. Check with the recipient before sending it again.",
+                tint: MVPalette.destructive)
+        }
         if let kept = store.recoverable {
             HStack(spacing: 10) {
                 Text("You have an unsent \(offerNoun(kept.origin)) from \(MVDateFormat.relativeDate(kept.savedAt)).")
@@ -472,8 +486,10 @@ struct ComposerScreen: View {
         }
     }
 
-    private func submit(_ kind: OutboxCreateRequest.Kind) async {
-        switch await store.submit(kind) {
+    private func submit(_ kind: OutboxCreateRequest.Kind, sendAgain: Bool = false) async {
+        switch await store.submit(kind, sendAgain: sendAgain) {
+        case .confirmSendAgain:
+            confirmingSendAgain = true
         case .sent:
             environment.toasts.show(MVToast(variant: .success, message: "Message queued for sending"))
             dismiss()
@@ -524,6 +540,21 @@ struct ComposerScreen: View {
         if services.activeComposer === store { services.activeComposer = nil }
         if case .undoRestore(let pendingSendId) = intent.kind {
             services.undoSend?.forgetRestoration(for: pendingSendId)
+        }
+    }
+}
+
+/// The question before a mail that may have arrived goes out once more.
+private struct SendAgainQuestion: ViewModifier {
+    @Binding var isAsked: Bool
+    let send: () -> Void
+
+    func body(content: Content) -> some View {
+        content.alert("Send it again?", isPresented: $isAsked) {
+            Button("Send again", action: send)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It is not certain that this message did not arrive. If it did, the recipient gets it twice.")
         }
     }
 }

@@ -22,6 +22,8 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
         var perform: (MVMessageUIAction, MessageSummary) -> Void
         var showOptions: (MessageSummary) -> Void
         var openAccounts: () -> Void
+        /// Opens a message the server could not send in the composer.
+        var openUnsent: (UUID) -> Void
         /// The row the reader last settled on for this list, if it was opened from here.
         var lastSettledMessageId: () -> UUID?
         /// Fetches conversations ahead of the reader — `urgent` for the row under a finger,
@@ -166,6 +168,7 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
             _ = store.isSelecting
             _ = store.isLoadingOlder
             _ = store.context
+            _ = store.unsentNotices
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -663,6 +666,7 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
             let host = UIHostingController(
                 rootView: UnsentNoticeCards(
                     notices: notices, openAccounts: { [weak self] in self?.actions.openAccounts() },
+                    open: { [weak self] in self?.actions.openUnsent($0) },
                     putAway: { [weak self] notice in
                         guard let store = self?.store else { return }
                         Task { await store.putAway(notice) }
