@@ -112,7 +112,7 @@ public final class MVSecurityStore {
         }
     }
 
-    static let keyNotReplaced = "The server made no new key. The one you have still works."
+    public static let keyNotReplaced = "The server made no new key. The one you have still works."
 
     public func makeMailKey() async -> Bool {
         await busy {
