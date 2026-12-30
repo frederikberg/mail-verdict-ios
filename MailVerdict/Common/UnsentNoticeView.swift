@@ -14,9 +14,10 @@ struct UnsentNoticeView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(MVAddressBreaks.wrappable(notice.text)).accessibilityLabel(notice.text)
                 if notice.pointsToAccounts {
-                    Button("Open Account Settings", action: openAccounts)
-                        .fontWeight(.semibold)
-                        .multilineTextAlignment(.leading)
+                    // The borderless style centres its label's lines unless the text itself says otherwise.
+                    Button(action: openAccounts) {
+                        Text("Open Account Settings").fontWeight(.semibold).multilineTextAlignment(.leading)
+                    }
                 }
             }
             Spacer(minLength: 0)
