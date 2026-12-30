@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Mail you began and did not send is listed on Mailboxes by name, replies and forwards too, until you
   open or remove it. It belongs to you, not to the phone: nobody else who signs in here sees it.
 - A mail can be written, and a mail answered, without a connection, and kept on the iPhone.
+- A mail changed after a send that got no answer is not called sent: the app says that an earlier
+  version went out, keeps your changes and asks before it sends them as a second message. A mail taken
+  back on another device is kept too.
+- A calendar or contacts server that refuses or does not answer is told in the bell, and a tap leads to
+  the day, the contacts or the accounts. The line for many new mails counts as mail and opens Mailboxes.
 - Archive Conversation and Delete Conversation in the reader's Options, for a conversation with several
   mails. The buttons go on acting on the open mail, the page names it, and the message afterwards says
   which it was.

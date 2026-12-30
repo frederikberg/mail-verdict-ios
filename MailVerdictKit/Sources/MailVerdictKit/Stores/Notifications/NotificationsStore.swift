@@ -70,7 +70,7 @@ public final class NotificationsStore {
     }
 
     public func dismissAllMailAlerts() async {
-        try? await apiClient.dismissAllAlerts(kinds: [NotificationsSupport.mailAlertKind])
+        try? await apiClient.dismissAllAlerts(kinds: NotificationsSupport.mailAlertKinds)
         mailAlerts = []
         reportDebugState()
     }

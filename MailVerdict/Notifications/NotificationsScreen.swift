@@ -160,13 +160,31 @@ struct NotificationsScreen: View {
                 return
             }
             guard let resolution = await store.resolveAndDismiss(alert, resolver: connection.placeResolver)
-            else { return }
+            else {
+                openPage(of: alert)
+                return
+            }
             switch resolution {
             case .route(let routes):
                 environment.navigationPath.append(contentsOf: routes)
             case .notFound(let toastMessage):
                 environment.toasts.show(MVToast(variant: .error, message: toastMessage))
             }
+        }
+    }
+
+    /// A row naming no message leads where its address says, as a tap on its push does.
+    private func openPage(of alert: AlertResponse) {
+        let target = PushTapTarget(alert: alert)
+            .resolved(calendarShown: CalendarNotifications.shared.calendarShown, userInfo: [:])
+        switch target {
+        case .mailboxes: environment.navigationPath = []
+        case .calendarDay, .contacts, .accounts:
+            if let day = target.calendarDay {
+                CalendarStoreHolder.shared.store(for: connection, serverURL: environment.backendURL).open(day)
+            }
+            environment.navigationPath.append(contentsOf: target.path ?? [])
+        default: break
         }
     }
 }

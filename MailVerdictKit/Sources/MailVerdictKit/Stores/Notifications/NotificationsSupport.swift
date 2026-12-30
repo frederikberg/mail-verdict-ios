@@ -6,8 +6,12 @@ public enum NotificationsSupport {
     /// System — port of the web's `lib/bell-badge.ts`.
     public static let mailAlertKind = "mail"
 
+    /// One line per account for the mail that came in while the server was catching up.
+    public static let mailSummaryAlertKind = "mail_summary"
+    public static let mailAlertKinds = [mailAlertKind, mailSummaryAlertKind]
+
     public static func isMailAlertKind(_ kind: String) -> Bool {
-        kind == mailAlertKind
+        mailAlertKinds.contains(kind)
     }
 
     /// What a write that did not go as asked is called: the server's own words where "failed" would be

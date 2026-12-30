@@ -5,6 +5,7 @@ final class NotificationsSupportTests: XCTestCase {
 
     func testIsMailAlertKind() {
         XCTAssertTrue(NotificationsSupport.isMailAlertKind("mail"))
+        XCTAssertTrue(NotificationsSupport.isMailAlertKind("mail_summary"))
         XCTAssertFalse(NotificationsSupport.isMailAlertKind("reminder"))
     }
 
