@@ -105,6 +105,25 @@ public final class MVSettingsCategoryStore {
         }
     }
 
+    /// Saves what was typed into a text or number field where it differs from the value; text that is no
+    /// number changes nothing. Asked when the field is left, submitted or goes off screen.
+    @discardableResult
+    public func commit(key: String, typed: String) async throws -> Bool {
+        guard let field = fields.first(where: { $0.key == key }) else { return false }
+        switch field.kind {
+        case .string(let value) where typed != value:
+            return try await updateField(key: key, kind: .string(typed))
+        case .int(let value):
+            guard let number = Int(typed), number != value else { return false }
+            return try await updateField(key: key, kind: .int(number))
+        case .float(let value):
+            guard let number = Double(typed), number != value else { return false }
+            return try await updateField(key: key, kind: .float(number))
+        default:
+            return false
+        }
+    }
+
     /// Saves or clears one provider's API key — write-only, the field never appears in a GET to
     /// revert to, so there is nothing to roll back locally beyond re-fetching `providerStatus`.
     public func setProviderKey(_ provider: MVSettingsProvider, value: String) async throws {

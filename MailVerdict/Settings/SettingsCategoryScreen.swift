@@ -127,18 +127,15 @@ private struct SettingsFieldRow: View {
         case .int(let value):
             IntFieldControl(
                 label: MVSettingsLabels.label(for: field.key), key: field.key, value: value,
-                focusedFieldKey: focusedFieldKey
-            ) { commit(.int($0)) }
+                focusedFieldKey: focusedFieldKey, onTyped: commit(typed:), onStep: { commit(.int($0)) })
         case .float(let value):
             FloatFieldControl(
                 label: MVSettingsLabels.label(for: field.key), key: field.key, value: value,
-                focusedFieldKey: focusedFieldKey
-            ) { commit(.float($0)) }
+                focusedFieldKey: focusedFieldKey, onTyped: commit(typed:))
         case .string(let value):
             StringFieldControl(
                 label: MVSettingsLabels.label(for: field.key), key: field.key, value: value,
-                focusedFieldKey: focusedFieldKey
-            ) { commit(.string($0)) }
+                focusedFieldKey: focusedFieldKey, onTyped: commit(typed:))
         case .json(let text):
             NavigationLink {
                 JSONFieldEditor(label: MVSettingsLabels.label(for: field.key), text: text) { commit(.json($0)) }
@@ -151,9 +148,18 @@ private struct SettingsFieldRow: View {
     }
 
     private func commit(_ kind: MVSettingsField.Kind) {
+        write { try await store.updateField(key: field.key, kind: kind) }
+    }
+
+    private func commit(typed: String) {
+        write { try await store.commit(key: field.key, typed: typed) }
+    }
+
+    /// Held by nothing on screen, so a write begun on the way out still arrives and still says if it failed.
+    private func write(_ change: @escaping @MainActor () async throws -> Bool) {
         Task {
             do {
-                try await store.updateField(key: field.key, kind: kind)
+                _ = try await change()
             } catch {
                 environment.toasts.show(.init(variant: .error, message: "Could not save: \(error.mvUserMessage)"))
             }
@@ -166,7 +172,8 @@ private struct IntFieldControl: View {
     let key: String
     let value: Int
     var focusedFieldKey: FocusState<String?>.Binding
-    let onCommit: (Int) -> Void
+    let onTyped: (String) -> Void
+    let onStep: (Int) -> Void
 
     @State private var text: String = ""
 
@@ -185,7 +192,7 @@ private struct IntFieldControl: View {
                 // `Int.min...Int.max` traps: `Stepper` computes the range's distance, and
                 // `Int.max - Int.min` overflows `Int`. A billion in either direction is still far
                 // past anything a server-settings integer (`max_tokens`, a retry count, …) holds.
-                "", value: Binding(get: { value }, set: { onCommit($0) }), in: -1_000_000_000...1_000_000_000
+                "", value: Binding(get: { value }, set: { onStep($0) }), in: -1_000_000_000...1_000_000_000
             )
             .labelsHidden()
         }
@@ -194,6 +201,8 @@ private struct IntFieldControl: View {
         .onChange(of: focusedFieldKey.wrappedValue) { old, new in
             if old == key, new != key { submitIfValid() }
         }
+        // Back can take the field away before its focus is seen to change.
+        .onDisappear { onTyped(text) }
     }
 
     @ToolbarContentBuilder
@@ -205,11 +214,11 @@ private struct IntFieldControl: View {
     }
 
     private func submitIfValid() {
-        guard let parsed = Int(text) else {
+        guard Int(text) != nil else {
             text = String(value)
             return
         }
-        onCommit(parsed)
+        onTyped(text)
     }
 }
 
@@ -218,7 +227,7 @@ private struct FloatFieldControl: View {
     let key: String
     let value: Double
     var focusedFieldKey: FocusState<String?>.Binding
-    let onCommit: (Double) -> Void
+    let onTyped: (String) -> Void
 
     @State private var text: String = ""
 
@@ -239,6 +248,7 @@ private struct FloatFieldControl: View {
         .onChange(of: focusedFieldKey.wrappedValue) { old, new in
             if old == key, new != key { submitIfValid() }
         }
+        .onDisappear { onTyped(text) }
     }
 
     @ToolbarContentBuilder
@@ -250,11 +260,11 @@ private struct FloatFieldControl: View {
     }
 
     private func submitIfValid() {
-        guard let parsed = Double(text) else {
+        guard Double(text) != nil else {
             text = String(value)
             return
         }
-        onCommit(parsed)
+        onTyped(text)
     }
 }
 
@@ -263,7 +273,7 @@ private struct StringFieldControl: View {
     let key: String
     let value: String
     var focusedFieldKey: FocusState<String?>.Binding
-    let onCommit: (String) -> Void
+    let onTyped: (String) -> Void
 
     @State private var text: String = ""
 
@@ -280,19 +290,20 @@ private struct StringFieldControl: View {
                 SecureField("", text: $text)
                     .multilineTextAlignment(.trailing)
                     .focused(focusedFieldKey, equals: key)
-                    .onSubmit { onCommit(text) }
+                    .onSubmit { onTyped(text) }
             } else {
                 TextField("", text: $text)
                     .multilineTextAlignment(.trailing)
                     .focused(focusedFieldKey, equals: key)
-                    .onSubmit { onCommit(text) }
+                    .onSubmit { onTyped(text) }
             }
         }
         .onAppear { text = value }
         .onChange(of: value) { _, newValue in text = newValue }
         .onChange(of: focusedFieldKey.wrappedValue) { old, new in
-            if old == key, new != key { onCommit(text) }
+            if old == key, new != key { onTyped(text) }
         }
+        .onDisappear { onTyped(text) }
     }
 }
 
