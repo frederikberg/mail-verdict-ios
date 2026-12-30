@@ -20,7 +20,8 @@ public struct SearchResult: ContractModel, Codable, Sendable, Equatable, Identif
             isTruncated = "is_truncated", threadCount = "thread_count",
             unreadInThread = "unread_in_thread", mirroredAt = "mirrored_at",
             matchTier = "match_tier", hasAttachments = "has_attachments",
-            verdictIsSpam = "verdict_is_spam"
+            verdictIsSpam = "verdict_is_spam", toNames = "to_names",
+            conversationCount = "conversation_count"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -31,6 +32,7 @@ public struct SearchResult: ContractModel, Codable, Sendable, Equatable, Identif
     public let subject: String?
     public let fromAddr: String?
     public let toAddrs: MVJSONValue?
+    public let toNames: [String?]?
     public let receivedAt: Date?
     @MVDefaulted<MVDefaultFalse> public var isSeen: Bool
     @MVDefaulted<MVDefaultFalse> public var isFlagged: Bool
@@ -40,6 +42,7 @@ public struct SearchResult: ContractModel, Codable, Sendable, Equatable, Identif
     @MVDefaulted<MVDefaultFalse> public var pendingSync: Bool
     @MVDefaulted<MVDefaultFalse> public var isTruncated: Bool
     public let threadCount: Int?
+    public let conversationCount: Int?
     public let unreadInThread: Int?
     public let mirroredAt: Date
     @MVDefaulted<MVDefaultZero> public var matchTier: Int
@@ -53,7 +56,7 @@ public struct SearchResult: ContractModel, Codable, Sendable, Equatable, Identif
         snippet: String?, pendingSync: Bool = false, isTruncated: Bool = false,
         threadCount: Int? = nil, unreadInThread: Int? = nil, mirroredAt: Date,
         matchTier: Int = 0, hasAttachments: Bool = false,
-        verdictIsSpam: Bool? = nil
+        verdictIsSpam: Bool? = nil, toNames: [String?]? = nil, conversationCount: Int? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -62,6 +65,8 @@ public struct SearchResult: ContractModel, Codable, Sendable, Equatable, Identif
         self.subject = subject
         self.fromAddr = fromAddr
         self.toAddrs = toAddrs
+        self.toNames = toNames
+        self.conversationCount = conversationCount
         self.receivedAt = receivedAt
         self.isSeen = isSeen
         self.isFlagged = isFlagged
@@ -120,7 +125,8 @@ public struct SemanticSearchHit: ContractModel, Codable, Sendable, Equatable {
             isTruncated = "is_truncated", threadCount = "thread_count",
             unreadInThread = "unread_in_thread", mirroredAt = "mirrored_at",
             matchTier = "match_tier", hasAttachments = "has_attachments",
-            verdictIsSpam = "verdict_is_spam", tier
+            verdictIsSpam = "verdict_is_spam", toNames = "to_names",
+            conversationCount = "conversation_count", tier
     }
     public typealias CodingKeys = ContractKeys
 

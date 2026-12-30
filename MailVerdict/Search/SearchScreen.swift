@@ -426,7 +426,7 @@ extension SearchResult {
             dateText: MVDateFormat.relativeDate(receivedAt), pendingSync: pendingSync, subject: subject,
             threadCount: threadCount, isAnswered: isAnswered, hasAttachments: hasAttachments,
             verdictIsSpam: verdictIsSpam ?? false, isStarred: isFlagged,
-            line3: formatRecipientList(toAddrs?.addresses),
+            line3: formatRecipientList(toAddrs?.addresses, names: toNames),
             line4: parseBoldMarkers(snippet ?? ""), avatarIdentity: extractEmail(fromAddr),
             accountChip: showAccountChip ? accounts.first { $0.id == accountId }?.name : nil
         )

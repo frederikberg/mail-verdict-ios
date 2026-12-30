@@ -44,6 +44,18 @@ public struct AlertResponse: ContractModel, Codable, Sendable, Equatable, Identi
     }
 }
 
+extension AlertResponse {
+    /// The mail a tap opens: the one the alert names, else the one its address names (a mail that did not
+    /// get back from the archive carries only that).
+    public var openedMessageId: UUID? { messageId ?? mvMessageId(inAlertURL: url) }
+}
+
+/// The mail an alert's `url` of the form `/?message=<id>` names.
+public func mvMessageId(inAlertURL url: String?) -> UUID? {
+    guard let url, let components = URLComponents(string: url), components.path == "/" else { return nil }
+    return components.queryItems?.first { $0.name == "message" }?.value.flatMap(UUID.init(uuidString:))
+}
+
 public struct AlertUnseenCountResponse: ContractModel, Codable, Sendable, Equatable {
     public static let schemaName = "AlertUnseenCountResponse"
     public enum ContractKeys: String, CodingKey, CaseIterable { case unseen, byKind = "by_kind" }

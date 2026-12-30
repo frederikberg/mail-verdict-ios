@@ -68,7 +68,15 @@ import MailVerdictKit
                     accountId: MailboxesFixtures.accountId, messageId: UUID(), folderId: MailboxesFixtures.inboxId,
                     deliveredAt: Date(timeIntervalSinceNow: -300), dismissedAt: nil,
                     createdAt: Date(timeIntervalSinceNow: -300)
-                )
+                ),
+                AlertResponse(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-0000000071a2")!, kind: "restore_lost",
+                    title: "Not put back from the archive",
+                    body: "“Offer” did not arrive on the mail server. The copy in the archive is safe.",
+                    url: "/?message=00000000-0000-0000-0000-0000000071c1", accountId: MailboxesFixtures.accountId,
+                    messageId: nil, folderId: nil, deliveredAt: Date(timeIntervalSinceNow: -200), dismissedAt: nil,
+                    createdAt: Date(timeIntervalSinceNow: -200)
+                ),
             ]
         }
 
