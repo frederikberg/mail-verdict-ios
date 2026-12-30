@@ -181,7 +181,7 @@ public final class MVIntentLedger {
         var hidden: Set<UUID> = []
         for intent in intents where intent.leavesFolder && MVIntentProjection.applies(intent, over: 0) {
             if intent.undoes == nil {
-                hidden.formUnion(intent.messageIds)
+                hidden.formUnion(intent.messageIds + intent.alsoTaken)
             } else {
                 hidden.subtract(intent.messageIds)
             }
@@ -262,7 +262,7 @@ public final class MVIntentLedger {
         guard !isStopped else { return id }
         var request = request
         if request.snapshots.isEmpty {
-            let wanted = Set(request.messageIds)
+            let wanted = Set(request.messageIds + request.alsoTaken)
             request.snapshots = liveObservers.lazy.map { $0.intentSnapshots(for: wanted) }.first { !$0.isEmpty } ?? []
         }
         append(MVMailIntent(request: request, id: id, undoes: nil, createdAt: clock.now), onSettled: onSettled)
