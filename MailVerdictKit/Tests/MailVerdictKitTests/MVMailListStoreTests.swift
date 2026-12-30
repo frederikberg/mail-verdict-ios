@@ -427,6 +427,12 @@ final class MVMailListStoreTests: XCTestCase {
         XCTAssertEqual(name(draft: false, to: ["a@x.org", "B <b@x.org>", "c@x.org"]), "To: a@x.org, B +1")
         XCTAssertEqual(name(draft: false, to: []), "Hidden recipients")
         XCTAssertEqual(name(draft: true, to: []), "No recipient yet")
+
+        let named = MessageSummary(
+            id: UUID(), accountId: testAccount, folderId: testUUID(702), threadId: UUID(), subject: "Lunch",
+            fromAddr: "me@example.org", toAddrs: .array(["a@x.org", "b@x.org"]), receivedAt: testReceivedBase,
+            snippet: nil, mirroredAt: testReceivedBase, toNames: ["Anna Mueller", nil])
+        XCTAssertEqual(store.rowData(for: named).senderName, "To: Anna Mueller, b@x.org")
     }
 
     /// An arrival never enters a window that does not start at the newest message; it is

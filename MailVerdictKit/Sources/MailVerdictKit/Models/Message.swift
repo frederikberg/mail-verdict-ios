@@ -87,7 +87,8 @@ public struct MessageSummary: ContractModel, Codable, Sendable, Equatable, Ident
             isTruncated = "is_truncated", threadCount = "thread_count",
             unreadInThread = "unread_in_thread", isGlacier = "is_glacier",
             mirroredAt = "mirrored_at",
-            hasAttachments = "has_attachments", verdictIsSpam = "verdict_is_spam"
+            hasAttachments = "has_attachments", verdictIsSpam = "verdict_is_spam", toNames = "to_names",
+            conversationCount = "conversation_count"
     }
     public typealias CodingKeys = ContractKeys
 
@@ -100,6 +101,8 @@ public struct MessageSummary: ContractModel, Codable, Sendable, Equatable, Ident
     /// `to_addrs` is an untyped JSON value backend-side (a string, an array, or null depending on
     /// how PostIMAP stored it) — `MVJSONValue` (Models/JSONValue.swift) decodes whichever arrives.
     public let toAddrs: MVJSONValue?
+    /// The recipients' names, in the order of `toAddrs`; `nil` where none is known.
+    public let toNames: [String?]?
     public let receivedAt: Date?
     @MVDefaulted<MVDefaultFalse> public var isSeen: Bool
     @MVDefaulted<MVDefaultFalse> public var isFlagged: Bool
@@ -109,6 +112,9 @@ public struct MessageSummary: ContractModel, Codable, Sendable, Equatable, Ident
     @MVDefaulted<MVDefaultFalse> public var pendingSync: Bool
     @MVDefaulted<MVDefaultFalse> public var isTruncated: Bool
     public let threadCount: Int?
+    /// Every mail of the conversation in the account, the number a threaded row shows. `threadCount`
+    /// counts those of the list's folders, which is what an action on the row takes.
+    public let conversationCount: Int?
     public let unreadInThread: Int?
     /// In the account's glacier — no longer on the mail server.
     @MVDefaulted<MVDefaultFalse> public var isGlacier: Bool
@@ -123,7 +129,8 @@ public struct MessageSummary: ContractModel, Codable, Sendable, Equatable, Ident
         isFlagged: Bool = false, isAnswered: Bool = false, isDraft: Bool = false,
         snippet: String?, pendingSync: Bool = false, isTruncated: Bool = false,
         threadCount: Int? = nil, unreadInThread: Int? = nil, isGlacier: Bool = false,
-        mirroredAt: Date, hasAttachments: Bool = false, verdictIsSpam: Bool? = nil
+        mirroredAt: Date, hasAttachments: Bool = false, verdictIsSpam: Bool? = nil, toNames: [String?]? = nil,
+        conversationCount: Int? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -132,6 +139,8 @@ public struct MessageSummary: ContractModel, Codable, Sendable, Equatable, Ident
         self.subject = subject
         self.fromAddr = fromAddr
         self.toAddrs = toAddrs
+        self.toNames = toNames
+        self.conversationCount = conversationCount
         self.receivedAt = receivedAt
         self.isSeen = isSeen
         self.isFlagged = isFlagged

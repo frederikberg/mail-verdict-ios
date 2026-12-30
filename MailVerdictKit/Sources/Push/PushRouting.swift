@@ -34,6 +34,11 @@ public enum PushTapTarget: Sendable, Equatable {
             self = Self.chatId(inURL: userInfo[PushNotificationKeys.url]).map { .assistantChat($0) } ?? .assistant
             return
         }
+        // A mail that did not get back from the archive: the tap opens its copy there.
+        if kind == "restore_lost", let id = mvMessageId(inAlertURL: userInfo[PushNotificationKeys.url]) {
+            self = .message(id)
+            return
+        }
         guard kind == PushNotificationKeys.mailKind else {
             self = .notifications
             return

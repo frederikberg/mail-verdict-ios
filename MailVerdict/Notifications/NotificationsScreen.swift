@@ -175,16 +175,19 @@ private struct AlertRow: View {
     let alert: AlertResponse
     let accountName: String?
 
+    private var isSystem: Bool { !NotificationsSupport.isMailAlertKind(alert.kind) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(alert.title ?? "(no subject)").font(.subheadline).lineLimit(1)
+                Text(alert.title ?? "(no subject)").font(.subheadline).lineLimit(isSystem ? 3 : 1)
                 Spacer()
                 Text(MVDateFormat.relativeDate(alert.deliveredAt ?? alert.createdAt)).font(.caption)
                     .foregroundStyle(.secondary)
             }
             if let body = alert.body {
-                Text(body).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                // A system alert's sentence is the message itself; a mail's is a preview.
+                Text(body).font(.caption).foregroundStyle(.secondary).lineLimit(isSystem ? 6 : 1)
             }
             if let accountName {
                 Chip(text: accountName, tint: .secondary)

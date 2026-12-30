@@ -599,3 +599,16 @@ final class PushRoutingTests: XCTestCase {
         XCTAssertTrue(PushPresentation.shouldPresent(messageId: messageId, navigationPath: [list]))
     }
 }
+
+final class PushRestoreLostTapTests: XCTestCase {
+    /// The alert names its archived mail only in its address; the bell and a push tap open that.
+    func testATapOnALostRestoreOpensTheArchivedMail() {
+        let id = UUID()
+        let alert = AlertResponse(
+            id: UUID(), kind: "restore_lost", title: "Not put back from the archive", body: "x",
+            url: "/?message=\(id.uuidString.lowercased())", accountId: UUID(), messageId: nil, folderId: nil,
+            deliveredAt: nil, dismissedAt: nil, createdAt: Date())
+        XCTAssertEqual(alert.openedMessageId, id)
+        XCTAssertEqual(PushTapTarget(alert: alert), .message(id))
+    }
+}

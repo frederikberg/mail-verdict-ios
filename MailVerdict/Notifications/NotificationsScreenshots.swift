@@ -23,8 +23,10 @@ import MailVerdictKit
                     }
                     await store.load()
                     FixtureStage.shared.question = .bellSystemTab
-                    if await poll({ store.notifications.count == 2 ? true : nil }) == nil {
-                        await neverReady("the two entries")
+                    if await poll({ store.notifications.count == 2 && store.systemAlerts.count == 1 ? true : nil })
+                        == nil
+                    {
+                        await neverReady("the two entries and the archive alert")
                     }
                     try? await Task.sleep(for: .milliseconds(400))
                 }

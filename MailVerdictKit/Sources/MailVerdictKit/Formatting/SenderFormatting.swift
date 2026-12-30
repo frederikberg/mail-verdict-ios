@@ -66,12 +66,20 @@ public func getInitials(_ name: String) -> String {
     return parts.first.map { String($0.prefix(2)).uppercased() } ?? ""
 }
 
+/// The name the server knows for the recipient at `index` of a row's `to_addrs`; `nil` where it has none.
+public func recipientShownName(_ address: String, names: [String?]?, at index: Int) -> String? {
+    guard let names, index < names.count, let name = names[index], !name.isEmpty else { return nil }
+    return name
+}
+
 /// A recipient line for a search result row: full addresses (never just display names, which
 /// are ambiguous the moment two of the reader's own addresses share one), joined and truncated
 /// to a small fixed count with a "+N more" tail. `nil` for a genuinely to-less message.
-public func formatRecipientList(_ addrs: [String]?, maxShown: Int = 3) -> String? {
+public func formatRecipientList(_ addrs: [String]?, maxShown: Int = 3, names: [String?]? = nil) -> String? {
     guard let addrs, !addrs.isEmpty else { return nil }
-    let emails = addrs.map(extractEmail)
+    let emails = addrs.enumerated().map { index, address in
+        recipientShownName(address, names: names, at: index) ?? extractEmail(address)
+    }
     if emails.count <= maxShown { return emails.joined(separator: ", ") }
     return emails.prefix(maxShown).joined(separator: ", ") + " +\(emails.count - maxShown) more"
 }

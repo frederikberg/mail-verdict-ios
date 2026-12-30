@@ -1121,7 +1121,10 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         guard let first = recipients.first else {
             return (isDraft(row) ? "No recipient yet" : "Hidden recipients", row.fromAddr)
         }
-        let names = recipients.prefix(2).map { $0.contains("<") ? extractSenderName($0) : $0 }
+        let names = recipients.prefix(2).enumerated().map { index, address in
+            recipientShownName(address, names: row.toNames, at: index)
+                ?? (address.contains("<") ? extractSenderName(address) : address)
+        }
         let more = recipients.count > 2 ? " +\(recipients.count - 2)" : ""
         return ("To: \(names.joined(separator: ", "))\(more)", first)
     }
@@ -1131,7 +1134,8 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         return .plain(
             id: row.id, isUnread: Self.isRowUnread(row), senderName: shown.name,
             dateText: MVDateFormat.relativeDate(row.receivedAt, now: now), pendingSync: row.pendingSync,
-            subject: row.subject ?? "(no subject)", threadCount: identity.threaded ? row.threadCount : nil,
+            subject: row.subject ?? "(no subject)",
+            threadCount: identity.threaded ? row.conversationCount ?? row.threadCount : nil,
             isAnswered: row.isAnswered, hasAttachments: row.hasAttachments, verdictIsSpam: row.verdictIsSpam == true,
             isStarred: row.isFlagged, snippet: row.snippet, snippetMarksMatches: isFilterActive,
             avatarIdentity: shown.address.map(extractEmail) ?? shown.name,
@@ -1491,7 +1495,8 @@ extension MessageSummary {
             isAnswered: result.isAnswered, isDraft: result.isDraft, snippet: result.snippet,
             pendingSync: result.pendingSync, isTruncated: result.isTruncated, threadCount: result.threadCount,
             unreadInThread: result.unreadInThread, mirroredAt: result.mirroredAt,
-            hasAttachments: result.hasAttachments, verdictIsSpam: result.verdictIsSpam
+            hasAttachments: result.hasAttachments, verdictIsSpam: result.verdictIsSpam, toNames: result.toNames,
+            conversationCount: result.conversationCount
         )
     }
 
@@ -1504,7 +1509,8 @@ extension MessageSummary {
             isFlagged: isFlagged ?? self.isFlagged, isAnswered: isAnswered, isDraft: isDraft, snippet: snippet,
             pendingSync: pendingSync, isTruncated: isTruncated, threadCount: threadCount,
             unreadInThread: unreadInThread ?? self.unreadInThread, mirroredAt: mirroredAt,
-            hasAttachments: hasAttachments, verdictIsSpam: verdictIsSpam
+            hasAttachments: hasAttachments, verdictIsSpam: verdictIsSpam, toNames: toNames,
+            conversationCount: conversationCount
         )
     }
 }

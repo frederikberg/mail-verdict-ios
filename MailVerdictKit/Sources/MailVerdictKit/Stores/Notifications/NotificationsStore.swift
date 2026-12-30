@@ -121,7 +121,7 @@ public final class NotificationsStore {
         if alert.dismissedAt == nil {
             await dismissAlert(alert.id)
         }
-        guard let messageId = alert.messageId else { return nil }
+        guard let messageId = alert.openedMessageId else { return nil }
         return await resolver.resolve(messageId: messageId)
     }
 

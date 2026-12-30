@@ -76,6 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Names with ä, ö, ü and ß are also found typed as ae, oe, ue and ss in the lists the iPhone searches
   itself.
 - An invitation filed in a calendar that cannot answer it says so.
+- Sent and Drafts name the recipient where a name is known, and a grouped row counts the whole
+  conversation.
+- A tap on "Not put back from the archive" opens that mail.
 - A Mail Key that is saved and not yet tried says that, instead of sounding as if none were saved.
 - A mailbox started over on another device no longer leaves this iPhone stuck: it offers to bring the
   earlier mailbox back or to set up the new one.
