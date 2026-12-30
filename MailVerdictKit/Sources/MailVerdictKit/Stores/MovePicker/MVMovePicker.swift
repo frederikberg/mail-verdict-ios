@@ -61,9 +61,9 @@ public enum MVMovePicker {
             guard let excludingFolderId, case .folder(_, let folderId) = target.kind else { return true }
             return folderId != excludingFolderId
         }
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !needle.isEmpty {
-            return candidates.filter { $0.name.lowercased().contains(needle) }
+            return candidates.filter { MVSpellings.contains(needle, in: $0.name) }
         }
         let byId = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let recent = recentIds.compactMap { byId[$0] }

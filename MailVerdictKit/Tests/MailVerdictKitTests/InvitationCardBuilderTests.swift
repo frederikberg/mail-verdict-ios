@@ -56,6 +56,17 @@ final class InvitationCardBuilderTests: XCTestCase {
             event: event(partstat: .needsAction))
     }
 
+    func testAnEventFiledWhereNoAnswerCanBeGivenSaysWhy() {
+        func html(partstat: MVPartstat?) -> String {
+            InvitationCardBuilder.html(
+                for: InvitationCardModel(
+                    invitation: invitation(status: .imported, calendarId: calendarId),
+                    calendars: [calendar(identity: nil)], event: event(partstat: partstat)))
+        }
+        XCTAssertTrue(html(partstat: nil).contains("Personal has no address to answer from."))
+        XCTAssertFalse(html(partstat: .needsAction).contains("has no address to answer from."))
+    }
+
     func testForwardedInvitationOffersNoAlwaysUse() {
         let html = InvitationCardBuilder.html(
             for: InvitationCardModel(

@@ -11,20 +11,20 @@ public struct MVMarkedText: Equatable, Sendable {
 
     public var plain: String { pieces.map(\.text).joined() }
 
-    /// `text` with every occurrence of `query` marked, ignoring case and accents.
+    /// `text` with every occurrence of `query` marked, in any spelling (`MVSpellings`).
     public static func marking(_ query: String, in text: String) -> MVMarkedText {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return MVMarkedText(pieces: [Piece(text: text, marked: false)]) }
         var pieces: [Piece] = []
-        var rest = text[...]
-        while let range = rest.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) {
-            if range.lowerBound > rest.startIndex {
-                pieces.append(Piece(text: String(rest[rest.startIndex..<range.lowerBound]), marked: false))
+        var rest = text.startIndex
+        for range in MVSpellings.ranges(of: needle, in: text) {
+            if range.lowerBound > rest {
+                pieces.append(Piece(text: String(text[rest..<range.lowerBound]), marked: false))
             }
-            pieces.append(Piece(text: String(rest[range]), marked: true))
-            rest = rest[range.upperBound...]
+            pieces.append(Piece(text: String(text[range]), marked: true))
+            rest = range.upperBound
         }
-        if !rest.isEmpty { pieces.append(Piece(text: String(rest), marked: false)) }
+        if rest < text.endIndex { pieces.append(Piece(text: String(text[rest...]), marked: false)) }
         return MVMarkedText(pieces: pieces)
     }
 }

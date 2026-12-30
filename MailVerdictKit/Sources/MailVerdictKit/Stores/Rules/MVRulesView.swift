@@ -82,7 +82,7 @@ public struct MVRulesView: Equatable, Sendable {
                     canDelete: stage.type != "classify",
                     groupMembers: members)
             }.filter {
-                needle.isEmpty || "\($0.stage.name) \($0.summary.plain)".lowercased().contains(needle)
+                needle.isEmpty || MVSpellings.contains(needle, in: "\($0.stage.name) \($0.summary.plain)")
             }
             return MVRuleGroupView(group: group, rows: rows, total: stages.count)
         }

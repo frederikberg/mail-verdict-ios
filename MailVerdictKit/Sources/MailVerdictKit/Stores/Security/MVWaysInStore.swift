@@ -116,8 +116,8 @@ public final class MVWaysInStore {
     /// What the card says; whoever runs the server is named only where they hold a key themselves.
     public var cardText: String {
         state?.waysIn?.custody == true
-            ? "Your mailbox is not protected yet: whoever runs this server can still open it. Check your Mail Key once to change that."
-            : "This iPhone is your only sure way into your mailbox. Check your Mail Key once, or set up a second device."
+            ? "Your mailbox is not protected yet: whoever runs this server can still open it. Try your Mail Key once to change that."
+            : "This iPhone is your only sure way into your mailbox. Try your Mail Key once, or set up a second device."
     }
 
     /// Shown while only one way in is proven: with this phone lost there would be no sure way back.
