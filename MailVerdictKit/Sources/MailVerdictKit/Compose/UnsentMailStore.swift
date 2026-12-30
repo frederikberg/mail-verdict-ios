@@ -41,8 +41,13 @@ public final class UnsentMailStore {
         guard let newest = news.first else { return nil }
         for mail in news { recovery.markKnown(id: mail.id) }
         refresh()
-        if news.count > 1 { return ("\(news.count) messages were not sent", nil) }
-        return ("Not sent: \(newest.title)", newest)
+        // One that may have gone out is never announced as unsent: sending it again would send it twice.
+        func mayHaveArrived(_ mail: UnsentMail) -> Bool { mail.unsentSource?.mayHaveArrived == true }
+        if news.count > 1 {
+            let how = news.contains(where: mayHaveArrived) ? "are kept on this iPhone" : "were not sent"
+            return ("\(news.count) messages \(how)", nil)
+        }
+        return ("\(mayHaveArrived(newest) ? "May have been sent" : "Not sent"): \(newest.title)", newest)
     }
 }
 
