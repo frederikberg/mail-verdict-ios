@@ -110,6 +110,8 @@ public final class MailboxesStore {
     /// The one reload running, and what arrived meanwhile: merged into a single follow-up.
     private var reloadTask: Task<Void, Never>?
     private var queuedPlan: MailboxesReloadPlan?
+    /// Put Away reads the unread entries again beside whatever reload is running.
+    @ObservationIgnored private var noticeReads = MVReadOrder()
     /// Whether each account has a saved folder order, as the last full load read it. A folder
     /// list is ordered differently with one (`MailboxesSupport.orderFolders`), and `/folder-order`
     /// does not say.
@@ -221,6 +223,7 @@ public final class MailboxesStore {
         do {
             async let accounts = apiClient.listAccounts()
             async let unified = apiClient.listUnifiedFolders()
+            let noticesRead = noticeReads.begin()
             async let notifications = apiClient.listAllNotifications(unacknowledgedOnly: true)
             async let badge: Void = deviceBadge?.load() ?? ()
             async let totalsSetting: Void = reloadFolderTotalsSetting()
@@ -232,7 +235,7 @@ public final class MailboxesStore {
             hasAnyAccount = !accountList.isEmpty
             membership.update(from: unifiedList)
 
-            unsentNotices = MVUnsentNotice.notices(unread)
+            if noticeReads.take(noticesRead) { unsentNotices = MVUnsentNotice.notices(unread) }
 
             unifiedRows = unifiedList.map { view in
                 MailboxesUnifiedRow(
@@ -326,7 +329,9 @@ public final class MailboxesStore {
     }
 
     private func reloadUnsentNotices() async {
-        guard let unread = try? await apiClient.listAllNotifications(unacknowledgedOnly: true) else { return }
+        let read = noticeReads.begin()
+        guard let unread = try? await apiClient.listAllNotifications(unacknowledgedOnly: true), noticeReads.take(read)
+        else { return }
         let notices = MVUnsentNotice.notices(unread)
         if notices != unsentNotices { unsentNotices = notices }
     }
@@ -334,6 +339,7 @@ public final class MailboxesStore {
     /// "Put Away": gone at once, and on every device once the server has it.
     public func putAway(_ notice: MVUnsentNotice) async {
         unsentNotices.removeAll { $0.id == notice.id }
+        noticeReads.discardUnderWay()
         await apiClient.putAway(notice)
         await reloadUnsentNotices()
     }
