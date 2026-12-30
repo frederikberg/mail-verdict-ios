@@ -795,7 +795,8 @@ public final class ReaderSession {
                 delivery: .bulk(expandThreads: true), originFolderIds: [anchor.id: anchor.folderId],
                 // A mail that arrives before this is sent was never seen. The phone's dates are cut to the
                 // millisecond, so the newest shown needs one more to be included.
-                seenThrough: members.map(\.createdAt).max()?.addingTimeInterval(0.001)))
+                seenThrough: members.map(\.createdAt).max()?.addingTimeInterval(0.001),
+                alsoTaken: members.map(\.id).filter { $0 != anchor.id }))
         if let sentence = action.movedSentence(subject: "Conversation") { ledger.showUndo(sentence, for: [intentId]) }
         return anchor.id == rowId ? leave(rowId) : .stay
     }

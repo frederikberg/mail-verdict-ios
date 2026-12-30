@@ -35,6 +35,9 @@ public struct MVMailIntent: Codable, Sendable, Equatable, Identifiable {
     public let action: MVBulkAction
     public let targetFolderId: UUID?
     public let messageIds: [UUID]
+    /// Further mails the request takes by expanding the conversation, as far as they were known when
+    /// asked: they leave the lists and the reader's pager with the named ones.
+    public let alsoTaken: [UUID]
     public let delivery: Delivery
     /// The folder each message was in when the action was taken — where Undo moves it back to.
     public internal(set) var originFolderIds: [UUID: UUID]
@@ -99,6 +102,7 @@ public struct MVMailIntent: Codable, Sendable, Equatable, Identifiable {
         self.action = request.action
         self.targetFolderId = request.targetFolderId
         self.messageIds = request.messageIds
+        self.alsoTaken = request.alsoTaken
         self.delivery = request.delivery
         self.originFolderIds = request.originFolderIds
         self.snapshots = request.snapshots
@@ -127,6 +131,7 @@ public struct MVMailIntent: Codable, Sendable, Equatable, Identifiable {
         action = try container.decode(MVBulkAction.self, forKey: .action)
         targetFolderId = try container.decodeIfPresent(UUID.self, forKey: .targetFolderId)
         messageIds = try container.decode([UUID].self, forKey: .messageIds)
+        alsoTaken = try container.decodeIfPresent([UUID].self, forKey: .alsoTaken) ?? []
         delivery = try container.decode(Delivery.self, forKey: .delivery)
         originFolderIds = (try? container.decodeIfPresent([UUID: UUID].self, forKey: .originFolderIds)) ?? [:]
         snapshots = (try? container.decodeIfPresent([MessageSummary].self, forKey: .snapshots)) ?? []
@@ -177,6 +182,7 @@ public struct MVIntentRequest: Sendable, Equatable {
     public var action: MVBulkAction
     public var targetFolderId: UUID?
     public var messageIds: [UUID]
+    public var alsoTaken: [UUID]
     public var delivery: MVMailIntent.Delivery
     public var originFolderIds: [UUID: UUID]
     public var snapshots: [MessageSummary]
@@ -193,9 +199,10 @@ public struct MVIntentRequest: Sendable, Equatable {
         accountId: UUID, action: MVBulkAction, targetFolderId: UUID? = nil, messageIds: [UUID],
         delivery: MVMailIntent.Delivery = .message, originFolderIds: [UUID: UUID] = [:],
         snapshots: [MessageSummary] = [], seenThrough: Date? = nil, confirm: Bool = false,
-        targetIsGlacier: Bool = false, staysInPlace: Bool = false
+        targetIsGlacier: Bool = false, staysInPlace: Bool = false, alsoTaken: [UUID] = []
     ) {
         self.accountId = accountId
+        self.alsoTaken = alsoTaken
         self.action = action
         self.targetFolderId = targetFolderId
         self.messageIds = messageIds

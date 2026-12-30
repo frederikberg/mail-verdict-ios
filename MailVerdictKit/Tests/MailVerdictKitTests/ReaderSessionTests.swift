@@ -540,6 +540,24 @@ final class ReaderSessionTests: XCTestCase {
             "the newest mail shown must be among those taken")
     }
 
+    /// Where the list holds every mail on its own, as search results do, the conversation's other mails
+    /// go with it: the page moves past them, not into one of them.
+    func testArchivingAConversationFromSingleMailRowsMovesPastItsOtherMails() async throws {
+        let (session, source) = try makeSession(rows: [a, b, c], opening: a, toasts: MVToastStore())
+        source.groupedFolderIds = [ReaderFixtures.inboxId]
+        ReaderRouteStub.route(
+            "GET", "/api/messages/\(a)/thread",
+            json: ThreadResponse(messages: [message(b, seen: true), message(a, seen: true)]))
+        ReaderRouteStub.route(
+            "POST", "/api/accounts/\(ReaderFixtures.accountId)/messages/bulk-action",
+            json: BulkActionResponse(success: true, action: "archive", affectedCount: 2))
+        session.didSettle(on: a)
+        let loaded = await waitUntil { session.conversation(for: self.a)?.mailCount == 2 }
+        XCTAssertTrue(loaded)
+
+        XCTAssertEqual(session.removeConversation(with: .archive), .advance(to: c, direction: .older))
+    }
+
     /// A refresh must carry the currently open message forward rather than snapping back to the
     /// row's own — a new reply arriving over SSE, or a cached copy revalidated behind the first
     /// document, both go through the same `refresh(_:)`.

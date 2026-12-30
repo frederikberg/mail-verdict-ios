@@ -73,7 +73,8 @@ public enum MVIntentProjection {
             intent.action == .move, !intent.targetIsGlacier, let target = intent.targetFolderId,
             scope.folderIds.contains(target)
         else {
-            return rows.filter { !ids.contains($0.id) }
+            let taken = ids.union(intent.alsoTaken)
+            return rows.filter { !taken.contains($0.id) }
         }
         var result = rows.map { ids.contains($0.id) ? $0.with(folderId: target) : $0 }
         for snapshot in intent.snapshots

@@ -165,6 +165,11 @@ public final class ReaderPagingStore {
     }
 
     private func advanceAway(from id: UUID) -> ReaderRemoval {
+        // The neighbours as of now: the action may have taken one of those shown until a moment ago.
+        if source != nil {
+            knownRows = source?.rowIds ?? []
+            recomputeNeighbours()
+        }
         let target = MailActionService.autoAdvanceTarget(
             neighbours: (olderId, newerId), lastDirection: lastDirection)
         guard let target else { return .exhausted }
