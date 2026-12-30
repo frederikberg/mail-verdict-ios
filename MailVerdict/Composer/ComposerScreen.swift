@@ -103,9 +103,6 @@ struct ComposerScreen: View {
                 if question == .closeComposer { attemptClose() }
                 if question == .sendComposer { Task { await submit(.send) } }
             }
-            .onChange(of: confirmingSendAgain) { _, asks in
-                FixtureStage.shared.asksToSendAgain = asks
-            }
         #endif
     }
 
@@ -556,6 +553,9 @@ private struct SendAgainQuestion: ViewModifier {
         } message: {
             Text("It is not certain that this message did not arrive. If it did, the recipient gets it twice.")
         }
+        #if DEBUG
+            .onChange(of: isAsked) { _, asked in FixtureStage.shared.asksToSendAgain = asked }
+        #endif
     }
 }
 

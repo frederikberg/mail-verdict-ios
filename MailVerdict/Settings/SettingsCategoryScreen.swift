@@ -127,15 +127,15 @@ private struct SettingsFieldRow: View {
         case .int(let value):
             IntFieldControl(
                 label: MVSettingsLabels.label(for: field.key), key: field.key, value: value,
-                focusedFieldKey: focusedFieldKey, onTyped: commit(typed:), onStep: { commit(.int($0)) })
+                focusedFieldKey: focusedFieldKey, onTyped: { commit(typed: $0) }, onStep: { commit(.int($0)) })
         case .float(let value):
             FloatFieldControl(
                 label: MVSettingsLabels.label(for: field.key), key: field.key, value: value,
-                focusedFieldKey: focusedFieldKey, onTyped: commit(typed:))
+                focusedFieldKey: focusedFieldKey, onTyped: { commit(typed: $0) })
         case .string(let value):
             StringFieldControl(
                 label: MVSettingsLabels.label(for: field.key), key: field.key, value: value,
-                focusedFieldKey: focusedFieldKey, onTyped: commit(typed:))
+                focusedFieldKey: focusedFieldKey, onTyped: { commit(typed: $0) })
         case .json(let text):
             NavigationLink {
                 JSONFieldEditor(label: MVSettingsLabels.label(for: field.key), text: text) { commit(.json($0)) }
