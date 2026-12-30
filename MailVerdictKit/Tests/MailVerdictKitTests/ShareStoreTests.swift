@@ -11,6 +11,7 @@ private final class StubShareBackend: ShareBackend, @unchecked Sendable {
     private var _orderUploads: [String] = []
     private var _drafts: [(request: OutboxCreateRequest, uploads: [MVOutboxAttachmentUpload])] = []
     private var _draftKeys: [UUID?] = []
+    private var _draftAnswer: (status: String, repeated: String?) = ("queued", nil)
 
     var orderUploads: [String] { lock.withLock { _orderUploads } }
     /// The idempotency key of every attempt, failed ones included.
@@ -30,11 +31,20 @@ private final class StubShareBackend: ShareBackend, @unchecked Sendable {
         }
     }
 
-    func saveDraft(_ request: OutboxCreateRequest, uploads: [MVOutboxAttachmentUpload]) async throws {
+    func set(draftStatus: String, repeated: String?) { lock.withLock { _draftAnswer = (draftStatus, repeated) } }
+
+    func saveDraft(_ request: OutboxCreateRequest, uploads: [MVOutboxAttachmentUpload]) async throws
+        -> MVOutboxCreateResult
+    {
         try lock.withLock {
             _draftKeys.append(request.idempotencyKey)
             if let error = _draftError { throw error }
             _drafts.append((request, uploads))
+            return .sent(
+                OutboxResponse(
+                    id: UUID(), accountId: request.accountId, kind: "draft", status: _draftAnswer.status,
+                    fromAddr: nil, cc: nil, bcc: nil, subject: nil, error: nil, createdAt: Date(), updatedAt: Date(),
+                    repeated: _draftAnswer.repeated))
         }
     }
 }
@@ -76,6 +86,25 @@ final class ShareStoreTests: XCTestCase {
         var account = ComposeFixtureFactory.account(id: id, imapUser: "\(name)@test", name: name)
         account.isActive = active
         return account
+    }
+
+    /// A draft whose answer was lost, and which the server has given up or holds in an older form, is
+    /// not called saved.
+    func testARepeatThatIsNoSuccessIsNotCalledSaved() async {
+        for (status, repeated) in [("dead", nil), ("queued", "different")] as [(String, String?)] {
+            let backend = StubShareBackend()
+            let store = store([file("a.pdf")], backend: backend)
+            let destination = ShareDestination.draft(accountId: UUID(), accountName: "Home")
+            backend.set(draftStatus: status, repeated: repeated)
+
+            await store.send(to: destination)
+            guard case .failed = store.phase else { return XCTFail("called saved: \(store.phase)") }
+
+            backend.set(draftStatus: "queued", repeated: nil)
+            await store.send(to: destination)
+            XCTAssertEqual(store.phase, .sent(destination))
+            XCTAssertNotEqual(backend.draftKeys[0], backend.draftKeys[1], "a new request of its own")
+        }
     }
 
     // MARK: - Orders

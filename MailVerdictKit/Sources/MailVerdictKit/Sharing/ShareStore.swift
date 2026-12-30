@@ -55,7 +55,7 @@ public final class ShareStore {
     private let accountMemory: ShareAccountMemory
     private var deliveredIds: Set<String> = []
     /// One key per share, so a draft whose answer was lost is the same row when sent again.
-    private let draftKey = UUID()
+    private var draftKey = UUID()
 
     public init(
         items: [ShareItem], refusal: String?, backend: any ShareBackend, attemptMark: ShareAttemptMark,
@@ -151,12 +151,29 @@ public final class ShareStore {
             let request = OutboxCreateRequest(
                 accountId: accountId, kind: .draft, to: [], subject: Self.draftSubject(items.map(\.name)),
                 idempotencyKey: draftKey)
-            try await backend.saveDraft(request, uploads: uploads)
+            if let refused = try await backend.saveDraft(request, uploads: uploads).refusal {
+                draftKey = UUID()
+                phase = .failed(destination, message: Self.draftNotSaved(refused))
+                return
+            }
             accountMemory.write(accountId)
             phase = .sent(destination)
         } catch {
             phase = .failed(destination, message: Self.message(for: error))
         }
+    }
+
+    private static func draftNotSaved(_ refused: MVOutboxRefusal) -> String {
+        let why: String? =
+            switch refused {
+            case .givenUp(let row):
+                mvMailServerProblem(errorClass: row.errorClass, text: row.error).map { "Not saved: \($0)" }
+            case .changed: "An earlier version was saved as a draft, without your latest changes"
+            case .takenBack: nil
+            }
+        var sentence = why ?? "Not saved"
+        if !sentence.hasSuffix(".") { sentence += "." }
+        return sentence + " Send it again."
     }
 
     /// The draft's subject, so it can be told apart in the Drafts folder: the file's name, or the

@@ -32,6 +32,8 @@ public struct ComposeRecoveryContent: Equatable, Sendable {
     public var sendIdempotencyKey: UUID?
     /// Set on a mail taken back from the server after it gave up on it.
     public var unsentSource: ComposeUnsentSource?
+    /// An earlier version went out: sending this one is a second message, and is asked about.
+    public var earlierSent: Bool
 
     public init(
         to: [String], cc: [String] = [], bcc: [String] = [], recipientText: [ComposeRecipientField: String] = [:],
@@ -40,7 +42,7 @@ public struct ComposeRecoveryContent: Equatable, Sendable {
         inlineImages: [ComposeInlineImage] = [], unrestoredAttachments: [String] = [], origin: ComposeOrigin = .new,
         from: ComposeFromAddress? = nil, accountId: UUID? = nil, inReplyTo: String? = nil,
         references: [String]? = nil, replacesMessageId: UUID? = nil, sendIdempotencyKey: UUID? = nil,
-        unsentSource: ComposeUnsentSource? = nil
+        unsentSource: ComposeUnsentSource? = nil, earlierSent: Bool = false
     ) {
         self.to = to
         self.cc = cc
@@ -63,6 +65,7 @@ public struct ComposeRecoveryContent: Equatable, Sendable {
         self.replacesMessageId = replacesMessageId
         self.sendIdempotencyKey = sendIdempotencyKey
         self.unsentSource = unsentSource
+        self.earlierSent = earlierSent
     }
 }
 
@@ -308,6 +311,28 @@ public final class ComposeRecoveryStore: Sendable {
 
     public func sentAgainOutboxIds() -> Set<UUID> { Set(takenBack().map(\.source.outboxId)) }
 
+    // MARK: - Second messages held back
+
+    private static let secondMessagesName = "second-messages.json"
+
+    private func secondMessages() -> [UUID] {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(Self.secondMessagesName)) else {
+            return []
+        }
+        return (try? JSONDecoder().decode([UUID].self, from: data)) ?? []
+    }
+
+    private func writeSecondMessages(_ ids: [UUID]) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(Array(ids.suffix(200))).write(
+            to: directory.appendingPathComponent(Self.secondMessagesName), options: .atomic)
+    }
+
+    /// A second message still inside its undo window: taken back, it has to ask again.
+    func noteSecondMessage(pendingId: UUID) { writeSecondMessages(secondMessages() + [pendingId]) }
+
+    func isSecondMessage(pendingId: UUID) -> Bool { secondMessages().contains(pendingId) }
+
     /// Takes over another store's mails, the folders as they are.
     func adoptAll(of other: ComposeRecoveryStore) {
         let fileManager = FileManager.default
@@ -315,6 +340,8 @@ public final class ComposeRecoveryStore: Sendable {
         for mail in other.all() {
             try? fileManager.moveItem(at: other.folder(for: mail.id), to: folder(for: mail.id))
         }
+        let held = other.secondMessages()
+        if !held.isEmpty { writeSecondMessages(secondMessages() + held) }
         let others = other.takenBack()
         if !others.isEmpty { writeTakenBack(takenBack() + others) }
     }
@@ -364,6 +391,7 @@ public final class ComposeRecoveryStore: Sendable {
         let replacesMessageId: UUID?
         let sendIdempotencyKey: UUID?
         let unsentSource: ComposeUnsentSource?
+        let earlierSent: Bool?
         let attachments: [File]
         let inlineImages: [File]
         let savedAt: Date
@@ -392,6 +420,7 @@ public final class ComposeRecoveryStore: Sendable {
             replacesMessageId = content.replacesMessageId
             sendIdempotencyKey = content.sendIdempotencyKey
             unsentSource = content.unsentSource
+            earlierSent = content.earlierSent
             self.attachments = attachments
             self.inlineImages = inlineImages
             self.savedAt = savedAt
@@ -409,7 +438,8 @@ public final class ComposeRecoveryStore: Sendable {
                 quote: quote, quotedText: quotedText, owedQuote: owedQuote,
                 unrestoredAttachments: unrestoredAttachments, origin: origin, from: from, accountId: accountId,
                 inReplyTo: inReplyTo, references: references, replacesMessageId: replacesMessageId,
-                sendIdempotencyKey: sendIdempotencyKey, unsentSource: unsentSource)
+                sendIdempotencyKey: sendIdempotencyKey, unsentSource: unsentSource,
+                earlierSent: earlierSent == true)
         }
 
         func summary(id: UUID) -> UnsentMail {

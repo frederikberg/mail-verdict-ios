@@ -57,6 +57,14 @@ public struct OutboxCreateRequest: Codable, Sendable, Equatable {
         self.inlineAttachmentContentIds = inlineAttachmentContentIds
         self.idempotencyKey = idempotencyKey
     }
+
+    /// The same request without the draft it was to replace.
+    public var replacingNothing: OutboxCreateRequest {
+        OutboxCreateRequest(
+            accountId: accountId, kind: kind, to: to, cc: cc, bcc: bcc, subject: subject, bodyText: bodyText,
+            bodyHtml: bodyHtml, inReplyTo: inReplyTo, references: references, identityId: identityId,
+            inlineAttachmentContentIds: inlineAttachmentContentIds, idempotencyKey: idempotencyKey)
+    }
 }
 
 public struct OutboxAttachmentSummary: ContractModel, Codable, Sendable, Equatable, Identifiable {
@@ -84,7 +92,7 @@ public struct OutboxResponse: ContractModel, Codable, Sendable, Equatable, Ident
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case id, accountId = "account_id", kind, status, fromAddr = "from_addr", to, cc, bcc,
             subject, error, attachments, createdAt = "created_at", updatedAt = "updated_at",
-            errorClass = "error_class", headline
+            errorClass = "error_class", headline, repeated
     }
     public typealias CodingKeys = ContractKeys
 
@@ -105,12 +113,15 @@ public struct OutboxResponse: ContractModel, Codable, Sendable, Equatable, Ident
     public let errorClass: String?
     /// What to call the outcome where "failed" would be wrong: "May have been sent". `nil` otherwise.
     public let headline: String?
+    /// Set where this answers a key used before, which created nothing: `same`, or `different` where
+    /// the mail asked for was changed since.
+    public let repeated: String?
 
     public init(
         id: UUID, accountId: UUID, kind: String, status: String, fromAddr: String?,
         to: [String] = [], cc: [String]?, bcc: [String]?, subject: String?, error: String?,
         attachments: [OutboxAttachmentSummary] = [], createdAt: Date, updatedAt: Date,
-        errorClass: String? = nil, headline: String? = nil
+        errorClass: String? = nil, headline: String? = nil, repeated: String? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -127,6 +138,7 @@ public struct OutboxResponse: ContractModel, Codable, Sendable, Equatable, Ident
         self.updatedAt = updatedAt
         self.errorClass = errorClass
         self.headline = headline
+        self.repeated = repeated
     }
 }
 
@@ -160,7 +172,7 @@ public struct PendingSendResponse: ContractModel, Codable, Sendable, Equatable, 
         case id, accountId = "account_id", sendAfter = "send_after", createdAt = "created_at",
             fromAddr = "from_addr", to, cc, bcc, subject, bodyText = "body_text", bodyHtml = "body_html",
             inReplyTo = "in_reply_to", references, replacesMessageId = "replaces_message_id",
-            attachments
+            attachments, cancelledAt = "cancelled_at", repeated
     }
     public typealias CodingKeys = ContractKeys
 
@@ -182,12 +194,16 @@ public struct PendingSendResponse: ContractModel, Codable, Sendable, Equatable, 
     public let replacesMessageId: UUID?
     @MVDefaulted<MVDefaultEmptyArray<PendingSendAttachmentSummary>> public var attachments:
         [PendingSendAttachmentSummary]
+    /// Only the answer to a repeated request can carry one: nothing was sent.
+    public let cancelledAt: Date?
+    public let repeated: String?
 
     public init(
         id: UUID, accountId: UUID, sendAfter: Date, createdAt: Date, fromAddr: String?,
         to: [String] = [], cc: [String]?, bcc: [String]?, subject: String?, bodyHtml: String?,
         inReplyTo: String?, references: [String]?, replacesMessageId: UUID?,
-        attachments: [PendingSendAttachmentSummary] = [], bodyText: String? = nil
+        attachments: [PendingSendAttachmentSummary] = [], bodyText: String? = nil, cancelledAt: Date? = nil,
+        repeated: String? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -204,6 +220,8 @@ public struct PendingSendResponse: ContractModel, Codable, Sendable, Equatable, 
         self.references = references
         self.replacesMessageId = replacesMessageId
         self.attachments = attachments
+        self.cancelledAt = cancelledAt
+        self.repeated = repeated
     }
 }
 

@@ -66,14 +66,19 @@ struct ComposerScreen: View {
             Button("Save Draft") { Task { await submit(.draft) } }
             // The draft folder is on the server; what cannot get there stays here. A message opened from
             // the server can always stay here: looking at it must not force it into the drafts.
-            if savingMayFail || store.unsentSource != nil { Button("Keep on This iPhone") { keepAndClose() } }
+            // Nor may a mail whose earlier version went out: a draft would not ask before a second one.
+            if savingMayFail || store.unsentSource != nil || store.earlierSent {
+                Button("Keep on This iPhone") { keepAndClose() }
+            }
             Button("Delete Message", role: .destructive) { discardAndClose() }
             Button("Cancel", role: .cancel) {}
         } message: {
             if savingMayFail { Text("Kept on this iPhone, it is listed on Mailboxes until you send or remove it.") }
         }
         .modifier(
-            SendAgainQuestion(isAsked: $confirmingSendAgain) { Task { await submit(.send, sendAgain: true) } }
+            SendAgainQuestion(isAsked: $confirmingSendAgain, isSecondMessage: store.earlierSent) {
+                Task { await submit(.send, sendAgain: true) }
+            }
         )
         .sheet(isPresented: $showsPhotoPicker) {
             ComposerPhotoPicker(onFinish: { showsPhotoPicker = false }, onPick: { store.addAttachments($0) })
@@ -333,6 +338,9 @@ struct ComposerScreen: View {
                 "This mail may have been sent. Check with the recipient before sending it again.",
                 tint: MVPalette.destructive)
         }
+        if store.earlierSent {
+            banner(ComposerStore.earlierSentNote, tint: .secondary)
+        }
         if let kept = store.recoverable {
             HStack(spacing: 10) {
                 Text("You have an unsent \(offerNoun(kept.origin)) from \(MVDateFormat.relativeDate(kept.savedAt)).")
@@ -485,7 +493,7 @@ struct ComposerScreen: View {
 
     private func submit(_ kind: OutboxCreateRequest.Kind, sendAgain: Bool = false) async {
         switch await store.submit(kind, sendAgain: sendAgain) {
-        case .confirmSendAgain:
+        case .confirmSendAgain, .confirmSecondMessage:
             confirmingSendAgain = true
         case .sent:
             environment.toasts.show(MVToast(variant: .success, message: "Message queued for sending"))
@@ -541,17 +549,21 @@ struct ComposerScreen: View {
     }
 }
 
-/// The question before a mail that may have arrived goes out once more.
+/// The question before a mail that went out, or may have, goes out once more.
 private struct SendAgainQuestion: ViewModifier {
     @Binding var isAsked: Bool
+    let isSecondMessage: Bool
     let send: () -> Void
 
     func body(content: Content) -> some View {
-        content.alert("Send it again?", isPresented: $isAsked) {
-            Button("Send again", action: send)
+        content.alert(isSecondMessage ? "Send a second message?" : "Send it again?", isPresented: $isAsked) {
+            Button(isSecondMessage ? "Send second message" : "Send again", action: send)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It is not certain that this message did not arrive. If it did, the recipient gets it twice.")
+            Text(
+                isSecondMessage
+                    ? "An earlier version of this message went out already. This one is sent as a second message."
+                    : "It is not certain that this message did not arrive. If it did, the recipient gets it twice.")
         }
         #if DEBUG
             .onChange(of: isAsked) { _, asked in FixtureStage.shared.asksToSendAgain = asked }

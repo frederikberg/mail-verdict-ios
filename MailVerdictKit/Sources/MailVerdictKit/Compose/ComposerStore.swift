@@ -94,6 +94,8 @@ public final class ComposerStore {
         /// Held inside the undo window — the undo-send capsule reports it, not a toast.
         case pending(PendingSendResponse)
         case failed(String)
+        /// An earlier version of this mail went out: ask, then `submit(_:sendAgain:)`.
+        case confirmSecondMessage
         /// The recipients may have this mail already: ask, then `submit(_:sendAgain:)`.
         case confirmSendAgain
         /// Refused before anything was sent: no recipient, or an address that is not one.
@@ -138,6 +140,11 @@ public final class ComposerStore {
     public private(set) var replacesMessageId: UUID?
     /// The server's message this one was taken from, where it gave up on it.
     public private(set) var unsentSource: ComposeUnsentSource?
+    /// An earlier version of this mail went out without what is here now.
+    public private(set) var earlierSent = false
+    public static let earlierSentNote =
+        "An earlier version of this message went out without your latest changes. Sending this one "
+        + "sends a second message."
     /// The acknowledging after the last send, for a test to wait on.
     @ObservationIgnored private(set) var acknowledging: Task<Void, Never>?
 
@@ -487,6 +494,7 @@ public final class ComposerStore {
         replacesMessageId = row.replacesMessageId
         if case .undoRestore(let pendingSendId) = intent.kind {
             unsentSource = dependencies.recovery?.source(ofPendingSend: pendingSendId)
+            earlierSent = dependencies.recovery?.isSecondMessage(pendingId: pendingSendId) == true
         }
         if let replacing = row.replacesMessageId { origin = .draft(messageId: replacing) }
         fromRule = .account(row.accountId, addressedTo: [row.fromAddr])
@@ -628,6 +636,7 @@ public final class ComposerStore {
                 sendHint = "Add at least one recipient"
                 return .blocked
             }
+            if earlierSent, !sendAgain { return .confirmSecondMessage }
             if unsentSource?.mayHaveArrived == true, !sendAgain { return .confirmSendAgain }
         }
         submitting = true
@@ -653,16 +662,25 @@ public final class ComposerStore {
                     inReplyTo: inReplyTo, references: references, identityId: from.identityId,
                     replacesMessageId: replacesMessageId, attachments: attachments, inlineImages: inlineImages,
                     idempotencyKey: kind == .send ? sendIdempotencyKey : draftIdempotencyKey))
-            let result = try await dependencies.createOutbox(built.request, built.uploads)
-            if case .sent(let row) = result, row.status == "dead" { return givenUp(row, kind: kind) }
+            let result = try await post(built.request, uploads: built.uploads)
+            switch result.refusal {
+            case .givenUp(let row): return givenUp(row, kind: kind)
+            case .takenBack: return takenBack(kind)
+            case .changed(let wentOut): return changedSince(wentOut: wentOut, kind: kind)
+            case nil: break
+            }
             completed = true
             forgetKept()
+            if earlierSent, case .pending(let row) = result {
+                dependencies.recovery?.noteSecondMessage(pendingId: row.id)
+            }
             if let unsentSource { noteSentAgain(unsentSource, result: result) }
             switch result {
             case .pending(let row): return .pending(row)
             case .sent: return kind == .send ? .sent : .draftSaved
             }
         } catch {
+            if error.mvIsTakenBack { return takenBack(kind) }
             submitting = false
             phase = .editing
             var message = "\(kind == .send ? "Not sent" : "Not saved"): \(error.mvUserMessage)"
@@ -683,24 +701,63 @@ public final class ComposerStore {
         acknowledging = Task { await acknowledge(source.outboxId) }
     }
 
+    /// The server answers a draft that was sent since with a 404; the message then goes out without
+    /// replacing it.
+    private func post(_ request: OutboxCreateRequest, uploads: [MVOutboxAttachmentUpload]) async throws
+        -> MVOutboxCreateResult
+    {
+        do {
+            return try await dependencies.createOutbox(request, uploads)
+        } catch let error as MVError where error.statusCode == 404 && request.replacesMessageId != nil {
+            return try await dependencies.createOutbox(request.replacingNothing, uploads)
+        }
+    }
+
     /// The server answered a repeated request with the message it had already given up on: nothing went
-    /// out now. The mail stays, tied to that message, and the next Send is a new request.
+    /// out now. The mail stays, tied to that message.
     private func givenUp(_ row: OutboxResponse, kind: OutboxCreateRequest.Kind) -> SubmitOutcome {
-        submitting = false
-        phase = .editing
         let unsure = row.errorClass == "unconfirmed"
         unsentSource = ComposeUnsentSource(outboxId: row.id, mayHaveArrived: unsure)
-        sendIdempotencyKey = UUID()
-        draftIdempotencyKey = UUID()
-        lastDraft = nil
+        let why = mvMailServerProblem(errorClass: row.errorClass, text: row.error) ?? "the server gave it up"
+        return keepRefused(
+            unsure
+                ? "This mail may have been sent. Check with the recipient before sending it again."
+                : "\(kind == .send ? "Not sent" : "Not saved"): \(why). Your text is kept.",
+            kind: kind)
+    }
+
+    private func takenBack(_ kind: OutboxCreateRequest.Kind) -> SubmitOutcome {
+        keepRefused("Not sent: this message was taken back before it went out. Your text is kept.", kind: kind)
+    }
+
+    private func changedSince(wentOut: Bool, kind: OutboxCreateRequest.Kind) -> SubmitOutcome {
+        if kind == .draft {
+            return keepRefused(
+                "An earlier version was saved as a draft, without your latest changes. Your text is kept. "
+                    + "Save it once more.", kind: kind)
+        }
+        earlierSent = true
+        let became = wentOut ? "was sent" : "is on its way"
+        return keepRefused(
+            "An earlier version of this message \(became), without your latest changes. Your text is kept.",
+            kind: kind)
+    }
+
+    /// The mail stays here, and the next request of the same kind is one of its own. The other kind
+    /// keeps its key: a send still unanswered must not become a second message because a save was
+    /// refused.
+    private func keepRefused(_ message: String, kind: OutboxCreateRequest.Kind) -> SubmitOutcome {
+        submitting = false
+        phase = .editing
+        if kind == .send {
+            sendIdempotencyKey = UUID()
+        } else {
+            draftIdempotencyKey = UUID()
+            lastDraft = nil
+        }
         holdsUnsavedRestore = true
         lastKept = nil
         saveRecoverySnapshot()
-        let why = mvMailServerProblem(errorClass: row.errorClass, text: row.error) ?? "the server gave it up"
-        let message =
-            unsure
-            ? "This mail may have been sent. Check with the recipient before sending it again."
-            : "\(kind == .send ? "Not sent" : "Not saved"): \(why). Your text is kept."
         submitError = message
         return .failed(message)
     }
@@ -777,7 +834,8 @@ public final class ComposerStore {
             inlineImages: document.referencedContentIds.compactMap { inlineImages[$0] },
             unrestoredAttachments: unrestoredAttachments, origin: origin, from: selectedFrom, accountId: scope,
             inReplyTo: inReplyTo, references: references, replacesMessageId: replacesMessageId,
-            sendIdempotencyKey: sendIdempotencyKey, unsentSource: unsentSource)
+            sendIdempotencyKey: sendIdempotencyKey, unsentSource: unsentSource,
+            earlierSent: earlierSent)
     }
 
     /// Another mail begun from the same original. A fresh message has no original: those are listed on
@@ -824,6 +882,7 @@ public final class ComposerStore {
         replacesMessageId = content.replacesMessageId
         if let key = content.sendIdempotencyKey { sendIdempotencyKey = key }
         unsentSource = content.unsentSource
+        earlierSent = content.earlierSent
         if let from = content.from, !fromOptions.contains(where: { $0.key == from.key }) { fromOptions = [from] }
         selectedFromKey = content.from?.key ?? selectedFromKey
         fromRule =

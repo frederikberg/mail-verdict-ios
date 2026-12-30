@@ -54,7 +54,28 @@ import SwiftUI
                 await require("the question before sending again") { FixtureStage.shared.asksToSendAgain }
                 try? await Task.sleep(for: .milliseconds(600))
             },
+            // A mail changed after its first sending got no answer: said, and asked about before a second one.
+            MVScreenshotEntry(id: "composer-second-message", destination: .root) { environment, connection in
+                keepSecondMessage(environment, connection)
+                await require("the kept mail") { ComposerServices.shared.activeComposer?.earlierSent == true }
+                FixtureStage.shared.question = .sendComposer
+                await require("the question before a second message") { FixtureStage.shared.asksToSendAgain }
+                try? await Task.sleep(for: .milliseconds(600))
+            },
         ]
+
+        @MainActor
+        private static func keepSecondMessage(_ environment: AppEnvironment, _ connection: AppEnvironment.Connection) {
+            ComposeFixtures.register()
+            let id = UUID(uuidString: "C0000000-0000-4000-8000-0000000000A5")!
+            let text = ComposeDocument(blocks: [ComposeBlock(.paragraph, [.text("My train gets in at ten, not nine.")])]
+            )
+            try? connection.unsent.recovery.write(
+                ComposeRecoveryContent(
+                    to: ["jonas@example.com"], subject: "The trip in March", document: text, earlierSent: true),
+                id: id, isKnown: true)
+            environment.presentedCompose = ComposeIntent(id: id, kind: .unsent)
+        }
 
         /// Opens the fixture's unsent message the way the notice's button does.
         @MainActor

@@ -10,6 +10,10 @@ public enum PushTapTarget: Sendable, Equatable {
     case notifications
     /// A mail alert that names no message — the Mailboxes overview.
     case mailboxes
+    /// The contacts, where a contacts server refused or does not answer.
+    case contacts
+    /// The accounts screen, where a calendar server's sign-in is put right.
+    case accounts
     /// A chat the assistant waits in: the chat, opened on the card that waits for an answer.
     case assistantChat(UUID)
     /// An assistant alert whose address names no chat — the chat list.
@@ -39,19 +43,33 @@ public enum PushTapTarget: Sendable, Equatable {
             self = .message(id)
             return
         }
-        guard kind == PushNotificationKeys.mailKind else {
-            self = .notifications
+        if NotificationsSupport.isMailAlertKind(kind) {
+            if let messageId = userInfo[PushNotificationKeys.messageId].flatMap(UUID.init(uuidString:)) {
+                self = .message(messageId)
+            } else {
+                self = .mailboxes
+            }
             return
         }
-        if let messageId = userInfo[PushNotificationKeys.messageId].flatMap(UUID.init(uuidString:)) {
-            self = .message(messageId)
-        } else {
-            self = .mailboxes
-        }
+        self = Self.page(inURL: userInfo[PushNotificationKeys.url]) ?? .notifications
     }
 }
 
 extension PushTapTarget {
+    /// Where an alert naming no message leads by its address; `nil` for a path this version does not
+    /// know.
+    private static func page(inURL url: String?) -> PushTapTarget? {
+        guard let url, let components = URLComponents(string: url) else { return nil }
+        switch components.path {
+        case "/calendar":
+            let day = components.queryItems?.first { $0.name == "date" }?.value
+            return .calendarDay(day.flatMap { MVCalendarDay(isoString: $0) })
+        case "/contacts": return .contacts
+        case "/settings/accounts": return .accounts
+        default: return nil
+        }
+    }
+
     private static func calendar(kind: String, userInfo: [String: String], timeZone: TimeZone) -> PushTapTarget? {
         switch kind {
         case PushNotificationKeys.reminderKind, PushNotificationKeys.invitationKind:
@@ -83,7 +101,7 @@ extension PushTapTarget {
     /// alert of an unknown kind opens.
     public func resolved(calendarShown: Bool, userInfo: [String: String]) -> PushTapTarget {
         switch self {
-        case .calendarEvent, .calendarInvitations, .calendarDay:
+        case .calendarEvent, .calendarInvitations, .calendarDay, .contacts:
             guard !calendarShown else { return self }
             if userInfo[PushNotificationKeys.kind] == PushNotificationKeys.invitationKind,
                 let messageId = userInfo[PushNotificationKeys.messageId].flatMap(UUID.init(uuidString:))
@@ -112,6 +130,8 @@ extension PushTapTarget {
         case .message: return nil
         case .notifications: return [.notifications]
         case .mailboxes: return []
+        case .contacts: return [.contacts]
+        case .accounts: return [.accounts]
         case .assistant: return [.assistant]
         case .assistantChat(let chatId): return [.assistant, .assistantChat(chatId)]
         case .calendarEvent(let key, _): return [.calendar, .calendarEvent(key)]
