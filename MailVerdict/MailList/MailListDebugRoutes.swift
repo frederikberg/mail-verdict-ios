@@ -33,6 +33,20 @@
         let selectionIsPredicate: Bool
         let openedMessageId: String?
         let phase: String
+        /// Unsent-mail notices the store holds, and those the list has put above its rows.
+        let noticeCount: Int
+        let shownNoticeCount: Int
+        /// Height of what stands above the first row, and the bars' cover over the top of the table.
+        let noticeHeight: Double
+        let topInset: Double
+        let isAtTop: Bool
+
+        /// Every notice the store holds stands above the rows, with room for its 44 pt button, and
+        /// the list is scrolled to where they are.
+        var noticesInView: Bool {
+            noticeCount > 0 && shownNoticeCount == noticeCount && noticeHeight >= 44 * Double(noticeCount)
+                && isAtTop
+        }
     }
 
     /// Written by the list controller on the main thread, read by the debug bridge on its own
