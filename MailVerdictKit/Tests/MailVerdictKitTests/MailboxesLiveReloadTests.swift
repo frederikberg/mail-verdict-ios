@@ -153,6 +153,50 @@ final class MailboxesLiveReloadTests: XCTestCase {
         XCTAssertEqual(requests(to: "/notifications/7/ack"), 1)
     }
 
+    private func unsent(_ id: Int) -> String {
+        """
+        {"id":\(id),"account_id":"\(first)","action":"send","message_id":null,"folder_id":null,
+         "outbox_id":"\(UUID())","error":"Mailbox full","detail":{"subject":"Mail \(id)"},"acknowledged_at":null,
+         "reverted_at":null,"created_at":"2026-01-01T00:00:00Z"}
+        """
+    }
+
+    /// A store showing one notice, with a load under way whose read of the bell, still naming only that
+    /// one, is answered late.
+    private func storeLoadingWithALateRead() async -> (MailboxesStore, Task<Void, Never>) {
+        stubServer(unread: 1)
+        MVStubURLProtocol.stubsByPath["/api/notifications"] = json("[\(unsent(7))]")
+        MVStubURLProtocol.stubsByPath["/api/accounts/\(first)/notifications/7/ack"] = json("{}")
+        let store = makeStore()
+        await store.load()
+        MVStubURLProtocol.answerNext("/api/notifications", with: [json("[\(unsent(7))]", delay: 0.5)])
+        let load = Task { await store.load() }
+        await waitUntil { self.requests(to: "/api/notifications") == 2 }
+        return (store, load)
+    }
+
+    func testALoadUnderWayDoesNotBringBackAPutAwayNotice() async {
+        let (store, load) = await storeLoadingWithALateRead()
+        // Refused, so nothing newer than the load's read ever arrives.
+        MVStubURLProtocol.stubsByPath["/api/notifications"] = .init(statusCode: 400, headers: [:], body: Data())
+
+        if let notice = store.unsentNotices.first { await store.putAway(notice) }
+        await load.value
+
+        XCTAssertEqual(requests(to: "/notifications/7/ack"), 1)
+        XCTAssertTrue(store.unsentNotices.isEmpty)
+    }
+
+    func testALoadUnderWayDoesNotTakeAwayANewerNotice() async {
+        let (store, load) = await storeLoadingWithALateRead()
+        MVStubURLProtocol.stubsByPath["/api/notifications"] = json("[\(unsent(8))]")
+
+        if let notice = store.unsentNotices.first { await store.putAway(notice) }
+        await load.value
+
+        XCTAssertEqual(store.unsentNotices.flatMap(\.entries).map(\.id), [8])
+    }
+
     /// An event for an account the screen does not show (just added) cannot be answered from what
     /// is on screen, so the whole screen is read.
     func testAnEventForAnUnshownAccountFallsBackToAFullLoad() async {

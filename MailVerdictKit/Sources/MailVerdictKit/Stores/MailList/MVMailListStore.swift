@@ -75,8 +75,8 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
     @ObservationIgnored private var refreshAgain = false
     @ObservationIgnored private var countsTask: Task<Void, Never>?
     @ObservationIgnored private var countsAgain = false
-    @ObservationIgnored private var latestNoticesRead = 0
-    @ObservationIgnored private var latestNoticesTaken = 0
+    /// The context load and a change to the bell both read the unread entries.
+    @ObservationIgnored private var noticeReads = MVReadOrder()
     @ObservationIgnored private var filterDebounce: Task<Void, Never>?
     /// The query the filter was last asked for. A response for any other query is stale — typing
     /// back to a query already showing leaves a longer one's request still in flight.
@@ -639,7 +639,7 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
     /// request fails keeps what the context already had.
     private func loadContext() async {
         async let accountsLoad = freshAccounts()
-        let noticesRead = beginNoticesRead()
+        let noticesRead = noticeReads.begin()
         async let unreadLoad = try? backend.fetchUnreadNotifications()
         var unifiedView = context.unifiedView
         if case .unified(let viewId, _) = scope, let views = await freshUnifiedViews() {
@@ -673,7 +673,7 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
         }
         // Read again here: the notices may have changed during the awaits above.
         next.unsentNotices = context.unsentNotices
-        if let unread, takeNoticesRead(noticesRead) { next.unsentNotices = MVUnsentNotice.notices(unread) }
+        if let unread, noticeReads.take(noticesRead) { next.unsentNotices = MVUnsentNotice.notices(unread) }
         if !photoIndexes.isEmpty || accountIds.isEmpty {
             next.avatarPhotos = Self.avatarPhotos(Array(photoIndexes.values))
         }
@@ -1066,28 +1066,14 @@ public final class MVMailListStore: ReaderListSource, LiveEventSubscriber, MVInt
     /// "Put Away": gone at once, and on every device once the server has it.
     public func putAway(_ notice: MVUnsentNotice) async {
         context.unsentNotices.removeAll { $0.id == notice.id }
-        // A read still under way would bring it back.
-        latestNoticesTaken = latestNoticesRead
+        noticeReads.discardUnderWay()
         await backend.putAway(notice)
         await reloadUnsentNotices()
     }
 
-    /// The context load and a change to the bell both read the unread entries, and the answers can
-    /// arrive out of order: each read is numbered when it starts, and only a newer one is taken.
-    private func beginNoticesRead() -> Int {
-        latestNoticesRead += 1
-        return latestNoticesRead
-    }
-
-    private func takeNoticesRead(_ read: Int) -> Bool {
-        guard read > latestNoticesTaken else { return false }
-        latestNoticesTaken = read
-        return true
-    }
-
     private func reloadUnsentNotices() async {
-        let read = beginNoticesRead()
-        guard let unread = try? await backend.fetchUnreadNotifications(), takeNoticesRead(read) else { return }
+        let read = noticeReads.begin()
+        guard let unread = try? await backend.fetchUnreadNotifications(), noticeReads.take(read) else { return }
         let notices = MVUnsentNotice.notices(unread)
         if notices != context.unsentNotices { context.unsentNotices = notices }
     }
