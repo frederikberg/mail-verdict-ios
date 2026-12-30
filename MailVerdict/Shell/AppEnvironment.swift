@@ -332,7 +332,9 @@ final class AppEnvironment {
         Task { @MainActor in
             switch await connection.unsentReopener.reopen(outboxId: outboxId) {
             case .open(let intent):
-                if presentedCompose == nil, self.connection === connection { presentedCompose = intent }
+                if presentedCompose == nil, self.connection?.unsentReopener === connection.unsentReopener {
+                    presentedCompose = intent
+                }
             case .refused(let why): toasts.show(MVToast(variant: .error, message: why))
             case .ignored: break
             }

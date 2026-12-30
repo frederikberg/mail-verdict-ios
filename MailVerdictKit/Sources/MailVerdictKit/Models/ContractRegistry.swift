@@ -60,7 +60,8 @@ public enum ContractRegistry {
         OutboxAttachmentSummary.self,
         OutboxResponse.self,
         PendingSendAttachmentSummary.self,
-        PendingSendResponse.self, UnsentMessageResponse.self,
+        PendingSendResponse.self,
+        UnsentMessageResponse.self,
         // Unified.swift
         UnifiedFolderSource.self,
         UnifiedFolderResponse.self,
