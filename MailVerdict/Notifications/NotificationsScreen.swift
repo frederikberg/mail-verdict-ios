@@ -209,6 +209,9 @@ private struct SystemNotificationRow: View {
                 Spacer()
                 Text(MVDateFormat.relativeDate(notification.createdAt)).font(.caption).foregroundStyle(.secondary)
             }
+            if let subject = NotificationsSupport.subject(of: notification) {
+                Text("“\(subject)”").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
             if let error = mvMailServerProblem(errorClass: notification.errorClass, text: notification.error) {
                 Text(error).font(.caption).foregroundStyle(notification.headline == nil ? .red : .secondary)
             }
@@ -224,7 +227,7 @@ private struct SystemNotificationRow: View {
                 .accessibilityIdentifier("notification-open-unsent")
             }
             if NotificationsSupport.showsUnappliedNote(for: notification) {
-                Text("Our value is still shown as applied — the server never got it.")
+                Text("The app still shows this change, but the mail server does not have it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let accountName {

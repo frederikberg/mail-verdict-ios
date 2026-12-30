@@ -13,7 +13,8 @@ struct UnsentNoticeView: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(MVAddressBreaks.wrappable(notice.text)).accessibilityLabel(notice.text)
+                Text(MVAddressBreaks.wrappable(notice.text)).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(notice.text)
                 if let outboxId = notice.outboxId {
                     Button {
                         open(outboxId)

@@ -80,8 +80,7 @@ public struct MVUnsentNotice: Sendable, Equatable, Identifiable {
 
     /// `“Lunch” to anna@example.org`, or "A message" where neither is known.
     private static func name(of notification: NotificationResponse) -> String {
-        var titled: String?
-        if case .string(let subject)? = notification.detail?["subject"], !subject.isEmpty { titled = "“\(subject)”" }
+        let titled = NotificationsSupport.subject(of: notification).map { "“\($0)”" }
         if notification.action == "draft" { return titled.map { "The draft \($0)" } ?? "A draft" }
         var to: [String] = []
         if case .array(let addresses)? = notification.detail?["to"] {

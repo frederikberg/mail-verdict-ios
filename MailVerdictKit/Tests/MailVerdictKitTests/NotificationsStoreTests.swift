@@ -34,15 +34,16 @@ final class NotificationsStoreTests: XCTestCase {
 
     /// The server's own words stand where "failed" would be wrong.
     func testAMailThatMayHaveBeenSentIsNotCalledFailed() throws {
-        func notification(_ headline: String?) -> NotificationResponse {
+        func notification(_ headline: String?, action: String = "send") -> NotificationResponse {
             NotificationResponse(
-                id: 1, accountId: UUID(), action: "send", messageId: nil, folderId: nil, outboxId: nil, error: "e",
+                id: 1, accountId: UUID(), action: action, messageId: nil, folderId: nil, outboxId: nil, error: "e",
                 detail: nil, acknowledgedAt: nil, revertedAt: nil, createdAt: Date(), headline: headline)
         }
         XCTAssertEqual(NotificationsSupport.title(of: notification("May have been sent")), "May have been sent")
         XCTAssertFalse(NotificationsSupport.showsUnappliedNote(for: notification("May have been sent")))
         XCTAssertEqual(NotificationsSupport.title(of: notification(nil)), "Sending a message failed")
-        XCTAssertTrue(NotificationsSupport.showsUnappliedNote(for: notification(nil)))
+        XCTAssertFalse(NotificationsSupport.showsUnappliedNote(for: notification(nil)))
+        XCTAssertTrue(NotificationsSupport.showsUnappliedNote(for: notification(nil, action: "move")))
     }
 
     func testLoadSplitsAlertsIntoMailAndSystemTabs() async {

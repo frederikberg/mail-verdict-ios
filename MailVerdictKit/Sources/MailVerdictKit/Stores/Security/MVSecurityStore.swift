@@ -96,7 +96,7 @@ public final class MVSecurityStore {
         }
         if waysIn.proven < 2 {
             return
-                "If this iPhone is lost, there is no sure way back into this mailbox. Check your Mail Key, or set up "
+                "If this iPhone is lost, there is no sure way back into this mailbox. Try your Mail Key, or set up "
                 + "a second device."
         }
         return "You have \(waysIn.proven) ways in. Losing one of them loses nothing."

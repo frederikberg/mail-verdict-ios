@@ -16,9 +16,17 @@ public enum NotificationsSupport {
         notification.headline ?? "\(actionLabel(for: notification.action)) failed"
     }
 
-    /// Whether the row says that the screen shows something the server never got.
+    /// The subject of the mail an entry is about, where the server names it.
+    public static func subject(of notification: NotificationResponse) -> String? {
+        guard case .string(let subject)? = notification.detail?["subject"], !subject.isEmpty else { return nil }
+        return subject
+    }
+
+    /// Whether the row says that the screen shows something the server never got. A mail that was not sent or
+    /// saved is no such change.
     public static func showsUnappliedNote(for notification: NotificationResponse) -> Bool {
         notification.revertedAt == nil && notification.headline == nil
+            && !["send", "draft"].contains(notification.action)
     }
 
     /// Port of `notification-bell.tsx`'s `ACTION_LABELS` — what a PostIMAP write-failure action
