@@ -241,7 +241,13 @@ final class FakeMailListBackend: MVMailListBackend, MVIntentTransport, @unchecke
         throw MVError.detail("unused", statusCode: 404)
     }
     func fetchUnifiedViews() async throws -> [UnifiedFolderResponse] { [] }
-    func fetchUnreadNotifications() async throws -> [NotificationResponse] { [] }
+    /// What the bell's unread entries are answered with.
+    var unreadNotifications: @Sendable () async throws -> [NotificationResponse] {
+        get { locked { _unreadNotifications } }
+        set { locked { _unreadNotifications = newValue } }
+    }
+    private var _unreadNotifications: @Sendable () async throws -> [NotificationResponse] = { [] }
+    func fetchUnreadNotifications() async throws -> [NotificationResponse] { try await unreadNotifications() }
     func putAway(_ notice: MVUnsentNotice) async {}
     func fetchContactPhotoIndex(accountId: UUID) async throws -> ContactPhotoIndexResponse {
         ContactPhotoIndexResponse(byEmail: [:])

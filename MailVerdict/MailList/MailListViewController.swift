@@ -668,6 +668,10 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
                         Task { await store.putAway(notice) }
                     }))
             host.view.backgroundColor = .clear
+            // The header's height is its content's alone, not that of a safe area it happens to overlap.
+            host.safeAreaRegions = []
+            // A hosting view starts at the screen's size, which the table would take as the header's.
+            host.view.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 0)
             addChild(host)
             bannerHost = host
             tableView.tableHeaderView = host.view
@@ -678,23 +682,35 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
         }
         tableView.layoutIfNeeded()
         restore(anchor, wasAtTop: wasAtTop)
+        publishDebugState()
+        // The first measurement can precede the content's own layout; the next pass checks it.
+        view.setNeedsLayout()
     }
 
+    /// Follows the notices' own height: another width, another text size, or a first measurement
+    /// taken too early.
     private func resizeBannerIfNeeded() {
-        guard let header = tableView.tableHeaderView, abs(header.frame.width - tableView.bounds.width) > 0.5 else {
-            return
-        }
+        guard let header = tableView.tableHeaderView,
+            abs(header.frame.width - tableView.bounds.width) > 0.5
+                || abs(header.frame.height - bannerHeight()) > 0.5
+        else { return }
         let anchor = currentAnchor()
         let wasAtTop = isAtTop()
         sizeBanner()
         restore(anchor, wasAtTop: wasAtTop)
+        publishDebugState()
+    }
+
+    private func bannerHeight() -> CGFloat {
+        let proposal = CGSize(width: tableView.bounds.width, height: .greatestFiniteMagnitude)
+        return bannerHost?.sizeThatFits(in: proposal).height ?? 0
     }
 
     private func sizeBanner() {
         guard let bannerHost else { return }
-        let width = tableView.bounds.width
-        let height = bannerHost.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        bannerHost.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        bannerHost.view.frame.size.width = tableView.bounds.width
+        bannerHost.view.layoutIfNeeded()
+        bannerHost.view.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: bannerHeight())
         // A header's height is read when it is assigned.
         tableView.tableHeaderView = bannerHost.view
     }
@@ -727,7 +743,10 @@ final class MailListViewController: UIViewController, UITableViewDelegate {
                     hasOlder: store.hasOlder, hasNewer: store.hasNewer, newArrivalCount: store.newMessagesCapsuleCount,
                     isOnScreen: isOnScreen, isSelecting: store.isSelecting, selectionCount: selection.count,
                     selectionIsPredicate: selection.predicate != nil,
-                    openedMessageId: store.openedMessageId?.uuidString, phase: "\(store.phase)"
+                    openedMessageId: store.openedMessageId?.uuidString, phase: "\(store.phase)",
+                    noticeCount: store.unsentNotices.count, shownNoticeCount: shownNotices.count,
+                    noticeHeight: geometry.firstRowY, topInset: geometry.topInset,
+                    isAtTop: MVListAnchoring.isAtTop(offsetY: offset, geometry: geometry)
                 )
             )
         #endif
