@@ -23,6 +23,31 @@ final class MVSettingsCategoryStoreTests: XCTestCase {
             ["base_delay_seconds", "max_attempts", "aaa_unlabelled", "zzz_unlabelled"])
     }
 
+    /// What a field holds as its screen goes is written, and only when it differs from the value.
+    func testWhatAFieldHoldsIsSavedOnlyWhereItDiffers() async throws {
+        MVStubURLProtocol.reset()
+        MVStubURLProtocol.stubsByPath = [
+            "/api/settings/retry": .init(
+                statusCode: 200, headers: ["Content-Type": "application/json"], body: Data("{}".utf8))
+        ]
+        let factory = try MVRequestFactory(
+            baseURL: "https://example.com", deviceName: "Test iPhone", authProvider: { .none })
+        let store = MVSettingsCategoryStore(
+            category: .retry,
+            apiClient: MVApiClient(requestFactory: factory, urlSession: MVStubURLProtocol.makeSession()))
+        try store.apply(Data(#"{"max_attempts": 2, "note": "a"}"#.utf8))
+
+        let unchanged = try await store.commit(key: "max_attempts", typed: "2")
+        let noNumber = try await store.commit(key: "max_attempts", typed: "")
+        let sameText = try await store.commit(key: "note", typed: "a")
+        XCTAssertEqual(MVStubURLProtocol.capturedRequests.count, 0)
+        let number = try await store.commit(key: "max_attempts", typed: "7")
+        let text = try await store.commit(key: "note", typed: "b")
+
+        XCTAssertEqual([unchanged, noNumber, sameText, number, text], [false, false, false, true, true])
+        XCTAssertEqual(MVStubURLProtocol.capturedRequests.count, 2)
+    }
+
     func testIdAndCategoryAreNeverShownAsFields() async throws {
         let data = Data(#"{"id": "x", "category": "retry", "max_attempts": 5}"#.utf8)
         let store = try makeStore()

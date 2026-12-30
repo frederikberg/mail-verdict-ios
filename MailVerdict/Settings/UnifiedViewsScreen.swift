@@ -159,6 +159,8 @@ private struct UnifiedViewRow: View {
         } message: {
             Text("Only the view goes. Its folders and every message in them stay exactly where they are.")
         }
+        // Back can take the row away before its focus is seen to change.
+        .onDisappear(perform: commitName)
         .onChange(of: view.unifiedName) { _, newValue in name = newValue }
         .onChange(of: focusedViewId.wrappedValue) { old, new in
             if old == view.id, new != view.id { commitName() }
