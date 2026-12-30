@@ -105,7 +105,7 @@ struct SecurityScreen: View {
             Text(store.waysBackLine).accessibilityIdentifier("security-ways-back")
             LabeledContent("Mail Key", value: store.mailKeyLine)
             if store.state?.waysIn?.mailKey == .unproven {
-                Button("Check Your Mail Key") { sheet = .check }.accessibilityIdentifier("security-check-key")
+                Button("Try Your Mail Key") { sheet = .check }.accessibilityIdentifier("security-check-key")
             }
             Button("Make a New Mail Key…") { askingForNewKey = true }
             ProblemLine(text: store.problem)
@@ -344,7 +344,7 @@ struct MailKeyCheckSheet: View {
                         .disabled(typed.isEmpty || store.isBusy)
                 }
             }
-            .navigationTitle("Check Your Mail Key")
+            .navigationTitle("Try Your Mail Key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .hideKeyboardButton()
