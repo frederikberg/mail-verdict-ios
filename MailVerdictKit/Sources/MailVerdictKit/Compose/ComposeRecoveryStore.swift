@@ -30,6 +30,8 @@ public struct ComposeRecoveryContent: Equatable, Sendable {
     public var replacesMessageId: UUID?
     /// Kept across a relaunch: a send whose answer was lost must not become a second message.
     public var sendIdempotencyKey: UUID?
+    /// Set on a mail taken back from the server after it gave up on it.
+    public var unsentSource: ComposeUnsentSource?
 
     public init(
         to: [String], cc: [String] = [], bcc: [String] = [], recipientText: [ComposeRecipientField: String] = [:],
@@ -37,7 +39,8 @@ public struct ComposeRecoveryContent: Equatable, Sendable {
         quotedText: String = "", owedQuote: ComposeOwedQuote? = nil, attachments: [ComposeAttachment] = [],
         inlineImages: [ComposeInlineImage] = [], unrestoredAttachments: [String] = [], origin: ComposeOrigin = .new,
         from: ComposeFromAddress? = nil, accountId: UUID? = nil, inReplyTo: String? = nil,
-        references: [String]? = nil, replacesMessageId: UUID? = nil, sendIdempotencyKey: UUID? = nil
+        references: [String]? = nil, replacesMessageId: UUID? = nil, sendIdempotencyKey: UUID? = nil,
+        unsentSource: ComposeUnsentSource? = nil
     ) {
         self.to = to
         self.cc = cc
@@ -59,6 +62,19 @@ public struct ComposeRecoveryContent: Equatable, Sendable {
         self.references = references
         self.replacesMessageId = replacesMessageId
         self.sendIdempotencyKey = sendIdempotencyKey
+        self.unsentSource = unsentSource
+    }
+}
+
+/// The message on the server a mail on the phone was taken from, after the server gave up on it.
+public struct ComposeUnsentSource: Hashable, Codable, Sendable {
+    public var outboxId: UUID
+    /// The recipients may have it: it is sent again only after a question.
+    public var mayHaveArrived: Bool
+
+    public init(outboxId: UUID, mayHaveArrived: Bool) {
+        self.outboxId = outboxId
+        self.mayHaveArrived = mayHaveArrived
     }
 }
 
@@ -94,10 +110,11 @@ public struct UnsentMail: Identifiable, Equatable, Sendable {
     public let savedAt: Date
     /// The person chose to keep it, or was told about it already: not worth another message.
     public let isKnown: Bool
+    public let unsentSource: ComposeUnsentSource?
 
     public init(
         id: UUID, origin: ComposeOrigin, recipients: [String], subject: String, preview: String, savedAt: Date,
-        isKnown: Bool
+        isKnown: Bool, unsentSource: ComposeUnsentSource? = nil
     ) {
         self.id = id
         self.origin = origin
@@ -106,6 +123,7 @@ public struct UnsentMail: Identifiable, Equatable, Sendable {
         self.preview = preview
         self.savedAt = savedAt
         self.isKnown = isKnown
+        self.unsentSource = unsentSource
     }
 
     /// "Reply to Jonas", "Message to Ann and 2 more".
@@ -121,6 +139,17 @@ public struct UnsentMail: Identifiable, Equatable, Sendable {
         case .reply: return whom.map { "Reply to \($0)" } ?? "Reply"
         case .forward: return whom.map { "Forward to \($0)" } ?? "Forwarded message"
         case .draft: return whom.map { "Draft to \($0)" } ?? "Draft"
+        }
+    }
+
+    /// What the question before removing it says is lost.
+    public var removalWarning: String {
+        switch unsentSource?.mayHaveArrived {
+        case nil: return "“\(title)” was never sent and is only on this iPhone. This cannot be undone."
+        case true?:
+            return "“\(title)” may have been sent. Only the copy on this iPhone goes, with what you changed in it."
+        case false?:
+            return "“\(title)” was not sent. The copy on this iPhone goes, with what you changed in it."
         }
     }
 
@@ -239,6 +268,46 @@ public final class ComposeRecoveryStore: Sendable {
         try? FileManager.default.removeItem(at: folder(for: id))
     }
 
+    // MARK: - Taken back and gone out again
+
+    private struct TakenBack: Codable {
+        let source: ComposeUnsentSource
+        /// The send still held back, while it can be undone.
+        let pendingId: UUID?
+    }
+
+    private static let takenBackName = "taken-back.json"
+
+    private func takenBack() -> [TakenBack] {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(Self.takenBackName)) else { return [] }
+        return (try? JSONDecoder().decode([TakenBack].self, from: data)) ?? []
+    }
+
+    private func writeTakenBack(_ entries: [TakenBack]) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(Array(entries.suffix(200))).write(
+            to: directory.appendingPathComponent(Self.takenBackName), options: .atomic)
+    }
+
+    /// A message the server had given up on was sent or saved again from here. Remembered so that its
+    /// notice does not come back and it is not opened a second time, whether or not the server heard of it.
+    func noteSentAgain(_ source: ComposeUnsentSource, pendingId: UUID?) {
+        writeTakenBack(
+            takenBack().filter { $0.source.outboxId != source.outboxId }
+                + [TakenBack(source: source, pendingId: pendingId)])
+    }
+
+    /// What a send taken back with Undo had been taken from.
+    func source(ofPendingSend id: UUID) -> ComposeUnsentSource? {
+        takenBack().first { $0.pendingId == id }?.source
+    }
+
+    public func wasSentAgain(outboxId: UUID) -> Bool {
+        takenBack().contains { $0.source.outboxId == outboxId }
+    }
+
+    public func sentAgainOutboxIds() -> Set<UUID> { Set(takenBack().map(\.source.outboxId)) }
+
     /// Takes over another store's mails, the folders as they are.
     func adoptAll(of other: ComposeRecoveryStore) {
         let fileManager = FileManager.default
@@ -246,6 +315,8 @@ public final class ComposeRecoveryStore: Sendable {
         for mail in other.all() {
             try? fileManager.moveItem(at: other.folder(for: mail.id), to: folder(for: mail.id))
         }
+        let others = other.takenBack()
+        if !others.isEmpty { writeTakenBack(takenBack() + others) }
     }
 
     private func folder(for id: UUID) -> URL {
@@ -292,6 +363,7 @@ public final class ComposeRecoveryStore: Sendable {
         let references: [String]?
         let replacesMessageId: UUID?
         let sendIdempotencyKey: UUID?
+        let unsentSource: ComposeUnsentSource?
         let attachments: [File]
         let inlineImages: [File]
         let savedAt: Date
@@ -319,6 +391,7 @@ public final class ComposeRecoveryStore: Sendable {
             references = content.references
             replacesMessageId = content.replacesMessageId
             sendIdempotencyKey = content.sendIdempotencyKey
+            unsentSource = content.unsentSource
             self.attachments = attachments
             self.inlineImages = inlineImages
             self.savedAt = savedAt
@@ -336,7 +409,7 @@ public final class ComposeRecoveryStore: Sendable {
                 quote: quote, quotedText: quotedText, owedQuote: owedQuote,
                 unrestoredAttachments: unrestoredAttachments, origin: origin, from: from, accountId: accountId,
                 inReplyTo: inReplyTo, references: references, replacesMessageId: replacesMessageId,
-                sendIdempotencyKey: sendIdempotencyKey)
+                sendIdempotencyKey: sendIdempotencyKey, unsentSource: unsentSource)
         }
 
         func summary(id: UUID) -> UnsentMail {
@@ -347,7 +420,7 @@ public final class ComposeRecoveryStore: Sendable {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return UnsentMail(
                 id: id, origin: origin, recipients: whom, subject: subject, preview: String(text.prefix(120)),
-                savedAt: savedAt, isKnown: isKnown)
+                savedAt: savedAt, isKnown: isKnown, unsentSource: unsentSource)
         }
     }
 }

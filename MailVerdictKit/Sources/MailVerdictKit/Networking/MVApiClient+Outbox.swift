@@ -36,6 +36,17 @@ extension MVApiClient {
         try await sendRaw(path: "/api/outbox/pending/\(pendingSendId)/attachments/\(attachmentId)")
     }
 
+    /// One message the server could not send, or may have sent; `409` for one sent or still on its way.
+    public func getUnsentMessage(outboxId: UUID) async throws -> UnsentMessageResponse {
+        try await send(path: "/api/outbox/\(outboxId)")
+    }
+
+    public func getUnsentAttachment(
+        outboxId: UUID, attachmentId: UUID
+    ) async throws -> (data: Data, contentType: String?, suggestedFilename: String?) {
+        try await sendRaw(path: "/api/outbox/\(outboxId)/attachments/\(attachmentId)")
+    }
+
     public func cancelPendingSend(id: UUID) async throws {
         try await sendNoContent(path: "/api/outbox/pending/\(id)/cancel", method: "POST")
     }

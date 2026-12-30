@@ -12,12 +12,14 @@
 
         enum Question {
             case newMailKey, newMailKeySheet, checkMailKey, removeDevice, changeLocks, signOut, closeComposer,
-                removeUnsent
+                removeUnsent, sendComposer, bellSystemTab
         }
 
         var question: Question?
         /// Stands in for the connection's own answer.
         var reachability: MVReachability?
+        /// The composer's question before sending again is on screen.
+        var asksToSendAgain = false
 
         private init() {}
     }

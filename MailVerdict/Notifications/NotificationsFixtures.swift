@@ -18,6 +18,28 @@ import MailVerdictKit
             register(.get, "/api/notifications", notifications)
         }
 
+        /// The one of those entries whose message the fixture server still hands out.
+        static let unsureOutboxId = UUID(uuidString: "00000000-0000-0000-0000-0000000071b2")!
+
+        /// The message behind the grey notice, with one file, sent from the composer fixtures' account.
+        static func registerUnsentMessage() {
+            let fileId = UUID(uuidString: "00000000-0000-0000-0000-0000000071b3")!
+            register(
+                .get, "/api/outbox/\(unsureOutboxId)",
+                UnsentMessageResponse(
+                    id: unsureOutboxId, accountId: ComposeFixtures.accountId, mayHaveBeenSent: true,
+                    fromAddr: "me@example.com", to: ["jonas@example.com"], subject: "Offer",
+                    bodyText: "Hi Jonas,\n\nhere is the offer we talked about.", bodyHtml: nil,
+                    attachments: [
+                        PendingSendAttachmentSummary(
+                            id: fileId, filename: "offer.pdf", contentType: "application/pdf", sizeBytes: 9,
+                            contentId: nil)
+                    ]))
+            MVFixtureURLProtocol.register(method: "GET", path: "/api/outbox/\(unsureOutboxId)/attachments/\(fileId)") {
+                Data("%PDF-1.4\n".utf8)
+            }
+        }
+
         /// The bell's entries behind the notices above the mail.
         static func registerUnsent() {
             func entry(_ id: Int, _ subject: String, _ to: String, error: String?, headline: String? = nil)
@@ -25,7 +47,8 @@ import MailVerdictKit
             {
                 NotificationResponse(
                     id: id, accountId: MailboxesFixtures.accountId, action: "send", messageId: nil, folderId: nil,
-                    outboxId: UUID(), error: error, detail: ["subject": .string(subject), "to": .array([.string(to)])],
+                    outboxId: id == 12 ? unsureOutboxId : UUID(), error: error,
+                    detail: ["subject": .string(subject), "to": .array([.string(to)])],
                     acknowledgedAt: nil, revertedAt: nil, createdAt: Date(timeIntervalSinceNow: -600),
                     errorClass: "auth", headline: headline)
             }

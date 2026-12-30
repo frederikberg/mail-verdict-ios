@@ -158,7 +158,7 @@ public struct PendingSendResponse: ContractModel, Codable, Sendable, Equatable, 
     public static let schemaName = "PendingSendResponse"
     public enum ContractKeys: String, CodingKey, CaseIterable {
         case id, accountId = "account_id", sendAfter = "send_after", createdAt = "created_at",
-            fromAddr = "from_addr", to, cc, bcc, subject, bodyHtml = "body_html",
+            fromAddr = "from_addr", to, cc, bcc, subject, bodyText = "body_text", bodyHtml = "body_html",
             inReplyTo = "in_reply_to", references, replacesMessageId = "replaces_message_id",
             attachments
     }
@@ -175,6 +175,7 @@ public struct PendingSendResponse: ContractModel, Codable, Sendable, Equatable, 
     public let cc: [String]?
     public let bcc: [String]?
     public let subject: String?
+    public let bodyText: String?
     public let bodyHtml: String?
     public let inReplyTo: String?
     public let references: [String]?
@@ -186,7 +187,7 @@ public struct PendingSendResponse: ContractModel, Codable, Sendable, Equatable, 
         id: UUID, accountId: UUID, sendAfter: Date, createdAt: Date, fromAddr: String?,
         to: [String] = [], cc: [String]?, bcc: [String]?, subject: String?, bodyHtml: String?,
         inReplyTo: String?, references: [String]?, replacesMessageId: UUID?,
-        attachments: [PendingSendAttachmentSummary] = []
+        attachments: [PendingSendAttachmentSummary] = [], bodyText: String? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -197,6 +198,7 @@ public struct PendingSendResponse: ContractModel, Codable, Sendable, Equatable, 
         self.cc = cc
         self.bcc = bcc
         self.subject = subject
+        self.bodyText = bodyText
         self.bodyHtml = bodyHtml
         self.inReplyTo = inReplyTo
         self.references = references
@@ -210,6 +212,59 @@ public struct PendingSendResponse: ContractModel, Codable, Sendable, Equatable, 
 /// above zero is held in staging first and comes back as `PendingSendResponse` instead — the
 /// backend's own docstring on `create_outbox` names `send_after`'s presence as exactly that
 /// signal, so decoding tries the pending shape (the one with a field the other never has) first.
+/// A message the server gave up on, or cannot tell whether it sent, as it was written: everything a
+/// composer needs to open it again.
+public struct UnsentMessageResponse: ContractModel, Codable, Sendable, Equatable, Identifiable {
+    public static let schemaName = "UnsentMessageResponse"
+    public enum ContractKeys: String, CodingKey, CaseIterable {
+        case id, accountId = "account_id", kind, mayHaveBeenSent = "may_have_been_sent", fromAddr = "from_addr",
+            to, cc, bcc, subject, bodyText = "body_text", bodyHtml = "body_html", inReplyTo = "in_reply_to",
+            references, replacesMessageId = "replaces_message_id", attachments
+    }
+    public typealias CodingKeys = ContractKeys
+
+    public let id: UUID
+    public let accountId: UUID
+    public let kind: String
+    /// The connection was lost as the mail server took it: the recipients may have it.
+    public let mayHaveBeenSent: Bool
+    public let fromAddr: String?
+    @MVDefaulted<MVDefaultEmptyArray<String>> public var to: [String]
+    public let cc: [String]?
+    public let bcc: [String]?
+    public let subject: String?
+    public let bodyText: String?
+    public let bodyHtml: String?
+    public let inReplyTo: String?
+    public let references: [String]?
+    public let replacesMessageId: UUID?
+    @MVDefaulted<MVDefaultEmptyArray<PendingSendAttachmentSummary>> public var attachments:
+        [PendingSendAttachmentSummary]
+
+    public init(
+        id: UUID, accountId: UUID, kind: String = "send", mayHaveBeenSent: Bool, fromAddr: String? = nil,
+        to: [String] = [], cc: [String]? = nil, bcc: [String]? = nil, subject: String? = nil,
+        bodyText: String? = nil, bodyHtml: String? = nil, inReplyTo: String? = nil, references: [String]? = nil,
+        replacesMessageId: UUID? = nil, attachments: [PendingSendAttachmentSummary] = []
+    ) {
+        self.id = id
+        self.accountId = accountId
+        self.kind = kind
+        self.mayHaveBeenSent = mayHaveBeenSent
+        self.fromAddr = fromAddr
+        self.to = to
+        self.cc = cc
+        self.bcc = bcc
+        self.subject = subject
+        self.bodyText = bodyText
+        self.bodyHtml = bodyHtml
+        self.inReplyTo = inReplyTo
+        self.references = references
+        self.replacesMessageId = replacesMessageId
+        self.attachments = attachments
+    }
+}
+
 public enum MVOutboxCreateResult: Sendable, Equatable, Decodable {
     case sent(OutboxResponse)
     case pending(PendingSendResponse)

@@ -19,11 +19,12 @@ struct MailboxesScreen: View {
     init(environment: AppEnvironment, connection: AppEnvironment.Connection) {
         self.environment = environment
         self.connection = connection
-        self._store = State(
-            initialValue: MailboxesStore(
-                apiClient: connection.apiClient, ledger: connection.intentLedger,
-                diskCache: connection.offlineCache?.mailboxesSnapshot, membership: connection.membership,
-                deviceBadge: connection.deviceBadge))
+        let overview = MailboxesStore(
+            apiClient: connection.apiClient, ledger: connection.intentLedger,
+            diskCache: connection.offlineCache?.mailboxesSnapshot, membership: connection.membership,
+            deviceBadge: connection.deviceBadge)
+        overview.takenOutboxIds = { [unsent = connection.unsent] in unsent.takenOutboxIds }
+        self._store = State(initialValue: overview)
     }
 
     // In stages, so no single modifier chain grows past what the type checker resolves in time.
@@ -145,6 +146,7 @@ struct MailboxesScreen: View {
                 ForEach(store.unsentNotices) { notice in
                     UnsentNoticeView(
                         notice: notice, openAccounts: { environment.navigationPath.append(.accounts) },
+                        open: { environment.reopenUnsent($0) },
                         putAway: { Task { await store.putAway(notice) } }
                     )
                     .listRowBackground(UnsentNoticeView.background(notice))
@@ -203,7 +205,12 @@ struct MailboxesScreen: View {
                         remove: { removingUnsent = mail })
                 }
             } header: {
-                Text("Not Sent")
+                // One that may have gone out all the same is not to be called unsent.
+                if connection.unsent.mails.contains(where: { $0.unsentSource?.mayHaveArrived == true }) {
+                    Text("Kept on This iPhone")
+                } else {
+                    Text("Not Sent")
+                }
             } footer: {
                 Text("Only on this iPhone.")
             }
@@ -520,7 +527,7 @@ private struct RemoveUnsentQuestion: ViewModifier {
             Button("Delete", role: .destructive) { unsent.remove(mail) }
             Button("Cancel", role: .cancel) {}
         } message: { mail in
-            Text("“\(mail.title)” was never sent and is only on this iPhone. This cannot be undone.")
+            Text(mail.removalWarning)
         }
     }
 }
@@ -543,6 +550,9 @@ private struct UnsentMailRow: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    if mail.unsentSource?.mayHaveArrived == true {
+                        Text("May have been sent").font(.footnote.weight(.semibold))
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())

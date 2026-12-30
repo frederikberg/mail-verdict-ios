@@ -44,7 +44,39 @@ import SwiftUI
                 FixtureStage.shared.question = .closeComposer
                 try? await Task.sleep(for: .seconds(1))
             },
+            // A mail the server cannot tell whether it sent, opened again: its text and file are back.
+            MVScreenshotEntry(id: "composer-reopened", destination: .root) { environment, connection in
+                await reopen(environment, connection)
+            },
+            MVScreenshotEntry(id: "composer-send-again", destination: .root) { environment, connection in
+                await reopen(environment, connection)
+                FixtureStage.shared.question = .sendComposer
+                await require("the question before sending again") { FixtureStage.shared.asksToSendAgain }
+                try? await Task.sleep(for: .milliseconds(600))
+            },
         ]
+
+        /// Opens the fixture's unsent message the way the notice's button does.
+        @MainActor
+        private static func reopen(_ environment: AppEnvironment, _ connection: AppEnvironment.Connection) async {
+            ComposeFixtures.register()
+            NotificationsFixtures.registerUnsentMessage()
+            environment.reopenUnsent(NotificationsFixtures.unsureOutboxId)
+            await require("the opened message with its file") {
+                guard let store = ComposerServices.shared.activeComposer else { return false }
+                return store.phase == .editing && store.unsentSource?.mayHaveArrived == true
+                    && store.recipients(.to) == ["jonas@example.com"] && store.attachments.count == 1
+            }
+            try? await Task.sleep(for: .milliseconds(800))
+        }
+
+        /// A scene that does not reach what it pictures never reports ready, so the sweep fails on it.
+        @MainActor
+        private static func require(_ what: String, _ condition: @MainActor () -> Bool) async {
+            if await poll({ condition() ? true : nil }) != nil { return }
+            DebugLogBuffer.shared.append(.error, "screenshot", "not ready, missing \(what)")
+            await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+        }
 
         private static let written = ComposeIntent(
             id: UUID(uuidString: "C0000000-0000-4000-8000-0000000000A4")!, kind: .new(accountId: nil))

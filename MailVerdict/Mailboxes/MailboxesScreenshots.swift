@@ -29,6 +29,15 @@ import MailVerdictKit
             MVScreenshotEntry(id: "mailboxes-unsent-notice", destination: .root) { _, _ in
                 NotificationsFixtures.registerUnsent()
                 await loadFixtures()
+                // Both notices offer Open; a scene without them must fail.
+                for _ in 0..<100
+                where MailboxesFixtures.activeStore?.unsentNotices.filter({ $0.outboxId != nil }).count != 2 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                if MailboxesFixtures.activeStore?.unsentNotices.filter({ $0.outboxId != nil }).count != 2 {
+                    DebugLogBuffer.shared.append(.error, "screenshot", "not ready, missing the two unsent notices")
+                    await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+                }
                 try? await Task.sleep(for: .milliseconds(400))
             },
             // Opened for the first time without a connection.

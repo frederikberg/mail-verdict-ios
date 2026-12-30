@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A new Mail Key counts once you fill it in, wherever you keep it. The field shows what is typed if you
   want it to.
 
+- A mail that could not be sent, or may have been, opens again from its notice and from the bell, with
+  its text and files. One that may have arrived is sent again only after a question.
+
 ### Changed
 
 - A conversation opens with every unread mail unfolded. A mail counts as read once it was on the screen;
@@ -66,6 +69,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Archiving or deleting a whole conversation opened from search results moves past its other mails.
+- A settings field or a unified view's name saves what was typed when you go back.
+- Why a mail did not go out is said in words, above the mail and in the bell.
+- A mail the server had already given up on is no longer reported as sent when it is sent again.
+- Names with ä, ö, ü and ß are also found typed as ae, oe, ue and ss in the lists the iPhone searches
+  itself.
+- An invitation filed in a calendar that cannot answer it says so.
+- A Mail Key that is saved and not yet tried says that, instead of sounding as if none were saved.
 - A mailbox started over on another device no longer leaves this iPhone stuck: it offers to bring the
   earlier mailbox back or to set up the new one.
 - Signing out also ends the sign-in on the server, from the set-up screens too.

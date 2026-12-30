@@ -33,13 +33,13 @@ struct MailListScreen: View {
         self.aroundMessageId = aroundMessageId
         self.environment = environment
         self.connection = connection
-        _store = State(
-            initialValue: MVMailListStore(
-                scope: scope, aroundMessageId: aroundMessageId, backend: connection.apiClient,
-                ledger: connection.intentLedger, toasts: environment.toasts, referenceCache: connection.referenceCache,
-                offlineCache: connection.offlineCache
-            )
+        let list = MVMailListStore(
+            scope: scope, aroundMessageId: aroundMessageId, backend: connection.apiClient,
+            ledger: connection.intentLedger, toasts: environment.toasts, referenceCache: connection.referenceCache,
+            offlineCache: connection.offlineCache
         )
+        list.takenOutboxIds = { [unsent = connection.unsent] in unsent.takenOutboxIds }
+        _store = State(initialValue: list)
     }
 
     // The screen is built in stages, each its own property, so no single modifier chain grows
@@ -570,6 +570,7 @@ struct MailListScreen: View {
             perform: { action, row in route(action, row) },
             showOptions: { row in optionsRow = row },
             openAccounts: { environment.navigationPath.append(.accounts) },
+            openUnsent: { environment.reopenUnsent($0) },
             lastSettledMessageId: { ReaderSourceRegistry.shared.lastSettledMessageId(for: .list(scope)) },
             prefetch: { [threadCache = connection.threadCache] rowIds, urgent in
                 if urgent {

@@ -51,6 +51,9 @@ struct NotificationsScreen: View {
         }
         .onDisappear { store.unsubscribeFromLive(connection.liveEventHub) }
         #if DEBUG
+            .onChange(of: FixtureStage.shared.question) { _, question in
+                if question == .bellSystemTab { tab = .system }
+            }
             .screenshotReady(route: .notifications, environment: environment, connection: connection)
         #endif
     }
@@ -122,7 +125,8 @@ struct NotificationsScreen: View {
                     }
                     ForEach(store.notifications) { notification in
                         SystemNotificationRow(
-                            notification: notification, accountName: accountName(for: notification.accountId)
+                            notification: notification, accountName: accountName(for: notification.accountId),
+                            open: { environment.reopenUnsent($0) }
                         )
                         .swipeActions {
                             Button("Dismiss") {
@@ -193,6 +197,7 @@ private struct AlertRow: View {
 private struct SystemNotificationRow: View {
     let notification: NotificationResponse
     let accountName: String?
+    let open: (UUID) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -201,8 +206,19 @@ private struct SystemNotificationRow: View {
                 Spacer()
                 Text(MVDateFormat.relativeDate(notification.createdAt)).font(.caption).foregroundStyle(.secondary)
             }
-            if let error = notification.error {
+            if let error = mvMailServerProblem(errorClass: notification.errorClass, text: notification.error) {
                 Text(error).font(.caption).foregroundStyle(notification.headline == nil ? .red : .secondary)
+            }
+            if MVUnsentNotice.isUnsentMail(notification), let outboxId = notification.outboxId {
+                Button {
+                    open(outboxId)
+                } label: {
+                    Text("Open").fontWeight(.semibold).frame(minWidth: 44, minHeight: 32, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .font(.subheadline)
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("notification-open-unsent")
             }
             if NotificationsSupport.showsUnappliedNote(for: notification) {
                 Text("Our value is still shown as applied — the server never got it.")

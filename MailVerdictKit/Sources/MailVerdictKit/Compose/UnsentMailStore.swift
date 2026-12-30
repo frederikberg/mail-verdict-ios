@@ -7,6 +7,8 @@ import Observation
 @MainActor
 public final class UnsentMailStore {
     public private(set) var mails: [UnsentMail] = []
+    /// Messages on the server that are dealt with here, kept or already sent again: their notices rest.
+    public private(set) var takenOutboxIds: Set<UUID> = []
     /// Where the composer keeps what it holds.
     @ObservationIgnored public let recovery: ComposeRecoveryStore
 
@@ -18,6 +20,8 @@ public final class UnsentMailStore {
     public func refresh() {
         let current = recovery.all()
         if current != mails { mails = current }
+        let taken = recovery.sentAgainOutboxIds().union(current.compactMap(\.unsentSource?.outboxId))
+        if taken != takenOutboxIds { takenOutboxIds = taken }
     }
 
     /// The composer that opens it again.

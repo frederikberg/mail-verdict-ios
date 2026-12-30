@@ -137,6 +137,8 @@ final class AppEnvironment {
 
         /// What the person began to write and has not sent, kept on this phone.
         let unsent: UnsentMailStore
+        /// Opens a message the server gave up on as one of them.
+        let unsentReopener: UnsentReopener
 
         /// Who is signed in and whether they administer the server; what decides which settings
         /// screens are offered.
@@ -320,6 +322,20 @@ final class AppEnvironment {
             _ = try? await client.getMe()
             guard let self, self.connection != nil else { return }
             self.handleAuthenticationFailure(detail: "Your sign-in has ended.")
+        }
+    }
+
+    /// Opens a message the server could not send, or may have sent, in the composer. A composer already
+    /// open is never replaced: the message is then among the unsent mails.
+    func reopenUnsent(_ outboxId: UUID) {
+        guard let connection else { return }
+        Task { @MainActor in
+            switch await connection.unsentReopener.reopen(outboxId: outboxId) {
+            case .open(let intent):
+                if presentedCompose == nil, self.connection === connection { presentedCompose = intent }
+            case .refused(let why): toasts.show(MVToast(variant: .error, message: why))
+            case .ignored: break
+            }
         }
     }
 
@@ -574,7 +590,9 @@ final class AppEnvironment {
             placeResolver: MVMessagePlaceResolver(apiClient: client, membershipLookup: membership),
             referenceCache: referenceCache, threadCache: threadCache, intentLedger: intentLedger,
             networkStatus: MVNetworkStatus(connectivity: connectivity),
-            offlineCache: offlineCache, unsent: unsent, me: me, assistant: assistant, calendarServers: calendarServers,
+            offlineCache: offlineCache, unsent: unsent,
+            unsentReopener: UnsentReopener(store: unsent, dependencies: .live(client: client)), me: me,
+            assistant: assistant, calendarServers: calendarServers,
             deviceBadge: deviceBadge, deviceAccess: access, prover: prover, waysIn: waysIn,
             aiProviders: aiProviders, catchingUp: catchingUp)
         lastAuthFailure = nil

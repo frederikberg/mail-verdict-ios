@@ -71,7 +71,10 @@ public struct MailboxesUnifiedRow: Identifiable, Sendable, Equatable {
 public final class MailboxesStore {
     public private(set) var unifiedRows: [MailboxesUnifiedRow] = []
     public private(set) var accountSections: [MailboxesAccountSection] = []
-    public private(set) var unsentNotices: [MVUnsentNotice] = []
+    public var unsentNotices: [MVUnsentNotice] { MVUnsentNotice.notices(unsentEntries, hiding: takenOutboxIds()) }
+    private var unsentEntries: [NotificationResponse] = []
+    /// The messages dealt with on this phone, whose notices rest.
+    @ObservationIgnored public var takenOutboxIds: @MainActor () -> Set<UUID> = { [] }
     /// The bell's number, read from the one count the app holds for it (`MVDeviceBadgeStore`).
     public var bellBadgeCount: Int { deviceBadge?.count ?? 0 }
     /// The person's `mail.show_folder_totals` setting: rows show their total beside the unread
@@ -235,7 +238,7 @@ public final class MailboxesStore {
             hasAnyAccount = !accountList.isEmpty
             membership.update(from: unifiedList)
 
-            if noticeReads.take(noticesRead) { unsentNotices = MVUnsentNotice.notices(unread) }
+            if noticeReads.take(noticesRead) { takeUnsent(unread) }
 
             unifiedRows = unifiedList.map { view in
                 MailboxesUnifiedRow(
@@ -332,13 +335,18 @@ public final class MailboxesStore {
         let read = noticeReads.begin()
         guard let unread = try? await apiClient.listAllNotifications(unacknowledgedOnly: true), noticeReads.take(read)
         else { return }
-        let notices = MVUnsentNotice.notices(unread)
-        if notices != unsentNotices { unsentNotices = notices }
+        takeUnsent(unread)
+    }
+
+    private func takeUnsent(_ unread: [NotificationResponse]) {
+        let entries = unread.filter(MVUnsentNotice.isUnsentMail)
+        if entries != unsentEntries { unsentEntries = entries }
     }
 
     /// "Put Away": gone at once, and on every device once the server has it.
     public func putAway(_ notice: MVUnsentNotice) async {
-        unsentNotices.removeAll { $0.id == notice.id }
+        let gone = Set(notice.entries.map(\.id))
+        unsentEntries.removeAll { gone.contains($0.id) }
         noticeReads.discardUnderWay()
         await apiClient.putAway(notice)
         await reloadUnsentNotices()

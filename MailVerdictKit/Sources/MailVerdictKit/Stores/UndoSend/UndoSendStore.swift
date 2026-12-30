@@ -43,10 +43,19 @@ public struct UndoSendRestoration: Equatable, Sendable {
     public static func build(
         row: PendingSendResponse, fetched: [Result<(data: Data, contentType: String?), any Error>]
     ) -> UndoSendRestoration {
+        let files = sorted(row.attachments, fetched: fetched)
+        return UndoSendRestoration(
+            row: row, attachments: files.attachments, inlineImages: files.inlineImages, missing: files.missing)
+    }
+
+    static func sorted(
+        _ summaries: [PendingSendAttachmentSummary],
+        fetched: [Result<(data: Data, contentType: String?), any Error>]
+    ) -> (attachments: [ComposeAttachment], inlineImages: [ComposeInlineImage], missing: [String]) {
         var attachments: [ComposeAttachment] = []
         var images: [ComposeInlineImage] = []
         var missing: [String] = []
-        for (index, summary) in row.attachments.enumerated() {
+        for (index, summary) in summaries.enumerated() {
             let name = summary.filename ?? "attachment"
             guard index < fetched.count, case .success(let file) = fetched[index] else {
                 missing.append(name)
@@ -60,7 +69,7 @@ public struct UndoSendRestoration: Equatable, Sendable {
                 attachments.append(ComposeAttachment(filename: name, contentType: contentType, data: file.data))
             }
         }
-        return UndoSendRestoration(row: row, attachments: attachments, inlineImages: images, missing: missing)
+        return (attachments, images, missing)
     }
 }
 

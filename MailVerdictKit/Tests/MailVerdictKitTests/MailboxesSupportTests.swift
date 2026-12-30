@@ -214,7 +214,8 @@ final class MVUnsentNoticeTests: XCTestCase {
         XCTAssertEqual(notices.map(\.text), ["“Lunch” to anna@example.org was not sent: Mailbox full"])
         XCTAssertEqual(notices.first?.pointsToAccounts, true)
         XCTAssertEqual(
-            MVUnsentNotice.notices([entry(1, action: "draft", subject: "Lunch", error: nil)]).map(\.text),
+            MVUnsentNotice.notices([entry(1, action: "draft", subject: "Lunch", error: nil, errorClass: "")])
+                .map(\.text),
             ["The draft “Lunch” was not saved."])
         XCTAssertEqual(
             MVUnsentNotice.notices([entry(1, errorClass: "server_refused")]).first?.pointsToAccounts, false,
@@ -228,8 +229,8 @@ final class MVUnsentNoticeTests: XCTestCase {
             MVUnsentNotice.notices([unsure]).map(\.text),
             ["“Lunch” may have been sent. Check with the recipient before sending it again."])
         let both = MVUnsentNotice.notices([unsure, entry(2), entry(3)])
-        XCTAssertEqual(both.map(\.kind), [.failed, .unsure])
-        XCTAssertEqual(both.map { $0.entries.map(\.id) }, [[2, 3], [1]], "each is put away on its own")
+        XCTAssertEqual(both.map(\.kind), [.failed, .failed, .unsure])
+        XCTAssertEqual(both.map { $0.entries.map(\.id) }, [[2], [3], [1]], "each is put away on its own")
     }
 
     func testOtherFailuresStayInTheBell() {
@@ -500,5 +501,35 @@ final class MailboxesSupportViewedRowKindTests: XCTestCase {
 
     func testNonListPushRecordsNothing() {
         XCTAssertNil(MailboxesSupport.viewedRowKind(from: [], to: [.settings]))
+    }
+}
+
+final class MVUnsentNoticeWaysInTests: XCTestCase {
+    private func entry(_ id: Int, error: String? = "535 5.7.8 nope", errorClass: String? = "sign_in_refused")
+        -> NotificationResponse
+    {
+        NotificationResponse(
+            id: id, accountId: UUID(), action: "send", messageId: nil, folderId: nil, outboxId: UUID(), error: error,
+            detail: ["subject": .string("Lunch")], acknowledgedAt: nil, revertedAt: nil, createdAt: Date(),
+            errorClass: errorClass)
+    }
+
+    func testTheReasonIsSaidInWordsAndOnlyARefusalIsQuoted() {
+        XCTAssertEqual(
+            MVUnsentNotice.notices([entry(1)]).map(\.text),
+            ["“Lunch” was not sent: the mail server refused the password"])
+        XCTAssertEqual(
+            MVUnsentNotice.notices([entry(1, error: "Mailbox full.", errorClass: "server_refused")]).map(\.text),
+            ["“Lunch” was not sent: Mailbox full."])
+    }
+
+    func testUpToThreeAreNamedEachWithItsWayInAndOneDealtWithHereHasNone() {
+        let entries = (1...3).map { entry($0) }
+        XCTAssertEqual(MVUnsentNotice.notices(entries).map(\.outboxId), entries.map(\.outboxId))
+        XCTAssertEqual(
+            MVUnsentNotice.notices(entries, hiding: [entries[0].outboxId!]).flatMap(\.entries).map(\.id), [2, 3])
+        let four = MVUnsentNotice.notices(entries + [entry(4)])
+        XCTAssertEqual(four.map(\.outboxId), [nil])
+        XCTAssertEqual(four.first?.entries.count, 4)
     }
 }

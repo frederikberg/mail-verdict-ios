@@ -11,8 +11,31 @@ import MailVerdictKit
             MVScreenshotEntry(
                 id: "notifications-mail-tab", destination: .route(.notifications),
                 prepare: { _, _ in await loadFixtures() }
-            )
+            ),
+            // The bell's own way into a message the server could not send.
+            MVScreenshotEntry(
+                id: "notifications-unsent", destination: .route(.notifications),
+                prepare: { _, _ in
+                    NotificationsFixtures.registerIfNeeded()
+                    NotificationsFixtures.registerUnsent()
+                    guard let store = await poll({ NotificationsFixtures.activeStore }) else {
+                        return await neverReady("the bell's store")
+                    }
+                    await store.load()
+                    FixtureStage.shared.question = .bellSystemTab
+                    if await poll({ store.notifications.count == 2 ? true : nil }) == nil {
+                        await neverReady("the two entries")
+                    }
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+            ),
         ]
+
+        @MainActor
+        private static func neverReady(_ what: String) async {
+            DebugLogBuffer.shared.append(.error, "screenshot", "not ready, missing \(what)")
+            await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+        }
 
         @MainActor
         private static func loadFixtures() async {

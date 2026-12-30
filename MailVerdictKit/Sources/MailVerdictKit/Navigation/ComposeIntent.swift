@@ -100,7 +100,7 @@ private func escapeHTML(_ value: String) -> String {
 
 /// Plain text to the paragraph markup the editor expects. A blank line separates paragraphs; a
 /// single newline is a line break inside one.
-private func textToHTML(_ value: String) -> String {
+func textToHTML(_ value: String) -> String {
     value.components(separatedBy: "\n\n")
         .map { block in
             "<p>\(escapeHTML(block).replacingOccurrences(of: "\n", with: "<br>"))</p>"
