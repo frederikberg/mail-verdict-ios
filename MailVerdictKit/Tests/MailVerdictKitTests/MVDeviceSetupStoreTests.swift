@@ -169,15 +169,50 @@ final class MVDeviceSetupStoreTests: XCTestCase {
         XCTAssertNil(rig.ring.current)
     }
 
-    /// No answer is no reason to give up a secret that may be the only way in.
-    func testAnUnreachableServerCostsNoWayIn() async throws {
-        let rig = try UnlockRig(key: UnlockRig.key())
-        rig.state("set_up")
-        rig.refuse("/api/unlock", 503, "unreachable")
+    /// While the server holds a key for the person, a phone that has its own comes in with it: making
+    /// another would throw away one that opens.
+    func testAPhoneHoldingAKeyComesInWithItWhileTheServerHoldsThePersonsKey() async throws {
+        let held = UnlockRig.key(session: nil)
+        let rig = try UnlockRig(key: held)
+        rig.state("custody")
+        rig.unlocks(session: "s2")
+        rig.answer("/api/unlock/setup", issued(rig, mailKey: UnlockRig.mailKey))
         let store = store(rig)
         await store.start()
-        guard case .failed = store.step else { return XCTFail("\(store.step)") }
-        XCTAssertNotNil(rig.ring.current)
+        XCTAssertEqual(store.step, .done)
+        XCTAssertEqual(rig.ring.current?.openerId, held.openerId)
+        XCTAssertEqual(rig.ring.current?.secret, held.secret)
+        XCTAssertTrue(UnlockRig.sent("/api/unlock/setup").isEmpty)
+    }
+
+    /// A key the server refuses is no key: in custody the phone is then set up like one that holds none.
+    func testAPhoneWhoseKeyIsRefusedInCustodyIsSetUpAnew() async throws {
+        let held = UnlockRig.key(session: nil)
+        let rig = try UnlockRig(key: held)
+        rig.state("custody")
+        rig.refuse("/api/unlock", 403, "refused")
+        rig.answer("/api/unlock/setup", issued(rig, mailKey: UnlockRig.mailKey))
+        let store = store(rig)
+        await store.start()
+        XCTAssertNotNil(shownKey(store))
+        XCTAssertNotEqual(rig.ring.current?.openerId, held.openerId)
+        XCTAssertEqual(UnlockRig.sent("/api/unlock/setup").count, 1)
+    }
+
+    /// No answer is no reason to give up a secret that may be the only way in.
+    func testAnUnreachableServerCostsNoWayIn() async throws {
+        for person in ["set_up", "custody"] {
+            let held = UnlockRig.key()
+            let rig = try UnlockRig(key: held)
+            rig.state(person)
+            rig.refuse("/api/unlock", 503, "unreachable")
+            let store = store(rig)
+            await store.start()
+            guard case .failed = store.step else { return XCTFail("\(person): \(store.step)") }
+            XCTAssertEqual(rig.ring.current?.secret, held.secret, person)
+            XCTAssertTrue(UnlockRig.sent("/api/unlock/setup").isEmpty, person)
+            MVStubURLProtocol.reset()
+        }
     }
 
     func testAnApprovedPhoneComesInWithItsOwnSecret() async throws {

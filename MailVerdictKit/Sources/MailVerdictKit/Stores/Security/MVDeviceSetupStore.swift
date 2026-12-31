@@ -100,8 +100,15 @@ public final class MVDeviceSetupStore {
         await loadAccount()
         let ring = try readRing()
         aiProviders = state.aiProviders ?? []
-        if state.person == .setUp, let key = ring.key(ofUser: state.userId) {
-            try await comeIn(with: key, otherwise: withoutWayIn(state))
+        if state.person != .new, let key = ring.key(ofUser: state.userId) {
+            // Also while the server holds a key for the person: setting up again would replace this one.
+            try await comeIn(with: key) {
+                if state.person == .custody {
+                    try await setUp(state.userId, in: try readRing())
+                } else {
+                    step = withoutWayIn(state)
+                }
+            }
         } else if offeringEarlier, let earlier = state.parked.first(where: { ring.key(ofUser: $0.id) != nil }) {
             // Started over somewhere else, and this phone still opens what was set aside.
             step = .reopening(earlier)
@@ -121,8 +128,8 @@ public final class MVDeviceSetupStore {
         account = me.email ?? me.displayName
     }
 
-    /// Uses a secret this phone already holds.
-    private func comeIn(with key: DeviceKey, otherwise next: Step) async throws {
+    /// Uses a secret this phone already holds. One the server refuses is dropped before `refused` runs.
+    private func comeIn(with key: DeviceKey, refused: () async throws -> Void) async throws {
         try store { $0.use(key) }
         switch await access.comeIn() {
         case .unlocked:
@@ -140,7 +147,7 @@ public final class MVDeviceSetupStore {
             }
         case .refused:
             try store { $0.forget(openerId: key.openerId) }
-            step = next
+            try await refused()
         case .unavailable:
             throw MVError.catchingUp
         }

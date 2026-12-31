@@ -18,18 +18,29 @@ public enum UnlockOutcome: Sendable, Equatable {
 /// notification extension can do it with nothing but what it reads from the Keychain.
 public struct KeyUnlocker: Sendable {
     private let urlSession: URLSession
+    /// The key service is asked at most this often, which also covers its restarts between two requests.
+    private static let attempts = 4
+    private static let pause: TimeInterval = 1
+    /// No asking again that would start this long after the first: a background wake has about thirty
+    /// seconds, and a server may hold each request for a while before saying the key service is away.
+    var retryWindow: TimeInterval = 10
 
     public init(urlSession: URLSession) { self.urlSession = urlSession }
 
     /// - Parameter wantsSession: only the app asks for a session: a new one ends the one before,
     ///   which the app is using.
     public func unlock(_ key: DeviceKey, wantsSession: Bool, timeout: TimeInterval = 15) async -> UnlockOutcome {
-        // The key service may restart between the two requests; its new key is fetched and the
-        // secret sealed again.
-        for _ in 0..<3 {
-            guard
-                let (status, body) = await send(key.serverURL, path: "/api/unlock/transport", timeout: timeout),
-                status == 200, let transport = try? JSONDecoder().decode(TransportKey.self, from: body),
+        // The key service may be starting, or restart between the two requests: it is asked again after a
+        // pause, or its new key is fetched and the secret sealed again.
+        let start = Date()
+        for _ in 0..<Self.attempts {
+            guard let (status, body) = await send(key.serverURL, path: "/api/unlock/transport", timeout: timeout)
+            else { return .unavailable }
+            if isKeyServiceAway(status, body) {
+                guard await pauseBeforeAskingAgain(since: start) else { return .unavailable }
+                continue
+            }
+            guard status == 200, let transport = try? JSONDecoder().decode(TransportKey.self, from: body),
                 let sealed = try? SecretSealing.seal(key, to: transport),
                 let request = try? JSONEncoder().encode(
                     Request(openerId: key.openerId, sealed: sealed, session: wantsSession)),
@@ -48,10 +59,24 @@ public struct KeyUnlocker: Sendable {
             // Only the server's own word ends a way in. A proxy in front of it answers 403 too.
             case (403, "refused"): return .refused
             case (409, "transport_changed"): continue
-            default: return .unavailable
+            default:
+                guard isKeyServiceAway(answer, answerBody), await pauseBeforeAskingAgain(since: start) else {
+                    return .unavailable
+                }
             }
         }
         return .unavailable
+    }
+
+    /// The server's own word, not a gateway's 503: no copy of the key service answers yet.
+    private func isKeyServiceAway(_ status: Int, _ body: Data) -> Bool {
+        status == 503 && (try? JSONDecoder().decode(Refusal.self, from: body))?.detail == "unreachable"
+    }
+
+    /// `false` when the time for asking again is up, or the caller gave up.
+    private func pauseBeforeAskingAgain(since start: Date) async -> Bool {
+        guard Date().timeIntervalSince(start) + Self.pause < retryWindow else { return false }
+        return (try? await Task.sleep(nanoseconds: UInt64(Self.pause * 1_000_000_000))) != nil
     }
 
     private func send(
