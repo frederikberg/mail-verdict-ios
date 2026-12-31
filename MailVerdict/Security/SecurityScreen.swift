@@ -187,7 +187,7 @@ struct SecurityScreen: View {
                 .accessibilityIdentifier("security-change-locks")
         } footer: {
             Text(
-                "Change all locks when somebody may have got hold of a copy of the server or of a key. Everything is encrypted with new keys; your devices and your Mail Key go on working. A lost device is removed in the list above, which changes the locks too."
+                "Change all locks when somebody may have got hold of a copy of the server or of a key. Everything is encrypted with new keys; your devices and your Mail Key go on working. For a lost device, choose Lost or Stolen when you remove it in the list above; that changes the locks too."
             )
         }
     }

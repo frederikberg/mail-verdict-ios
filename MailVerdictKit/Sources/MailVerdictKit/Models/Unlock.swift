@@ -142,7 +142,7 @@ public struct SetUpDevice: Decodable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let kind: String
     public let label: String?
-    /// Whether it was let in. One that is only signed in reads nothing.
+    /// Whether it was let in. One that is only signed in opens nothing.
     public let setUp: Bool
     /// Whether the person is signed in there; one that is not unlocks again at its next sign-in.
     public let signedIn: Bool
