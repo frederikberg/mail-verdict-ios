@@ -86,7 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Sent and Drafts name the recipient where a name is known, and a grouped row counts the whole
   conversation.
 - A tap on "Not put back from the archive" opens that mail.
-- A Mail Key that is saved and not yet tried says that, instead of sounding as if none were saved.
+- A Mail Key that was made and not yet checked says that, instead of sounding as if there were none.
 - A mailbox started over on another device no longer leaves this iPhone stuck: it offers to bring the
   earlier mailbox back or to set up the new one.
 - Signing out also ends the sign-in on the server, from the set-up screens too.
@@ -99,6 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   keeps it, instead of setting itself up again.
 - Unlocking right after a server restart asks a few times while the key service starts, instead of
   giving up at once.
+- Security says that a Mail Key nobody has tried is not checked yet, that a device which was never let
+  in may still show notifications until it is removed, and that removing a lost device changes the locks
+  only as *Lost or Stolen*.
 
 ## [0.29.9] - 2026-12-26
 
@@ -1016,7 +1019,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Undo send: a countdown capsule whose Undo reopens the message with everything restored.
 - Crash recovery: an unsent message, attachments included, is offered back after the app is
   closed or killed.
-- New-mail notifications on iPhone through the push relay, end-to-end encrypted. The banner's
+- New-mail notifications on iPhone through the push relay, encrypted from your server to the phone. The banner's
   sender and subject are decrypted on the phone; the relay and Apple see ciphertext only.
 - Mark as Read on the notification. Tapping a notification opens the message.
 - New Mail Notifications settings: permission, device name, New Mail/System channels, folder

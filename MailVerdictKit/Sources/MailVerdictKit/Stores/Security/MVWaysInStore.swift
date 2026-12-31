@@ -174,7 +174,7 @@ extension SetUpDevice {
         }
         let used =
             lastUsedAt.map { "Last used \(MVDateFormat.since($0, now: now, calendar: calendar))" } ?? "Not used yet"
-        if !setUp { return "\(used). Signed in, not let in: it reads nothing" }
+        if !setUp { return "\(used). Signed in, not let in: it opens nothing. Remove it to end its notifications too." }
         return signedIn ? used : "\(used). Signed out"
     }
 }

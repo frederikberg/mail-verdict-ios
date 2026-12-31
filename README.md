@@ -55,13 +55,14 @@ time you notice nothing of that.
   opens, or in the background on a push, without asking you anything. Until then lists show what is
   saved on the phone, under "Catching up since 03:02".
 - **Settings > Security** lists everything that is set up or signed in, and the ways back in. For a lost
-  phone choose *Remove and Change All Locks*. *What the Operator Can See* is the server's own account of
-  what whoever runs it can still read.
+  phone choose *Lost or Stolen: Remove and Change All Locks* when you remove it. *What the Operator Can
+  See* is the server's own account of what whoever runs it can still read.
 - **AI providers** get your mail only once you agreed to them: with one switch at set-up, in one question
   on Mailboxes when the server moves to another provider, and with a switch each under Security. Until
   then, and after a no, mail works without them.
 
-What this phone holds stays in its Keychain, on this device only, and is in no backup.
+The key this phone holds stays in its Keychain, on this device only, and is in no backup. What you wrote
+and have not sent is in the phone's own backup.
 
 ## Reading offline
 
@@ -153,7 +154,7 @@ mail and files.
   leaving the foreground, puts the brightness back.
 - **Files:** Add File and Add Photo on an order (and the plus on the list, which lets the server
   pick the order) send a document to be read into the order. HEIC photos are converted to JPEG
-  first, since the server stores HEIC but cannot read it. Documents of an order, mail attachments and added
+  first, since the server stores HEIC but cannot decode it. Documents of an order, mail attachments and added
   files alike, open in the system preview; an added file can be deleted.
 - **Without reception:** the detail of every ticket you open, its codes, and the ticket timeline
   are saved on the device; the tickets for today and later are saved ahead of time whenever the
