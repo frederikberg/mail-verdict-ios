@@ -95,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   loaded.
 - The card about a single way in shows after the server was found locked.
 - An address book read that was cut short starts over when the server no longer knows where it stopped.
+- While the server still holds a key to your mailbox, an iPhone that has its own way in uses it and
+  keeps it, instead of setting itself up again.
+- Unlocking right after a server restart asks a few times while the key service starts, instead of
+  giving up at once.
 
 ## [0.29.9] - 2026-12-26
 
